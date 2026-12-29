@@ -149,6 +149,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
         Effect.mapError(targetError("list-targets")),
       ),
+      listUnlisted: catalog.read.pipe(
+        Effect.map((document) => document.unlistedEnvironmentIds ?? []),
+        Effect.mapError(targetError("list-targets")),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError(targetError("list-pinned-targets")),
@@ -165,8 +169,13 @@ export const layer = Layer.effectContext(
             .update((document) => {
               const { environmentId } = registration.target;
               const next = registerConnectionInCatalog(document, registration, routes);
-              if (document.targets.some((target) => target.environmentId === environmentId))
+              // One dropped with T3 Connect keeps its pairing, and the chats queued under it.
+              if (
+                document.targets.some((target) => target.environmentId === environmentId) ||
+                document.unlistedEnvironmentIds?.includes(environmentId)
+              ) {
                 return next;
+              }
               return {
                 ...next,
                 outboxPairings: [
@@ -189,7 +198,7 @@ export const layer = Layer.effectContext(
             .update((document) => ({
               ...removeConnectionFromCatalog(document, environmentId, options),
               outboxPairings: (document.outboxPairings ?? []).filter(
-                (pair) => pair.environmentId !== environmentId,
+                (pair) => options?.connectOnly === true || pair.environmentId !== environmentId,
               ),
             }))
             .pipe(Effect.mapError(targetError("remove-connection"))),
@@ -201,7 +210,12 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError(targetError("set-connection-enabled"))),
       ),
       forgetRemoved: catalog
-        .update(forgetRemovedConnectionsInCatalog)
+        .update((document) => ({
+          ...forgetRemovedConnectionsInCatalog(document),
+          outboxPairings: (document.outboxPairings ?? []).filter(
+            (pair) => !document.unlistedEnvironmentIds?.includes(pair.environmentId),
+          ),
+        }))
         .pipe(Effect.mapError(targetError("remove-connection"))),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         (environmentId, pinned) =>
@@ -290,10 +304,11 @@ export const layer = Layer.effectContext(
     });
 
     const pairings = catalog.read.pipe(
-      Effect.map(({ targets, outboxPairings }) => {
+      Effect.map(({ targets, unlistedEnvironmentIds, outboxPairings }) => {
         // A pre-upgrade pairing and its chats both have no id.
         const ids = new Map<EnvironmentId, string | null>();
         for (const target of targets) ids.set(target.environmentId, null);
+        for (const environmentId of unlistedEnvironmentIds ?? []) ids.set(environmentId, null);
         for (const pair of outboxPairings ?? []) ids.set(pair.environmentId, pair.id);
         return ids;
       }),
