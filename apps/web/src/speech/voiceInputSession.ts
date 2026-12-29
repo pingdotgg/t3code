@@ -5,10 +5,14 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
@@ -22,10 +26,11 @@ import type {
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { downloadMediaBlob } from "../components/media/mediaContent";
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
@@ -64,7 +69,9 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
-  readonly attachRecording?: VoiceRecordingHandler | null;
+  readonly attachRecording?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -118,6 +125,21 @@ function cleanupContext({ text, selection }: DraftInput): DraftInput {
     text: before + selected + text.slice(end, end + limit),
     selection: { start: before.length, end: before.length + selected.length },
   };
+}
+
+async function offerRecordingDownload(wav: Uint8Array<ArrayBuffer>): Promise<void> {
+  const m = await getMessages();
+  const file = new File([wav], `recording-${Date.now()}.wav`, { type: "audio/wav" });
+  toastManager.add({
+    type: "error",
+    title: m(msg("Could not finish voice recording.")),
+    description: file.name,
+    timeout: 0,
+    actionProps: {
+      children: m(msg("Download")),
+      onClick: () => downloadMediaBlob(file, file.name),
+    },
+  });
 }
 
 /**
@@ -253,11 +275,29 @@ export class VoiceInputSession {
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
-        const target = this.target;
-        const attach = target?.attachRecording;
-        if (!target || !attach) return null;
+        if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          // The recording has ended: what joins the draft while it is read goes behind it.
+          const addition = beginAttachmentAddition();
+          try {
+            const response = await fetch(uri, { signal: options.signal });
+            const samples = new Float32Array(await response.arrayBuffer());
+            options.signal.throwIfAborted();
+            // An editor that remounted during the read has replaced the target.
+            const attach = this.target?.attachRecording;
+            const wav = encodeSpeechWav(samples);
+            try {
+              if (!attach) throw translatableError(msg("This draft is no longer available."));
+              await attach(wav, addition);
+            } catch (error) {
+              if (!options.signal.aborted) await offerRecordingDownload(wav);
+              throw error;
+            }
+          } finally {
+            endAttachmentAddition(addition);
+          }
+          const target = this.target;
+          if (!target) return;
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
@@ -521,6 +561,11 @@ function activeRecording() {
       return session;
   }
   return null;
+}
+
+export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolean): void {
+  const recording = activeRecording();
+  if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();
 }
 
 export function useRetainedVoiceInputSession(input: {
