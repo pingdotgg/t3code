@@ -73,7 +73,9 @@ export function EnvironmentScreen() {
           presentation={presentation}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
-          onRemoved={() => navigation.goBack()}
+          onRemoved={() => {
+            if (navigation.isFocused()) navigation.goBack();
+          }}
         />
         <ToggleRow
           title={m(msg({ context: "verb, keep the environment at the top" })`Pin`)}
