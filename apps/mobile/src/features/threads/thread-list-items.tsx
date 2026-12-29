@@ -140,6 +140,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -2055,7 +2056,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ...shared,
           direct: [
             localized(SNOOZED_MENU_ACTIONS[0]!),
-            ...(props.settlementSupported && thread.settledOverride !== "settled"
+            ...(canSettleSnoozedThread({
+              settledOverride: thread.settledOverride,
+              settlementSupported: props.settlementSupported,
+            })
               ? [localized(CARD_MENU_ACTIONS[0]!)]
               : []),
             ...quickTail,

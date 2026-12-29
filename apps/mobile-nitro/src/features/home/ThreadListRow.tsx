@@ -18,6 +18,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -2215,7 +2216,12 @@ function threadRowMenu(input: {
       ...shared,
       direct: [
         { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
-        ...(context.settlementSupported && thread.settledOverride !== "settled" ? [settle] : []),
+        ...(canSettleSnoozedThread({
+          settledOverride: thread.settledOverride,
+          settlementSupported: context.settlementSupported,
+        })
+          ? [settle]
+          : []),
         ...quickTail,
       ],
       organize: organizeBase,
