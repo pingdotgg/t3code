@@ -142,6 +142,11 @@ describe("ServerBrowserSurface accessibility", () => {
 
   it("keeps Magnifier's reading gesture local and forwards an ordinary click exactly once", async () => {
     setup();
+    const snapshot = {
+      width: 400,
+      height: 200,
+      nodes: [{ id: 1, role: "link", level: 2, name: "Go", lines: [[100, 80, 200, 40, "Go"]] }],
+    } as const;
     const { screen, canvas, input } = await renderSurface("you");
     await using _screen = screen;
     const handlers = mocks.createClient.mock.calls.at(-1)![1];
@@ -150,11 +155,7 @@ describe("ServerBrowserSurface accessibility", () => {
     await act(() => {
       handlers.onViewport({ width: 400, height: 200 });
       mocks.painted?.();
-      handlers.onAccessibility?.({
-        width: 400,
-        height: 200,
-        nodes: [{ id: 1, role: "link", level: 2, name: "Go", lines: [[100, 80, 200, 40, "Go"]] }],
-      });
+      handlers.onAccessibility?.(snapshot);
     });
     const link = canvas.parentElement!.querySelector<HTMLElement>('[role="link"]')!;
     expect(link.hasAttribute("aria-level")).toBe(false);
@@ -167,6 +168,16 @@ describe("ServerBrowserSurface accessibility", () => {
     await userEvent.keyboard("{/Alt}{/Control}");
     expect(keys()).toEqual([]);
     expect(document.activeElement).toBe(input);
+    // AltGr let go while the page scrolls must not disable the gesture afterwards.
+    await userEvent.keyboard("{AltRight>}");
+    handlers.onAccessibility?.("moving");
+    await userEvent.keyboard("{/AltRight}");
+    handlers.onAccessibility?.(snapshot);
+    mocks.sent.length = 0;
+    await userEvent.keyboard("{Control>}{Alt>}");
+    await userEvent.click(line);
+    await userEvent.keyboard("{/Alt}{/Control}");
+    expect(mocks.sent.filter((e) => e.type === "mouse" && e.action !== "move")).toEqual([]);
     const clicks = () => mocks.sent.filter((e) => e.type === "mouse" && e.action !== "move");
     line.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, altKey: true }));
     expect(clicks()).toEqual([]);

@@ -21,19 +21,23 @@ interface Geometry {
   readonly nested?: boolean;
   readonly masked?: boolean;
   readonly floating?: boolean;
+  /** Loose page text rather than a control, heading or image. */
+  readonly plain?: boolean;
+  /** Inside a link whose author named it explicitly. */
+  readonly labelledLink?: boolean;
 }
 
 const readNode = async (
   session: CDPSession,
   objectId: string,
-  { box, lines, nested, masked, floating }: Geometry,
+  { box, lines, nested, masked, floating, plain, labelledLink }: Geometry,
 ): Promise<PreviewAccessibleNode | null> => {
   if (masked) return null;
   // Requesting a control this way also subscribes the session to its nonvisual
   // changes (e.g. aria-label). getPartialAXTree alone does not register it.
-  const { nodes } = box
-    ? await session.send("Accessibility.getAXNodeAndAncestors", { objectId })
-    : await session.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false });
+  const { nodes } = plain
+    ? await session.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false })
+    : await session.send("Accessibility.getAXNodeAndAncestors", { objectId });
   const node = nodes[0];
   if (!node?.backendDOMNodeId) return null;
   const id = node.backendDOMNodeId;
@@ -43,7 +47,8 @@ const readNode = async (
   const control = node.role?.value === "heading" && parent?.role?.value === "link" ? parent : node;
   const roleName: unknown = control.role?.value;
   const role = roleName === "image" ? "img" : roleName;
-  const name = typeof node.name?.value === "string" ? node.name.value.trim().slice(0, 2048) : "";
+  const rawName: unknown = (labelledLink ? control : node).name?.value;
+  const name = typeof rawName === "string" ? rawName.trim().slice(0, 2048) : "";
   // Label text may be ignored by Chromium because it also names its associated input.
   if (node.ignored || !isRole(role)) {
     return lines.length ? { id, role: "text", lines, ...(floating && { floating }) } : null;
@@ -80,8 +85,14 @@ const readNode = async (
     field && (typeof value === "string" || typeof value === "number") && String(value)
       ? String(value).slice(0, 2048)
       : name;
+  // An unnamed control is still something to find and operate.
+  const operable =
+    field || role === "button" || role === "checkbox" || role === "radio" || role === "switch";
   const useBox =
-    !nested && box && label && (lines.length === 0 || (role === "button" && lines.length === 1));
+    box &&
+    (label || operable) &&
+    (!nested || role === "button") &&
+    (lines.length === 0 || (role === "button" && lines.length === 1));
   if (!useBox && !lines.length) return null;
   return {
     id,
@@ -177,6 +188,7 @@ export function watchPreviewAccessibility(
   let offset: { x: number; y: number } | undefined;
   let moving = false;
   let failed = false;
+  let cost = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   function schedule() {
     if (!active || blocked) return;
@@ -187,7 +199,8 @@ export function watchPreviewAccessibility(
         timer = null;
         void read();
       },
-      moving ? 50 : last === undefined && !failed ? 0 : 120,
+      // An animated page changes on every frame. Rest in proportion to what a read costs it.
+      moving ? 50 : last === undefined && !failed ? 0 : Math.max(120, cost * 4),
     );
   }
   async function read() {
@@ -195,7 +208,9 @@ export function watchPreviewAccessibility(
     dirty = false;
     busy = true;
     // Navigation can destroy a context mid-read. Never keep stale labels on the new page.
+    const started = performance.now();
     const snapshot = await readPreviewAccessibility(session).catch(() => null);
+    cost = Math.min(500, performance.now() - started);
     if (before === generation) {
       const key = JSON.stringify(snapshot);
       if (moving || key !== last) {

@@ -249,6 +249,49 @@ describe("server browser element refs", () => {
     expect(JSON.stringify(snapshot)).not.toMatch(/private pin|Clipped/);
   });
 
+  it("keeps every visible control and places its text where the page paints it", async () => {
+    await page.setContent(`<!doctype html>
+      <style>html,body{height:100%;margin:0} body{overflow-x:hidden}</style>
+      <pre id="code" style="margin:0;width:200px;overflow:auto;font:20px monospace">${"hidden ".repeat(20)}shown${" after".repeat(20)}</pre>
+      <iframe id="scaled" style="border:0;width:300px;height:100px;transform:scale(.5);transform-origin:0 0"
+        srcdoc="<style>body{margin:0}</style><button style='position:absolute;left:100px;top:40px;width:80px;height:30px'>Scaled</button>"></iframe>
+      <div style="overflow:hidden;height:0"><button style="position:fixed;right:0;bottom:0">Fixed menu</button></div>
+      <div style="overflow:hidden;width:50px;height:20px"><button style="position:absolute;left:400px;top:150px">Dropdown</button></div>
+      <div style="visibility:hidden">Unseen<button style="visibility:visible">Revealed</button></div>
+      <a href="#story" aria-label="Read the full story"><h3>Story</h3></a>
+      <button><h4>Accordion</h4></button>
+      <button aria-label="Close"><span role="img" aria-label="cross">x</span></button>
+      <input id="unnamed">
+      <h2 style="width:320px;font:20px monospace">Start of a long line <a href="#wrapped">wraps here</a></h2>
+      <div style="height:1500px"></div><button id="below">Below the fold</button>`);
+    await page.evaluate(`{
+      const code = document.querySelector("#code");
+      const range = document.createRange();
+      range.setStart(code.firstChild, code.textContent.indexOf("shown"));
+      range.setEnd(code.firstChild, code.textContent.indexOf("shown") + 5);
+      code.scrollLeft = range.getBoundingClientRect().left;
+    }`);
+    await cdp.send("Accessibility.enable");
+    const nodes = (await readPreviewAccessibility(cdp))?.nodes ?? [];
+    const named = (name: string) => nodes.filter((n) => n.name === name);
+    for (const name of ["Fixed menu", "Dropdown", "Revealed", "Accordion", "Close"])
+      expect(named(name), name).toMatchObject([{ role: "button" }]);
+    expect(named("Read the full story")).toMatchObject([{ role: "link", level: 3 }]);
+    expect(named("wraps here")).toMatchObject([{ role: "link" }]);
+    expect(nodes.filter((n) => n.role === "textbox")).toMatchObject([
+      { lines: [[{}, {}, {}, {}, ""]] },
+    ]);
+    expect(JSON.stringify(nodes)).not.toMatch(/Unseen|hidden/);
+    // 200px of a 12px-wide font, not the 260 characters on the line.
+    const code = nodes.find((n) => n.lines[0]![4].includes("shown"))?.lines[0]![4];
+    expect(code).toMatch(/^ ?shown after after\b.{0,3}$/);
+    const frame = (await page.locator("#scaled").boundingBox())!;
+    const [left, top, width, height] = named("Scaled")[0]!.lines[0]!;
+    expect([left, top, width, height]).toEqual([frame.x + 50, frame.y + 20, 40, 15]);
+    await page.locator("#below").scrollIntoViewIfNeeded();
+    expect(JSON.stringify(await readPreviewAccessibility(cdp))).toContain("Below the fold");
+  });
+
   it("updates a name even when no new video frame arrives and disposes the reader", async () => {
     await page.setContent('<button aria-label="First">Icon</button>');
     const initial = Promise.withResolvers<void>();

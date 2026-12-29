@@ -23,9 +23,10 @@ function reserveReadingGesture(
     chord = false;
   };
   const key = (event: KeyboardEvent) => {
-    if (!event.isTrusted || (layer.hidden && !pending.size)) return;
+    if (!event.isTrusted) return;
     const down = event.type === "keydown";
     if (event.code === "AltRight") rightAlt = down;
+    if (layer.hidden && !pending.size) return;
     if (!["AltLeft", "ControlLeft", "ControlRight"].includes(event.code)) {
       if (down) flush();
       return;
@@ -57,6 +58,8 @@ function reserveReadingGesture(
         return;
       }
       readingPointer = event.pointerId;
+      // The release must arrive here even when it happens outside the page.
+      stage.setPointerCapture(event.pointerId);
     }
     if (event.pointerId !== readingPointer) return;
     if (event.type === "pointerup" || event.type === "pointercancel") readingPointer = null;
@@ -276,7 +279,8 @@ export function createPreviewAccessibility(
       reserveReadingGesture(stage, input, layer, life.signal);
     }
   }
-  const observer = new ResizeObserver(align);
+  // A pop-out window's resize reaches only an observer made by that window.
+  const observer = new (doc.defaultView ?? window).ResizeObserver(align);
   observer.observe(canvas);
   layer.hidden = true;
   canvas.after(layer);

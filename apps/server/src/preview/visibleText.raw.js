@@ -8,12 +8,8 @@ function visibleText(maxNodes, roles) {
   let visited = 0;
   const semantic = "a[href],button,input,textarea,select,summary,img,h1,h2,h3,h4,h5,h6";
   const visible = (r, clip) =>
-    r.width > 0 &&
-    r.height > 0 &&
-    r.left < clip.right &&
-    r.top < clip.bottom &&
-    r.right > clip.left &&
-    r.bottom > clip.top;
+    Math.max(r.left, clip.left) < Math.min(r.right, clip.right) &&
+    Math.max(r.top, clip.top) < Math.min(r.bottom, clip.bottom);
 
   // Geometry is local to each document until we emit the viewport coordinates.
   function exposed(element, rect, clip) {
@@ -30,7 +26,12 @@ function visibleText(maxNodes, roles) {
         !(hit.contains(element) && getComputedStyle(element).pointerEvents === "none"))
     )
       return null;
-    return [left + clip.x, top + clip.y, right - left, bottom - top];
+    return [
+      left * clip.scaleX + clip.x,
+      top * clip.scaleY + clip.y,
+      (right - left) * clip.scaleX,
+      (bottom - top) * clip.scaleY,
+    ];
   }
 
   function add(element, box, clip) {
@@ -38,6 +39,32 @@ function visibleText(maxNodes, roles) {
     items.push(item);
     elements.push(element);
     return item;
+  }
+
+  // A sideways-scrolled line keeps its full text in the DOM. Cut it to the characters in view,
+  // measuring from the edge where the line starts.
+  function inView(node, start, end, rect, clip) {
+    if (rect.left >= clip.left && rect.right <= clip.right) return [start, end];
+    const style = getComputedStyle(node.parentElement ?? node.getRootNode().host);
+    if (!style.writingMode.startsWith("horizontal")) return [start, end];
+    const rtl = style.direction === "rtl";
+    const range = node.ownerDocument.createRange();
+    range.setStart(node, start);
+    const reaching = (distance) => {
+      let low = start + 1;
+      let high = end;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        range.setEnd(node, mid);
+        if (range.getBoundingClientRect().width > distance) high = mid;
+        else low = mid + 1;
+      }
+      return low;
+    };
+    return [
+      reaching(rtl ? rect.right - clip.right : clip.left - rect.left) - 1,
+      reaching(rtl ? rect.right - clip.left : clip.right - rect.left),
+    ];
   }
 
   function readText(node, owner, clip) {
@@ -71,7 +98,7 @@ function visibleText(maxNodes, roles) {
       const box = exposed(element, rect, clip);
       if (!box) continue;
       const text = node.data
-        .slice(offset(index), offset(index + 1))
+        .slice(...inView(node, offset(index), offset(index + 1), rect, clip))
         .replace(/[\t\n\r ]+/g, " ")
         .slice(0, Math.min(2048, remaining));
       if (!text.trim()) continue;
@@ -104,12 +131,9 @@ function visibleText(maxNodes, roles) {
       if (owner) owner.masked = true;
       return;
     }
-    if (
-      style.display === "none" ||
-      style.visibility !== "visible" ||
-      style.contentVisibility === "hidden"
-    )
-      return;
+    if (style.display === "none" || style.contentVisibility === "hidden") return;
+    // A descendant can turn visibility back on, so only this element's own content is skipped.
+    const hidden = style.visibility !== "visible";
     // Some sites place transparent, accessible checkboxes over visible menu icons.
     if (
       style.opacity === "0" &&
@@ -124,24 +148,39 @@ function visibleText(maxNodes, roles) {
     )
       clip = { ...clip, floating: true };
 
+    // Overflow clips a positioned element only from inside its containing block.
+    if (style.position === "fixed") clip = { ...clip, ...clip.fixed };
+    else if (style.position === "absolute") clip = { ...clip, ...clip.absolute };
+
     if (node.localName === "iframe") {
+      if (hidden) return;
       const child = node.contentDocument?.documentElement;
       if (!child) return; // Stay within the origin boundary.
       const rect = node.getBoundingClientRect();
       if (!exposed(node, rect, clip)) return;
-      const x = rect.left + node.clientLeft;
-      const y = rect.top + node.clientTop;
+      // A CSS transform scales the frame's rect but not the coordinates inside it.
+      const scaleX = rect.width / node.offsetWidth;
+      const scaleY = rect.height / node.offsetHeight;
+      const x = rect.left + node.clientLeft * scaleX;
+      const y = rect.top + node.clientTop * scaleY;
+      const bounds = {
+        left: Math.max(0, (clip.left - x) / scaleX),
+        top: Math.max(0, (clip.top - y) / scaleY),
+        right: Math.min(node.clientWidth, (clip.right - x) / scaleX),
+        bottom: Math.min(node.clientHeight, (clip.bottom - y) / scaleY),
+      };
       visit(
         child,
         null,
         {
-          x: clip.x + x,
-          y: clip.y + y,
+          x: clip.x + x * clip.scaleX,
+          y: clip.y + y * clip.scaleY,
+          scaleX: clip.scaleX * scaleX,
+          scaleY: clip.scaleY * scaleY,
           floating: clip.floating,
-          left: Math.max(0, clip.left - x),
-          top: Math.max(0, clip.top - y),
-          right: Math.min(node.clientWidth, clip.right - x),
-          bottom: Math.min(node.clientHeight, clip.bottom - y),
+          ...bounds,
+          fixed: bounds,
+          absolute: bounds,
         },
         depth + 1,
       );
@@ -149,25 +188,35 @@ function visibleText(maxNodes, roles) {
     }
 
     if (
-      node.matches(semantic) ||
-      roles.includes(node.getAttribute("role")) ||
-      (node.isContentEditable && !node.parentElement?.isContentEditable)
+      !hidden &&
+      // A heading inside a button is part of the button's label.
+      !(owner?.button && node.matches("h1,h2,h3,h4,h5,h6,[role=heading]")) &&
+      (node.matches(semantic) ||
+        roles.includes(node.getAttribute("role")) ||
+        (node.isContentEditable && !node.parentElement?.isContentEditable))
     ) {
       const rect = node.getBoundingClientRect();
       if (visible(rect, clip)) {
         const box = exposed(node, rect, clip);
         // A linked image already names the link. A linked heading needs only
         // one copy of the link text, not a second label across the entire row.
-        if (owner && node.localName === "img") return;
+        if (owner && node.matches("img,[role=img]")) return;
         if (owner) owner.nested = true;
         if (items.length >= maxNodes) return;
         owner = add(node, box, clip);
+        owner.button = node.matches("button,[role=button]");
+        owner.labelledLink = !!node
+          .closest("a[href],[role=link]")
+          ?.matches("[aria-label],[aria-labelledby]");
       }
       // A textarea's DOM children hold the default value, not the user's current text.
       if (node.matches("input,select,textarea,img")) return;
     }
+    const root = node.ownerDocument.documentElement;
     if (
-      node !== node.ownerDocument.documentElement &&
+      node !== root &&
+      // The viewport takes over the body's overflow unless the root sets its own.
+      !(node === node.ownerDocument.body && getComputedStyle(root).overflowX === "visible") &&
       style.display !== "contents" &&
       (style.overflowX !== "visible" || style.overflowY !== "visible")
     ) {
@@ -181,21 +230,37 @@ function visibleText(maxNodes, roles) {
         clip.top = Math.max(clip.top, rect.top);
         clip.bottom = Math.min(clip.bottom, rect.bottom);
       }
-      if (clip.left >= clip.right || clip.top >= clip.bottom) return;
+    }
+    const containsFixed =
+      style.transform !== "none" ||
+      style.translate !== "none" ||
+      style.scale !== "none" ||
+      style.rotate !== "none" ||
+      style.perspective !== "none" ||
+      style.filter !== "none" ||
+      style.backdropFilter !== "none" ||
+      /paint|layout|strict|content/.test(style.contain) ||
+      /transform|translate|scale|rotate|perspective|filter/.test(style.willChange);
+    if (containsFixed || style.position !== "static") {
+      const { left, top, right, bottom } = clip;
+      const bounds = { left, top, right, bottom };
+      clip = { ...clip, absolute: bounds, ...(containsFixed && { fixed: bounds }) };
     }
     const assigned = node.localName === "slot" ? node.assignedNodes({ flatten: true }) : null;
     const children = assigned?.length ? assigned : (node.shadowRoot ?? node).childNodes;
     for (const child of children) {
       // Finish the last control's text and masking checks even when no more nodes fit.
       if (visited >= 40_000 || (!owner && items.length >= maxNodes) || remaining <= 0) break;
+      if (hidden && child.nodeType === Node.TEXT_NODE) continue;
       visit(child, owner, clip, depth + 1);
     }
   }
   if (document.documentElement) {
+    const bounds = { left: 0, top: 0, right: width, bottom: height };
     visit(
       document.documentElement,
       null,
-      { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height },
+      { x: 0, y: 0, scaleX: 1, scaleY: 1, ...bounds, fixed: bounds, absolute: bounds },
       0,
     );
   }
