@@ -2,6 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
+import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -187,6 +188,7 @@ import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -253,6 +255,7 @@ import {
   inlineContextReferenceReplacement,
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
@@ -487,6 +490,7 @@ export interface ChatComposerHandle {
     expandedCursor: number;
     contextIds: string[];
   };
+  clearPendingAnswer: () => void;
   resetCursorState: (options?: {
     cursor?: number;
     prompt?: string;
@@ -2447,6 +2451,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? questionVoicePersistentDraft
       : {
           readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
+          attachStoredAudio: (wav, addition) => {
+            // The original editor may be gone, so read the limit now instead of from its last render.
+            const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+            const attached = attachStoredVoiceRecording({
+              target: composerDraftTarget,
+              wav,
+              addition,
+              fileStagingLimit: fileAttachmentStagingLimit({
+                attachmentUploadsCapabilityKnown: config !== null,
+                supportsAttachmentUploads: config !== null,
+                ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
+              }),
+              pendingImports: pendingThreadImportsRef.current,
+            });
+            if (!attached) throw new Error(gt`Could not finish voice recording.`);
+          },
           commitStoredText: (text) => {
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
@@ -3032,6 +3052,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
+      if (speechInput.freezesEditor) return false;
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
@@ -3198,7 +3219,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
-  }, [submitComposerStable]);
+  }, [submitComposerRef, submitComposerStable]);
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
@@ -3714,7 +3735,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : position === "end"
           ? prompt.length
           : position;
-    const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
+    const continuesOnNewLine =
+      cursor === prompt.length &&
+      settings.composerRichTextEnabled &&
+      !isLiteralPendingAnswer &&
+      !/^\r?\n/.test(text) &&
+      endsWithDividerOrClosedCodeBlock(prompt);
+    const boundary = options?.ensureLeadingBoundary
+      ? leadingBoundary(prompt, cursor)
+      : continuesOnNewLine
+        ? "\n"
+        : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
@@ -4809,6 +4840,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       readSnapshot: () => {
         return readComposerSnapshotStable();
+      },
+      clearPendingAnswer: () => {
+        if (activePendingProgress?.activeQuestion) {
+          applyPromptReplacementStable(0, promptRef.current.length, "", {
+            focusEditorAfterReplace: false,
+          });
+        }
       },
       resetCursorState: (options?: {
         cursor?: number;
