@@ -300,7 +300,10 @@ interface ThreadState {
   readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
-  context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
+  /** Keeps its report time, so a turn that republishes it does not pass it off as new. */
+  context:
+    | { readonly usedTokens: number; readonly maxTokens: number; readonly updatedAt: string }
+    | undefined;
 }
 
 const protocolError = (
@@ -401,6 +404,8 @@ const refusesSandbox = ({ cause }: CopilotSdkError) =>
     `${errorText(cause)} ${JSON.stringify(typeof cause === "object" && cause !== null && "data" in cause ? cause.data : "")}`,
   );
 
+const MISSING_AUTH = "Session was not created with authentication info or custom provider";
+
 function turnFailure(
   data: CopilotEventOf<"session.error">["data"],
   now: DateTime.Utc,
@@ -408,8 +413,7 @@ function turnFailure(
   // Copilot reports a missing login as a generic model resolution error on the first prompt.
   if (
     data.errorCode === "no_account" ||
-    (data.errorType === "query" &&
-      data.message.includes("Session was not created with authentication info or custom provider"))
+    (data.errorType === "query" && data.message.includes(MISSING_AUTH))
   ) {
     return makeProviderFailure({
       class: "permission_error",
@@ -553,10 +557,18 @@ const initSuppressCall = <A>(
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
  * T3 composers insert `$name`; `/name` is Copilot's own form and counts only at the start.
  */
-const expandCommands = Effect.fnUntraced(function* (session: CopilotSessionHandle, text: string) {
+const expandCommands = Effect.fnUntraced(function* (
+  session: CopilotSessionHandle,
+  text: string,
+  inlineContextLength = 0,
+) {
   const command = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);
+  // Mentions in inline handoff history are history, not this turn's skill.
   const mentioned = new Set(
-    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
+    Array.from(
+      text.slice(inlineContextLength).matchAll(SKILL_MENTION_PATTERN),
+      (match) => match[2] ?? "",
+    ),
   );
   if (command === null && mentioned.size === 0) return text;
   const known = yield* copilotCall("commands.list", () => session.commandNames()).pipe(
@@ -767,9 +779,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             status,
             startedAt: turn.startedAt,
             completedAt: settled ? now : null,
-            ...(state.context === undefined
-              ? {}
-              : { tokenUsage: { ...state.context, updatedAt: DateTime.formatIso(now) } }),
+            ...(state.context === undefined ? {} : { tokenUsage: state.context }),
             ...(!settled || usage === undefined
               ? {}
               : {
@@ -1333,9 +1343,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           const finished = state.finishedAgents.get(agentId);
           if (event.type !== "user.message" || finished === undefined) return;
           state.finishedAgents.delete(agentId);
+          // The run that launched the agent may have stopped listening for its output.
+          if (state.turn !== null) {
+            state.turn.hasSubagents = true;
+            state.agentTurns.set(agentId, state.turn);
+          }
           state.agents.set(
             agentId,
-            yield* projection.reopenSubagent(finished, event.id, event.data.content),
+            yield* projection.reopenSubagent(
+              finished,
+              state.turn?.lane ?? finished.parent,
+              event.id,
+              event.data.content,
+            ),
           );
           // An answer already on its way can still list the agent as idle.
           return yield* readTasks(state);
@@ -1769,6 +1789,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.context = {
             usedTokens: event.data.currentTokens,
             maxTokens: event.data.tokenLimit,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
           };
         }
         if (state.discarding) {
@@ -2444,6 +2465,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ...inference,
               ...(isAuto && !keepsTier ? { autoTier } : {}),
             }),
+          ).pipe(
+            Effect.mapError((error) => {
+              const { operation, reason, cause } = error;
+              return isAuto &&
+                reason === "request_failed" &&
+                errorText(cause).includes(MISSING_AUTH)
+                ? new CopilotSdkError({ operation, reason: "not_signed_in", cause })
+                : error;
+            }),
           );
           if (isAuto) state.choseTier = chosenTier !== undefined;
           state.applied.model = model;
@@ -2579,8 +2609,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const resolveMessage = Effect.fnUntraced(function* (
         session: CopilotSessionHandle,
         message: ProviderAdapter.ProviderAdapterTurnMessage,
+        inlineContextLength?: number,
       ) {
-        const text = yield* expandCommands(session, message.text);
+        const text = yield* expandCommands(session, message.text, inlineContextLength);
         const prompt = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments: message.attachments,
@@ -2646,6 +2677,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             : yield* resolveMessage(
                 session,
                 turnInput.resume === true ? { ...message, text: RESUME_PROMPT } : message,
+                turnInput.inlineContextLength,
               );
         const { wake } = state;
         // Only stored events can be rewound to, so an ephemeral one cannot name the turn.

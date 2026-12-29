@@ -1659,7 +1659,7 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
-  it.effect.each([false])("fills gaps with history start reached: %s", (reachesStart) =>
+  it.effect("fills gaps before reaching the start of history", () =>
     Effect.gen(function* () {
       const command = (id: string, ordinal: number) => ({
         id,
@@ -1711,7 +1711,7 @@ describe("EnvironmentThreads", () => {
                 : { items: [projected(late)], nextCursor: "before-late" }
               : {
                   items: [projected(target)],
-                  nextCursor: reachesStart ? null : "before-target",
+                  nextCursor: "before-target",
                   ...(through === null ? {} : { detached: true }),
                 };
           return Effect.succeed(
@@ -1754,8 +1754,8 @@ describe("EnvironmentThreads", () => {
         rows: [target.id, recent.id],
         history: {
           loading: false,
-          historyCursor: reachesStart ? null : "before-target",
-          hasMoreHistory: !reachesStart,
+          historyCursor: "before-target",
+          hasMoreHistory: true,
           gaps: [{ cursor: "top-cursor", seamItemId: recent.id, afterOrdinal: 1 }],
         },
       });
@@ -1793,8 +1793,8 @@ describe("EnvironmentThreads", () => {
       expect(filled.rows).toEqual([target.id, between.id, late.id, recent.id]);
       expect(filled.history.gaps).toBeUndefined();
       expect(filled.history).toMatchObject({
-        historyCursor: reachesStart ? null : "before-target",
-        hasMoreHistory: !reachesStart,
+        historyCursor: "before-target",
+        hasMoreHistory: true,
       });
       expect(requests).toEqual([
         { cursor: "top-cursor", through: target.id, detach: "1" },
