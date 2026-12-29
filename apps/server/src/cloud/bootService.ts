@@ -568,6 +568,8 @@ export interface WindowsSession {
 
 /** The steps one `schtasks` command cannot do. */
 interface WindowsTaskSteps {
+  /** Registers the installed unit, replacing a task that Task Scheduler cannot load. */
+  readonly register: Effect.Effect<void, BootServiceCommandError>;
   /** Disables the task, or the repeating trigger restarts a service that should stay stopped. */
   readonly disable: Effect.Effect<void, BootServiceCommandError>;
   /** Enables the task, registering it again if it was deleted. */
@@ -588,11 +590,7 @@ function schtasksManager(input: {
   const unitPath = scheduledTaskPath(input.path, input.session.localAppData);
   const schtasks = schtasksPath(input.session.systemRoot);
   const task = ["/TN", input.session.taskName];
-  const register = {
-    step: "registering the scheduled task",
-    command: schtasks,
-    args: ["/Create", "/XML", unitPath, ...task, "/F"],
-  };
+  const register = { step: "registering the scheduled task", run: input.steps.register };
   const run = { step: "starting the service", command: schtasks, args: ["/Run", ...task] };
   const stop: ReadonlyArray<BootServiceStep> = [
     { step: "disabling the scheduled task", run: input.steps.disable },
@@ -1105,14 +1103,40 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const schtasks = schtasksPath(windowsSession.systemRoot);
   const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
   const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  const registerWindowsTask = (xmlPath: string) =>
-    runStep("registering the scheduled task", schtasks, [
+  const windowsTaskIsMissing = runner
+    .run({
+      command: schtasks,
+      args: ["/Query", ...windowsTask, "/HRESULT"],
+      timeout: Duration.seconds(5),
+    })
+    .pipe(Effect.map((queried) => Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND));
+  // A task whose record is damaged reads as missing, yet `/Create /F` fails on it until it is
+  // deleted. `/Delete` fails on a task that really is missing, so the first error stands then.
+  const deleteUnloadableWindowsTask = Effect.gen(function* () {
+    if (!(yield* windowsTaskIsMissing)) return false;
+    const deleted = yield* runner.run({
+      command: schtasks,
+      args: ["/Delete", ...windowsTask, "/F"],
+    });
+    return deleted.code === 0;
+  }).pipe(Effect.orElseSucceed(() => false));
+  const registerWindowsTask = (xmlPath: string) => {
+    const create = runStep("registering the scheduled task", schtasks, [
       "/Create",
       "/XML",
       xmlPath,
       ...windowsTask,
       "/F",
     ]);
+    return create.pipe(
+      Effect.catch((error) =>
+        Effect.flatMap(deleteUnloadableWindowsTask, (deleted) =>
+          deleted ? create : Effect.fail(error),
+        ),
+      ),
+      Effect.asVoid,
+    );
+  };
   /** Runs a command that changes the task; false when the task is not registered. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
@@ -1124,14 +1148,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       .run({ command: schtasks, args: [verb, ...windowsTask, flag] })
       .pipe(Effect.mapError(toError));
     if (changed.code === 0) return true;
-    const queried = yield* runner
-      .run({
-        command: schtasks,
-        args: ["/Query", ...windowsTask, "/HRESULT"],
-        timeout: Duration.seconds(5),
-      })
-      .pipe(Effect.mapError(toError));
-    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) return false;
+    if (yield* windowsTaskIsMissing.pipe(Effect.mapError(toError))) return false;
     return yield* new BootServiceCommandError({
       step,
       exitCode: Number(changed.code),
@@ -1240,6 +1257,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             windows: {
               session: windowsSession,
               steps: {
+                register: Effect.suspend(() => registerWindowsTask(unitPath)),
                 disable: disableWindowsTask,
                 enable: enableWindowsTask,
                 stopLauncher: stopWindowsLauncher,
