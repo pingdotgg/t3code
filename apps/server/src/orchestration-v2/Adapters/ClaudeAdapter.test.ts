@@ -12438,6 +12438,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       const h = yield* makeClaudeHarness();
       yield* h.startTurn("Ask Outer to ask Inner.");
       yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "toolu-outer",
+          name: "Agent",
+          input: { description: "Outer", prompt: "Ask Inner", model: "claude-haiku-5-5" },
+        }),
         subagentStarted({ taskId: "task-outer", toolUseId: "toolu-outer", isBackgrounded: false }),
         subagentStarted({
           taskId: "task-inner",
@@ -12452,15 +12457,21 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           "subagent.updated",
           (e) => e.subagent.nativeTaskRef?.nativeId === taskId,
         );
-        return h.harness
-          .eventsOf("app_thread.created")
-          .find((e) => e.appThread.id === subagent.childThreadId)?.appThread;
+        return {
+          model: subagent.model,
+          thread: h.harness
+            .eventsOf("app_thread.created")
+            .find((e) => e.appThread.id === subagent.childThreadId)?.appThread,
+        };
       });
       const outer = yield* threadOf("task-outer");
       const inner = yield* threadOf("task-inner");
-      assert.equal(outer?.lineage.parentThreadId, h.threadId);
-      assert.equal(inner?.lineage.parentThreadId, outer?.id);
-      assert.equal(inner?.lineage.rootThreadId, outer?.lineage.rootThreadId);
+      assert.equal(outer.thread?.lineage.parentThreadId, h.threadId);
+      assert.equal(inner.thread?.lineage.parentThreadId, outer.thread?.id);
+      assert.equal(inner.thread?.lineage.rootThreadId, outer.thread?.lineage.rootThreadId);
+      // Without its launch frame the inner model is unknown, not the owner's.
+      assert.equal(outer.model, "claude-haiku-5-5");
+      assert.isNull(inner.model);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

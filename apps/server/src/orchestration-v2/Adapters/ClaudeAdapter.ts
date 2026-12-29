@@ -14922,8 +14922,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 (launch?.ownerToolUseId === undefined
                   ? undefined
                   : yield* resolveSubagentByToolUseId(context, launch.ownerToolUseId));
-              // Nested subagents default to their owner's model.
-              const model = launch?.model ?? owner?.task.model ?? undefined;
+              // Nested subagents default to their owner's model. Without the launch frame the
+              // child may have picked its own, so leave it for the transcript lookup.
+              const model =
+                launch === undefined ? undefined : (launch.model ?? owner?.task.model ?? undefined);
               if (
                 message.is_backgrounded === true &&
                 !(yield* isNestedSubagentTask(message.task_id))
