@@ -11961,12 +11961,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // The reply is on screen and blank text was still arriving. Failing the turn would
               // hold the follow-ups queued behind it, so it ends as the finished reply it is.
               // An agent that went quiet after a stray blank chunk has hung, and still fails.
+              // A reopened reply's closed copy is stale; the open one holds its text.
+              const openReply = context.assistant.current;
               const endedInBlankTail =
                 recorded === undefined &&
                 context.lastBlankReplyAt > context.lastProgressAt &&
                 now - context.lastBlankReplyAt <= ACP_PROMPT_INACTIVITY_SLICE_MILLIS &&
-                (/\S/.test(context.assistant.current?.text ?? "") ||
-                  context.closingAssistantSegments.some((segment) => /\S/.test(segment.text)));
+                (/\S/.test(openReply?.text ?? "") ||
+                  context.closingAssistantSegments.some(
+                    (segment) =>
+                      segment.nativeItemId !== openReply?.nativeItemId && /\S/.test(segment.text),
+                  ));
               if ((recorded === "completed" || endedInBlankTail) && !stopsBackgroundWork) {
                 // The agent never got to a steer still in flight; unread, it runs as the next turn.
                 if (endedInBlankTail) yield* settlePendingPromptSteers(context, "failed");
