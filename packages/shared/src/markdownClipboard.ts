@@ -927,7 +927,7 @@ function scanForSoleCode(node: Node, scan: SoleCodeScan, topLevel = false): void
       if (!scan.other && scan.code === codeBeforeItem) scan.other = true;
       continue;
     }
-    scanForSoleCode(element, scan);
+    scanForSoleCode(element, scan, topLevel && element.tagName === "P");
   }
 }
 
@@ -948,7 +948,8 @@ function tidyMarkdown(markdown: string): string {
 }
 
 export function serializeRenderedMarkdownFragment(container: Node): string {
-  // Dragging just past code clones its wrapper. Nested inline code can belong to a link or table.
+  // Dragging just past code clones its wrapper, and a triple-click clones its paragraph too.
+  // Inline code nested any deeper can belong to a link or table.
   const scan: SoleCodeScan = { code: null, other: false };
   scanForSoleCode(container, scan, true);
   if (!scan.other && scan.code) {
