@@ -7724,7 +7724,6 @@
   "de362c885cc0eb94": "Corregir los hallazgos en un hilo",
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " en curso"],
   "d9d94f6262580527": [["actionRequired"], " de ", ["total"], " esperando una acción"],
-  "e9b143ff56fcc911": [["failed"], " fallidas"],
   "65188586054eb059": [["failed"], " de ", ["total"], " fallando"],
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " ", ["passed", "plural", { "one": "superada", "other": "superadas" }]],
