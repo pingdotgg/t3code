@@ -29,6 +29,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   OPENCODE_2_STILL_STOPPING,
@@ -239,6 +240,14 @@ const promptSeq = (text = "<any>", id?: string, sid = SESSION) =>
       delivery: "steer",
     },
   );
+const suggestionRequest = {
+  sessionID: SESSION,
+  prompt: PROMPT_SUGGESTION_INSTRUCTION,
+};
+const suggestionSeq = (text: string) => [
+  out("session.generate", suggestionRequest),
+  reply("session.generate", { data: { text } }),
+];
 const steerSeq = (id: string, text: string, input: Record<string, unknown> | string = "<any>") =>
   reqData("session.prompt", input, {
     id,
@@ -504,7 +513,9 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
   reason: "Checked proof.txt",
 });
 
-type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
+type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1] & {
+  readonly promptSuggestions?: Effect.Effect<boolean>;
+};
 type ResumedOpts = ReplayOpts & {
   readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
@@ -525,6 +536,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     providerSessionId,
     modelSelection: bigPickle,
     runtimePolicy: policy(),
+    ...(opts?.promptSuggestions === undefined ? {} : { promptSuggestions: opts.promptSuggestions }),
   });
 });
 
@@ -6590,5 +6602,171 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
+  );
+
+  it.effect(
+    "suggests the next prompt from the live OpenCode 2 session after a completed turn",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            textEnded(ASSISTANT, "Added a subtract function."),
+            execOk(),
+            ...suggestionSeq("  Add tests for subtract  "),
+          ],
+          { promptSuggestions: Effect.succeed(true) },
+        );
+        const { turn } = yield* thread.turn("Add a subtract function.");
+        assert.deepEqual(yield* harness.awaitEventOf("prompt_suggestion.updated"), {
+          type: "prompt_suggestion.updated",
+          driver: OPENCODE_PROVIDER,
+          threadId,
+          runId: turn.runId,
+          text: "Add tests for subtract",
+        });
+        assert.lengthOf(harness.eventsOf("prompt_suggestion.updated"), 1);
+      }),
+  );
+
+  it.effect("skips next-prompt suggestions when the setting is off", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [...promptSeq(), execStart(), textEnded(ASSISTANT, "Done."), execOk()],
+        { promptSuggestions: Effect.succeed(false) },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
+    }),
+  );
+
+  it.effect.each(["", "Delegated task finished."] as const)(
+    "drops a filtered next-prompt response (%j)",
+    (text) =>
+      Effect.gen(function* () {
+        const generated = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            textEnded(ASSISTANT, "Done."),
+            execOk(),
+            ...suggestionSeq(text),
+          ],
+          {
+            promptSuggestions: Effect.succeed(true),
+            beforeResponse: (path) =>
+              path === `/api/session/${SESSION}/generate`
+                ? Deferred.succeed(generated, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        yield* Deferred.await(generated);
+        for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+        assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
+      }),
+  );
+
+  it.effect("ignores generation failures and suggests after a later turn", () =>
+    Effect.gen(function* () {
+      const generated = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          textEnded(ASSISTANT, "First answer."),
+          execOk(),
+          out("session.generate", suggestionRequest),
+          reply("session.generate", { status: 500, body: {} }),
+          ...promptSeq(),
+          execStart(),
+          textEnded("msg_second", "Second answer."),
+          execOk(),
+          ...suggestionSeq("Check the second turn."),
+        ],
+        {
+          promptSuggestions: Effect.succeed(true),
+          beforeResponse: (path) =>
+            path === `/api/session/${SESSION}/generate`
+              ? Deferred.succeed(generated, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      assert.equal((yield* thread.turn("first")).terminal.status, "completed");
+      yield* Deferred.await(generated);
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      const second = yield* thread.turn("second");
+      assert.equal(second.terminal.status, "completed");
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.equal(suggestion.runId, second.turn.runId);
+      assert.equal(suggestion.text, "Check the second turn.");
+      assert.lengthOf(harness.eventsOf("prompt_suggestion.updated"), 1);
+    }),
+  );
+
+  it.effect("does not suggest after an interrupted turn", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [...promptSeq(), execStart(), textEnded(ASSISTANT, "Partial."), execInt()],
+        { promptSuggestions: Effect.succeed(true) },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
+    }),
+  );
+
+  it.effect("drops a stale suggestion when a newer turn starts", () =>
+    Effect.gen(function* () {
+      const generating = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let generations = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          textEnded(ASSISTANT, "First answer."),
+          execOk(),
+          ...suggestionSeq("Stale suggestion"),
+          ...promptSeq(),
+          execStart(),
+          textEnded("msg_second", "Second answer."),
+          execOk(),
+          ...suggestionSeq("Run the focused tests."),
+        ],
+        {
+          promptSuggestions: Effect.succeed(true),
+          beforeResponse: (path) =>
+            path === `/api/session/${SESSION}/generate`
+              ? Effect.gen(function* () {
+                  generations += 1;
+                  if (generations === 1) {
+                    yield* Deferred.succeed(generating, undefined);
+                    yield* Deferred.await(release);
+                  } else {
+                    yield* Deferred.succeed(release, undefined);
+                  }
+                })
+              : Effect.void,
+        },
+      );
+      assert.equal((yield* thread.turn("first")).terminal.status, "completed");
+      yield* Deferred.await(generating);
+      const second = yield* thread.turn("second");
+      assert.equal(second.terminal.status, "completed");
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.deepEqual(suggestion, {
+        type: "prompt_suggestion.updated",
+        driver: OPENCODE_PROVIDER,
+        threadId,
+        runId: second.turn.runId,
+        text: "Run the focused tests.",
+      });
+      assert.lengthOf(harness.eventsOf("prompt_suggestion.updated"), 1);
+      assert.equal(generations, 2);
+    }),
   );
 });
