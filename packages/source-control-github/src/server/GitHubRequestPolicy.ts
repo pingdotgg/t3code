@@ -274,6 +274,7 @@ export interface GitHubRequest {
   readonly operation: string;
   /** The quota the request spends: `core` for REST, `graphql` for GraphQL. */
   readonly resource: string;
+  readonly anonymous?: "prefer" | "fallback" | undefined;
   readonly allowReserve: boolean;
   /** Covers sending and reading the answer. Defaults to 30 seconds. */
   readonly timeout?: Duration.Input | undefined;
@@ -291,7 +292,7 @@ export class GitHubRequestPolicy extends Context.Service<
       input: GitHubRequest,
       send: (
         headers: Readonly<Record<string, string>>,
-        held: GitHubCredentialOrigin,
+        held: GitHubCredentialOrigin & { readonly fingerprint: string },
       ) => Effect.Effect<GitHubAnswer<A>, E, R>,
     ) => Effect.Effect<A, E | GitHubApiError, R>;
     /**
@@ -368,6 +369,19 @@ function refusedToApp<A>(answer: GitHubAnswer<A>): boolean {
       return false;
   }
 }
+
+const isLimit = Schema.is(
+  Schema.Union([GitHubApiRateLimitError, SourceControlRateLimit.SourceControlRateLimitPausedError]),
+);
+const isDenied = Schema.is(Schema.Union([GitHubApiNotFoundError, GitHubApiAuthenticationError]));
+const isResponseError = Schema.is(GitHubApiResponseError);
+
+export const primaryLimit = (error: unknown, resource: "graphql" | "core") =>
+  isLimit(error) && error.resource === resource;
+
+export const canReadAnonymously = (error: GitHubApiError) =>
+  error._tag === "GitHubCliMissingError" ||
+  (error._tag === "GitHubNotSignedInError" && error.account === undefined);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -508,7 +522,7 @@ export const make = Effect.gen(function* () {
     input: GitHubRequest,
     send: (
       headers: Readonly<Record<string, string>>,
-      held: GitHubCredentialOrigin,
+      held: GitHubCredentialOrigin & { readonly fingerprint: string },
     ) => Effect.Effect<GitHubAnswer<A>, E, R>,
   ) {
     const host = normalizeHost(input.host);
@@ -520,11 +534,18 @@ export const make = Effect.gen(function* () {
     const scope = yield* SourceControlRateLimit.CredentialScope;
     const key = { provider: SourceControlProviderKind.make("github"), host };
 
+    const chosen = yield* Effect.result(choose(host, false, undefined));
+    const anonymous =
+      host === "github.com" && input.resource === "core" ? input.anonymous : undefined;
+    if (Result.isFailure(chosen) && (!anonymous || !canReadAnonymously(chosen.failure))) {
+      return yield* chosen.failure;
+    }
+
     // Settlement annotates the request span with status and rate-limit attributes.
     const settle = Effect.fnUntraced(function* (
       lease: number,
       answer: GitHubAnswer<A>,
-      held: ChosenCredential,
+      held: ChosenCredential | null,
     ) {
       const exhausted = yield* quota.observe(host, answer.headers);
       yield* Effect.annotateCurrentSpan({
@@ -553,6 +574,7 @@ export const make = Effect.gen(function* () {
         }
         case "Unauthorized":
           // The source may hold a newer token than the one that was refused.
+          if (held === null) return yield* new GitHubApiAuthenticationError(context);
           yield* appSignIn.invalidate(host, Redacted.value(held.token));
           yield* credentials.invalidate(host);
           return yield* new GitHubApiAuthenticationError({
@@ -560,10 +582,12 @@ export const make = Effect.gen(function* () {
             ...(held.source === undefined ? {} : { credential: held.source }),
           });
         case "NotFound":
+          // GitHub hides private repositories behind a 404. Preserve the sign-in prompt.
+          if (Result.isFailure(chosen)) return yield* chosen.failure;
           return yield* new GitHubApiNotFoundError({
             ...context,
-            ...(held.source === undefined ? {} : { credential: held.source }),
-            ...(held.account === undefined ? {} : { account: held.account }),
+            ...(held?.source === undefined ? {} : { credential: held.source }),
+            ...(held?.account === undefined ? {} : { account: held.account }),
           });
         case "Failed":
           return yield* new GitHubApiResponseError({
@@ -575,28 +599,29 @@ export const make = Effect.gen(function* () {
     });
 
     /** One send under `held`; `Retry` hands an app-refused request to the user's credential. */
-    const attempt = (held: ChosenCredential) =>
+    const attempt = (held: ChosenCredential | null) =>
       slots
         .withPermit(
           Effect.gen(function* () {
-            const lease = yield* quota
-              .admit(host, input.resource, { allowReserve: input.allowReserve })
-              .pipe(
-                Effect.andThen(
-                  limits.check(key, input.allowReserve ? { allowPaused: true } : undefined),
-                ),
-                Effect.tapError((paused) =>
-                  Effect.annotateCurrentSpan({
-                    "github.paused": true,
-                    "github.retry_at": paused.retryAt,
-                  }),
-                ),
-              );
+            const allowReserve = input.allowReserve && (held !== null || Result.isFailure(chosen));
+            const lease = yield* quota.admit(host, input.resource, { allowReserve }).pipe(
+              Effect.andThen(limits.check(key, allowReserve ? { allowPaused: true } : undefined)),
+              Effect.tapError((paused) =>
+                Effect.annotateCurrentSpan({
+                  "github.paused": true,
+                  "github.retry_at": paused.retryAt,
+                }),
+              ),
+            );
             // One deadline covers the headers and the body: a host that answers headers and then
             // stalls must not hold a shared slot for undici's own five-minute body timeout.
             const answer = yield* send(
-              { ...REQUEST_HEADERS, authorization: `Bearer ${Redacted.value(held.token)}` },
-              originOf(held),
+              held === null
+                ? REQUEST_HEADERS
+                : { ...REQUEST_HEADERS, authorization: `Bearer ${Redacted.value(held.token)}` },
+              held === null
+                ? { fingerprint: "anonymous" }
+                : { ...originOf(held), fingerprint: held.fingerprint },
             ).pipe(
               Effect.timeoutOrElse({
                 duration: input.timeout ?? DEFAULT_TIMEOUT,
@@ -606,7 +631,7 @@ export const make = Effect.gen(function* () {
                   ),
               }),
             );
-            if (held.fromApp && refusedToApp(answer)) {
+            if (held?.fromApp && refusedToApp(answer)) {
               const personal = yield* Effect.option(
                 personalCredential(host, (yield* GitHubCredentialRepository)?.repository ?? null),
               );
@@ -622,13 +647,27 @@ export const make = Effect.gen(function* () {
         )
         // The rate-limit scope follows the credential, so a pause on one account never blocks another.
         .pipe(
-          Effect.provideService(SourceControlRateLimit.CredentialScope, scope || held.fingerprint),
+          Effect.provideService(
+            SourceControlRateLimit.CredentialScope,
+            held === null ? "anonymous" : scope || held.fingerprint,
+          ),
         );
 
-    // Only an app credential is handed on, so this runs at most twice.
-    let held = yield* choose(host, false, undefined);
+    // Public metadata can fall back to the selected account, then an app refusal to a personal login.
+    const account = Result.isSuccess(chosen) ? chosen.success : null;
+    let held = anonymous === "prefer" ? null : account;
     while (true) {
-      const outcome = yield* attempt(held);
+      const outcome = yield* attempt(held).pipe(
+        Effect.catchIf(
+          (error) =>
+            held === null &&
+            account !== null &&
+            (isDenied(error) ||
+              (isResponseError(error) && error.status === 403) ||
+              primaryLimit(error, "core")),
+          () => Effect.succeed({ _tag: "Retry", with: account } as const),
+        ),
+      );
       if (outcome._tag === "Done") return outcome.value;
       held = outcome.with;
     }

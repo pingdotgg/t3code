@@ -164,6 +164,7 @@ const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
 const mockApi = Layer.succeed(
   GitHubRest.GitHubRest,
   GitHubRest.GitHubRest.of({
+    isPublic: () => Effect.succeed(false),
     rest: (input) =>
       input.path === "meta" ? mockedMeta(input.host) : mockedExecute({ kind: "rest", ...input }),
     credential: (host) => mockedCredential(host),
@@ -805,6 +806,36 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  it.effect("previews a merged PR through REST when GraphQL is in reserve", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const quota = yield* GitHubQuota.GitHubQuota;
+      yield* quota.observe("github.com", graphqlQuota(100));
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              number: 7,
+              title: "Merged",
+              html_url: "https://github.com/acme/web/pull/7",
+              state: "closed",
+              merged_at: "2026-01-02T00:00:00Z",
+              created_at: "2026-01-01T00:00:00Z",
+              user: { login: "octo", avatar_url: "https://avatars/octo", type: "User" },
+            }),
+          ),
+        ),
+      );
+      expect(yield* cli.getPullRequestPreview(pullRequestInput)).toMatchObject({
+        state: "merged",
+        author: { login: "octo", avatarUrl: "https://avatars/octo" },
+      });
+      expect(mockedExecute.mock.calls.map(([call]) => call.kind === "rest" && call.path)).toEqual([
+        "repos/acme/web/pulls/7",
+      ]);
+    }).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "preview")),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {

@@ -246,11 +246,46 @@ const decodeBody = Schema.decodeUnknownSync(
 );
 
 describe("GitHubIssueTracker", () => {
-  it.effect("reads only the fields needed to link a GitHub issue and rejects missing issues", () =>
+  it.effect("revalidates issue links without GraphQL and rejects pull requests", () => {
+    const requests: string[] = [];
+    const url = "https://github.com/acme/web/issues/42";
+    const http = HttpClient.make((request) => {
+      if (requests.length === 1) expect(request.headers["if-none-match"]).toBe('"v1"');
+      requests.push(request.url);
+      const response =
+        request.headers["if-none-match"] === '"v1"'
+          ? new Response(null, { status: 304 })
+          : Response.json(
+              {
+                number: 42,
+                title: "Fixture issue",
+                html_url: url,
+                ...(request.url.endsWith("/43") ? { pull_request: {} } : {}),
+              },
+              { headers: { etag: '"v1"' } },
+            );
+      return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+    });
+    return Effect.gen(function* () {
+      const api = yield* GitHubIssueTracker.make;
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      const link = { displayKey: "#42", title: "Fixture issue", url };
+      expect(yield* api.getIssueLink(target)).toEqual(link);
+      expect(yield* api.getIssueLink(target)).toEqual(link);
+      expect(yield* Effect.flip(api.getIssueLink({ ...target, key: "43" }))).toMatchObject({
+        reason: "not-found",
+      });
+      expect(requests).toEqual(
+        ["42", "42", "43"].map((key) => `https://api.github.com/repos/acme/web/issues/${key}`),
+      );
+    }).pipe(Effect.provide(transport(http)));
+  });
+
+  it.effect("keeps Enterprise issue links on GraphQL and rejects missing issues", () =>
     Effect.gen(function* () {
       const requests: unknown[] = [];
-      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
-      const url = "https://github.com/acme/web/issues/42";
+      const target = { cwd: "/w", host: "git.example.com", scope: "acme/web", key: "42" };
+      const url = "https://git.example.com/acme/web/issues/42";
       const found = yield* tracker((input) => requests.push(input), {
         issue: { number: 42, title: "Fixture issue", url },
       });

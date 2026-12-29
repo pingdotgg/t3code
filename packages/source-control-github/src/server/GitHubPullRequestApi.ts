@@ -133,6 +133,7 @@ import {
   toPullRequestHeads,
   toPullRequestNodeId,
   toPullRequestPreview,
+  decodePullRequestPreviewJson,
   toPullRequestRows,
   toPullRequestSummary,
   toPullRequestWatchFingerprint,
@@ -3044,16 +3045,38 @@ export const make = Effect.gen(function* () {
     getPullRequestDetail,
     getPullRequestChecks,
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "getPullRequestPreview";
-        return client
+        const query = client
           .PullRequestPreview({ owner, name, number: input.number })
           .pipe(
             graphql({ ...input, operation }),
             Effect.map(toPullRequestPreview),
             Effect.flatMap(found({ ...input, operation })),
           );
+        const lookup = {
+          host: input.host,
+          operation,
+          path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${input.number}`,
+        };
+        const decode = (response: GitHubRest.GitHubRestResponse) =>
+          decodeWith(input.cwd, operation, decodePullRequestPreviewJson, response.body);
+        if (yield* api.isPublic(input.host, input.repository)) {
+          const response = yield* GitHubRest.readMetadata(api, lookup);
+          return response === null ? yield* query : yield* decode(response);
+        }
+        // REST omits the author's display name. Keep it when the repo isn't known public.
+        return yield* query.pipe(
+          Effect.catchIf(
+            (error) =>
+              normalizeHost(input.host) === "github.com" &&
+              error._tag !== "GitHubPullRequestReadError" &&
+              (GitHubRequestPolicy.primaryLimit(error, "graphql") ||
+                GitHubRequestPolicy.canReadAnonymously(error)),
+            () => api.rest({ ...lookup, metadata: true }).pipe(Effect.flatMap(decode)),
+          ),
+        );
       },
     ),
     listWorkflowRunsRequiringApproval,

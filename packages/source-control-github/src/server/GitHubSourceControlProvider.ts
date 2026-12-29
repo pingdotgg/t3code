@@ -837,6 +837,22 @@ export const make = Effect.gen(function* () {
       }
       const locator = parsed.kind === "url" ? parsed.locator : yield* resolveRepository(input);
       const decodeDetail = "GitHub returned an invalid pull request.";
+      const response = yield* asAccountOf(
+        locator,
+        GitHubRest.readMetadata(api, {
+          host: locator.host,
+          operation: "getPullRequest",
+          allowReserve: true,
+          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls/${parsed.number}`,
+        }).pipe(Effect.mapError((error) => fromGitHubApiError(error))),
+      );
+      if (response !== null) {
+        const decoded = decodeJsonBody(response.body);
+        const record = Result.isSuccess(decoded) ? restPullRequestRecord(decoded.success) : null;
+        if (record === null)
+          return yield* failure(decodeDetail, new Error("Malformed pull request."));
+        return record;
+      }
       const result = yield* asAccountOf(
         locator,
         graphqlRead(

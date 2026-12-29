@@ -416,6 +416,15 @@ export function toIssueTemplates(
   });
 }
 
+export const decodeIssueLinkJson = decodeJsonResult(
+  Schema.Struct({
+    number: Schema.Int,
+    title: Schema.String,
+    html_url: TrimmedNonEmptyString,
+    pull_request: Schema.optional(Schema.Unknown),
+  }),
+);
+
 const decodeCreatedIssue = decodeJsonResult(
   Schema.Struct({ number: Schema.Int, html_url: TrimmedNonEmptyString }),
 );

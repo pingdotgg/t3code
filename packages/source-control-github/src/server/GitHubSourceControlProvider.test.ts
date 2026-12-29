@@ -587,9 +587,17 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
 
 describe("GitHubSourceControlProvider.getChangeRequest", () => {
   it.effect("reads a pull request by number, and by URL on its own repository", () => {
+    const paths: string[] = [];
     const { layer, graphqlCalls } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
-      graphql: () => ({ pullRequest: { ...node(42, "feature"), baseRefName: "main\u00a0" } }),
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            paths.push(input.path);
+            const pr = restNode(42, null);
+            return restResponse({ ...pr, base: { ...pr.base, ref: "main\u00a0" } });
+          }),
+      },
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
@@ -600,13 +608,8 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
         cwd: "/repo",
         reference: "https://github.com/other/thing/pull/42",
       });
-      assert.deepStrictEqual(
-        graphqlCalls.flatMap((call) => call.lookups),
-        [
-          { owner: "acme", name: "web", number: 42 },
-          { owner: "other", name: "thing", number: 42 },
-        ],
-      );
+      assert.deepStrictEqual(paths, ["repos/acme/web/pulls/42", "repos/other/thing/pulls/42"]);
+      assert.isEmpty(graphqlCalls);
     }).pipe(Effect.provide(layer));
   });
 });
@@ -765,16 +768,17 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
     const { layer, git } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
       localBranches: ["main"],
-      graphql: () => ({ pullRequest: node(6, "main", "someone") }),
       api: {
-        rest: () =>
-          Effect.fail(
-            new GitHubRequestPolicy.GitHubApiRequestError({
-              host: "github.com",
-              operation: "x",
-              cause: "offline",
-            }),
-          ),
+        rest: (input) =>
+          input.path.endsWith("/pulls/6")
+            ? Effect.succeed(restResponse(restNode(6, null)))
+            : Effect.fail(
+                new GitHubRequestPolicy.GitHubApiRequestError({
+                  host: "github.com",
+                  operation: "x",
+                  cause: "offline",
+                }),
+              ),
       },
     });
     return Effect.gen(function* () {
@@ -793,9 +797,12 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
         "origin\tgit@github.com:acme/web.git (push)",
       ].join("\n"),
       originUrls: "https://github.com/acme/web.git\ngit@github.com:acme/web.git\n",
-      graphql: () => ({ pullRequest: node(7, "feature", "someone") }),
       api: {
         rest: (input) => {
+          if (input.path.endsWith("/pulls/7")) {
+            const pr = restNode(7, null);
+            return Effect.succeed(restResponse({ ...pr, head: { ...pr.head, ref: "feature" } }));
+          }
           const fullName = input.path.slice("repos/".length);
           return Effect.succeed(
             restResponse({
@@ -813,8 +820,8 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
       yield* gh.checkoutChangeRequest({ cwd: "/repo", reference: "7" });
       assert.deepStrictEqual(git.find(([name]) => name === "ensureRemote")?.[1], {
         cwd: "/repo",
-        preferredName: "someone",
-        url: "https://github.com/someone/web",
+        preferredName: "me",
+        url: "https://github.com/me/web",
       });
     }).pipe(Effect.provide(layer));
   });

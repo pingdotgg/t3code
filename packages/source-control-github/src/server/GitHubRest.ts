@@ -1,4 +1,5 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,8 @@ export interface GitHubRestInput {
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
   readonly ifNoneMatch?: string;
+  /** Revalidate an issue or PR lookup and prefer anonymous reads for known public repositories. */
+  readonly metadata?: boolean;
   readonly maxResponseBytes?: number;
   /** Use the status and headers for a success, but still read error bodies. */
   readonly discardSuccessBody?: boolean;
@@ -53,6 +56,7 @@ export class GitHubRest extends Context.Service<
   GitHubRest,
   {
     readonly rest: (input: GitHubRestInput) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
+    readonly isPublic: (host: string, repository: string) => Effect.Effect<boolean>;
     readonly credential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["credential"];
     readonly appCredential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["appCredential"];
     readonly withRepositoryAccount: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["withRepositoryAccount"];
@@ -98,6 +102,34 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
   });
 }
 
+const RepositoryVisibility = Schema.Struct({
+  full_name: Schema.String,
+  visibility: Schema.String,
+});
+const decodeRepository = Schema.decodeUnknownOption(Schema.fromJsonString(RepositoryVisibility));
+const decodePull = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ base: Schema.Struct({ repo: RepositoryVisibility }) })),
+);
+
+/** Enterprise retains its existing queries. A secondary pause applies to both APIs. */
+export function readMetadata(
+  api: GitHubRest["Service"],
+  input: Pick<GitHubRestInput, "host" | "operation" | "path" | "allowReserve">,
+) {
+  if (normalizeHost(input.host) !== "github.com") return Effect.succeed(null);
+  return api.rest({ ...input, metadata: true }).pipe(
+    Effect.catchIf(
+      (error) => GitHubRequestPolicy.primaryLimit(error, "core"),
+      // A signed-out caller cannot fall back to GraphQL. Keep the original retry time.
+      (error) =>
+        api.credential(input.host).pipe(
+          Effect.as(null),
+          Effect.mapError(() => error),
+        ),
+    ),
+  );
+}
+
 /** Accept 304 only for cache revalidation. */
 function classify(input: {
   readonly answer: GitHubRestResponse;
@@ -121,6 +153,18 @@ export const make = Effect.gen(function* () {
   const scopedClient = HttpClient.withScope(httpClient);
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
 
+  const visibility = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "10 minutes",
+    lookup: (_key: string) => Effect.succeed<"public" | "private" | "unknown">("unknown"),
+  });
+
+  const metadata = yield* Cache.make({
+    capacity: 128,
+    timeToLive: "1 hour",
+    lookup: (_key: string) => Effect.succeed(Option.none<{ etag: string; body: string }>()),
+  });
+
   const send = Effect.fn("GitHubRest.send")(function* (input: {
     readonly host: string;
     readonly operation: string;
@@ -129,29 +173,47 @@ export const make = Effect.gen(function* () {
     readonly timeout?: Duration.Input | undefined;
     readonly allowReserve: boolean;
     readonly acceptNotModified: boolean;
+    readonly metadata: boolean;
     readonly discardSuccessBody: boolean;
   }) {
     const host = normalizeHost(input.host);
+    const path = new URL(input.request.url).pathname;
     // Query strings can expose SHAs or branches in traces.
     yield* Effect.annotateCurrentSpan({
       "github.kind": "rest",
       "http.request.method": input.request.method,
-      "url.path": new URL(input.request.url).pathname,
+      "url.path": path,
     });
+    const match =
+      host === "github.com" && input.request.method === "GET"
+        ? /^\/repos\/([^/]+\/[^/]+)(?:\/(pulls|issues)\/\d+)?$/.exec(path)
+        : null;
+    const repository = match?.[1]?.toLowerCase();
+    const kind = match?.[2];
+    const access =
+      input.metadata && repository && kind ? yield* Cache.get(visibility, repository) : "private";
     return yield* policy.request(
       {
         host,
         operation: input.operation,
         // All current paths spend `core`; search would need a different resource.
         resource: "core",
+        anonymous: access === "public" ? "prefer" : access === "unknown" ? "fallback" : undefined,
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },
-      (headers) =>
+      (headers, held) =>
         Effect.gen(function* () {
+          // The app can retry as a different account. Choose the validator inside each attempt.
+          const key = input.metadata ? `${held.fingerprint}\0${input.request.url}` : null;
+          const cached = key === null ? null : Option.getOrNull(yield* Cache.get(metadata, key));
+          const request =
+            cached === null
+              ? input.request
+              : HttpClientRequest.setHeader(input.request, "if-none-match", cached.etag);
           const client = input.discardSuccessBody ? scopedClient : httpClient;
           const response: HttpClientResponse.HttpClientResponse = yield* client
-            .execute(input.request.pipe(HttpClientRequest.setHeaders(headers)))
+            .execute(request.pipe(HttpClientRequest.setHeaders(headers)))
             .pipe(
               // Client spans expose SHAs and branches through url.full/url.query.
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
@@ -177,7 +239,46 @@ export const make = Effect.gen(function* () {
             truncated: collected.truncated,
             invalidUtf8: collected.invalidUtf8,
           };
-          return classify({ answer, acceptNotModified: input.acceptNotModified });
+          const result = classify({ answer, acceptNotModified: input.acceptNotModified });
+          if (repository !== undefined) {
+            if (
+              headers.authorization === undefined &&
+              (result._tag === "NotFound" ||
+                result._tag === "Unauthorized" ||
+                (result._tag === "Failed" && status === 403))
+            ) {
+              yield* Cache.invalidate(visibility, repository);
+            } else if (status === 200 && kind !== "issues" && !answer.truncated) {
+              // A public fork says nothing about the repository the PR targets.
+              const repo =
+                kind === "pulls"
+                  ? Option.map(decodePull(answer.body), (pr) => pr.base.repo)
+                  : decodeRepository(answer.body);
+              if (Option.isSome(repo) && repo.value.full_name.toLowerCase() === repository) {
+                yield* Cache.set(
+                  visibility,
+                  repository,
+                  repo.value.visibility === "public" ? "public" : "private",
+                );
+              }
+            }
+          }
+          if (status === 304 && cached !== null) {
+            return {
+              _tag: "Ok",
+              status,
+              headers: responseHeaders,
+              value: { ...answer, status: 200, body: cached.body },
+            } as const;
+          }
+          if (key !== null && status === 200) {
+            const etag = responseHeaders.etag?.trim();
+            // Bound retained bodies independently of the transport's 8 MiB response limit.
+            yield* etag && !answer.truncated && !answer.invalidUtf8 && answer.body.length <= 65_536
+              ? Cache.set(metadata, key, Option.some({ etag, body: answer.body }))
+              : Cache.invalidate(metadata, key);
+          }
+          return result;
         }).pipe(
           Effect.scoped,
           Effect.mapError(
@@ -215,6 +316,13 @@ export const make = Effect.gen(function* () {
           timeout: input.timeout,
           allowReserve: input.allowReserve ?? interactive,
           acceptNotModified: input.ifNoneMatch !== undefined,
+          metadata:
+            input.metadata === true &&
+            request.method === "GET" &&
+            input.accept === undefined &&
+            input.maxResponseBytes === undefined &&
+            input.ifNoneMatch === undefined &&
+            !input.discardSuccessBody,
           discardSuccessBody: input.discardSuccessBody === true,
         }),
       ),
@@ -223,6 +331,13 @@ export const make = Effect.gen(function* () {
 
   return GitHubRest.of({
     rest,
+    isPublic: Effect.fn("GitHubRest.isPublic")((host, repository) =>
+      normalizeHost(host) !== "github.com"
+        ? Effect.succeed(false)
+        : Cache.get(visibility, repository.toLowerCase()).pipe(
+            Effect.map((value) => value === "public"),
+          ),
+    ),
     credential: policy.credential,
     appCredential: policy.appCredential,
     withRepositoryAccount: policy.withRepositoryAccount,

@@ -304,6 +304,39 @@ const RawPullRequestFileSchema = Schema.Struct({
   deletions: Schema.optional(Schema.NullOr(Schema.Int)),
 });
 
+const decodeRestPreview = decodeJsonResult(
+  Schema.Struct({
+    number: Schema.Int,
+    title: Schema.String,
+    html_url: Schema.String,
+    state: Schema.Literals(["open", "closed"]),
+    draft: Schema.optional(Schema.Boolean),
+    merged_at: Schema.NullOr(Schema.String),
+    created_at: Schema.String,
+    user: Schema.NullOr(
+      Schema.Struct({
+        login: Schema.String,
+        avatar_url: Schema.String,
+        type: Schema.String,
+      }),
+    ),
+  }),
+);
+
+export function decodePullRequestPreviewJson(raw: string) {
+  return Result.map(decodeRestPreview(raw), (pr) => ({
+    number: pr.number,
+    title: pr.title,
+    url: pr.html_url,
+    state: toState({ state: pr.state, mergedAt: pr.merged_at }),
+    isDraft: pr.draft === true,
+    createdAt: pr.created_at,
+    author:
+      pr.user &&
+      toActor({ login: pr.user.login, avatarUrl: pr.user.avatar_url, __typename: pr.user.type }),
+  }));
+}
+
 export function toPullRequestPreview(
   result: PullRequestPreviewQuery.Result,
 ): Omit<PullRequestPreview, "projectId" | "repository"> | null {

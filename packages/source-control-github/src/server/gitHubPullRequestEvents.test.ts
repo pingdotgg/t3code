@@ -26,6 +26,7 @@ function fakeRest(
   const posts: Array<unknown> = [];
   const deletes: Array<string> = [];
   const rest = GitHubRest.GitHubRest.of({
+    isPublic: () => Effect.succeed(false),
     withRepositoryAccount: (_input, effect) => effect,
     rest: (input) =>
       input.method === "DELETE"
