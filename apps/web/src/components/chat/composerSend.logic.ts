@@ -1,4 +1,5 @@
-import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";

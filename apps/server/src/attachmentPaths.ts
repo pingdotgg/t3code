@@ -1,140 +1,48 @@
 // oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
 import * as NodePath from "node:path";
 
+// Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
+const TEXT_VERSIONS = new Map([
+  [".docx", 37],
+  [".pptx", 30],
+  [".xlsx", 9],
+]);
+
+// Agents read these formats themselves. Extracts from earlier releases still go with their attachment.
+const RETIRED_TEXT_VERSIONS = new Map([
+  [".epub", 27],
+  [".ipynb", 12],
+  [".odp", 13],
+  [".ods", 8],
+  [".odt", 25],
+  [".rtf", 21],
+]);
+
 export function hasVersionedText(extension: string) {
-  return (
-    extension === ".rtf" ||
-    extension === ".pptx" ||
-    extension === ".odp" ||
-    extension === ".odt" ||
-    extension === ".ods" ||
-    extension === ".ipynb" ||
-    extension === ".xlsx" ||
-    extension === ".docx" ||
-    extension === ".epub"
-  );
+  return TEXT_VERSIONS.has(extension);
 }
 
-// Current first, followed by older sidecars that must still be removed with the attachment.
-function textSidecars(path: string): [string, ...string[]] {
-  const legacy = `${path}.txt`;
+function textCache(path: string) {
   const extension = NodePath.extname(path).toLowerCase();
-  if (!hasVersionedText(extension)) return [legacy];
-  // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
-  const base = path.slice(0, -extension.length) + extension;
-  const v2 = `${base}-v2.txt`;
-  const v3: [string, ...string[]] = [`${base}-v3.txt`, v2, legacy];
-  if (extension === ".odt")
-    return [
-      `${base}-v23.txt`,
-      `${base}-v22.txt`,
-      `${base}-v21.txt`,
-      `${base}-v20.txt`,
-      `${base}-v19.txt`,
-      `${base}-v18.txt`,
-      `${base}-v17.txt`,
-      `${base}-v16.txt`,
-      `${base}-v15.txt`,
-      `${base}-v14.txt`,
-      `${base}-v13.txt`,
-      `${base}-v12.txt`,
-      `${base}-v11.txt`,
-      `${base}-v10.txt`,
-      `${base}-v9.txt`,
-      `${base}-v8.txt`,
-      `${base}-v7.txt`,
-      `${base}-v6.txt`,
-      `${base}-v5.txt`,
-      `${base}-v4.txt`,
-      ...v3,
-    ];
-  if (extension === ".ipynb")
-    return [
-      `${base}-v11.txt`,
-      `${base}-v10.txt`,
-      `${base}-v9.txt`,
-      `${base}-v8.txt`,
-      `${base}-v7.txt`,
-      `${base}-v6.txt`,
-      `${base}-v5.txt`,
-      `${base}-v4.txt`,
-      ...v3,
-    ];
-  if (extension === ".odp")
-    return [
-      `${base}-v12.txt`,
-      `${base}-v11.txt`,
-      `${base}-v10.txt`,
-      `${base}-v9.txt`,
-      `${base}-v8.txt`,
-      `${base}-v7.txt`,
-      `${base}-v6.txt`,
-      `${base}-v5.txt`,
-      `${base}-v4.txt`,
-      ...v3,
-    ];
-  if (extension === ".ods" || extension === ".xlsx")
-    return [`${base}-v7.txt`, `${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
-  if (
-    extension === ".epub" ||
-    extension === ".rtf" ||
-    extension === ".docx" ||
-    extension === ".pptx"
-  ) {
-    const v7: [string, ...string[]] = [
-      `${base}-v7.txt`,
-      `${base}-v6.txt`,
-      `${base}-v5.txt`,
-      `${base}-v4.txt`,
-      `${base}-v3.txt`,
-      v2,
-      legacy,
-    ];
-    const v10: [string, ...string[]] = [
-      `${base}-v10.txt`,
-      `${base}-v9.txt`,
-      `${base}-v8.txt`,
-      ...v7,
-    ];
-    const v12: [string, ...string[]] = [`${base}-v12.txt`, `${base}-v11.txt`, ...v10];
-    const v13: [string, ...string[]] = [`${base}-v13.txt`, ...v12];
-    const v14: [string, ...string[]] = [`${base}-v14.txt`, ...v13];
-    const v15: [string, ...string[]] = [`${base}-v15.txt`, ...v14];
-    if (extension === ".rtf") return v15;
-    const v16: [string, ...string[]] = [`${base}-v16.txt`, ...v15];
-    const v17: [string, ...string[]] = [`${base}-v17.txt`, ...v16];
-    const v18: [string, ...string[]] = [`${base}-v18.txt`, ...v17];
-    const v19: [string, ...string[]] = [`${base}-v19.txt`, ...v18];
-    const v20: [string, ...string[]] = [`${base}-v20.txt`, ...v19];
-    const v21: [string, ...string[]] = [`${base}-v21.txt`, ...v20];
-    const v22: [string, ...string[]] = [`${base}-v22.txt`, ...v21];
-    const v23: [string, ...string[]] = [`${base}-v23.txt`, ...v22];
-    const v24: [string, ...string[]] = [`${base}-v24.txt`, ...v23];
-    const v25: [string, ...string[]] = [`${base}-v25.txt`, ...v24];
-    if (extension === ".epub") return [`${base}-v27.txt`, `${base}-v26.txt`, ...v25];
-    return extension === ".docx"
-      ? [
-          `${base}-v33.txt`,
-          `${base}-v32.txt`,
-          `${base}-v31.txt`,
-          `${base}-v30.txt`,
-          `${base}-v29.txt`,
-          `${base}-v28.txt`,
-          `${base}-v27.txt`,
-          `${base}-v26.txt`,
-          ...v25,
-        ]
-      : [`${base}-v27.txt`, `${base}-v26.txt`, ...v25];
-  }
-  return [v2, legacy];
+  const version = TEXT_VERSIONS.get(extension) ?? RETIRED_TEXT_VERSIONS.get(extension);
+  return version === undefined
+    ? undefined
+    : { base: path.slice(0, -extension.length) + extension, version };
 }
 
 export function extractedTextPath(path: string) {
-  return textSidecars(path)[0];
+  const cache = textCache(path);
+  return cache ? `${cache.base}-v${cache.version}.txt` : `${path}.txt`;
 }
 
 export function attachmentStoragePaths(path: string) {
-  return [path, ...textSidecars(path)];
+  const paths = [path];
+  const cache = textCache(path);
+  if (cache) {
+    for (let v = cache.version; v >= 2; v--) paths.push(`${cache.base}-v${v}.txt`);
+  }
+  paths.push(`${path}.txt`);
+  return paths;
 }
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {

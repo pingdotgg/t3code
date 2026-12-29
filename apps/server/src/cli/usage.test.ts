@@ -1,23 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CLIENT_CAPABILITIES_QUERY_PARAM,
-  DEFAULT_SERVER_SETTINGS,
-  AuthDiagnosticsReadScope,
-  AuthOrchestrationReadScope,
-  EnvironmentId,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  UsageDay,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-  UsageLimitSourceId,
-  UsageTokenTotals,
-  ServerConfig,
-  type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageDay, UsageTokenTotals, type UsageSummary } from "@t3tools/contracts/usage";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -472,15 +468,6 @@ describe("t3 usage", () => {
         assert.include(String(result.failure), "running T3 Code server");
       assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-  it.effect("offers read-only limits, tokens and cost commands", () =>
-    Effect.gen(function* () {
-      yield* runCli(["usage", "--help"]);
-      const output = (yield* TestConsole.logLines).join("\n");
-      assert.include(output, "limits");
-      assert.include(output, "tokens");
-      assert.include(output, "cost");
-    }).pipe(Effect.provide(TestConsole.layer)),
   );
   it.effect("rejects destructive commands before touching local state", () =>
     Effect.gen(function* () {

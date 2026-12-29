@@ -11,7 +11,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Redacted from "effect/Redacted";
 
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -57,10 +58,18 @@ const pullRequestRule = (...allowedMergeMethods: string[]) => ({
   type: "PULL_REQUEST",
   parameters: { __typename: "PullRequestParameters", allowedMergeMethods },
 });
+const requiredChecksRule = (...names: string[]) => ({
+  type: "REQUIRED_STATUS_CHECKS",
+  parameters: {
+    __typename: "RequiredStatusChecksParameters",
+    requiredStatusChecks: names.map((context) => ({ context })),
+  },
+});
 const branchRules = (nodes: ReadonlyArray<unknown>) => ({
   nodes,
   pageInfo: { hasNextPage: false, endCursor: null },
 });
+const noBranchRules = { rules: null, refUpdateRule: null };
 const branchMergeRules = (rules: ReturnType<typeof branchRules>) => ({
   data: { repository: { ...mergeMethods, ref: { rules, refUpdateRule: null } } },
 });
@@ -75,6 +84,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
       rebaseMergeAllowed: true,
       autoMergeAllowed: true,
       viewerPermission: "WRITE",
+      defaultBranchRef: null as Readonly<Record<string, unknown>> | null,
       pullRequest: {
         number: 7,
         title: "Pull request 7",
@@ -109,7 +119,8 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         viewerCanUpdate: true,
         viewerDidAuthor: false,
         viewerCanUpdateBranch: true,
-        baseRef: { compare: { behindBy: 2 } },
+        stack: null,
+        baseRef: { compare: { behindBy: 2 }, ...noBranchRules },
         reviewRequests: { nodes: [] },
         labels: { nodes: [] },
         commits: { nodes: [] },
@@ -135,6 +146,9 @@ type ApiCall =
 type ApiAnswer = Effect.Effect<GitHubRest.GitHubRestResponse, GitHubRequestPolicy.GitHubApiError>;
 
 const mockedExecute = vi.fn<(call: ApiCall) => ApiAnswer>();
+const mockedMeta = vi.fn<(host: string) => ApiAnswer>(() =>
+  Effect.succeed(output('{"installed_version":"3.19.0"}')),
+);
 const defaultCredential = (host: string) =>
   Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` });
 const mockedCredential =
@@ -150,7 +164,8 @@ const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
 const mockApi = Layer.succeed(
   GitHubRest.GitHubRest,
   GitHubRest.GitHubRest.of({
-    rest: (input) => mockedExecute({ kind: "rest", ...input }),
+    rest: (input) =>
+      input.path === "meta" ? mockedMeta(input.host) : mockedExecute({ kind: "rest", ...input }),
     credential: (host) => mockedCredential(host),
     appCredential: () => Effect.succeedNone,
     withRepositoryAccount: (_input, effect) => effect,
@@ -266,11 +281,13 @@ const rowDefaults = {
   isDraft: false,
   mergeable: "UNKNOWN",
   reviewDecision: null,
+  latestOpinionatedReviews: { nodes: [] },
   latestReviews: { nodes: [] },
   mergedAt: null,
   reviewRequests: { nodes: [] },
   labels: { nodes: [] },
   commits: { nodes: [] },
+  statusCheckRollup: null,
 };
 
 const lastPage = { hasNextPage: false, endCursor: null };
@@ -311,7 +328,10 @@ function rows(
           }),
       ...(checks === undefined
         ? {}
-        : { commits: { nodes: [{ commit: { statusCheckRollup: { state: checks } } }] } }),
+        : {
+            commits: { nodes: [{ commit: { statusCheckRollup: { state: checks } } }] },
+            statusCheckRollup: { state: checks },
+          }),
       ...rest,
     };
   });
@@ -420,7 +440,6 @@ function reviewThreadsPage(
           },
           latestReviews: { nodes: [] },
           reviewDismissals: { pageInfo: lastPage, nodes: [] },
-          commits: { nodes: [] },
         },
       },
     },
@@ -538,6 +557,12 @@ function route(...routes: ReadonlyArray<readonly [needle: string, body: unknown]
   });
 }
 
+/** The three documents a github.com detail is read from, each answered with the whole of it. */
+const detailRoutes = (answer: unknown) =>
+  ["PullRequestOverview", "PullRequestMergeState", "query PullRequestCheckContexts"].map(
+    (document) => [document, answer] as const,
+  );
+
 function mutationAnswer(query: string) {
   const root = /\)\{(\w+)(?:\(|\{|@)/.exec(query)?.[1];
   return { data: root === undefined ? {} : { [root]: null } };
@@ -566,6 +591,7 @@ const subjectScope = (subjectId: string, pullRequestId: string) => ({
 
 const checkRun = (fields: Record<string, unknown>) => ({
   __typename: "CheckRun",
+  id: "CR_first",
   name: "",
   status: "COMPLETED",
   conclusion: null,
@@ -585,12 +611,18 @@ const checkContextsPage = (
     data: {
       repository: {
         pullRequest: {
+          state: "OPEN",
           headRefOid,
+          baseRefName: "main",
+          headRefName: "feat/page",
+          headRepositoryOwner: null,
+          isCrossRepository: false,
           commits: {
             nodes: [
               {
                 commit: {
                   statusCheckRollup: {
+                    state: "SUCCESS",
                     contexts: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
                   },
                 },
@@ -650,7 +682,7 @@ const workflowRuns = (ids: ReadonlyArray<number>) => ({
 });
 
 function workflowApprovalRoutes(
-  detail: () => unknown,
+  detail: (document: string | undefined) => unknown,
   headsAnswer: unknown,
   runsAnswer: unknown,
 ): void {
@@ -663,7 +695,7 @@ function workflowApprovalRoutes(
             : encodeJson(runsAnswer)
           : call.operationName === "PullRequestHeads"
             ? encodeJson(headsAnswer)
-            : encodeJson(detail()),
+            : encodeJson(detail(call.operationName)),
       ),
     ),
   );
@@ -675,6 +707,7 @@ const nodeIdAnswer = (id: string) => ({ data: { repository: { pullRequest: { id 
 
 afterEach(() => {
   mockedExecute.mockReset();
+  mockedMeta.mockReset();
   mockedStackMemberships.mockReset();
   mockedCredential.mockReset();
   mockedAppToken.mockReset();
@@ -910,62 +943,51 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each(["mixed", "merges", "unavailable"] as const)(
-    "reads stats only for displayed non-merge commits (%s)",
+  it.effect.each(["mixed", "merges", "unavailable", "uncounted"] as const)(
+    "reads stats only for displayed non-merge commits, and complete ones once (%s)",
     (kind) =>
       Effect.gen(function* () {
         const oids = kind === "merges" ? ["merge"] : ["regular", "merge"];
-        mockedExecute.mockReturnValueOnce(
-          Effect.succeed(
-            output(
-              encodeJson({
-                data: {
-                  repository: {
-                    pullRequest: {
-                      author: null,
-                      comments: { nodes: [], pageInfo: lastPage },
-                      reviews: { nodes: [], pageInfo: lastPage },
-                      commits: {
-                        nodes: oids.map((oid) => ({
-                          commit: {
-                            id: "node-" + oid,
-                            oid,
-                            messageHeadline: oid,
-                            committedDate: "2026-07-05T00:00:00Z",
-                            parents: { totalCount: oid === "merge" ? 2 : 1 },
-                            authors: { nodes: [] },
-                          },
-                        })),
-                      },
-                    },
+        const page = {
+          repository: {
+            pullRequest: {
+              author: null,
+              comments: { nodes: [], pageInfo: lastPage },
+              reviews: { nodes: [], pageInfo: lastPage },
+              commits: {
+                nodes: oids.map((oid) => ({
+                  commit: {
+                    // The service is shared, so each case has its own commit.
+                    id: `${kind}-${oid}`,
+                    oid,
+                    messageHeadline: oid,
+                    committedDate: "2026-07-05T00:00:00Z",
+                    parents: { totalCount: oid === "merge" ? 2 : 1 },
+                    authors: { nodes: [] },
                   },
-                },
-              }),
-            ),
-          ),
-        );
+                })),
+              },
+            },
+          },
+        };
+        const stats = (changedFilesIfAvailable: number | null) => ({
+          nodes: [
+            {
+              __typename: "Commit",
+              oid: "regular",
+              additions: 18,
+              deletions: 7,
+              changedFilesIfAvailable,
+            },
+          ],
+        });
+        const answer = (data: unknown) =>
+          mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson({ data }))));
+        answer(page);
         if (kind === "unavailable") {
           mockedExecute.mockReturnValueOnce(Effect.succeed(output("{}", false, false, {}, 503)));
         } else if (kind !== "merges") {
-          mockedExecute.mockReturnValueOnce(
-            Effect.succeed(
-              output(
-                encodeJson({
-                  data: {
-                    nodes: [
-                      {
-                        __typename: "Commit",
-                        oid: "regular",
-                        additions: 18,
-                        deletions: 7,
-                        changedFilesIfAvailable: 12,
-                      },
-                    ],
-                  },
-                }),
-              ),
-            ),
-          );
+          answer(stats(kind === "uncounted" ? null : 12));
         }
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const activity = yield* cli.getPullRequestActivity(pullRequestInput);
@@ -986,9 +1008,17 @@ layer("GitHubPullRequestApi.layer", (it) => {
           expect(activity.commits[0]).not.toHaveProperty("additions");
         }
         expect(variablesOf("PullRequestCommitStats")).toEqual(
-          kind === "merges" ? [] : [{ ids: ["node-regular"] }],
+          kind === "merges" ? [] : [{ ids: [`${kind}-regular`] }],
         );
         expect(mockedExecute).toHaveBeenCalledTimes(kind === "merges" ? 1 : 2);
+
+        answer(page);
+        if (kind === "unavailable" || kind === "uncounted") answer(stats(12));
+        const again = yield* cli.getPullRequestActivity(pullRequestInput);
+        if (kind !== "merges") expect(again.commits[0]).toMatchObject({ changedFiles: 12 });
+        expect(variablesOf("PullRequestCommitStats")).toHaveLength(
+          { mixed: 1, merges: 0, unavailable: 2, uncounted: 2 }[kind],
+        );
       }),
   );
 
@@ -1033,10 +1063,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         baseRefName: "main",
         headRefName: `feat/${number}`,
+        headRefOid: "abc123",
         state: "OPEN",
         isDraft: false,
         mergeable: "MERGEABLE",
         reviewDecision: null,
+        latestOpinionatedReviews: { nodes: [] },
         latestReviews: {
           nodes: [
             {
@@ -1052,7 +1084,29 @@ layer("GitHubPullRequestApi.layer", (it) => {
         updatedAt: "2026-08-24T12:34:56.000Z",
         mergedAt: null,
         closedAt: null,
-        commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+        baseRef: {
+          rules: null,
+          refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["build"] },
+        },
+        potentialMergeCommit: {
+          statusCheckRollup:
+            number === 7
+              ? {
+                  state: "SUCCESS",
+                  contexts: {
+                    nodes: [{ __typename: "StatusContext", context: "build" }],
+                    pageInfo: lastPage,
+                  },
+                }
+              : null,
+        },
+        statusCheckRollup: {
+          state: "SUCCESS",
+          contexts: {
+            nodes: [{ __typename: "StatusContext", context: "lint" }],
+            pageInfo: lastPage,
+          },
+        },
         stack: number === 7 ? { number: 3, size: 2, baseRefName: "main" } : null,
         stackEntry: number === 7 ? { position: 1 } : null,
       });
@@ -1107,6 +1161,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
       );
       assert.strictEqual(eight?.headBranch, "feat/8");
+      assert.strictEqual(eight?.checksState, "pending");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
@@ -1122,6 +1177,43 @@ layer("GitHubPullRequestApi.layer", (it) => {
         _1_number: 8,
       });
     }),
+  );
+
+  it.effect.each([
+    { state: "SUCCESS", expected: null },
+    { state: "FAILURE", expected: "failing" },
+    { state: "PENDING", expected: "pending" },
+  ])(
+    "does not assume required checks passed when GitHub only shares $state",
+    ({ state, expected }) =>
+      Effect.gen(function* () {
+        const pr = coreResponse({
+          latestReviews: { nodes: [] },
+          latestOpinionatedReviews: { nodes: [] },
+          stackEntry: null,
+          potentialMergeCommit: null,
+          baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule("build")]) },
+          statusCheckRollup: { state },
+        }).data.repository.pullRequest;
+        const refusal = {
+          data: { _0_repository: { pullRequest: null } },
+          errors: [
+            {
+              type: "FORBIDDEN",
+              message: "Resource not accessible by integration",
+              path: ["_0_repository", "pullRequest", "statusCheckRollup", "contexts"],
+            },
+          ],
+        };
+        const aggregate = { data: { _0_repository: { pullRequest: pr } } };
+        mockedExecute
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(refusal))))
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        expect((yield* Fiber.join(read)).checksState).toBe(expected);
+      }),
   );
 
   it.effect("keeps other merge verdicts when a node is inaccessible", () =>
@@ -1153,51 +1245,65 @@ layer("GitHubPullRequestApi.layer", (it) => {
   );
 
   // Enterprise Server validates a whole document before `@include` and has no stack fields.
-  it.effect("sends Enterprise Server no pull request stack fields", () =>
-    Effect.gen(function* () {
-      const host = "ghe.example.com";
-      const summarized = coreResponse({ latestReviews: { nodes: [] } }).data.repository;
-      mockedExecute
-        // An empty first search sends the listing on to the repository's own list.
-        .mockReturnValueOnce(Effect.succeed(emptySearch()))
-        .mockImplementation((call) =>
-          Effect.succeed(
-            matches(call, "_0_repository:")
-              ? output(encodeJson({ data: { _0_repository: summarized } }))
-              : matches(call, "pullRequests(")
-                ? output(listedPullRequests(1, 7))
-                : searchPage([searchItem(7, "acme/web", "2026-07-03T00:00:00Z")]),
-          ),
+  it.effect.each(["3.9.0", "3.19.0"])(
+    "sends Enterprise Server %s compatible listings and summaries",
+    (version) =>
+      Effect.gen(function* () {
+        const host = "listing-" + version + ".example.com";
+        mockedMeta.mockReturnValue(
+          Effect.succeed(output("{}", false, false, { "x-github-enterprise-version": version })),
         );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const listing = {
-        cwd: "/w",
-        host,
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-      } as const;
+        const summarized = coreResponse({
+          latestOpinionatedReviews: { nodes: [] },
+          latestReviews: { nodes: [] },
+        }).data.repository;
+        mockedExecute
+          // An empty first search sends the listing on to the repository's own list.
+          .mockReturnValueOnce(Effect.succeed(emptySearch()))
+          .mockImplementation((call) =>
+            Effect.succeed(
+              matches(call, "_0_repository:")
+                ? output(encodeJson({ data: { _0_repository: summarized } }))
+                : matches(call, "pullRequests(")
+                  ? output(listedPullRequests(1, 7))
+                  : searchPage([searchItem(7, "acme/web", "2026-07-03T00:00:00Z")]),
+            ),
+          );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const listing = {
+          cwd: "/w",
+          host,
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+        } as const;
 
-      const listed = yield* cli.listPullRequests({ ...listing, repository: "acme/web", limit: 10 });
-      const searched = yield* cli.searchPullRequests({
-        ...listing,
-        repositories: ["acme/web"],
-        limit: 10,
-      });
-      const summary = yield* cli
-        .getPullRequestSummary({ cwd: "/w", repository: "acme/web", host, number: 7 })
-        .pipe(Effect.forkChild);
-      yield* TestClock.adjust("10 millis");
+        const listed = yield* cli.listPullRequests({
+          ...listing,
+          repository: "acme/web",
+          limit: 10,
+        });
+        const searched = yield* cli.searchPullRequests({
+          ...listing,
+          repositories: ["acme/web"],
+          limit: 10,
+        });
+        const summary = yield* cli
+          .getPullRequestSummary({ cwd: "/w", repository: "acme/web", host, number: 7 })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 millis");
 
-      assert.deepStrictEqual(
-        [listed.items[0]?.number, searched.items[0]?.number, (yield* Fiber.join(summary)).number],
-        [7, 7, 7],
-      );
-      expect(mockedExecute.mock.calls.map((_, index) => queryAt(index)).join("\n")).not.toContain(
-        "stack",
-      );
-      expect(mockedStackMemberships).not.toHaveBeenCalled();
-    }),
+        assert.deepStrictEqual(
+          [listed.items[0]?.number, searched.items[0]?.number, (yield* Fiber.join(summary)).number],
+          [7, 7, 7],
+        );
+        const queries = mockedExecute.mock.calls.map((_, index) => queryAt(index));
+        for (const query of queries) {
+          expect(query).not.toContain("stack");
+          expect(query.includes("isMinimized")).toBe(version === "3.19.0");
+        }
+        expect(mockedStackMemberships).not.toHaveBeenCalled();
+      }),
   );
 
   it.effect(
@@ -1218,10 +1324,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       author: null,
                       baseRefName: "main",
                       headRefName: "feat/eight",
+                      headRefOid: "abc123",
                       state: "OPEN",
                       isDraft: false,
                       mergeable: "MERGEABLE",
                       reviewDecision: null,
+                      latestOpinionatedReviews: { nodes: [] },
                       latestReviews: { nodes: [] },
                       additions: 1,
                       deletions: 1,
@@ -1229,7 +1337,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       updatedAt: "2026-08-24T12:34:56.000Z",
                       mergedAt: null,
                       closedAt: null,
-                      commits: { nodes: [] },
+                      statusCheckRollup: null,
+                      potentialMergeCommit: null,
+                      baseRef: null,
                       stack: null,
                       stackEntry: null,
                     },
@@ -1513,6 +1623,94 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("keeps the labels and reviews of a row only while they are surely its own", () =>
+    Effect.gen(function* () {
+      // This server's clock is an hour slow. `updatedAt` is compared with the date of the answers.
+      yield* TestClock.setTime(Date.parse("2026-07-02T23:00:00Z"));
+      const date = "Fri, 03 Jul 2026 00:00:00 GMT";
+      let label = "before";
+      let checks = "PENDING";
+      let updatedAt = "2026-07-02T23:30:00Z";
+      let reviews: ReadonlyArray<object> = [
+        { state: "APPROVED", isMinimized: false, author: { __typename: "User", login: "octocat" } },
+      ];
+      let failing = "";
+      const row = (number: number) => ({
+        ...rows(1, number, () => ({
+          updatedAt,
+          latestReviews: { nodes: reviews },
+          labels: { nodes: [{ name: label, color: "ff0000", description: null }] },
+          checks,
+        }))[0],
+        __typename: "PullRequest",
+        stack: null,
+        stackEntry: null,
+      });
+      const asked: Array<string | undefined> = [];
+      mockedExecute.mockImplementation((call) => {
+        assert(call.kind === "graphql");
+        const operation = call.operationName?.replace("PullRequestSearch", "");
+        asked.push(operation);
+        // The first row stands for all that `moved` brings along.
+        const search = { pageInfo: lastPage, nodes: [row(1), row(2)] };
+        const body = encodeJson({ data: { search, moved: { nodes: [row(1)] } } });
+        return Effect.succeed(
+          output(body, false, false, { date }, operation === failing ? 502 : 200),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = Effect.gen(function* () {
+        asked.length = 0;
+        const { items } = yield* cli.searchPullRequests({
+          cwd: "/w",
+          host: "github.com",
+          repositories: ["acme/moves"],
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 99,
+        });
+        return items.map((item) => [item.labels[0]?.name, item.reviewDecision, item.checksState]);
+      });
+
+      expect(yield* read).toEqual([
+        ["before", "approved", "pending"],
+        ["before", "approved", "pending"],
+      ]);
+      expect(asked).toEqual(["WithStacks"]);
+
+      // Nothing moved the second row, so its label is the one that was read before.
+      checks = "SUCCESS";
+      label = "after";
+      expect(yield* read).toEqual([
+        ["after", "approved", "passing"],
+        ["before", "approved", "passing"],
+      ]);
+      expect(asked).toEqual(["Moved"]);
+
+      // Its approval was dismissed, but GitHub's search has not moved it to the top yet.
+      reviews = [];
+      updatedAt = "2026-07-02T23:50:00Z";
+      expect((yield* read)[1]).toEqual(["after", null, "passing"]);
+      expect(asked).toEqual(["Moved", "WithStacks"]);
+
+      failing = "Moved";
+      label = "later";
+      expect((yield* read)[1]).toEqual(["later", null, "passing"]);
+      expect(asked).toEqual(["Moved", "WithStacks"]);
+
+      failing = "";
+      label = "renamed";
+      yield* cli.forgetPullRequestLists;
+      expect((yield* read)[1]?.[0]).toBe("renamed");
+      expect(asked).toEqual(["WithStacks"]);
+
+      yield* TestClock.adjust("30 minutes");
+      yield* read;
+      expect(asked).toEqual(["WithStacks"]);
+    }),
+  );
+
   it.effect("files each searched row under the repository it came from", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(
@@ -1749,11 +1947,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("skips the rows already delivered at a tied boundary before applying the limit", () =>
     Effect.gen(function* () {
-      // Twenty pull requests share the boundary instant, then five are older. GitHub's search
+      // Twenty pull requests share the boundary instant, then a hundred are older. GitHub's search
       // has no qualifier for a row number, so the boundary always comes back from its start.
       const repository = { nameWithOwner: "acme/web" };
       const tied = rows(20, 1, () => ({ repository }));
-      const older = rows(5, 21, () => ({ updatedAt: "2026-07-01T00:00:00Z", repository }));
+      const older = rows(100, 21, () => ({ updatedAt: "2026-07-01T00:00:00Z", repository }));
+      let offsetOf = (cursor: string) => Number(atob(cursor).slice("cursor:".length));
       mockedExecute.mockImplementation((call) => {
         const variables = call.kind === "graphql" ? (call.variables ?? {}) : {};
         const q = String(variables["q"] ?? "");
@@ -1761,7 +1960,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const matching = [...tied, ...older].filter(
           (row) => bound === undefined || String(row["updatedAt"]) <= bound,
         );
-        const start = variables["after"] == null ? 0 : Number(variables["after"]);
+        const start = variables["after"] == null ? 0 : offsetOf(String(variables["after"]));
         const end = start + Number(variables["first"]);
         const hasNextPage = end < matching.length;
         return Effect.succeed(
@@ -1769,7 +1968,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             encodeJson({
               data: {
                 search: {
-                  pageInfo: { hasNextPage, endCursor: hasNextPage ? String(end) : null },
+                  pageInfo: { hasNextPage, endCursor: hasNextPage ? btoa(`cursor:${end}`) : null },
                   nodes: matching.slice(start, end),
                 },
               },
@@ -1851,6 +2050,58 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(page.items.map((item) => item.number)).toEqual([21, 22, 23]);
         expect(page.truncated).toBe(true);
       }
+
+      // A full page comes back short by the delivered rows instead of reading a second one. Where
+      // most of a page was delivered before, it reads on.
+      const fullPage = (updatedBefore: string, seen: ReadonlyArray<number>) =>
+        cli.searchPullRequests({
+          cwd: "/w",
+          host: "github.com",
+          repositories: ["acme/web"],
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 100,
+          cursor: {
+            updatedBefore,
+            delivered: seen.length,
+            seenAt: seen.map((number) => ({ repository: "acme/web", number })),
+          },
+        });
+      mockedExecute.mockClear();
+      const short = yield* fullPage("2026-07-02T00:00:00Z", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(short.truncated).toBe(true);
+      const shortNumbers = short.items.map((item) => item.number);
+      const rest = yield* fullPage(
+        "2026-07-01T00:00:00Z",
+        shortNumbers.filter((number) => number > 20),
+      );
+      expect(rest.truncated).toBe(false);
+      expect([...shortNumbers, ...rest.items.map((item) => item.number)]).toEqual(
+        Array.from({ length: 110 }, (_, index) => index + 11),
+      );
+
+      // A large brief page is read in slices, and read whole once they do not meet end to end.
+      const briefPage = cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 100,
+        brief: true,
+      });
+      const firstHundred = Array.from({ length: 100 }, (_, index) => index + 1);
+      for (const requests of [4, 5]) {
+        mockedExecute.mockClear();
+        const page = yield* briefPage;
+        expect(mockedExecute).toHaveBeenCalledTimes(requests);
+        expect(page.truncated).toBe(true);
+        expect(page.items.map((item) => item.number)).toEqual(firstHundred);
+        offsetOf = () => 3;
+      }
     }),
   );
 
@@ -1872,6 +2123,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(batch.items.length, 0);
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("does not walk the listing of a repository search covers", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "authored",
+        viewer: "bilal",
+        limit: 10,
+        searchCovers: Effect.succeed(true),
+      });
+
+      expect(batch).toEqual({ items: [], truncated: false, continues: true });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );
 
@@ -2011,6 +2283,97 @@ layer("GitHubPullRequestApi.layer", (it) => {
       },
     },
   });
+
+  it.effect.each([true, false])(
+    "detects the PR schema when a proxy blocks /meta (legacy: %s)",
+    (legacy) =>
+      Effect.gen(function* () {
+        const host = legacy ? "old-proxy.example.com" : "new-proxy.example.com";
+        mockedMeta.mockReturnValue(
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host,
+              operation: "getGitHubVersion",
+              status: 403,
+            }),
+          ),
+        );
+        const baseRef = { target: { __typename: "Commit", oid: "live" } };
+        route(
+          [
+            '__type(name:"RemovedFromMergeQueueEvent")',
+            { data: { __type: legacy ? null : { name: "RemovedFromMergeQueueEvent" } } },
+          ],
+          legacy
+            ? ["PullRequestCoreLegacy", coreResponse({ baseRef })]
+            : ["PullRequestCoreEnterprise", coreResponse()],
+          ["compare/live...abc123?per_page=1", { behind_by: 1 }],
+        );
+        const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        for (const number of [7, 8]) {
+          const detail = yield* api.getPullRequestDetail({ ...pullRequestInput, host, number });
+          expect(detail.comparison?.behindBy).toBe(legacy ? 1 : 2);
+        }
+        expect(mockedMeta).toHaveBeenCalledTimes(1);
+        expect(variablesOf("PullRequestSchema")).toHaveLength(1);
+      }),
+  );
+
+  it.effect("reads GitHub Enterprise Server 3.9 and rechecks the live base before updating", () =>
+    Effect.gen(function* () {
+      const input = { ...pullRequestInput, host: "old.example.com" };
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const baseRef = { target: { __typename: "Commit", oid: "base-tip" } };
+      const head = {
+        baseRef,
+        headRef: { id: "REF" },
+        headRepository: { nameWithOwner: "acme/web", viewerPermission: "WRITE" },
+      };
+      const compare = "repos/acme/web/compare/base-tip...abc123?per_page=1";
+      mockedMeta.mockReturnValue(Effect.succeed(output('{"installed_version":"3.9.0"}')));
+      route(["PullRequestCoreLegacy", coreResponse(head)], [compare, { behind_by: 2 }]);
+      const detail = yield* cli.getPullRequestDetail(input);
+      expect(detail.comparison).toEqual({ behindBy: 2, viewerCanUpdate: true });
+      expect(detail.viewerAccess.mergeOnlyUpdate).toBe(true);
+      expect(queryAt(0)).not.toMatch(
+        /viewerCanUpdateBranch|compare\(|isRequired|mergeStateStatus|MergeQueue|mergeQueueEntry|on Bot/,
+      );
+
+      route(
+        [
+          "PullRequestCoreLegacy",
+          coreResponse({
+            ...head,
+            headRepository: { nameWithOwner: "acme/web", viewerPermission: null },
+          }),
+        ],
+        [compare, { behind_by: 2 }],
+      );
+      expect((yield* cli.getPullRequestDetail(input)).comparison?.viewerCanUpdate).toBe(false);
+      const update = { ...input, action: "update-branch" } as const;
+      route(
+        ["PullRequestActionStateLegacy", actionState({ baseRef })],
+        [compare, { behind_by: 0 }],
+      );
+      yield* cli.runPullRequestAction(update);
+      expect(variablesOf("updatePullRequestBranch(")).toHaveLength(0);
+      route(
+        ["PullRequestActionStateLegacy", actionState({ baseRef })],
+        [compare, { behind_by: 1 }],
+      );
+      yield* cli.runPullRequestAction(update);
+      expect(variablesOf("updatePullRequestBranch(")).toEqual([
+        { pullRequestId: "PR_7", expectedHeadOid: "abc123" },
+      ]);
+      expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toMatch(
+        /updateMethod|mergeQueueEntry|isInMergeQueue/,
+      );
+      route(["PullRequestActionStateLegacy", actionState({ baseRef })], [compare, {}]);
+      yield* Effect.flip(cli.runPullRequestAction(update));
+      expect(variablesOf("updatePullRequestBranch(")).toHaveLength(1);
+      expect(mockedMeta).toHaveBeenCalledTimes(1);
+    }),
+  );
 
   it.effect("omits cloud branch fields from GitHub Enterprise detail and write queries", () =>
     Effect.gen(function* () {
@@ -2173,7 +2536,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           expected,
         );
         expect(variablesOf("ViewerPermissions")).toHaveLength(1);
-        expect(variablesOf("PullRequestCore")).toHaveLength(1);
+        expect(variablesOf("PullRequestOverview")).toHaveLength(1);
       }),
   );
 
@@ -2200,7 +2563,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             },
           },
         ],
-        ["query PullRequestCore", answer],
+        ...detailRoutes(answer),
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const summary = yield* cli.runPullRequestAction({
@@ -2526,26 +2889,30 @@ layer("GitHubPullRequestApi.layer", (it) => {
     Effect.gen(function* () {
       const sha = "a".repeat(40);
       let runsChanged = false;
+      let expectedRuns = 0;
+      let checkRunsVersion = 0;
       let reads = 0;
+      let lastKnownRuns: ReadonlyArray<unknown> | undefined;
       mockedExecute.mockImplementation((call) => {
         if (call.kind !== "rest") return Effect.die("Expected REST");
         const isRuns = call.path.includes("actions/runs?");
-        const changed = isRuns && runsChanged;
+        const isCheckRuns = call.path.includes("/check-runs?");
+        const changed = (isRuns && runsChanged) || (isCheckRuns && checkRunsVersion > 0);
         if (call.ifNoneMatch && !changed) return Effect.succeed(output("", false, false, {}, 304));
         const body = call.path.endsWith("/pulls/7")
           ? { head: { sha, repo: { id: 1 } }, base: { repo: { id: 1 } } }
           : isRuns
-            ? { workflow_runs: changed ? workflowRuns([10]).workflow_runs : [] }
+            ? { workflow_runs: runsChanged ? workflowRuns([10]).workflow_runs : [] }
             : {};
-        return Effect.succeed(
-          output(encodeJson(body), false, false, { etag: changed ? "new" : "old" }),
-        );
+        const etag = isCheckRuns ? `checks-${checkRunsVersion}` : changed ? "new" : "old";
+        return Effect.succeed(output(encodeJson(body), false, false, { etag }));
       });
       const revalidate = yield* makeChecksRevalidator;
       const read = Effect.gen(function* () {
         reads++;
         const known = yield* KnownWorkflowRuns;
-        expect(known?.runs.length ?? 0).toBe(runsChanged ? 1 : 0);
+        lastKnownRuns = known?.runs;
+        expect(known?.runs.length ?? 0).toBe(expectedRuns);
         return {
           state: "open" as const,
           checks: [],
@@ -2557,8 +2924,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
       yield* revalidate(pullRequestInput, read);
       expect(reads).toBe(1);
       runsChanged = true;
+      expectedRuns = 1;
       yield* revalidate(pullRequestInput, read);
       expect(reads).toBe(2);
+      const cachedRun = lastKnownRuns?.[0];
+      expect(cachedRun).toBeDefined();
+      runsChanged = false;
+      checkRunsVersion = 1;
+      yield* revalidate(pullRequestInput, read);
+      expect(reads).toBe(3);
+      expect(lastKnownRuns?.[0]).toBe(cachedRun);
     }).pipe(
       Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
         host: "github.com",
@@ -2658,8 +3033,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       Effect.gen(function* () {
         let detailReads = 0;
         workflowApprovalRoutes(
-          () =>
-            workflowApprovalDetail(++detailReads === 1 ? "abc123" : "def456", isCrossRepository),
+          (document) => {
+            if (document === "PullRequestOverview") detailReads += 1;
+            return workflowApprovalDetail(
+              detailReads === 1 ? "abc123" : "def456",
+              isCrossRepository,
+            );
+          },
           heads([7], isCrossRepository),
           workflowRuns([10]),
         );
@@ -2682,6 +3062,79 @@ layer("GitHubPullRequestApi.layer", (it) => {
         assert.strictEqual(detailReads, 2);
         expect(restCallsTo("/approve")).toEqual([]);
       }),
+  );
+
+  it.effect("distinguishes unfinished runs that need environment reviewers from timer holds", () =>
+    Effect.gen(function* () {
+      const statuses = [
+        "queued",
+        "in_progress",
+        "waiting",
+        "waiting",
+        "completed",
+        "action_required",
+        null,
+      ];
+      route(
+        [
+          "actions/runs?",
+          {
+            workflow_runs: statuses.map((status, id) => ({
+              id,
+              node_id: `run-${id}`,
+              name: `${status}`,
+              html_url: null,
+              status,
+            })),
+          },
+        ],
+        [
+          "WaitingWorkflowRuns",
+          {
+            data: {
+              nodes: [[1], [1, 0]].map((reviewers, index) => ({
+                __typename: "WorkflowRun",
+                id: `run-${index + 2}`,
+                checkSuite: {
+                  checkRuns: {
+                    totalCount: reviewers.length,
+                    nodes: reviewers.map((totalCount, job) => ({
+                      name: `deploy-${job}`,
+                      detailsUrl: `https://github.com/acme/web/actions/runs/${index + 2}/job/${job}`,
+                      pendingDeploymentRequest: { reviewers: { totalCount } },
+                    })),
+                  },
+                },
+              })),
+            },
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const runs = yield* cli.listUnfinishedWorkflowRuns({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        headSha: "abc123",
+      });
+
+      expect(restCallsTo("actions/runs?")[0]?.path).toBe(
+        "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
+      );
+      expect(runs).toEqual([
+        { pullRequestNumbers: [], id: 0, name: "queued", url: null, status: "pending" },
+        { pullRequestNumbers: [], id: 1, name: "in_progress", url: null, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 2,
+          name: "deploy-0",
+          url: "https://github.com/acme/web/actions/runs/2/job/0",
+          status: "action-required",
+        },
+        { pullRequestNumbers: [], id: 3, name: "waiting", url: null, status: "pending" },
+      ]);
+    }),
   );
 
   it.effect("refuses a waiting workflow on an ambiguous fork head", () =>
@@ -2743,6 +3196,55 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(diff.patch).toContain("diff --git a/src/file2.ts b/src/file2.ts");
       assert.strictEqual(callAt(1).host, "github.acme.dev");
       assert.strictEqual(pathAt(1), "repos/acme/web/pulls/7/files?per_page=30&page=1");
+    }),
+  );
+
+  it.effect("distinguishes a chmod, binary edit and withheld text on the same files page", () =>
+    Effect.gen(function* () {
+      const entry = (oid: string, mode: number, isBinary = false) => ({
+        object: {
+          __typename: "Commit",
+          file: { oid, mode, object: { __typename: "Blob", isBinary, byteSize: 12 } },
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
+      route(
+        [
+          "/pulls/7/files",
+          ["run", "logo", "large"].map((filename) => ({
+            filename,
+            status: "modified",
+            additions: 0,
+            deletions: 0,
+          })),
+        ],
+        ["/pulls/7", { base: { sha: "a1b2c3d" }, head: { sha: "b1c2d3e" } }],
+        ["/compare/", { merge_base_commit: { sha: "c1d2e3f" } }],
+        [
+          "_0_repository:",
+          {
+            data: {
+              _0_repository: entry("same", 0o100644),
+              _1_repository: entry("same", 0o100755),
+              _2_repository: entry("old", 0o100644, true),
+              _3_repository: entry("new", 0o100644, true),
+              _4_repository: entry("a", 0o100644),
+              _5_repository: entry("b", 0o100644),
+            },
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const diff = yield* cli.getPullRequestDiff(pullRequestInput);
+      expect(varsAt(4)).toMatchObject({
+        _0_revision: "c1d2e3f",
+        _0_path: "run",
+        _1_revision: "b1c2d3e",
+        _1_path: "run",
+      });
+      expect(diff.patch).toContain("old mode 100644\nnew mode 100755");
+      expect(diff.patch).toContain("Binary files a/logo and b/logo differ");
+      expect(diff.omittedFileStats).toEqual([{ path: "large", additions: 0, deletions: 0 }]);
     }),
   );
 
@@ -3077,12 +3579,38 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(error._tag, "GitHubSubjectScopeError");
       expect(variablesOf(write.mutation)).toEqual([]);
+
+      route([
+        "SubjectPermissions",
+        {
+          data: {
+            repository: {
+              autoMergeAllowed: true,
+              viewerPermission: "WRITE",
+              pullRequest: {
+                id: "PR_thisOne",
+                headRefOid: "abc123",
+                viewerCanUpdate: true,
+                viewerDidAuthor: true,
+                headRepository: null,
+              },
+            },
+            node: {
+              __typename: "PullRequestReviewThread",
+              id: "PRRT_other",
+              threadPullRequest: { id: "PR_someOtherOne" },
+            },
+          },
+        },
+      ]);
+      const unverified = yield* Effect.flip(cli.getViewerAccess(target));
+      assert.strictEqual(unverified._tag, "GitHubSubjectScopeError");
     }),
   );
 
   it.effect("decodes reviewers, labels and workflow checks without another detail read", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(
+      mockedExecute.mockReturnValue(
         Effect.succeed(
           output(
             encodeJson(
@@ -3157,7 +3685,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         host: "github.com",
         number: 7,
       });
-      expect(mockedExecute).toHaveBeenCalledOnce();
+      expect(mockedExecute).toHaveBeenCalledTimes(3);
       expect(detail.comparison).toBeNull();
       expect(detail.reviewRequestLogins).toEqual(["reviewer"]);
       expect(detail.hasTeamReviewRequest).toBe(true);
@@ -3176,11 +3704,89 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("keeps missing required matrix jobs pending across detail and checks refreshes", () =>
+    Effect.gen(function* () {
+      const shards = ["Test Server 1", "Test Server 2", "Test Server 3"];
+      const nodes = [
+        checkRun({ name: "Test", conclusion: "SUCCESS", isRequired: true }),
+        checkRun({ name: "Test Server ${{ matrix.shard }}", conclusion: "SKIPPED" }),
+      ];
+      const answer = coreResponse({
+        baseRef: {
+          compare: null,
+          refUpdateRule: {
+            requiresLinearHistory: false,
+            requiredStatusCheckContexts: ["Test", "Test Server 1", "Test Server 2"],
+          },
+          rules: branchRules([requiredChecksRule("Test Server 2", "Test Server 3")]),
+        },
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  state: "SUCCESS",
+                  contexts: { nodes, pageInfo: lastPage },
+                },
+              },
+            },
+          ],
+        },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.checksState).toBe("pending");
+      expect(detail.checks.filter((check) => check.status === "pending")).toEqual(
+        shards.map((name) => expect.objectContaining({ name, required: true, url: null })),
+      );
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual(detail.checks);
+
+      nodes.push(
+        ...shards.map((name) => checkRun({ name, conclusion: "SUCCESS", isRequired: true })),
+      );
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const reported = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(reported?.checks.filter((check) => check.status === "pending")).toEqual([]);
+      expect(reported?.checks).toHaveLength(nodes.length);
+    }),
+  );
+
+  it.effect("uses the test merge commit's checks without changing the PR head", () =>
+    Effect.gen(function* () {
+      const rollup = (name: string) => ({
+        state: "SUCCESS",
+        contexts: { nodes: [checkRun({ name, conclusion: "SUCCESS" })], pageInfo: lastPage },
+      });
+      const answer = coreResponse({
+        baseRef: {
+          compare: null,
+          refUpdateRule: null,
+          rules: branchRules([requiredChecksRule("build", "lint")]),
+        },
+        commits: { nodes: [{ commit: { statusCheckRollup: rollup("lint") } }] },
+        potentialMergeCommit: { oid: "merge", statusCheckRollup: rollup("build") },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.headSha).toBe("abc123");
+      expect(detail.checks).toMatchObject([
+        { name: "build", status: "success" },
+        { name: "lint", status: "pending", required: true },
+      ]);
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual(detail.checks);
+    }),
+  );
+
   it.effect("intersects merge methods from all rules on the PR's base branch", () =>
     Effect.gen(function* () {
       const response = coreResponse({
         baseRef: {
           compare: null,
+          refUpdateRule: null,
           rules: {
             nodes: [pullRequestRule("MERGE", "SQUASH")],
             pageInfo: { hasNextPage: true, endCursor: "next" },
@@ -3188,19 +3794,19 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
       });
       response.data.repository.squashMergeAllowed = true;
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(response))));
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(encodeJson(branchMergeRules(branchRules([pullRequestRule("SQUASH", "REBASE")])))),
+      route(...detailRoutes(response), [
+        "PullRequestBaseMergeRules",
+        branchMergeRules(
+          branchRules([pullRequestRule("SQUASH", "REBASE"), requiredChecksRule("build")]),
         ),
-      );
+      ]);
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-      expect(variablesOf("PullRequestCore")[0]?.["branchRules"]).toBe(true);
       expect(variablesOf("PullRequestBaseMergeRules")[0]).toMatchObject({
         ref: `refs/heads/${detail.baseBranch}`,
         after: "next",
       });
+      expect(detail.checks).toMatchObject([{ name: "build", status: "pending", required: true }]);
       expect(detail.viewerAccess.mergeCapabilities).toEqual({
         merge: false,
         squash: true,
@@ -3209,89 +3815,140 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("reads the stack trunk rules for an upper layer", () =>
+  it.effect.each(["main", "release"])(
+    "reads the stack trunk rules for an upper layer when the default branch is %s",
+    (defaultBranch) =>
+      Effect.gen(function* () {
+        const trunkRules = branchRules([{ type: "REQUIRED_LINEAR_HISTORY", parameters: null }]);
+        const answer = coreResponse({
+          baseRefName: "lower-layer",
+          stack: { baseRefName: "release" },
+          baseRef: {
+            compare: null,
+            rules: branchRules([pullRequestRule("MERGE")]),
+            refUpdateRule: null,
+          },
+        });
+        answer.data.repository.squashMergeAllowed = true;
+        answer.data.repository.defaultBranchRef = {
+          name: defaultBranch,
+          rules: defaultBranch === "release" ? trunkRules : null,
+          refUpdateRule: null,
+        };
+        route(...detailRoutes(answer), ["PullRequestBaseMergeRules", branchMergeRules(trunkRules)]);
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.baseBranch).toBe("lower-layer");
+        expect(variablesOf("PullRequestBaseMergeRules").map((v) => v["ref"])).toEqual(
+          defaultBranch === "release" ? [] : ["refs/heads/release"],
+        );
+        expect(detail.viewerAccess.mergeCapabilities).toEqual({
+          merge: false,
+          squash: true,
+          rebase: true,
+        });
+      }),
+  );
+
+  // Agents pin approvals and merges to this head, so its checks must be of the same commit.
+  it.effect("reads one document when a push or retarget lands between the parallel ones", () =>
     Effect.gen(function* () {
-      route(
-        [
-          "PullRequestCore",
-          coreResponse({
-            baseRefName: "lower-layer",
-            stack: { baseRefName: "release" },
-            baseRef: { compare: null, rules: branchRules([pullRequestRule("MERGE")]) },
-          }),
-        ],
-        [
-          "PullRequestBaseMergeRules",
-          branchMergeRules(branchRules([{ type: "REQUIRED_LINEAR_HISTORY", parameters: null }])),
-        ],
-      );
+      const at = (headRefOid: string, name: string, baseRefName = "main") =>
+        coreResponse({
+          headRefOid,
+          baseRefName,
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: {
+                    state: "SUCCESS",
+                    contexts: {
+                      nodes: [checkRun({ name, conclusion: "SUCCESS" })],
+                      pageInfo: lastPage,
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+      const [overview, mergeState] = detailRoutes(at("pushed", "new"));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-      expect(detail.baseBranch).toBe("lower-layer");
-      expect(variablesOf("PullRequestBaseMergeRules")[0]?.["ref"]).toBe("refs/heads/release");
-      expect(detail.viewerAccess.mergeCapabilities).toEqual({
-        merge: false,
-        squash: true,
-        rebase: true,
-      });
+      for (const stale of [at("replaced", "old"), at("pushed", "old", "release")]) {
+        route(
+          overview!,
+          mergeState!,
+          ["query PullRequestCheckContexts", stale],
+          ["query PullRequestCore", at("pushed", "new")],
+        );
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.headSha).toBe("pushed");
+        expect(detail.checks.map((check) => check.name)).toEqual(["new"]);
+        expect(detail.workflowRuns).toBeUndefined();
+      }
     }),
   );
 
   const unresolvedCore = {
-    ...coreResponse({ baseRef: { compare: null } }),
+    ...coreResponse({ baseRef: { compare: null, ...noBranchRules } }),
     errors: [unresolvedPullRef],
   };
-  it.effect.each([{ description: "alone", answers: [unresolvedCore], requestedReviewers: [100] }])(
-    "reads a pull request without a pull ref, its comparison unknown ($description)",
-    ({ answers, requestedReviewers }) =>
-      Effect.gen(function* () {
-        for (const answer of answers)
-          mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(answer))));
-        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-        expect(detail.number).toBe(7);
-        expect(detail.comparison).toBeNull();
-        expect(variablesOf("PullRequestCore").map((v) => v["requestedReviewers"])).toEqual(
-          requestedReviewers,
-        );
-      }),
+  it.effect("reads a pull request without a pull ref, its comparison unknown", () =>
+    Effect.gen(function* () {
+      route(["PullRequestOverview", unresolvedCore], ...detailRoutes(coreResponse()));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.number).toBe(7);
+      expect(detail.comparison).toBeNull();
+      expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([100]);
+    }),
   );
 
   it.effect.each([false, true])(
-    "continues after the core check page without reading it twice (reviewer refusal: %s)",
+    "continues after the first check page without reading it twice (reviewer refusal: %s)",
     (refused) =>
       Effect.gen(function* () {
-        if (refused) mockedExecute.mockReturnValueOnce(refusedReviewerResponse());
-        mockedExecute.mockReturnValueOnce(
-          Effect.succeed(
-            output(
-              encodeJson(
-                coreResponse({
-                  commits: {
-                    nodes: [
-                      {
-                        commit: {
-                          statusCheckRollup: {
-                            state: "SUCCESS",
-                            contexts: {
-                              nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],
-                              pageInfo: { hasNextPage: true, endCursor: "c1" },
-                            },
-                          },
-                        },
-                      },
-                    ],
+        const answer = coreResponse({
+          baseRef: {
+            compare: null,
+            rules: null,
+            refUpdateRule: {
+              requiresLinearHistory: false,
+              requiredStatusCheckContexts: ["last", "missing"],
+            },
+          },
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: {
+                    state: "SUCCESS",
+                    contexts: {
+                      nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],
+                      pageInfo: { hasNextPage: true, endCursor: "c1" },
+                    },
                   },
-                }),
-              ),
+                },
+              },
+            ],
+          },
+        });
+        mockedExecute.mockImplementation((call) => {
+          const variables = call.kind === "graphql" ? call.variables : undefined;
+          if (variables?.["requestedReviewers"] === 100 && refused)
+            return refusedReviewerResponse();
+          return Effect.succeed(
+            output(
+              variables?.["after"] === "c1"
+                ? checkContextsPage(
+                    [checkRun({ id: "CR_last", name: "last", conclusion: "FAILURE" })],
+                    null,
+                  )
+                : encodeJson(answer),
             ),
-          ),
-        );
-        mockedExecute.mockReturnValueOnce(
-          Effect.succeed(
-            output(checkContextsPage([checkRun({ name: "last", conclusion: "FAILURE" })], null)),
-          ),
-        );
+          );
+        });
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const read = cli.getPullRequestDetail({
           ...pullRequestInput,
@@ -3301,24 +3958,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(detail.reviewRequestLogins).toEqual([]);
         expect(detail.reviewRequestTeams).toEqual([]);
         expect(detail.hasTeamReviewRequest).toBe(false);
-        if (refused)
-          expect(variablesOf("PullRequestCore").map((v) => v["requestedReviewers"])).toEqual([
-            100, 0,
-          ]);
-        expect(detail.checks.map((check) => check.name).sort()).toEqual(["first", "last"]);
+        expect(detail.checks.map((check) => check.name).sort()).toEqual([
+          "first",
+          "last",
+          "missing",
+        ]);
+        expect(detail.checks.find((check) => check.name === "last")?.attemptId).toBe("CR_last");
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
-        expect(variablesOf("CheckContexts")).toEqual([
-          expect.objectContaining({ number: 7, after: "c1" }),
+        expect(variablesOf("query PullRequestCheckContexts").map((v) => v["after"])).toEqual([
+          null,
+          "c1",
         ]);
-        expect(mockedExecute).toHaveBeenCalledTimes(refused ? 3 : 2);
-
-        if (refused) {
-          mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(coreResponse()))));
-          yield* read;
-          expect(variablesOf("PullRequestCore").at(-1)).toMatchObject({ requestedReviewers: 0 });
-          expect(mockedExecute).toHaveBeenCalledTimes(4);
-        }
+        const reviewers = refused ? [100, 0] : [100];
+        expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual(
+          reviewers,
+        );
+        // The refusal is remembered.
+        yield* read;
+        expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([
+          ...reviewers,
+          reviewers.at(-1),
+        ]);
       }),
   );
 
@@ -3337,8 +3998,66 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ...suffix,
     ],
   });
-  const aggregateOnly = (state: string) =>
+  it.effect.each(["partial", "no-data", "http-403"])(
+    "keeps watch counts when GitHub refuses individual check runs: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const refusal = refusedChecks(["nodes", 0]);
+        const contexts = {
+          checkRunCountsByState: [{ state: "FAILURE", count: 1 }],
+          statusContextCountsByState: [],
+        };
+        const repository = coreResponse({
+          comments: { totalCount: 0, nodes: [] },
+          reviews: { totalCount: 0, nodes: [] },
+          reviewThreads: { totalCount: 0 },
+          mergeQueueRemovals: { filteredCount: 0 },
+          commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+        }).data.repository;
+        const refused = {
+          data: mode === "no-data" ? null : { _0_repository: null, _1_repository: repository },
+          errors: [{ ...refusal, path: ["_0_repository", ...refusal.path.slice(1)] }],
+        };
+        const counts = { data: { _0_repository: repository, _1_repository: repository } };
+        mockedExecute
+          .mockReturnValueOnce(
+            Effect.succeed(
+              output(encodeJson(refused), false, false, {}, mode === "http-403" ? 403 : 200),
+            ),
+          )
+          .mockReturnValue(Effect.succeed(output(encodeJson(counts))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const batch = Effect.forEach(
+          [`acme/limited-${mode}`, "acme/readable"],
+          (repository) => cli.getPullRequestWatchFingerprint({ ...pullRequestInput, repository }),
+          { concurrency: "unbounded" },
+        );
+        const reads = yield* Effect.all([batch, batch]).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        const [first, again] = yield* Fiber.join(reads);
+        expect(first[0]?.status).toContain("FAILURE:1");
+        expect(first[1]).toEqual(first[0]);
+        expect(again).toEqual(first);
+        expect(
+          variablesOf("PullRequestWatchFingerprint").map((v) => [
+            v["_0_checkIds"],
+            v["_1_checkIds"],
+          ]),
+        ).toEqual([
+          [true, true],
+          [false, mode === "partial" ? undefined : false],
+          [mode === "no-data", true],
+        ]);
+      }),
+  );
+
+  const aggregateOnly = (state: string, required = false) =>
     coreResponse({
+      baseRef: {
+        compare: null,
+        refUpdateRule: null,
+        rules: required ? branchRules([requiredChecksRule("build")]) : null,
+      },
       body: "Keep the description",
       labels: { nodes: [{ name: "bug", color: "ff0000", description: null }] },
       commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
@@ -3346,6 +4065,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect.each([
     { name: "contexts", state: "SUCCESS", status: "success", checksState: "passing" },
+    { name: "required", state: "SUCCESS", status: "neutral", checksState: null },
     { name: "each-context", state: "FAILURE", status: "failure", checksState: "failing" },
     { name: "with-reviewer", state: "PENDING", status: "pending", checksState: "pending" },
     { name: "http-403", state: "SUCCESS", status: "success", checksState: "passing" },
@@ -3363,29 +4083,32 @@ layer("GitHubPullRequestApi.layer", (it) => {
                 ? [refusedReviewer, refusedChecks([], "Resource not accessible by integration")]
                 : [refusedChecks()],
         };
-        if (name === "later-page") {
-          const firstPage = coreResponse({
-            commits: {
-              nodes: [
-                {
-                  commit: {
-                    statusCheckRollup: {
-                      state,
-                      contexts: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "c1" } },
-                    },
+        const firstPage = coreResponse({
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: {
+                    state,
+                    contexts: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "c1" } },
                   },
                 },
-              ],
-            },
-          });
-          mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(firstPage))));
-        }
-        mockedExecute.mockReturnValueOnce(
-          Effect.succeed(
-            output(encodeJson(refusal), false, false, {}, name === "http-403" ? 403 : 200),
-          ),
-        );
-        mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(aggregateOnly(state)))));
+              },
+            ],
+          },
+        });
+        mockedExecute.mockImplementation((call) => {
+          const variables = call.kind === "graphql" ? call.variables : undefined;
+          const readsChecks = matches(call, "contexts(") && variables?.["detailedChecks"] !== false;
+          const refuses = name === "later-page" ? variables?.["after"] === "c1" : readsChecks;
+          return Effect.succeed(
+            refuses
+              ? output(encodeJson(refusal), false, false, {}, name === "http-403" ? 403 : 200)
+              : output(
+                  encodeJson(readsChecks ? firstPage : aggregateOnly(state, name === "required")),
+                ),
+          );
+        });
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const input = {
           ...pullRequestInput,
@@ -3402,21 +4125,22 @@ layer("GitHubPullRequestApi.layer", (it) => {
             {
               name: "Overall check status",
               status,
+              ...(name === "required" ? { placeholder: true } : {}),
               url: "https://github.com/acme/web/pull/7/checks",
             },
           ],
         });
-        if (name === "with-reviewer") {
-          expect(variablesOf("PullRequestCore").map((v) => v["requestedReviewers"])).toEqual([
-            100, 0,
-          ]);
-        }
         // The refusal is remembered, so the next read asks for the aggregate alone.
         yield* cli.getPullRequestDetail(input);
-        expect(variablesOf("PullRequestCore").map((v) => v["detailedChecks"])).toEqual([
-          true,
-          false,
-          false,
+        const cloud = name !== "http-403";
+        expect(
+          variablesOf("query PullRequestCore").map((v) => [
+            v["detailedChecks"],
+            v["requestedReviewers"],
+          ]),
+        ).toEqual([
+          ...(cloud ? [] : [[true, 100]]),
+          ...[0, 1].map(() => [false, name === "with-reviewer" ? 0 : 100]),
         ]);
       }),
   );
@@ -3431,13 +4155,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
     },
   ])("does not mask other check-context errors: $name", ({ name, errors }) =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson({ data: null, errors }))));
+      route(
+        ["query PullRequestCheckContexts", { data: null, errors }],
+        ...detailRoutes(coreResponse()),
+      );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const error = yield* Effect.flip(
         cli.getPullRequestDetail({ ...pullRequestInput, repository: `acme/checks-error-${name}` }),
       );
       expect(error._tag).toBe("GitHubApiResponseError");
-      expect(mockedExecute).toHaveBeenCalledOnce();
+      expect(variablesOf("query PullRequestCore")).toEqual([]);
     }),
   );
 
@@ -3576,6 +4303,74 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(conversation.avatarsByLogin.get("later-bot")).toBe("https://avatars/later-bot");
       expect(conversation.botLogins.has("later-bot")).toBe(true);
       assert.isFalse(conversation.truncated);
+    }),
+  );
+
+  it.effect.each(["named", "partly", "without an answer"])("reads who reacted by id: %s", (mode) =>
+    Effect.gen(function* () {
+      const reacted = (count: number, viewerHasReacted: boolean) => [
+        { content: "HEART", viewerHasReacted, reactors: { totalCount: count } },
+      ];
+      const comments = threadComments(["others", "viewer", "nobody"], null);
+      const [others, viewer, nobody] = comments.nodes;
+      const nodes = [
+        { ...others, reactionGroups: reacted(2, true) },
+        { ...viewer, reactionGroups: reacted(1, true) },
+        nobody,
+      ];
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            reviewThreadsPage([{ ...thread("PRRT_1"), comments: { ...comments, nodes } }], null),
+          ),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          mode === "without an answer"
+            ? output("{}", false, false, {}, 502)
+            : output(
+                encodeJson({
+                  data: {
+                    viewer: { login: "viewer" },
+                    nodes: [
+                      {
+                        __typename: "PullRequestReviewComment",
+                        id: "others",
+                        reactionGroups:
+                          mode === "partly"
+                            ? null
+                            : [
+                                {
+                                  ...reacted(2, true)[0],
+                                  named: {
+                                    nodes: ["octocat", "viewer"].map((login) => ({
+                                      __typename: "User",
+                                      login,
+                                    })),
+                                  },
+                                },
+                              ],
+                      },
+                    ],
+                  },
+                  ...(mode === "partly" && {
+                    errors: [{ message: "Timeout", path: ["nodes", 0, "reactionGroups"] }],
+                  }),
+                }),
+              ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments(pullRequestInput);
+
+      // Nobody has to be named where only the viewer reacted.
+      expect(variablesOf("ReactorNames")).toEqual([{ ids: ["others"] }]);
+      const heart = { content: "heart", count: 2, viewerHasReacted: true };
+      expect(
+        conversation.reactionsById.get("others") ?? conversation.comments[0]?.reactions,
+      ).toEqual([{ ...heart, actors: mode === "named" ? ["octocat"] : [] }]);
     }),
   );
 
