@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2DomainEvent,
@@ -627,6 +627,7 @@ export const make = Effect.gen(function* () {
       return worker.enqueue(request);
     });
 
+  const endedRuns = new Set<RunId>();
   const linkedThreadsChange = makeLinkedThreadsChangeDetector();
   // A running linked thread can reorder its answers on every event, so reorders refresh readers at
   // most once per 10s, the cadence clients used to poll at.
@@ -681,9 +682,12 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.void;
           }
-          // A delegated task can update a captured run long after its turn, when the folder may have moved.
+          // A delegated task can update a run long after its turn, when the folder may have moved.
           const turnEnded =
-            event.payload.checkpointId === null || event.payload.delegatedCompletion === undefined;
+            !endedRuns.has(event.payload.id) &&
+            (event.payload.delegatedCompletion === undefined ||
+              DateTime.isGreaterThanOrEqualTo(event.payload.requestedAt, listeningSince));
+          endedRuns.add(event.payload.id);
           return enqueueThread(event.threadId, true, {
             turnStartedAt: turnEnded ? event.payload.startedAt : null,
           });

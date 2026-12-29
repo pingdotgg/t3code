@@ -940,6 +940,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           ...run,
         });
         const project = defaultProject({ id: thread.projectId });
+        let checkedOut = folder;
         const activation = yield* Deferred.make<void>();
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const snapshots = yield* Queue.unbounded<void>();
@@ -972,7 +973,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             commands.push(command);
           },
           gitManager: {
-            readNonDefaultBranch: () => Effect.succeed(folder),
+            readNonDefaultBranch: () => Effect.sync(() => checkedOut),
             branchPullRequest: ({ branch }) =>
               Queue.offer(lookups, branch).pipe(
                 Effect.as(
@@ -1003,13 +1004,25 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* Queue.takeAll(lookups);
           expect(commands).toEqual([]);
 
+          if (late) {
+            checkedOut = null;
+            yield* Queue.offer(domainEvents, runCompletedEvent(thread));
+            yield* Queue.take(lookups);
+            yield* service.drain;
+            checkedOut = folder;
+          }
+          // No checkpoint: capture can fail, so a late update may carry none either.
           yield* Queue.offer(
             domainEvents,
-            late
-              ? runCompletedEvent(thread, CheckpointId.make("checkpoint-1"), {
-                  delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
-                })
-              : runCompletedEvent(thread),
+            runCompletedEvent(
+              thread,
+              null,
+              late
+                ? {
+                    delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
+                  }
+                : {},
+            ),
           );
           expect(yield* Queue.take(lookups)).toBe(follows ? "feature/b" : "feature/a");
           yield* service.drain;
