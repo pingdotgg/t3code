@@ -66,6 +66,7 @@ import {
 import {
   memo,
   useCallback,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -82,6 +83,7 @@ import {
   type GestureResponderEvent,
   type TextLayoutEvent,
 } from "react-native";
+import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -558,13 +560,35 @@ const SHELF_COPY = {
   },
 } as const;
 
+const SHELF_CAP_RADIUS = 16;
+const SHELF_CAP_FADE_STOP = 0.22;
+
 function ThreadListShelfHeader(
   props: ThreadListShelfHeaderProps & { readonly kind: keyof typeof SHELF_COPY },
 ) {
   const m = useMessages();
+  const { colorScheme, colors } = useControlTheme();
+  const gradientIdPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const [capSize, setCapSize] = useState({ width: 0, height: 0 });
   const copy = SHELF_COPY[props.kind];
   const sidebarPane = props.pane === "sidebar";
   const textToneClassName = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const surfaceColor = colors[sidebarPane ? "--color-drawer" : "--color-screen"];
+  const foregroundColor = flattenThemeColor(
+    colors[sidebarPane ? "--color-drawer-foreground" : "--color-foreground"],
+    surfaceColor,
+  );
+  const dark = colorScheme === "dark";
+  const fillOpacity = dark ? 0.045 : 0.035;
+  const strokeOpacity = dark ? 0.12 : 0.1;
+  // iOS sidebar lists add an 8pt horizontal content gutter; cancel it so the cap reaches the edges.
+  const cancelSidebarGutter = sidebarPane && Platform.OS === "ios";
+  const width = capSize.width;
+  const height = capSize.height;
+  const radius = Math.min(SHELF_CAP_RADIUS, width / 2, height);
+  const strokeRadius = Math.max(0, radius - 0.5);
+  const fillId = `${gradientIdPrefix}-fill`;
+  const strokeId = `${gradientIdPrefix}-stroke`;
   return (
     <Pressable
       accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
@@ -575,13 +599,72 @@ function ThreadListShelfHeader(
         expanded: props.expanded,
       }}
       className={cn(
-        "mt-2 min-h-9 flex-row items-center gap-2 rounded-t-xl border-x border-t border-border/60 bg-foreground/[0.04]",
-        sidebarPane ? "mx-2 px-3" : "mx-3 px-3.5",
+        "relative mt-2 min-h-10 flex-row items-center gap-2 pt-1",
+        cancelSidebarGutter ? "-mx-2 px-5" : sidebarPane ? "px-3" : "px-5",
       )}
       disabled={props.disabled}
+      onLayout={(event) => {
+        const nextWidth = Math.round(event.nativeEvent.layout.width);
+        const nextHeight = Math.round(event.nativeEvent.layout.height);
+        setCapSize((prev) =>
+          prev.width === nextWidth && prev.height === nextHeight
+            ? prev
+            : { width: nextWidth, height: nextHeight },
+        );
+      }}
       onPress={props.onToggle}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
+      {width > 0 && height > 0 ? (
+        <View pointerEvents="none" className="absolute inset-0">
+          <Svg width={width} height={height}>
+            <Defs>
+              <LinearGradient
+                id={fillId}
+                gradientUnits="userSpaceOnUse"
+                x1={0}
+                y1={0}
+                x2={0}
+                y2={height}
+              >
+                <Stop offset={0} stopColor={foregroundColor} stopOpacity={fillOpacity} />
+                <Stop
+                  offset={SHELF_CAP_FADE_STOP}
+                  stopColor={foregroundColor}
+                  stopOpacity={fillOpacity}
+                />
+                <Stop offset={1} stopColor={foregroundColor} stopOpacity={0} />
+              </LinearGradient>
+              <LinearGradient
+                id={strokeId}
+                gradientUnits="userSpaceOnUse"
+                x1={0}
+                y1={0}
+                x2={0}
+                y2={height}
+              >
+                <Stop offset={0} stopColor={foregroundColor} stopOpacity={strokeOpacity} />
+                <Stop
+                  offset={SHELF_CAP_FADE_STOP}
+                  stopColor={foregroundColor}
+                  stopOpacity={strokeOpacity}
+                />
+                <Stop offset={1} stopColor={foregroundColor} stopOpacity={0} />
+              </LinearGradient>
+            </Defs>
+            <Path
+              d={`M 0 ${height} L 0 ${radius} A ${radius} ${radius} 0 0 1 ${radius} 0 L ${width - radius} 0 A ${radius} ${radius} 0 0 1 ${width} ${radius} L ${width} ${height} Z`}
+              fill={`url(#${fillId})`}
+            />
+            <Path
+              d={`M 0.5 ${height} L 0.5 ${radius} A ${strokeRadius} ${strokeRadius} 0 0 1 ${radius} 0.5 L ${width - radius} 0.5 A ${strokeRadius} ${strokeRadius} 0 0 1 ${width - 0.5} ${radius} L ${width - 0.5} ${height}`}
+              fill="none"
+              stroke={`url(#${strokeId})`}
+              strokeWidth={1}
+            />
+          </Svg>
+        </View>
+      ) : null}
       <Text
         className={cn("min-w-0 flex-1 text-xs font-t3-medium", textToneClassName)}
         numberOfLines={1}
