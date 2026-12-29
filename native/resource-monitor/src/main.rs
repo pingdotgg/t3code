@@ -1223,6 +1223,9 @@ fn write_history(
 mod disk_usage;
 
 fn main() -> io::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--disk-list")) {
+        return disk_usage::index::list();
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--disk-usage")) {
         return disk_usage::run();
     }

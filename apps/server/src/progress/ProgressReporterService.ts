@@ -198,6 +198,12 @@ const makeProgressReporterService = Effect.fn("ProgressReporterService.make")(fu
       const running = state === "normal" || state === "indeterminate";
       const corrected = prev?.state === "error" && state !== "error";
       const priorRow = corrected || attemptId !== undefined ? undefined : prev;
+      const kind = report.kind ?? priorRow?.kind;
+      const ui = report.ui ?? priorRow?.ui;
+      const transferTarget =
+        report.transferTarget === undefined
+          ? priorRow?.transferTarget
+          : report.transferTarget?.trim().slice(0, 160);
       const restarting =
         running &&
         (prev?.state === "paused" || prev?.state === "completed" || prev?.state === "error");
@@ -227,6 +233,9 @@ const makeProgressReporterService = Effect.fn("ProgressReporterService.make")(fu
       return {
         id: report.id,
         label: report.label,
+        ...(kind && { kind }),
+        ...(ui && { ui }),
+        ...(transferTarget && { transferTarget }),
         detail: report.detail ?? priorRow?.detail ?? null,
         percent,
         state,

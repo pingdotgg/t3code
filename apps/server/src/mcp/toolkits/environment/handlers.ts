@@ -488,19 +488,27 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         );
       }),
   ),
-  t3_storage_analyze: McpToolAccess.writesEnvironment(({ mount, path }, check) =>
+  t3_storage_analyze: McpToolAccess.writesEnvironment(({ mount, rescan, ...options }, check) =>
     Effect.gen(function* () {
       const recheck = yield* authorizeLocalHost(check);
       if (mount === undefined) {
-        if (path !== undefined) return yield* invalid("Give the mount for this folder.");
+        if (rescan || Object.keys(options).length)
+          return yield* invalid("Give the mount for this disk.");
         const resources = yield* HostResources.HostResources;
         const disks = (yield* resources.read).disks ?? [];
         yield* recheck;
         return { disks };
       }
       const storage = yield* HostStorage.HostStorage;
+      if (rescan) {
+        yield* recheck;
+        const startedAt = yield* storage
+          .startAnalysis({ mount, profiles: [], disk: false, allDisks: rescan === "all" })
+          .pipe(Effect.mapError(storageFailure));
+        return { startedAt };
+      }
       const analysis = yield* storage
-        .analyze({ mount, ...(path === undefined ? {} : { path }) })
+        .analyze({ mount, ...options })
         .pipe(Effect.mapError(storageFailure));
       yield* recheck;
       return { analysis };

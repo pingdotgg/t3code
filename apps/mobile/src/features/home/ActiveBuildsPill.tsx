@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { transferPreferencesAtom } from "@t3tools/client-runtime/progress-reporter";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
@@ -28,7 +29,7 @@ export function ActiveBuildsPill({ onOpenThread }: { onOpenThread: OpenThread })
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const hosts = useAtomValue(foreground && tabActive ? buildsAtom : noBuildsAtom);
   const m = useMessages();
-  const { groups, summary } = activeBuildOverview(hosts, m);
+  const { groups, summary } = activeBuildOverview(hosts, m, useAtomValue(transferPreferencesAtom));
   const [sheet, setSheet] = useState<"closed" | "open" | Destination>("closed");
   const title = gt`Active Builds & Lanes`;
   if (!summary && sheet === "closed") return null;

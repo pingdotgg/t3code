@@ -14,6 +14,7 @@ import {
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
+  RunTaskSteps,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -277,6 +278,17 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const UpdateTasksTool = Tool.make("t3_update_tasks", {
+  ...commandTool,
+  description:
+    "Replace this turn's todo list. Send all steps on each update, including completed ones. Set percent (integer 0–100) for partial progress and status completed when done. An empty list clears it.",
+  parameters: Schema.Struct({ steps: RunTaskSteps }),
+  success: OrchestrationV2DispatchCommandResult,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const SubmitOutputTool = Tool.make("t3_submit_output", {
   ...commandTool,
   description:
@@ -299,5 +311,6 @@ export const ThreadToolkit = Toolkit.make(
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,
+  UpdateTasksTool,
   SubmitOutputTool,
 );

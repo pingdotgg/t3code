@@ -1,4 +1,5 @@
 // Parallel traversal from https://github.com/Byron/dua-cli (dua-core, MIT).
+pub(crate) mod index;
 use dua_core::{Entry, Options, Order};
 use serde::Serialize;
 #[cfg(unix)]
@@ -109,7 +110,17 @@ fn key(path: &Path) -> PathBuf {
 }
 
 pub fn run() -> io::Result<()> {
-    let report = measure(parse_args(std::env::args_os().skip(2))?)?;
+    let mut args = std::env::args_os().skip(2).peekable();
+    let index = if args.peek().is_some_and(|arg| arg == "--index") {
+        args.next();
+        let file = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing index path"))?;
+        Some(index::Index::create(Path::new(&file))?)
+    } else {
+        None
+    };
+    let report = measure_indexed(parse_args(args)?, index)?;
     serde_json::to_writer(io::BufWriter::new(io::stdout().lock()), &report)?;
     Ok(())
 }
@@ -145,7 +156,12 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<
     Ok(scan)
 }
 
+#[cfg(test)]
 fn measure(scan: Scan) -> io::Result<Report> {
+    measure_indexed(scan, None)
+}
+
+fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report> {
     let start = Instant::now();
     let Scan {
         root,
@@ -231,12 +247,32 @@ fn measure(scan: Scan) -> io::Result<Report> {
             continue;
         }
         let parent = entry.parent_directory_id.unwrap().index();
+        let mut record = |child, bytes| -> io::Result<()> {
+            if let Some(index) = &index {
+                let path = entry.path();
+                if path.to_str().is_none() {
+                    partial = true;
+                    return Ok(());
+                }
+                index
+                    .add(
+                        &path,
+                        parent,
+                        child,
+                        bytes,
+                        identity(meta).map_or(0, |(_, ino)| ino),
+                    )
+                    .map_err(io::Error::other)?;
+            }
+            Ok(())
+        };
         if entry.file_type.is_dir() {
             let id = entry.directory_id.unwrap().index();
             if sizes.len() <= id {
                 sizes.resize(id + 1, Directory::default());
             }
             sizes[id].parent = parent;
+            record(Some(id), 0)?;
             if entry.depth <= depth || (entry.depth == 1 && limit > 0) {
                 paths.push((entry.path(), id, entry.depth, identity(meta)));
             }
@@ -260,6 +296,7 @@ fn measure(scan: Scan) -> io::Result<Report> {
             } else {
                 allocated
             };
+            record(None, bytes)?;
             sizes[parent].bytes = sizes[parent].bytes.saturating_add(bytes);
             if entry.depth == 1 && limit > 0 {
                 add_item(&mut entries, entry.path(), false, bytes, &mut partial);
@@ -274,6 +311,11 @@ fn measure(scan: Scan) -> io::Result<Report> {
         } = sizes[i];
         sizes[parent].bytes = sizes[parent].bytes.saturating_add(bytes);
         sizes[parent].shared |= shared;
+    }
+    if let Some(index) = index {
+        index
+            .finish(&root, &sizes, partial)
+            .map_err(io::Error::other)?;
     }
     let mut cached = Vec::new();
     for (path, id, level, file_id) in paths {

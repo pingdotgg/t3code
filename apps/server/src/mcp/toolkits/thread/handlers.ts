@@ -387,6 +387,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
+  t3_update_tasks: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { caller, threads } = yield* readCaller();
+      if (!caller?.activeRunId) return yield* unavailable();
+      const { sequence } = yield* threads
+        .dispatch({
+          type: "run.tasks.update",
+          commandId: yield* newCommandId(),
+          threadId: caller.id,
+          runId: caller.activeRunId,
+          steps: input.steps,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { sequence };
+    }),
+  ),
   t3_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();

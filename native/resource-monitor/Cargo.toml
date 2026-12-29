@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 dua-core = "7.1.0"
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 sysinfo = "0.39.3"

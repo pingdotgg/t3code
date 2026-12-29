@@ -1,13 +1,16 @@
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
 import { type M, msg } from "gt-i18n";
-import { formatProgressDuration, progressRow } from "./progressReporter.ts";
+import { formatProgressDuration, progressDisplayTask, progressRow } from "./progressReporter.ts";
 
 export const buildHistoryLabel = msg("Build history");
 
 export function threadBuildHistory(tasks: readonly ProgressTaskSnapshot[], threadId: string) {
-  return tasks.filter(
-    (task) => task.threadId === threadId && (task.state === "completed" || task.state === "error"),
-  );
+  return tasks
+    .filter(
+      (task) =>
+        task.threadId === threadId && (task.state === "completed" || task.state === "error"),
+    )
+    .map((task) => progressDisplayTask(task));
 }
 
 export function buildHistoryRow(row: ProgressLaneSnapshot, m: M) {
@@ -16,7 +19,14 @@ export function buildHistoryRow(row: ProgressLaneSnapshot, m: M) {
     status:
       row.state === "normal" || row.state === "indeterminate" ? m(msg("Running")) : display.status,
     duration: formatProgressDuration(row),
-    details: [row.detail, ...display.resources].filter(Boolean).join(" · "),
+    details: [
+      display.direction,
+      row.detail,
+      display.transfer && display.count,
+      ...display.resources,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   };
 }
 

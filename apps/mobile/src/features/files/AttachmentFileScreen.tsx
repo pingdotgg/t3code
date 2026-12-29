@@ -35,20 +35,8 @@ import {
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
-import type { MarkdownPresentation } from "./useOpenThreadFile";
+import type { AttachmentFileRouteParams, MarkdownPresentation } from "./fileRouteParams";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
-
-export type AttachmentFileRouteParams = {
-  readonly environmentId?: string;
-  readonly threadId?: string;
-  readonly attachmentId: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: string;
-  readonly draftKey?: string;
-  readonly htmlRender?: "1";
-  readonly citeItemId?: string;
-};
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
 

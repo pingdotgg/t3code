@@ -318,6 +318,52 @@ const startRunningTurn = Effect.fn(function* (threadId: ThreadId) {
   return { run: { ...run, status: "running" as const, startedAt: now }, now };
 });
 
+it.effect("replaces task percentages on an active run and rejects late updates", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:task-report");
+    const threadId = ThreadId.make("thread:task-report");
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Task report",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const { run, now } = yield* startRunningTurn(threadId);
+    const update = (percent: number) =>
+      threads.dispatch({
+        type: "run.tasks.update",
+        commandId: CommandId.make(`tasks-${percent}`),
+        threadId,
+        runId: run.id,
+        steps: [
+          { text: "Build", status: "completed" },
+          { text: "Upload", status: "running", percent },
+        ],
+      });
+    yield* update(0);
+    yield* update(47);
+    expect((yield* orchestrator.getThreadProjection(threadId)).plans).toMatchObject([
+      { kind: "todo_list", steps: [{ percent: 100 }, { percent: 47 }] },
+    ]);
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [runEvent("done", "run.updated", { ...run, status: "completed", completedAt: now })],
+    });
+    yield* Effect.flip(update(80));
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect.each([
   { label: "fails a send that starts a turn", running: false },
   { label: "still steers a running turn", running: true },

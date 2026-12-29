@@ -65,9 +65,10 @@ export function createBuildsAtom(
 export function activeBuildOverview(
   hosts: readonly ({ environmentId: EnvironmentId } & ProgressListResult)[],
   m: Parameters<typeof progressOverview>[1],
+  preferences?: Parameters<typeof progressOverview>[3],
 ) {
   const groups = hosts.flatMap(({ environmentId, tasks }) => {
-    const overview = progressOverview(tasks, m);
+    const overview = progressOverview(tasks, m, undefined, preferences);
     return overview.tasks.length ? [{ environmentId, overview }] : [];
   });
   const summary =

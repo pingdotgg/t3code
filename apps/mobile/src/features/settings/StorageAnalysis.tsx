@@ -16,6 +16,7 @@ import {
   createStorageManager,
   storageTabs,
   storageTotals,
+  storageExplorerLabels as labels,
   storageBreadcrumbs,
   type StorageTab,
   type StorageManager,
@@ -115,6 +116,22 @@ export function StorageAnalysis({
     setLimit(50);
     void manager.open(next, m);
   };
+  const searchDisk = (value: string) => {
+    setLimit(50);
+    void manager.search(value, m);
+  };
+  const searchPrompt = () =>
+    void Dialog.prompt({
+      title: m(labels.search),
+      message: mount,
+      initialValue: state.search ?? "",
+      confirmText: gt`Search`,
+      onConfirm: searchDisk,
+    });
+  const page = (offset: number) => {
+    setLimit(50);
+    void manager.page(offset, m);
+  };
   const manage = (entry: HostStorageEntry, action: HostStorageManageInput["action"]) => {
     const controller = active.current;
     const revision = entry.revision;
@@ -151,7 +168,7 @@ export function StorageAnalysis({
               ? gt`Update the client and server to compatible versions.`
               : atomCommandFailureMessage(response, m),
           );
-        open(path);
+        void manager.page(state.offset, m);
       });
     };
     if (action === "trash") {
@@ -230,6 +247,15 @@ export function StorageAnalysis({
               disabled={busy || state.cleaning || loading}
               onPress={scanning ? manager.cancel : refresh}
             />
+            {disks.length > 1 && !scanning && (
+              <Button
+                size="compact"
+                label={m(labels.scanAll)}
+                tone="secondary"
+                disabled={blocked}
+                onPress={() => void manager.analyze(projects, disks, m, true)}
+              />
+            )}
             {completedAt !== null && canClear && (
               <Button
                 size="compact"
@@ -304,6 +330,33 @@ export function StorageAnalysis({
               {formatBytes(folder.totalBytes)}
             </Text>
           </View>
+          {folder.indexId && (
+            <View className="flex-row flex-wrap gap-1 px-3 pb-2">
+              <Button
+                size="compact"
+                label={state.search || m(labels.search)}
+                tone="secondary"
+                disabled={blocked}
+                onPress={searchPrompt}
+              />
+              <Button
+                size="compact"
+                label={m(labels.largest)}
+                tone={state.search === "" ? "primary" : "secondary"}
+                disabled={blocked}
+                onPress={() => searchDisk("")}
+              />
+              {state.search !== undefined && (
+                <Button
+                  size="compact"
+                  label={m(labels.clear)}
+                  tone="text"
+                  disabled={blocked}
+                  onPress={() => open(mount)}
+                />
+              )}
+            </View>
+          )}
           {folder.partial && (
             <Text
               textRole="footnote"
@@ -323,7 +376,7 @@ export function StorageAnalysis({
                   {entry.directory ? (
                     <ListRow
                       icon="folder"
-                      label={entry.name}
+                      label={state.search === undefined ? entry.name : entry.path}
                       detail={size}
                       disabled={blocked}
                       onPress={() => open(entry.path)}
@@ -331,7 +384,7 @@ export function StorageAnalysis({
                   ) : (
                     <ListActionRow
                       icon="doc.on.doc"
-                      label={entry.name}
+                      label={state.search === undefined ? entry.name : entry.path}
                       detail={size}
                       onPress={() => void Clipboard.setStringAsync(entry.path)}
                     />
@@ -377,6 +430,24 @@ export function StorageAnalysis({
           {folder.entries.length > limit ? (
             <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 50)} />
           ) : null}
+          {(state.offset > 0 || folder.nextOffset !== undefined) && (
+            <View className="flex-row flex-wrap gap-1 px-3 pb-2">
+              <Button
+                size="compact"
+                label={m(labels.previous)}
+                tone="secondary"
+                disabled={blocked || !state.offset}
+                onPress={() => page(Math.max(0, state.offset - 100))}
+              />
+              <Button
+                size="compact"
+                label={m(labels.next)}
+                tone="secondary"
+                disabled={blocked || folder.nextOffset === undefined}
+                onPress={() => page(folder.nextOffset!)}
+              />
+            </View>
+          )}
         </ListSection>
       )}
     </>

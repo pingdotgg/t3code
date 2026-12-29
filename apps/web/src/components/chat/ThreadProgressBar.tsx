@@ -1,8 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   progressOverview,
   progressRow,
   progressStrip,
+  transferDisplay,
+  transferPreferencesAtom,
 } from "@t3tools/client-runtime/progress-reporter";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
@@ -13,6 +15,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -23,6 +26,14 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
 const progressTone = {
@@ -106,6 +117,37 @@ function BuildBranch({
   );
 }
 
+function TransferDisplayMenu({ task }: { task: ProgressTaskSnapshot }) {
+  const options = transferDisplay(task, useMessages());
+  const setPreferences = useAtomSet(transferPreferencesAtom);
+  if (!options) return null;
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button size="icon-xs" variant="ghost" aria-label={options.title} title={options.title} />
+        }
+      >
+        <SlidersHorizontalIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {options.settings.map(({ key, label, checked }) => (
+          <MenuCheckboxItem
+            key={key}
+            checked={checked}
+            closeOnClick={false}
+            onCheckedChange={(value) => setPreferences((prev) => ({ ...prev, [key]: value }))}
+          >
+            {label}
+          </MenuCheckboxItem>
+        ))}
+        <MenuSeparator />
+        <MenuItem onClick={() => setPreferences({})}>{options.reset}</MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 function ProgressRow({
   row,
   lane,
@@ -150,7 +192,7 @@ function ProgressRow({
               dimmed && "font-normal",
             )}
           >
-            {row.label}
+            {display.label}
           </span>
           {action}
         </div>
@@ -193,16 +235,16 @@ function ProgressRow({
           style={{ width: display.width }}
         />
       </div>
-      {(row.detail || display.rate || display.resources.length > 0) && (
+      {(display.detail || display.rate || display.resources.length > 0) && (
         <div
           className={cn(
             "flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground",
             lane && "@lg:col-start-1 @lg:row-start-2 @lg:ps-3.5",
           )}
         >
-          {row.detail && (
+          {display.detail && (
             <span dir="auto" className="min-w-0 wrap-anywhere text-2xs text-muted-foreground">
-              {row.detail}
+              {display.detail}
             </span>
           )}
           <Resources
@@ -217,16 +259,16 @@ function ProgressRow({
 function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
   const display = progressRow(task, useMessages());
   const metrics = display.rate ? [display.rate, ...display.resources] : display.resources;
-  const hasMeta = Boolean(task.detail || metrics.length > 0);
+  const hasMeta = Boolean(display.detail || metrics.length > 0);
   const lanes = task.lanes.length;
   if (!hasMeta && lanes === 0) return null;
   return (
     <div className="space-y-2 border-t border-border/50 bg-foreground/[0.015] px-3 py-2.5">
       {hasMeta && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          {task.detail && (
+          {display.detail && (
             <span dir="auto" className="min-w-0 wrap-anywhere text-xs text-foreground/85">
-              {task.detail}
+              {display.detail}
             </span>
           )}
           <Resources labels={metrics} />
@@ -358,6 +400,7 @@ function ProgressStrip({
             )
           )}
         </CollapsibleTrigger>
+        {single && <TransferDisplayMenu task={single} />}
         {onDismiss && single && <DismissProgress onClick={() => onDismiss(single.id)} />}
       </div>
       {!compare && (
@@ -388,19 +431,17 @@ export function ProgressOverview({
   onJump?: () => void;
 }) {
   const gt = useGT();
-  const overview = progressOverview(tasks, useMessages(), threadId);
-  const [expanded, setExpanded] = useState(false);
-  const [collapsedBuilds, setCollapsedBuilds] = useState<ReadonlySet<string>>(() => new Set());
+  const overview = progressOverview(
+    tasks,
+    useMessages(),
+    threadId,
+    useAtomValue(transferPreferencesAtom),
+  );
+  const [userExpanded, setExpanded] = useState<boolean>();
+  const expanded = userExpanded ?? overview.defaultExpanded;
+  const [laneExpansion, setLaneExpansion] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   if (!overview.tasks.length) return null;
   const collapsible = !!threadId || monitor;
-  const toggleBuildLanes = (taskId: string) => {
-    setCollapsedBuilds((prev) => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
-      return next;
-    });
-  };
   const single = collapsible ? overview.single : undefined;
   return (
     <section aria-label={gt`Active progress`} className="@container text-xs text-foreground">
@@ -448,7 +489,8 @@ export function ProgressOverview({
               <div className={cn(collapsible && "max-h-[40dvh] overflow-y-auto")}>
                 {overview.tasks.map((task, index) => {
                   const lanes = task.lanes.length;
-                  const lanesExpanded = !collapsedBuilds.has(task.id);
+                  const lanesExpanded =
+                    laneExpansion.get(task.id) ?? task.ui?.presentation !== "compact";
                   return (
                     <BuildBranch key={task.id} last={index === overview.tasks.length - 1}>
                       <div
@@ -458,12 +500,15 @@ export function ProgressOverview({
                       >
                         <Collapsible
                           open={lanesExpanded}
-                          onOpenChange={() => toggleBuildLanes(task.id)}
+                          onOpenChange={(open) =>
+                            setLaneExpansion((prev) => new Map(prev).set(task.id, open))
+                          }
                         >
                           <ProgressRow
                             row={task}
                             action={
                               <div className="flex items-center gap-1">
+                                <TransferDisplayMenu task={task} />
                                 {lanes > 0 && (
                                   <CollapsibleTrigger
                                     aria-label={
@@ -574,13 +619,18 @@ export function ActiveBuilds({
   const [open, setOpen] = useState(false);
   const query = useProgress(environmentId);
   const m = useMessages();
-  const overview = progressOverview(query.data?.tasks ?? [], m);
+  const overview = progressOverview(
+    query.data?.tasks ?? [],
+    m,
+    undefined,
+    useAtomValue(transferPreferencesAtom),
+  );
   const first = overview.tasks[0];
   if (!first) return null;
   const content = (
     <ProgressOverview
       monitor={!pill}
-      tasks={overview.tasks}
+      tasks={query.data?.tasks ?? []}
       environmentId={environmentId}
       onJump={() => setOpen(false)}
     />

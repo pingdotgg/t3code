@@ -188,9 +188,21 @@ it.effect("only cancels the same thread's current exclusive reporter attempt", (
       threadId: "release",
       attemptId: "first",
       label: "ROM",
+      kind: "download" as const,
+      transferTarget: "cdn.example.com",
+      ui: { presentation: "expanded" as const, showSpeed: false },
       rate: 2048,
       rateUnit: "B/s",
-      lanes: [{ id: "file", label: "ZIP", rate: 2048, rateUnit: "B/s", percent: 40 }],
+      lanes: [
+        {
+          id: "file",
+          label: "ZIP",
+          rate: 2048,
+          rateUnit: "B/s",
+          percent: 40,
+          ui: { showSpeed: true },
+        },
+      ],
     };
     const cancel = {
       action: "cancel" as const,
@@ -201,7 +213,12 @@ it.effect("only cancels the same thread's current exclusive reporter attempt", (
     const decode = Schema.decodeUnknownOption(ProgressHttpInput);
     assert.isTrue(Option.isNone(decode({ ...cancel, attemptId: undefined, label: "Cancelled" })));
     assert.isTrue(Option.isSome(decode(cancel)));
-    yield* svc.reportHttp(first);
+    const posted = yield* svc.reportHttp(yield* report(first));
+    const snapshot = yield* decodeTask(posted);
+    assert.strictEqual(snapshot.kind, "download");
+    assert.strictEqual(snapshot.transferTarget, first.transferTarget);
+    assert.deepEqual(snapshot.ui, first.ui);
+    assert.deepEqual(snapshot.lanes[0]?.ui, { showSpeed: true });
     const checking = yield* svc.reportHttp({
       id: first.id,
       threadId: first.threadId,
@@ -210,6 +227,8 @@ it.effect("only cancels the same thread's current exclusive reporter attempt", (
       lanes: [],
     });
     assert.deepEqual(checking.lanes, []);
+    assert.isUndefined(checking.transferTarget);
+    assert.isUndefined(checking.ui);
     assert.isNull(checking.rate);
     assert.isNull(checking.rateUnit);
     yield* svc.reportHttp({ ...first, attemptId: "second" });
@@ -401,6 +420,17 @@ it.effect("keeps repeat builds in their own thread after the live strip expires"
     const base = { threadId: "thread", id: "release", label: "AK Code" };
     for (const lane of ["Android", "Linux"]) {
       yield* svc.reportHttp({ ...base, lanes: [{ id: lane, label: lane, percent: 1 }] });
+      const updated = yield* svc.reportHttp(
+        yield* report({
+          ...base,
+          laneId: lane,
+          percent: 50,
+          kind: "upload",
+          transferTarget: "private destination",
+          ui: { showEta: false },
+        }),
+      );
+      assert.strictEqual(updated.lanes[0]?.transferTarget, "private destination");
       yield* TestClock.adjust("10 seconds");
       yield* svc.reportHttp({ ...base, laneId: lane, percent: 100 });
       yield* svc.reportHttp({ ...base, state: "completed" });
@@ -409,6 +439,8 @@ it.effect("keeps repeat builds in their own thread after the live strip expires"
     assert.isEmpty((yield* svc.listTasks({ threadId: "thread" })).tasks);
     assert.isEmpty((yield* svc.listTasks({ threadId: "other", includeHistory: true })).tasks);
     const list = yield* svc.listTasks({ threadId: "thread", includeHistory: true });
+    assert.strictEqual(list.tasks[0]?.lanes[0]?.kind, "upload");
+    assert.isNull(list.tasks[0]?.lanes[0]?.transferTarget);
     assert.deepEqual(
       list.tasks.map((t) => t.lanes[0]?.label),
       ["Linux", "Android"],

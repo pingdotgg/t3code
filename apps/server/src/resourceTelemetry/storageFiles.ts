@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import {
   APP_STORAGE_PATH,
   HostStorageError,
+  type HostStorageAnalyzeInput,
   type HostStorageAnalysis,
   type HostStorageEntry,
   type HostStorageManageInput,
@@ -173,6 +174,71 @@ export async function folderSize(
       } else resolve({ bytes: size, partial: false });
     });
   });
+}
+
+export async function indexedDirectory(
+  volume: Volume,
+  dir: string,
+  indexId: string,
+  { path, search, offset = 0 }: HostStorageAnalyzeInput,
+  signal: AbortSignal,
+): Promise<HostStorageAnalysis> {
+  const root = await directory(
+    volume,
+    search === undefined ? (path ?? volume.mount) : volume.mount,
+  );
+  const page = await volume
+    .engine!.forVolume(volume)
+    .readIndex(dir, indexId, root, offset, search, signal);
+  let partial = page.partial;
+  // A snapshot is never authority to edit a path. Recheck the few visible entries against
+  // today's mount boundaries, file identities and project protections.
+  const entries = await Promise.all(
+    page.entries.map(async (item): Promise<HostStorageEntry | null> => {
+      const file = item.path;
+      const name = NodePath.basename(file);
+      if (
+        !name.trim() ||
+        !insideVolume(volume, file) ||
+        denied(volume, file) ||
+        NodePath.resolve(file) !== file ||
+        file === root ||
+        !within(root, file)
+      )
+        return null;
+      signal.throwIfAborted();
+      const info = await metadata(file).catch(() => null);
+      if (
+        !info ||
+        info.isSymbolicLink() ||
+        info.isDirectory() !== item.directory ||
+        (!info.isDirectory() && !info.isFile()) ||
+        String(info.ino) !== item.ino ||
+        (await NodeFSP.realpath(file).catch(() => null)) !== file
+      ) {
+        partial = true;
+        return null;
+      }
+      const change = await canChange(volume, file, info).catch(() => false);
+      return {
+        path: file,
+        name,
+        bytes: item.bytes,
+        directory: item.directory,
+        revision: change ? revision(info) : null,
+      };
+    }),
+  );
+  return {
+    mount: volume.mount,
+    path: root,
+    parent: root === volume.mount ? null : NodePath.dirname(root),
+    totalBytes: page.totalBytes,
+    partial,
+    indexId,
+    ...(page.more ? { nextOffset: offset + page.entries.length } : {}),
+    entries: entries.filter((entry) => entry !== null),
+  };
 }
 
 // The disk browser must never list private files or offer edits inside the app directory.

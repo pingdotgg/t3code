@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { progressOverview } from "@t3tools/client-runtime/progress-reporter";
+import {
+  progressOverview,
+  transferPreferencesAtom,
+} from "@t3tools/client-runtime/progress-reporter";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -64,6 +67,8 @@ export function ActiveBuildsPill({
   const summary = progressOverview(
     hosts.flatMap((host) => host.tasks),
     m,
+    undefined,
+    useAtomValue(transferPreferencesAtom),
   );
   const insets = useSafeArea("left", "right");
   const {
@@ -132,8 +137,9 @@ export function ActiveBuildsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const preferences = useAtomValue(transferPreferencesAtom);
   const groups = useBuildHosts().flatMap(({ environmentId, tasks }) => {
-    const overview = progressOverview(tasks, m);
+    const overview = progressOverview(tasks, m, undefined, preferences);
     return overview.tasks.length ? [{ environmentId, overview }] : [];
   });
   return (

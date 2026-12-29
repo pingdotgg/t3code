@@ -1725,7 +1725,7 @@ const layerPreviewControlsRegistration = servedToolkitRegistration(
 const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
-).pipe(Layer.provide(ThreadCommandExecutor.layer));
+).pipe(Layer.provide(ThreadCommandExecutor.layer), Layer.provide(WorktreeManagement.layer));
 
 export const layerIssueAutoFixToolkit = servedToolkitRegistration(
   IssueAutoFixToolkit,

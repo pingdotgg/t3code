@@ -26,20 +26,24 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
 });
 
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["production", "com.t3tools.t3code"],
+  [undefined, "com.akcode"],
+  ["production", "com.akcode"],
+  ["preview", "com.akcode.preview"],
+  ["development", "com.akcode.dev"],
 ])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
+  expect(config.scheme).toBe(identifier.slice(4).replace(".", "-"));
+  // The hosted domain registers the upstream apps. AK Code has its own package IDs.
+  const hostedIdentifier = identifier.replace("com.akcode", "com.t3tools.t3code");
   const host = new URL(DEFAULT_HOSTED_APP_URL).host;
   expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
   expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
+    `${config.ios?.appleTeamId}.${hostedIdentifier}`,
   );
   expect(config.android?.intentFilters?.[0]?.data).toEqual([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+  expect(assetLinks.map((link) => link.target.package_name)).toContain(hostedIdentifier);
 });

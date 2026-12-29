@@ -83,11 +83,8 @@ import { ReviewSelectionActionBar } from "../review/ReviewSheet";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar, type AppBarAction } from "../../components/ui/AppBar";
-import {
-  type MarkdownDocument,
-  type MarkdownPresentation,
-  useOpenThreadFile,
-} from "./useOpenThreadFile";
+import { useOpenThreadFile } from "./useOpenThreadFile";
+import type { MarkdownDocument, MarkdownPresentation } from "./fileRouteParams";
 import { AttachmentFileScreen } from "./AttachmentFileScreen";
 import { Toast } from "../../components/ui/Toast";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";

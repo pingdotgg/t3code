@@ -9,6 +9,8 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { closeThreadPopout, openThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
 
+const loadPopoutChat = () => import("../components/threadPopoutChat");
+
 export function MiniChatHost() {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -44,7 +46,7 @@ export function MiniChatHost() {
     if (draft) {
       const opened = await openThreadPopout(
         scopeThreadRef(project.environmentId, draft.threadId),
-        () => import("../components/threadPopoutChat"),
+        loadPopoutChat,
         draft.draftId,
       );
       if (!opened) throw new Error("Quick Chat window unavailable");

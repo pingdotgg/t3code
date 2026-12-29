@@ -31,7 +31,19 @@ export const ProgressResourceUsage = Schema.Struct({
 });
 export type ProgressResourceUsage = typeof ProgressResourceUsage.Type;
 
+export const ProgressUiOptions = Schema.Struct({
+  presentation: Schema.optionalKey(Schema.Literals(["compact", "expanded"])),
+  showSpeed: Schema.optionalKey(Schema.Boolean),
+  showEta: Schema.optionalKey(Schema.Boolean),
+  showBytes: Schema.optionalKey(Schema.Boolean),
+  showResources: Schema.optionalKey(Schema.Boolean),
+});
+export type ProgressUiOptions = typeof ProgressUiOptions.Type;
+
 const metrics = {
+  kind: Schema.optionalKey(Schema.Literals(["build", "upload", "download"])),
+  transferTarget: text,
+  ui: Schema.optionalKey(ProgressUiOptions),
   rate: number,
   rateUnit: text,
   pid: number,

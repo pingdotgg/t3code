@@ -4,19 +4,7 @@ import { filePreviewKind, isMarkdownFilePath } from "@t3tools/shared/filePreview
 import { appAtomRegistry } from "../../state/atom-registry";
 import { markdownOpenModeAtom } from "../../state/preferences";
 import { useOpenThreadInspector } from "../threads/thread-inspector-navigation";
-import type { AttachmentFileRouteParams } from "./AttachmentFileScreen";
-
-type WorkspaceFile = {
-  readonly environmentId: string;
-  readonly threadId: string;
-  readonly path: string[];
-  readonly line?: string;
-};
-export type MarkdownDocument = WorkspaceFile | AttachmentFileRouteParams;
-export type MarkdownPresentation = {
-  readonly close: () => void;
-  readonly header: { readonly onClose?: () => void };
-};
+import type { AttachmentFileRouteParams, MarkdownDocument, WorkspaceFile } from "./fileRouteParams";
 
 function useOpenMarkdown() {
   const navigation = useNavigation();

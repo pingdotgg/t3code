@@ -64,6 +64,7 @@ export const makeProgressHistory = Effect.fn("ProgressHistory.make")(function* (
         ...row,
         pid: null,
         detail: null,
+        transferTarget: null,
         label: row.label.slice(0, 160),
         etaSeconds: null,
       });

@@ -218,8 +218,8 @@ describe("SidebarUpdatePill install", () => {
 
 describe("SidebarChromeFooter at the narrowest sidebar", () => {
   it.each([
-    ["one update button", "up-to-date", 6],
-    ["the manual update notice and Update everything", "manual", 7],
+    ["one update button", "up-to-date", 8],
+    ["the manual update notice and Update everything", "manual", 9],
   ] as const)("keeps every button inside with %s", async (_, status, count) => {
     await page.viewport(1280, 800);
     setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });

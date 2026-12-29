@@ -9,6 +9,7 @@ import {
   createStorageManager,
   storageTotals,
   storageTabs,
+  storageExplorerLabels as labels,
   storageBreadcrumbs,
   type StorageTab,
   type StorageManager,
@@ -42,6 +43,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { vcsEnvironment } from "../../state/vcs";
+import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
@@ -253,6 +255,17 @@ function StoragePanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="me-auto min-w-0 max-w-full">{diskPicker}</div>
           {accessCheck && <div className="order-last max-w-full sm:order-none">{accessCheck}</div>}
+          {disks.length > 1 && !scanning && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={cleaning || loading}
+              onClick={() => void manager.analyze(projects, disks, m, true)}
+            >
+              <HardDriveIcon />
+              {m(labels.scanAll)}
+            </Button>
+          )}
           <Button
             size="sm"
             variant={scanning ? "outline" : "default"}
@@ -418,6 +431,8 @@ function StorageScan({
   const m = useMessages();
   const canManage = useAtomValue(serverEnvironment.manageStorage.permissionAtom(environmentId));
   const {
+    search,
+    offset,
     folder: result,
     scanning,
     loading,
@@ -438,6 +453,53 @@ function StorageScan({
   const busy = scanning || loading || cleaning;
   return (
     <>
+      {result.indexId && (
+        <form
+          className="flex flex-wrap items-center gap-2 px-3 pt-3 sm:px-4"
+          data-broadcast-private
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = new FormData(event.currentTarget).get("search");
+            if (typeof value === "string" && value.trim()) void manager.search(value, m);
+            else void scan(result.mount);
+          }}
+        >
+          <div className="min-w-40 flex-1">
+            <Input
+              key={search ?? result.path}
+              name="search"
+              maxLength={256}
+              type="search"
+              defaultValue={search ?? ""}
+              placeholder={m(labels.search)}
+              aria-label={m(labels.search)}
+              disabled={busy}
+            />
+          </div>
+          <Button type="submit" size="sm" variant="outline" disabled={busy}>{gt`Search`}</Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={search === "" ? "secondary" : "ghost-muted"}
+            aria-pressed={search === ""}
+            onClick={() => void manager.search("", m)}
+            disabled={busy}
+          >
+            {m(labels.largest)}
+          </Button>
+          {search !== undefined && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost-muted"
+              onClick={() => void scan(result.mount)}
+              disabled={busy}
+            >
+              {m(labels.clear)}
+            </Button>
+          )}
+        </form>
+      )}
       <div className="space-y-1 px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <nav
@@ -487,7 +549,7 @@ function StorageScan({
                 <FileIcon className="size-4 shrink-0 text-muted-foreground" />
               )}
               <span dir="ltr" className="min-w-0 flex-1 truncate text-start">
-                {entry.name}
+                {search === undefined ? entry.name : entry.path}
               </span>
               {result.totalBytes > 0 && (
                 <span
@@ -536,7 +598,7 @@ function StorageScan({
                 environmentId={environmentId}
                 editable={canManage && !busy}
                 onCopy={() => copyToClipboard(entry.path)}
-                onChange={() => void scan(result.path)}
+                onChange={() => void manager.page(offset, m)}
               />
             </li>
           );
@@ -545,6 +607,26 @@ function StorageScan({
           <li className="px-4 py-3 text-sm text-muted-foreground">{gt`No items found.`}</li>
         )}
       </ul>
+      {(offset > 0 || result.nextOffset !== undefined) && (
+        <div className="flex justify-between gap-2 p-3">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !offset}
+            onClick={() => void manager.page(Math.max(0, offset - 100), m)}
+          >
+            {m(labels.previous)}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || result.nextOffset === undefined}
+            onClick={() => void manager.page(result.nextOffset!, m)}
+          >
+            {m(labels.next)}
+          </Button>
+        </div>
+      )}
     </>
   );
 }

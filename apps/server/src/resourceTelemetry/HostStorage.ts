@@ -27,7 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 import * as Config from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -40,6 +40,7 @@ import { createStorageEngine } from "./storageEngine.ts";
 import * as HostResources from "./HostResources.ts";
 import { makeStorageAnalysis } from "./storageAnalysis.ts";
 import {
+  indexedDirectory,
   analyzeStoragePath,
   directory,
   planStorageChange,
@@ -175,7 +176,7 @@ const make = Effect.gen(function* () {
         config.stateDir,
         config.secretsDir,
         path.join(home, ".t3"),
-        ...(selected === undefined && platform === "linux"
+        ...(platform === "linux"
           ? [path.join(environment.XDG_DATA_HOME || path.join(home, ".local", "share"), "Trash")]
           : []),
       ],
@@ -202,15 +203,37 @@ const make = Effect.gen(function* () {
     return { volumes, projectRoots, shells };
   });
 
-  const analyze: HostStorage["Service"]["analyze"] = Effect.fn("HostStorage.analyze")(function* (
-    input,
+  const { start, savedFolder, indexDir, ...analysis } = yield* makeStorageAnalysis();
+  const analyze = Effect.fn("HostStorage.analyze")(function* (
+    input: HostStorageAnalyzeInput,
+    fresh?: readonly HostStorageAnalysis[],
   ) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const version = yield* edits.withPermits(1)(Effect.sync(engine.version));
       const selected = (yield* storage(input.mount)).volumes[0]!;
+      const snapshot = fresh
+        ? fresh.find((folder) => folder.mount === input.mount)
+        : yield* savedFolder(input.mount);
+      // A worktree on a partially readable disk still needs an accurate local measurement.
+      const indexId = fresh && snapshot?.partial ? undefined : snapshot?.indexId;
+      const useIndex =
+        indexId &&
+        input.path !== APP_STORAGE_PATH &&
+        !(input.path && within(config.worktreesDir, input.path));
+      if (!useIndex && (input.search !== undefined || input.offset !== undefined))
+        return yield* new HostStorageError({
+          message: "Scan this disk before searching its index.",
+        });
       const result = yield* Effect.tryPromise({
-        try: (signal) => analyzeStoragePath(selected, input.path, config, signal),
-        catch: failed("Could not scan the selected folder. Check access and try again."),
+        try: (signal) =>
+          useIndex
+            ? indexedDirectory(selected, indexDir, indexId, input, signal)
+            : analyzeStoragePath(selected, input.path, config, signal),
+        catch: failed(
+          useIndex
+            ? "Cannot read the saved disk index. Rescan this disk."
+            : "Could not scan the selected folder. Check access and try again.",
+        ),
       });
       if (engine.version() === version) return result;
     }
@@ -367,11 +390,11 @@ const make = Effect.gen(function* () {
   )(function* (input, beforeChange) {
     return yield* DevCaches.cleanHostDevCaches(yield* cacheHost, input, recycle, beforeChange);
   }, edit);
-  const { start, ...analysis } = yield* makeStorageAnalysis();
-  const footprint = Effect.fn("HostStorage.footprint")(function* ({
-    volumes,
-    shells,
-  }: Effect.Success<ReturnType<typeof storage>>) {
+
+  const footprint = Effect.fn("HostStorage.footprint")(function* (
+    { volumes, shells }: Effect.Success<ReturnType<typeof storage>>,
+    fresh: readonly HostStorageAnalysis[],
+  ) {
     const vcs = yield* WorktreeManagement.WorktreeManagement;
     const volumeFor = (file: string) => volumes.find((volume) => within(volume.mount, file));
     const appVolume = volumeFor(config.baseDir);
@@ -430,7 +453,9 @@ const make = Effect.gen(function* () {
         const mount = volumeFor(entry.path)?.mount ?? null;
         const measured =
           mount && mount !== entry.path && !entry.prunable
-            ? yield* analyze({ mount, path: entry.path }).pipe(Effect.orElseSucceed(() => null))
+            ? yield* analyze({ mount, path: entry.path }, fresh).pipe(
+                Effect.orElseSucceed(() => null),
+              )
             : null;
         if (!measured || measured.partial) incomplete = true;
         worktrees.push({
@@ -450,37 +475,81 @@ const make = Effect.gen(function* () {
     mount,
     profiles,
     disk,
+    allDisks,
   }: HostStorageStartInput) {
     const targets = yield* storage();
-    if (!targets.volumes.some((volume) => volume.mount === mount))
+    const selected = targets.volumes.find((volume) => volume.mount === mount);
+    if (!selected)
       return yield* new HostStorageError({ message: "This disk is no longer available." });
-    const { folder, builds, dev, trees } = yield* Effect.all(
+    const volumes = [selected, ...(allDisks ? targets.volumes.filter((v) => v !== selected) : [])];
+    const index = (volume: Volume) =>
+      Effect.tryPromise({
+        try: async (signal) => {
+          await directory(volume, volume.mount);
+          const id = await engine.forVolume(volume).buildIndex(indexDir, signal);
+          return indexedDirectory(volume, indexDir, id, { mount: volume.mount }, signal);
+        },
+        catch: failed("Could not create a disk index. Check free space and access, then retry."),
+      });
+    if (allDisks && !engine.available)
+      return yield* new HostStorageError({
+        message: "Install the current resource monitor to scan all disks.",
+      });
+    const folders = engine.available
+      ? yield* Effect.forEach(volumes, (volume) =>
+          volume === selected
+            ? index(volume)
+            : index(volume).pipe(Effect.orElseSucceed(() => null)),
+        )
+      : [yield* analyze({ mount })];
+    const folder = folders[0]!;
+    const additionalFolders = folders.slice(1).filter((item) => item !== null);
+    const { builds, dev, trees } = yield* Effect.all(
       {
-        folder: analyze({ mount }),
         builds: profiles.length
-          ? scanBuildArtifacts({ profiles, ...(disk ? { roots: [mount] } : {}) }).pipe(
-              Effect.orElseSucceed(() => null),
-            )
+          ? scanBuildArtifacts({
+              profiles,
+              ...(disk ? { roots: volumes.map((v) => v.mount) } : {}),
+            }).pipe(Effect.orElseSucceed(() => null))
           : Effect.succeed(null),
         dev: scanHostDevCaches({}).pipe(Effect.orElseSucceed(() => null)),
-        trees: footprint(targets),
+        trees: footprint(targets, [folder, ...additionalFolders]),
       },
       { concurrency: 4 },
     );
     return {
       folder,
+      additionalFolders,
       builds,
       dev,
       profiles,
       disk,
       ...trees,
-      incomplete: trees.incomplete || !dev || (!!profiles.length && !builds),
+      incomplete:
+        additionalFolders.length + 1 !== volumes.length ||
+        trees.incomplete ||
+        !dev ||
+        (!!profiles.length && !builds),
     };
   });
   return HostStorage.of({
     ...analysis,
+    watchAnalysis: (mount) =>
+      analysis.watchAnalysis(mount).pipe(
+        Stream.mapEffect((state) => {
+          const report = state.report;
+          if (!report?.folder.indexId) return Effect.succeed(state);
+          // A drive can be replaced at the same mount while the server is offline.
+          return analyze({ mount }).pipe(
+            Effect.match({
+              onSuccess: (folder) => ({ ...state, report: { ...report, folder } }),
+              onFailure: (error) => ({ ...state, report: null, error: error.message }),
+            }),
+          );
+        }),
+      ),
     startAnalysis: Effect.fn("HostStorage.startAnalysis")((input: HostStorageStartInput) =>
-      start(input.mount, collect(input)),
+      start(input.mount, collect(input), input.allDisks),
     ),
     analyze,
     manage,

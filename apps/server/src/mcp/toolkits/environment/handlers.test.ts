@@ -35,6 +35,7 @@ import * as McpSignInNotices from "../../McpSignInNotices.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
+import * as WorktreeManagement from "../../../vcs/WorktreeManagement.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment:preferences");
@@ -304,7 +305,7 @@ it.effect("pairing and storage recheck local full access before changes", () =>
           changed++;
         }),
     });
-    const services = Layer.merge(
+    const services = Layer.mergeAll(
       Layer.succeed(HostStorage.HostStorage, storage),
       Layer.succeed(ThreadManagement.ThreadManagementService, {
         ...threads,
@@ -359,7 +360,7 @@ it.effect("pairing and storage recheck local full access before changes", () =>
         Stream.runCollect,
         Effect.map((results) => results.at(-1)?.result),
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provide(services),
+        Effect.provide(Layer.merge(WorktreeManagement.layer, services)),
       );
     const manage = (scope = local, confirm = true) =>
       toolkit.handle("t3_storage_manage", { ...item, confirm }).pipe(

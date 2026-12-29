@@ -102,7 +102,7 @@ function QueueSection({ steps, completed }: Steps & { completed: boolean }) {
   const gt = useGT();
   if (steps.length === 0) return null;
   return (
-    <TraceCollapsible defaultOpen>
+    <TraceCollapsible defaultOpen={!completed}>
       <TraceCollapsibleTrigger>
         <TraceLine>
           <TraceIcon>{completed ? <ListChecksIcon /> : <ListTodoIcon />}</TraceIcon>

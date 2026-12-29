@@ -1,8 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   progressOverview,
   progressRow,
   progressStrip,
+  transferDisplay,
+  transferPreferencesAtom,
 } from "@t3tools/client-runtime/progress-reporter";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
@@ -10,6 +12,7 @@ import { useGT, useMessages, part, plural } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeInDown, FadeOutUp, ReduceMotion } from "react-native-reanimated";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironmentQuery } from "../../state/query";
@@ -39,6 +42,56 @@ function DismissProgress({ onPress }: { onPress: () => void }) {
   );
 }
 
+function TransferDisplay({ task }: { task: ProgressTaskSnapshot }) {
+  const options = transferDisplay(task, useMessages());
+  const setPreferences = useAtomSet(transferPreferencesAtom);
+  const [open, setOpen] = useState(false);
+  if (!options) return null;
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        className="min-h-9 flex-row items-center gap-2"
+      >
+        <SymbolView
+          name="slider.horizontal.3"
+          size={14}
+          tintColorClassName="accent-foreground-muted"
+        />
+        <Text className="flex-1 text-xs text-foreground-secondary">{options.title}</Text>
+        <SymbolView
+          name={open ? "chevron.up" : "chevron.down"}
+          size={12}
+          tintColorClassName="accent-foreground-muted"
+        />
+      </Pressable>
+      {open && (
+        <>
+          {options.settings.map(({ key, label, checked }) => (
+            <View key={key} className="min-h-10 flex-row items-center gap-2">
+              <Text className="flex-1 text-xs">{label}</Text>
+              <ThemedSwitch
+                accessibilityLabel={label}
+                value={checked}
+                onValueChange={(value) => setPreferences((prev) => ({ ...prev, [key]: value }))}
+              />
+            </View>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setPreferences({})}
+            className="min-h-9 justify-center"
+          >
+            <Text className="text-xs text-foreground-secondary">{options.reset}</Text>
+          </Pressable>
+        </>
+      )}
+    </View>
+  );
+}
+
 function ProgressRow({
   row,
   lane,
@@ -63,7 +116,7 @@ function ProgressRow({
             lane ? "min-w-0 flex-1 font-t3-medium text-xs" : "min-w-0 flex-1 font-t3-medium text-sm"
           }
         >
-          {row.label}
+          {display.label}
         </Text>
         {lane && !!stats && <Text className="font-t3-medium text-2xs tabular-nums">{stats}</Text>}
         {action}
@@ -82,10 +135,10 @@ function ProgressRow({
       >
         <View className={`h-full rounded-full ${tone}`} style={{ width: display.width }} />
       </View>
-      {(!!row.detail || (!lane && !!stats)) && (
+      {(!!display.detail || (!lane && !!stats)) && (
         <View className="flex-row items-start gap-2">
           <Text className="min-w-0 flex-1 text-xs text-foreground-secondary" numberOfLines={2}>
-            {row.detail}
+            {display.detail}
           </Text>
           {!lane && !!stats && <Text className="font-t3-medium text-xs tabular-nums">{stats}</Text>}
         </View>
@@ -124,7 +177,7 @@ export function ProgressTaskRows({
   onOpen?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const [lanesExpanded, setLanesExpanded] = useState(true);
+  const [lanesExpanded, setLanesExpanded] = useState(task.ui?.presentation !== "compact");
   const lanes = task.lanes.length;
   const headerAction = (
     <View className="flex-row items-center gap-1">
@@ -174,6 +227,7 @@ export function ProgressTaskRows({
     <BuildBranch last={last}>
       <View className="rounded-2xl border border-border-subtle bg-grouped-card px-3 py-2.5">
         <ProgressRow row={task} action={headerAction} />
+        <TransferDisplay task={task} />
         {lanesExpanded && lanes > 0 && (
           <Animated.View entering={branchEnter} exiting={branchExit}>
             {task.lanes.map((lane, index) => (
@@ -193,16 +247,16 @@ export function ProgressTaskRows({
 function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
   const display = progressRow(task, useMessages());
   const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
-  const hasMeta = Boolean(task.detail || metrics);
+  const hasMeta = Boolean(display.detail || metrics);
   const lanes = task.lanes.length;
-  if (!hasMeta && lanes === 0) return null;
+  if (!hasMeta && !display.transfer && lanes === 0) return null;
   return (
     <View className="gap-2 border-t border-border-subtle px-2.5 py-2">
       {hasMeta && (
         <View className="gap-0.5">
-          {!!task.detail && (
+          {!!display.detail && (
             <Text className="text-xs text-foreground-secondary" numberOfLines={2}>
-              {task.detail}
+              {display.detail}
             </Text>
           )}
           {!!metrics && (
@@ -210,6 +264,7 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
           )}
         </View>
       )}
+      <TransferDisplay task={task} />
       {lanes > 0 && (
         <View className="gap-1.5">
           {task.lanes.map((lane) => (
@@ -327,8 +382,14 @@ export function ThreadProgressCard({
   );
   const allowed = useAtomValue(serverEnvironment.dismissProgressTask.permissionAtom(environmentId));
   const dismiss = useAtomCommand(serverEnvironment.dismissProgressTask, { reportFailure: false });
-  const view = progressOverview(query.data?.tasks ?? [], useMessages(), threadId);
-  const [expanded, setExpanded] = useState(false);
+  const view = progressOverview(
+    query.data?.tasks ?? [],
+    useMessages(),
+    threadId,
+    useAtomValue(transferPreferencesAtom),
+  );
+  const [userExpanded, setExpanded] = useState<boolean>();
+  const expanded = userExpanded ?? view.defaultExpanded;
   if (!view.tasks.length) return null;
 
   function dismissAction(task: ProgressTaskSnapshot) {

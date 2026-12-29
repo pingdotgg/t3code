@@ -1811,6 +1811,8 @@ describe("findLatestTaskList", () => {
       })!;
       return taskProgressLabels(progress, true, true, mSource, environmentId, overrides);
     };
+    expect(report(35).visibleRows.map((row) => row.value)).toEqual([35, 24]);
+    expect(report(35).percent).toBe(53);
     const { rows } = report(35);
     expect(rows.map((row) => row.value)).toEqual([100, 35, 24]);
     expect(rows[1]?.agent?.source.childThreadId).toBe(agent.childThreadId);

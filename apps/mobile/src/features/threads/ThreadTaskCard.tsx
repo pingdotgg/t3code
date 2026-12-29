@@ -89,6 +89,7 @@ function Checklist({
   environmentId: EnvironmentId;
 }) {
   const m = useMessages();
+  const [showCompleted, setShowCompleted] = useState(false);
   const [expanded, setExpanded] = useState(details);
   const showPercent = useAtomValue(
     mobilePreferencesAtom,
@@ -98,7 +99,15 @@ function Checklist({
   const overrides = useAtomValue(mobilePreferencesAtom, (result) =>
     AsyncResult.isSuccess(result) ? result.value.taskPercentageOverrides : undefined,
   );
-  const labels = taskProgressLabels(progress, expanded, showPercent, m, environmentId, overrides);
+  const labels = taskProgressLabels(
+    progress,
+    expanded,
+    showPercent,
+    m,
+    environmentId,
+    overrides,
+    showCompleted,
+  );
   const edit = (row: TaskRow) => {
     void Dialog.prompt({
       title: row.step.text,
@@ -170,7 +179,7 @@ function Checklist({
   );
   const rows = expanded && (
     <View className="gap-2 px-3 pb-3 pt-1">
-      {labels.rows.map((row) => {
+      {labels.visibleRows.map((row) => {
         const { step } = row;
         return (
           <View key={step.id} className="flex-row items-center gap-2">
@@ -229,6 +238,21 @@ function Checklist({
           </View>
         );
       })}
+      {progress.done > 0 && (
+        <Pressable
+          onPress={() => setShowCompleted(!showCompleted)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showCompleted }}
+          className="min-h-10 flex-row items-center gap-1"
+        >
+          <SymbolView
+            name={showCompleted ? "chevron.up" : "chevron.down"}
+            size={12}
+            tintColorClassName="accent-foreground-muted"
+          />
+          <Text className="text-xs text-foreground-muted">{labels.completedLabel}</Text>
+        </Pressable>
+      )}
     </View>
   );
   if (details)

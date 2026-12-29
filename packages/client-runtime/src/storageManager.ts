@@ -33,7 +33,18 @@ export function storageBreadcrumbs(mount: string, path: string) {
   return crumbs;
 }
 
+export const storageExplorerLabels = {
+  scanAll: msg("Scan all disks"),
+  search: msg("Search this disk"),
+  largest: msg("Largest files"),
+  previous: msg("Previous"),
+  next: msg("Next"),
+  clear: msg("Clear search"),
+};
+
 interface Explorer {
+  search: string | undefined;
+  offset: number;
   folder: HostStorageAnalysis | null;
   error: string | null;
   opening: boolean;
@@ -61,6 +72,8 @@ export function createStorageManager(
   let lastStatus: HostStorageAnalysisState | null = null;
   let starting: Promise<number | null> | null = null;
   let explorer: Explorer = {
+    search: undefined,
+    offset: 0,
     folder: null,
     error: null,
     opening: false,
@@ -142,7 +155,7 @@ export function createStorageManager(
     );
     if (result._tag === "Failure") update({ error: atomCommandFailureMessage(result, m) });
   }
-  async function open(path: string | undefined, m: M) {
+  async function open(path: string | undefined, m: M, search?: string, offset = 0) {
     if (!registry.get(server.analyzeStorage.permissionAtom(environmentId))) return;
     pending?.abort();
     const request = new AbortController();
@@ -151,14 +164,22 @@ export function createStorageManager(
     const response = await runAtomCommand(
       registry,
       server.analyzeStorage,
-      { environmentId, input: path === undefined ? { mount } : { mount, path } },
+      {
+        environmentId,
+        input: {
+          mount,
+          ...(path === undefined ? {} : { path }),
+          ...(search === undefined ? {} : { search }),
+          ...(offset === 0 ? {} : { offset }),
+        },
+      },
       { signal: request.signal, reportFailure: false },
     );
     if (request.signal.aborted) return;
     pending = null;
     update(
       response._tag === "Success"
-        ? { folder: response.value, opening: false }
+        ? { folder: response.value, opening: false, search, offset }
         : { error: atomCommandFailureMessage(response, m), opening: false },
     );
   }
@@ -166,6 +187,7 @@ export function createStorageManager(
     _projects: readonly EnvironmentProject[],
     _disks: HostStorageSummary["disks"],
     m: M,
+    allDisks = false,
   ) {
     if (
       state.scanning ||
@@ -181,7 +203,7 @@ export function createStorageManager(
       server.startStorageAnalysis,
       {
         environmentId,
-        input: { mount, profiles, disk },
+        input: { mount, profiles, disk, ...(allDisks ? { allDisks } : {}) },
       },
       { reportFailure: false },
     ).then((result) => {
@@ -224,7 +246,7 @@ export function createStorageManager(
           }
         }
         update({
-          ...(changed ? { folder: report?.folder ?? null } : {}),
+          ...(changed ? { folder: report?.folder ?? null, search: undefined, offset: 0 } : {}),
           opening: pending !== null,
           error,
           loading: false,
@@ -243,6 +265,8 @@ export function createStorageManager(
     footprint,
     analyze,
     clear,
+    search: (value: string, m: M) => open(mount, m, value.trim().slice(0, 256)),
+    page: (offset: number, m: M) => open(explorer.folder?.path, m, explorer.search, offset),
     open,
     cancel,
     getSnapshot: () => state,

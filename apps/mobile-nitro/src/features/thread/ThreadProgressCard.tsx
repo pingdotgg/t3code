@@ -1,8 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   progressOverview,
   progressRow,
   progressStrip,
+  transferDisplay,
+  transferPreferencesAtom,
 } from "@t3tools/client-runtime/progress-reporter";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -23,6 +25,7 @@ import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { Switch } from "../../ui/Switch.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme, type Theme } from "../../ui/theme.ts";
@@ -48,6 +51,57 @@ function DismissProgress({ onPress }: { onPress: () => void }) {
     >
       <Icon name="xmark" size={12} color={theme.muted} />
     </Pressable>
+  );
+}
+
+function TransferDisplay({ task }: { task: ProgressTaskSnapshot }) {
+  const theme = useTheme();
+  const options = transferDisplay(task, useMessages());
+  const setPreferences = useAtomSet(transferPreferencesAtom);
+  const [open, setOpen] = useState(false);
+  if (!options) return null;
+  return (
+    <View>
+      <Pressable
+        accessibilityTitle={options.title}
+        onPress={() => setOpen(!open)}
+        layout={{ minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8 }}
+      >
+        <Icon name="slider.horizontal.3" size={14} color={theme.muted} />
+        <Text layout={{ flex: 1 }} fontSize={12} color={theme.secondary}>
+          {options.title}
+        </Text>
+        <Icon name={open ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
+      </Pressable>
+      {open && (
+        <>
+          {options.settings.map(({ key, label, checked }) => (
+            <View
+              key={key}
+              layout={{ minHeight: 40, flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <Text layout={{ flex: 1 }} fontSize={13} color={theme.foreground}>
+                {label}
+              </Text>
+              <Switch
+                accessibilityTitle={label}
+                value={checked}
+                onChange={(value) => setPreferences((prev) => ({ ...prev, [key]: value }))}
+              />
+            </View>
+          ))}
+          <Pressable
+            accessibilityTitle={options.reset}
+            onPress={() => setPreferences({})}
+            layout={{ minHeight: 36, justifyContent: "center" }}
+          >
+            <Text fontSize={12} color={theme.secondary}>
+              {options.reset}
+            </Text>
+          </Pressable>
+        </>
+      )}
+    </View>
   );
 }
 
@@ -77,7 +131,7 @@ function ProgressRow({
           fontWeight="medium"
           color={theme.foreground}
         >
-          {row.label}
+          {display.label}
         </Text>
         {lane && !!stats && (
           <Text font={monoFont} fontSize={11} color={theme.foreground}>
@@ -95,7 +149,7 @@ function ProgressRow({
           style={{ background: color, cornerRadius: 2 }}
         />
       </View>
-      {(!!row.detail || (!lane && !!stats)) && (
+      {(!!display.detail || (!lane && !!stats)) && (
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           <Text
             layout={{ flex: 1, minWidth: 0 }}
@@ -103,7 +157,7 @@ function ProgressRow({
             color={theme.secondary}
             numberOfLines={2}
           >
-            {row.detail ?? ""}
+            {display.detail}
           </Text>
           {!lane && !!stats && (
             <Text font={monoFont} fontSize={12} color={theme.foreground}>
@@ -159,7 +213,8 @@ function BuildBranch({ last, children }: { last: boolean; children: ReactNode })
 }
 
 function useBuildExpansion(initial: boolean) {
-  const [state, setState] = useState<"open" | "closing" | "closed">(initial ? "open" : "closed");
+  const [choice, setState] = useState<"open" | "closing" | "closed">();
+  const state = choice ?? (initial ? "open" : "closed");
   const ref = useRef<ViewRef | null>(null);
   // Nitro animates the mounted native view. Keep it attached through the short exit.
   useLayoutEffect(() => {
@@ -185,7 +240,7 @@ function useBuildExpansion(initial: boolean) {
     ref,
     expanded: state === "open",
     visible: state !== "closed",
-    toggle: () => setState((current) => (current === "open" ? "closing" : "open")),
+    toggle: () => setState(state === "open" ? "closing" : "open"),
   };
 }
 
@@ -202,7 +257,7 @@ export function ProgressTaskRows({
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const subtree = useBuildExpansion(true);
+  const subtree = useBuildExpansion(task.ui?.presentation !== "compact");
   const lanesExpanded = subtree.expanded;
   const lanes = task.lanes.length;
   const headerAction = (
@@ -255,6 +310,7 @@ export function ProgressTaskRows({
         style={{ background: theme.groupedCard, borderColor: theme.borderSubtle, cornerRadius: 16 }}
       >
         <ProgressRow row={task} action={headerAction} />
+        <TransferDisplay task={task} />
         {lanes > 0 && subtree.visible && (
           <View ref={subtree.ref} layout={{ paddingTop: 2 }}>
             {task.lanes.map((lane, index) => (
@@ -278,18 +334,18 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
   const display = progressRow(task, useMessages());
   const theme = useTheme();
   const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
-  const hasMeta = Boolean(task.detail || metrics);
+  const hasMeta = Boolean(display.detail || metrics);
   const lanes = task.lanes.length;
-  if (!hasMeta && lanes === 0) return null;
+  if (!hasMeta && !display.transfer && lanes === 0) return null;
   return (
     <View>
       <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
       <View layout={{ paddingHorizontal: 10, paddingVertical: 8, gap: 8 }}>
         {hasMeta && (
           <View layout={{ gap: 2 }}>
-            {!!task.detail && (
+            {!!display.detail && (
               <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
-                {task.detail}
+                {display.detail}
               </Text>
             )}
             {!!metrics && (
@@ -299,6 +355,7 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
             )}
           </View>
         )}
+        <TransferDisplay task={task} />
         {lanes > 0 && (
           <View layout={{ gap: 6 }}>
             {task.lanes.map((lane) => (
@@ -454,8 +511,9 @@ export function ThreadProgressCard({
     AsyncResult.isSuccess(result) ? result.value.tasks : [],
     m,
     threadId,
+    useAtomValue(transferPreferencesAtom),
   );
-  const tree = useBuildExpansion(false);
+  const tree = useBuildExpansion(view.defaultExpanded);
   const expanded = tree.expanded;
   if (!view.tasks.length) return null;
 

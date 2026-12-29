@@ -15,6 +15,7 @@ import {
   createStorageManager,
   storageTabs,
   storageTotals,
+  storageExplorerLabels as labels,
   storageBreadcrumbs,
   type StorageTab,
   type StorageManager,
@@ -117,6 +118,23 @@ export function StorageAnalysis({
     setLimit(50);
     void manager.open(next, m);
   };
+  const searchDisk = (value: string) => {
+    setLimit(50);
+    void manager.search(value, m);
+  };
+  const searchPrompt = async () => {
+    const value = await prompt({
+      title: m(labels.search),
+      message: mount,
+      initialValue: state.search ?? "",
+      confirmText: m(msg("Search")),
+    });
+    if (value !== undefined) searchDisk(value);
+  };
+  const page = (offset: number) => {
+    setLimit(50);
+    void manager.page(offset, m);
+  };
   const manage = async (entry: HostStorageEntry, action: HostStorageManageInput["action"]) => {
     const controller = active.current;
     const revision = entry.revision;
@@ -177,7 +195,7 @@ export function StorageAnalysis({
           ? m(msg("Update the client and server to compatible versions."))
           : atomCommandFailureMessage(response, m),
       );
-    open(path);
+    void manager.page(state.offset, m);
   };
   const time = (ms: number) =>
     new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -237,6 +255,15 @@ export function StorageAnalysis({
               disabled={busy || state.cleaning || loading}
               onPress={scanning ? manager.cancel : refresh}
             />
+            {disks.length > 1 && !scanning && (
+              <Button
+                compact
+                label={m(labels.scanAll)}
+                tone="secondary"
+                disabled={blocked}
+                onPress={() => void manager.analyze(projects, disks, m, true)}
+              />
+            )}
             {completedAt !== null && canClear && (
               <Button
                 compact
@@ -329,6 +356,41 @@ export function StorageAnalysis({
               {formatBytes(folder.totalBytes)}
             </Text>
           </View>
+          {folder.indexId && (
+            <View
+              layout={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 6,
+                paddingHorizontal: 12,
+                paddingBottom: 8,
+              }}
+            >
+              <Button
+                compact
+                label={state.search || m(labels.search)}
+                tone="secondary"
+                disabled={blocked}
+                onPress={searchPrompt}
+              />
+              <Button
+                compact
+                label={m(labels.largest)}
+                tone={state.search === "" ? "primary" : "secondary"}
+                disabled={blocked}
+                onPress={() => searchDisk("")}
+              />
+              {state.search !== undefined && (
+                <Button
+                  compact
+                  label={m(labels.clear)}
+                  tone="text"
+                  disabled={blocked}
+                  onPress={() => open(mount)}
+                />
+              )}
+            </View>
+          )}
           {folder.partial && (
             <TextBlock lines={[m(msg("Partial results. Some files could not be measured."))]} />
           )}
@@ -341,7 +403,7 @@ export function StorageAnalysis({
               <View layout={{ flex: 1 }}>
                 <GroupedRow
                   icon={entry.directory ? "folder" : "doc.on.doc"}
-                  title={entry.name}
+                  title={state.search === undefined ? entry.name : entry.path}
                   detail={
                     folder.partial && entry.bytes === 0
                       ? m(msg("Unknown"))
@@ -390,6 +452,32 @@ export function StorageAnalysis({
           {folder.entries.length > limit ? (
             <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 50)} />
           ) : null}
+          {(state.offset > 0 || folder.nextOffset !== undefined) && (
+            <View
+              layout={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 6,
+                paddingHorizontal: 12,
+                paddingBottom: 8,
+              }}
+            >
+              <Button
+                compact
+                label={m(labels.previous)}
+                tone="secondary"
+                disabled={blocked || !state.offset}
+                onPress={() => page(Math.max(0, state.offset - 100))}
+              />
+              <Button
+                compact
+                label={m(labels.next)}
+                tone="secondary"
+                disabled={blocked || folder.nextOffset === undefined}
+                onPress={() => page(folder.nextOffset!)}
+              />
+            </View>
+          )}
         </GroupedSection>
       )}
     </View>

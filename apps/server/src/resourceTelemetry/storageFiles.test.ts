@@ -66,17 +66,30 @@ describe("host storage", () => {
       const { root, path, at, volume, fs } = yield* fixture;
       const { mount } = volume;
       yield* fs.writeFileString(at("keep"), "contents");
-      const folder = yield* scan(volume);
+      const folder = { ...(yield* scan(volume)), indexId: "a".repeat(64) };
+      const otherMount = path.join(root, "other");
+      const other = {
+        ...folder,
+        mount: otherMount,
+        path: otherMount,
+        entries: [],
+        indexId: "b".repeat(64),
+      };
       const make = makeStorageAnalysis().pipe(
         Effect.provide(Config.layerTest(root, path.join(root, "state"))),
       );
       const host = yield* make;
+      yield* fs.makeDirectory(host.indexDir, { recursive: true });
+      const database = (id: string) => path.join(host.indexDir, id + ".sqlite");
+      yield* fs.writeFileString(database(folder.indexId), "first");
+      yield* fs.writeFileString(database(other.indexId), "second");
       const current = (manager: typeof host) =>
         manager.watchAnalysis(mount).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
       expect(yield* current(host)).toEqual({ startedAt: null, report: null, error: null });
       const gate = yield* Deferred.make<void>();
       const scanResult = {
         folder,
+        additionalFolders: [other],
         builds: null,
         dev: null,
         profiles: [],
@@ -86,10 +99,11 @@ describe("host storage", () => {
         incomplete: true,
       };
       const startedAt = yield* Effect.scoped(
-        host.start(mount, Deferred.await(gate).pipe(Effect.as(scanResult))),
+        host.start(mount, Deferred.await(gate).pipe(Effect.as(scanResult)), true),
       );
       expect((yield* current(host)).startedAt).toBe(startedAt);
       expect(yield* host.start(mount, Effect.die("must not run twice"))).toBe(startedAt);
+      expect(yield* host.start(otherMount, Effect.die("already included"))).toBe(startedAt);
       yield* Deferred.succeed(gate, undefined);
       const done = yield* host.watchAnalysis(mount).pipe(
         Stream.filter((value) => value.startedAt === null),
@@ -109,6 +123,9 @@ describe("host storage", () => {
       expect(yield* current(restarted)).toEqual(done);
       yield* restarted.clearAnalysis(mount, done.report.completedAt);
       expect((yield* current(yield* make)).report).toBeNull();
+      expect(yield* fs.exists(database(folder.indexId))).toBe(false);
+      expect(yield* fs.exists(database(other.indexId))).toBe(true);
+      expect(yield* (yield* make).savedFolder(otherMount)).toEqual(other);
       expect(yield* fs.readFileString(at("keep"))).toBe("contents");
     }).pipe(Effect.provide(NodeServices.layer)),
   );

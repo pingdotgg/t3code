@@ -165,3 +165,43 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
     .element(screen.getByRole("link", { name: "Open thread for AK Code Release" }))
     .toHaveAttribute("href", "/test/thread");
 });
+
+it("applies transfer defaults, keeps per-file overrides, and lets the user reset them", async () => {
+  const task: ProgressTaskSnapshot = {
+    ...build("release", "Release assets", [], 5, 1, 1, 1),
+    kind: "download",
+    transferTarget: "cdn.example.com",
+    ui: { presentation: "expanded", showSpeed: false, showResources: false, showEta: false },
+    current: 1024,
+    total: 2048,
+    unit: "B",
+    rate: 512,
+    rateUnit: "B/s",
+    etaSeconds: 2,
+    lanes: [
+      {
+        ...lane("app.zip", "Resuming", 50, 2, 512, 12, 1),
+        ui: { showEta: true },
+        rateUnit: "B/s",
+      },
+    ],
+  };
+  const view = (
+    <ProgressOverview tasks={[task]} environmentId={EnvironmentId.make("test")} threadId="thread" />
+  );
+  await using screen = await render(view);
+  const summary = screen.getByRole("button", { name: /Download · Release assets/ });
+  await expect.element(summary).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("cdn.example.com")).toBeVisible();
+  await expect.element(screen.getByText("1.0 KB / 2.0 KB")).toBeVisible();
+  await expect.element(screen.getByText("ETA 2s")).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/CPU|RAM|512 B\/s/);
+  await screen.getByRole("button", { name: "Transfer display" }).click();
+  await screen.getByRole("menuitemcheckbox", { name: "Speed" }).click();
+  await expect.element(screen.getByText(/1.0 KB \/ 2.0 KB · 512 B\/s/)).toBeVisible();
+  await screen.getByRole("menuitem", { name: "Reset to defaults" }).click();
+  await expect.element(screen.getByText("1.0 KB / 2.0 KB")).toBeVisible();
+  await summary.click();
+  await screen.rerender(view);
+  await expect.element(summary).toHaveAttribute("aria-expanded", "false");
+});

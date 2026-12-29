@@ -17,9 +17,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Config from "../config.ts";
 
-const maxReports = 8;
+const maxReports = 64;
 const maxReportBytes = 2 * 1024 * 1024;
-const maxFileBytes = 8 * 1024 * 1024;
+const maxFileBytes = 32 * 1024 * 1024;
 const savedReports = Schema.fromJsonString(
   Schema.Array(HostStorageReport).check(Schema.isMaxLength(maxReports)),
 );
@@ -27,9 +27,18 @@ const decode = Schema.decodeUnknownEffect(savedReports);
 const encode = Schema.encodeEffect(Schema.fromJsonString(HostStorageReport));
 const isHostStorageError = Schema.is(HostStorageError);
 
+type ScanResult = Omit<HostStorageReport, "startedAt" | "completedAt"> & {
+  readonly additionalFolders?: readonly HostStorageReport["folder"][];
+};
+
 interface State {
   readonly reports: readonly HostStorageReport[];
-  readonly active: { mount: string; startedAt: number; fiber: Fiber.Fiber<void> } | null;
+  readonly active: {
+    allDisks: boolean;
+    mount: string;
+    startedAt: number;
+    fiber: Fiber.Fiber<void>;
+  } | null;
   readonly failure: { mount: string; message: string } | null;
 }
 
@@ -39,6 +48,18 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
   const path = yield* Path.Path;
   const config = yield* Config.ServerConfig;
   const filePath = path.join(config.stateDir, "storage-analysis-v1.json");
+  const indexDir = path.join(config.stateDir, "storage-index");
+  const prune = Effect.fn("HostStorage.pruneIndexes")(function* (
+    reports: readonly HostStorageReport[],
+  ) {
+    const keep = new Set(reports.map((report) => report.folder.indexId + ".sqlite"));
+    const files = yield* fs.readDirectory(indexDir).pipe(Effect.orElseSucceed(() => []));
+    for (const file of files) {
+      if (/^[a-f0-9]{64}\.sqlite$/.test(file) && !keep.has(file)) {
+        yield* fs.remove(path.join(indexDir, file)).pipe(Effect.ignore);
+      }
+    }
+  });
   const lock = yield* Semaphore.make(1);
   const state = yield* Effect.gen(function* () {
     const reports = yield* fs.stat(filePath).pipe(
@@ -85,7 +106,7 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
       Effect.map(state, (ref) =>
         SubscriptionRef.changes(ref).pipe(
           Stream.map(({ active, failure, reports }): HostStorageAnalysisState => ({
-            startedAt: active?.mount === mount ? active.startedAt : null,
+            startedAt: active?.allDisks || active?.mount === mount ? active.startedAt : null,
             report: reports.find((entry) => entry.folder.mount === mount) ?? null,
             error: failure?.mount === mount ? failure.message : null,
           })),
@@ -99,25 +120,36 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
   const finish = Effect.fn("HostStorage.finishAnalysis")(function* (
     mount: string,
     startedAt: number,
-    exit: Exit.Exit<Omit<HostStorageReport, "startedAt" | "completedAt">, HostStorageError>,
+    exit: Exit.Exit<ScanResult, HostStorageError>,
   ) {
     const ref = yield* state;
     const { reports } = yield* SubscriptionRef.get(ref);
     const failed = (message: string) =>
       SubscriptionRef.set(ref, { reports, active: null, failure: { mount, message } });
     if (Exit.isFailure(exit)) {
+      yield* prune(reports);
       if (Cause.hasInterruptsOnly(exit.cause))
         return yield* SubscriptionRef.set(ref, { reports, active: null, failure: null });
       const error = Cause.squash(exit.cause);
       return yield* failed(isHostStorageError(error) ? error.message : "Storage analysis failed.");
     }
     const completedAt = yield* Clock.currentTimeMillis;
-    const report = { ...exit.value, startedAt, completedAt };
-    yield* persist([report, ...reports.filter((item) => item.folder.mount !== mount)]).pipe(
+    const { additionalFolders = [], ...selected } = exit.value;
+    const next = [selected.folder, ...additionalFolders].map((folder) => ({
+      ...selected,
+      folder,
+      startedAt,
+      completedAt,
+      ...(folder.mount === mount ? {} : { builds: null, profiles: [], disk: false }),
+    }));
+    const replaced = new Set(next.map((item) => item.folder.mount));
+    yield* persist([...next, ...reports.filter((item) => !replaced.has(item.folder.mount))]).pipe(
       Effect.matchEffect({
-        onFailure: (error) => failed(error.message),
+        onFailure: (error) => prune(reports).pipe(Effect.andThen(failed(error.message))),
         onSuccess: (saved) =>
-          SubscriptionRef.set(ref, { reports: saved, active: null, failure: null }),
+          SubscriptionRef.set(ref, { reports: saved, active: null, failure: null }).pipe(
+            Effect.andThen(prune(saved)),
+          ),
       }),
     );
   }, lock.withPermits(1));
@@ -126,16 +158,13 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
   const start = Effect.fn("HostStorage.startBackgroundScan")(
     function* <R>(
       mount: string,
-      scan: Effect.Effect<
-        Omit<HostStorageReport, "startedAt" | "completedAt">,
-        HostStorageError,
-        R
-      >,
+      scan: Effect.Effect<ScanResult, HostStorageError, R>,
+      allDisks = false,
     ) {
       const ref = yield* state;
       const { active, reports } = yield* SubscriptionRef.get(ref);
       if (active) {
-        if (active.mount === mount) return active.startedAt;
+        if (active.allDisks || (active.mount === mount && !allDisks)) return active.startedAt;
         return yield* new HostStorageError({
           message: "Storage analysis is already running on another disk.",
         });
@@ -148,7 +177,7 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
         Effect.forkIn(scope, { uninterruptible: true }),
       );
       yield* SubscriptionRef.set(ref, {
-        active: { mount, startedAt, fiber },
+        active: { mount, startedAt, fiber, allDisks },
         reports,
         failure: null,
       });
@@ -163,7 +192,7 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
     startedAt: number,
   ) {
     const { active } = yield* SubscriptionRef.get(yield* state);
-    if (active?.mount === mount && active.startedAt === startedAt)
+    if ((active?.allDisks || active?.mount === mount) && active.startedAt === startedAt)
       yield* Fiber.interrupt(active.fiber);
   });
 
@@ -171,7 +200,7 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
     function* (mount: string, completedAt: number) {
       const ref = yield* state;
       const current = yield* SubscriptionRef.get(ref);
-      if (current.active?.mount === mount)
+      if (current.active)
         return yield* new HostStorageError({
           message: "Cancel storage analysis before clearing results.",
         });
@@ -180,6 +209,7 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
       );
       if (reports.length === current.reports.length) return;
       yield* persist(reports);
+      yield* prune(reports);
       yield* SubscriptionRef.set(ref, {
         ...current,
         reports,
@@ -190,5 +220,9 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
     lock.withPermits(1),
   );
 
-  return { watchAnalysis, start, cancelAnalysis, clearAnalysis };
+  const savedFolder = Effect.fn("HostStorage.savedFolder")(function* (mount: string) {
+    const { reports } = yield* SubscriptionRef.get(yield* state);
+    return reports.find((report) => report.folder.mount === mount)?.folder;
+  });
+  return { watchAnalysis, start, cancelAnalysis, clearAnalysis, savedFolder, indexDir };
 });

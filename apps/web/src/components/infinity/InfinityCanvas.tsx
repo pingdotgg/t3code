@@ -119,8 +119,15 @@ export function InfinityCanvas() {
   });
   const setCamera = (next: InfinityCamera) =>
     setState((current) => setInfinityDesktopCamera(current, id, next));
-  const zoom = (factor: number, x = metrics.width / 2, y = metrics.height / 2) =>
-    setCamera(zoomInfinityCameraAt(camera, x, y, camera.zoom * factor));
+  const zoom = (factor: number, x?: number, y?: number) =>
+    setCamera(
+      zoomInfinityCameraAt(
+        camera,
+        x ?? metrics.width / 2,
+        y ?? metrics.height / 2,
+        camera.zoom * factor,
+      ),
+    );
   const reveal = (pane: InfinityPane) =>
     setState((current) =>
       setInfinityDesktopCamera(

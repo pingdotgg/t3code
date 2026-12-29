@@ -395,6 +395,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "question-respond",
   ),
   t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
+  t3_update_tasks: tool(["Update", "Updating", "Updated", "the task list"], "queue-edit"),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),

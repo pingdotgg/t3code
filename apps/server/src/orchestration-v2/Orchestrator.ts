@@ -8,6 +8,7 @@ import {
   type ProviderSessionId,
   type ProviderThreadId,
   CommandId,
+  PlanId,
   MessageId,
   RunId,
   RuntimeRequestId,
@@ -964,6 +965,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "prepared-run.retry":
     case "subagent.stop":
     case "run.interrupt":
+    case "run.tasks.update":
     case "run.output.submit":
     case "queued-message.promote-to-steer":
     case "queued-run.start":
@@ -15540,6 +15542,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return queuedMessage?.delegatedCompletion?.parentRunId;
   });
 
+  const dispatchRunTasks = Effect.fn("Orchestrator.dispatchRunTasks")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.tasks.update" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const {
+      thread,
+      runs: [run],
+    } = yield* loadProjectionForCommand(command, ["runs"], { runIds: [command.runId] });
+    if (
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      !run?.rootNodeId ||
+      !isActiveRun(run) ||
+      (yield* stopReachedRun(command, command.threadId, run.id))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Only an active turn can report its tasks.",
+      });
+    }
+    const steps = command.steps.map((step, index) => ({
+      ...step,
+      id: `step-${index + 1}`,
+      ...(step.status === "completed" ? { percent: 100 } : {}),
+    }));
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "plan.updated",
+      threadId: thread.id,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        id: PlanId.make(`plan:tasks:${run.id}`),
+        kind: "todo_list",
+        threadId: thread.id,
+        runId: run.id,
+        reportedByRunId: run.id,
+        nodeId: run.rootNodeId,
+        status: steps.every((step) => step.status === "completed") ? "completed" : "active",
+        steps,
+      },
+    });
+  });
+
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
     command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.output.submit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -20569,6 +20620,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
+        break;
+      case "run.tasks.update":
+        yield* dispatchRunTasks(command, events);
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);

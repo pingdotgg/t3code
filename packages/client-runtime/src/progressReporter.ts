@@ -2,6 +2,7 @@ import type {
   ProgressLaneSnapshot,
   ProgressResourceUsage,
   ProgressTaskSnapshot,
+  ProgressUiOptions,
 } from "@t3tools/contracts/progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import {
@@ -11,7 +12,77 @@ import {
   formatProgressRate,
   summarizeProgress,
 } from "@t3tools/shared/progressReporter";
+import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, part, plural } from "gt-i18n";
+
+type TransferPreferences = Omit<ProgressUiOptions, "presentation">;
+export const transferPreferencesAtom = Atom.make<TransferPreferences>({}).pipe(Atom.keepAlive);
+
+function isTransfer(row: ProgressLaneSnapshot) {
+  return (
+    row.kind === "upload" ||
+    row.kind === "download" ||
+    (!row.kind &&
+      (row.unit === "B" ||
+        row.unit === "bytes" ||
+        row.rateUnit === "B/s" ||
+        row.rateUnit === "bytes/s"))
+  );
+}
+
+export function transferDisplay(task: ProgressTaskSnapshot, m: M) {
+  const row = isTransfer(task) ? task : task.lanes.find(isTransfer);
+  if (!row) return null;
+  const settings = [
+    ["showBytes", msg("Bytes transferred")],
+    ["showSpeed", msg("Speed")],
+    ["showEta", msg("Time remaining")],
+    ["showResources", msg("System resources")],
+  ] as const;
+  return {
+    title: m(msg("Transfer display")),
+    reset: m(msg("Reset to defaults")),
+    settings: settings.map(([key, label]) => ({
+      key,
+      label: m(label),
+      checked: row.ui?.[key] !== false,
+    })),
+  };
+}
+
+function transferLabel(row: ProgressLaneSnapshot, m: M) {
+  if (row.kind === "upload") return m(msg("Upload"));
+  if (row.kind === "download") return m(msg("Download"));
+  return "";
+}
+
+// Apply display choices before computing summaries so hidden metrics stay out of aggregates
+// and accessibility labels. The server's snapshots always keep the original measurements.
+export function progressDisplayTask(task: ProgressTaskSnapshot, preferences?: TransferPreferences) {
+  if (!task.ui && !isTransfer(task) && !task.lanes.some((lane) => lane.ui || isTransfer(lane))) {
+    return task;
+  }
+  const first = task.lanes[0];
+  const kind =
+    task.kind ??
+    (first?.kind && task.lanes.every((lane) => lane.kind === first.kind) ? first.kind : undefined);
+  const transfer = isTransfer(task) || kind === "upload" || kind === "download";
+  const defaults = task.ui ?? (task.lanes.length === 1 ? first?.ui : undefined);
+  const present = (row: ProgressLaneSnapshot) => {
+    const local = transfer || isTransfer(row) ? preferences : undefined;
+    if (!row.ui && !defaults && !local) return row;
+    const ui = { ...defaults, ...row.ui, ...local };
+    return {
+      ...row,
+      ui,
+      etaSeconds: ui.showEta === false ? null : row.etaSeconds,
+      ...(ui.showResources === false && { resources: null }),
+      ...(ui.showSpeed === false && { rate: null }),
+      ...(ui.showBytes === false && { current: null, total: null }),
+    };
+  };
+  return { ...task, ...present(task), ...(kind && { kind }), lanes: task.lanes.map(present) };
+}
 
 function resourceLabels(usage: ProgressResourceUsage | null | undefined, m: M) {
   if (!usage) return [];
@@ -66,10 +137,23 @@ function progressValue(row: Pick<ProgressLaneSnapshot, "state" | "percent" | "et
 }
 
 export function progressRow(row: ProgressLaneSnapshot, m: M) {
-  const count = row.current != null && row.total != null ? `${row.current}/${row.total}` : "";
+  const bytes = row.unit === "B" || row.unit === "bytes";
+  const count =
+    bytes && row.current != null
+      ? [formatBytes(row.current), row.total ? formatBytes(row.total) : ""]
+          .filter(Boolean)
+          .join(" / ")
+      : row.current != null && row.total != null
+        ? `${row.current}/${row.total}`
+        : "";
   const rate = formatProgressRate(row.rate, row.rateUnit ?? row.unit);
   return {
     ...progressValue(row, m),
+    transfer: isTransfer(row),
+    direction: transferLabel(row, m),
+    count,
+    label: [transferLabel(row, m), row.label].filter(Boolean).join(" · "),
+    detail: [row.transferTarget, row.detail].filter(Boolean).join(" · "),
     rate: [count, rate].filter(Boolean).join(" · "),
     resources: resourceLabels(row.resources, m),
   };
@@ -88,17 +172,26 @@ function lanePriority(row: ProgressLaneSnapshot) {
   return row.state === "completed" ? 2 : row.state === "paused" ? 1 : 0;
 }
 
-export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, threadId?: string) {
+export function progressOverview(
+  tasks: readonly ProgressTaskSnapshot[],
+  m: M,
+  threadId?: string,
+  preferences?: TransferPreferences,
+) {
   const visible = tasks
     .filter(
       (task) =>
         task.state !== "completed" && (!threadId || !task.threadId || task.threadId === threadId),
     )
-    .map((task) =>
-      task.lanes.length < 2
-        ? task
-        : { ...task, lanes: [...task.lanes].sort((a, b) => lanePriority(a) - lanePriority(b)) },
-    )
+    .map((task) => {
+      const display = progressDisplayTask(task, preferences);
+      return display.lanes.length < 2
+        ? display
+        : {
+            ...display,
+            lanes: [...display.lanes].sort((a, b) => lanePriority(a) - lanePriority(b)),
+          };
+    })
     .sort(
       (a, b) =>
         lanePriority(a) - lanePriority(b) ||
@@ -112,9 +205,12 @@ export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, t
     0,
   );
   const summary = summarizeProgress(visible, false);
-  const buildsLabel = m(
-    msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
-  );
+  const buildsLabel =
+    count > 0 && visible.every(isTransfer)
+      ? (single && transferLabel(single, m)) || [m(msg("Transfers")), count].join(" · ")
+      : m(
+          msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
+        );
   const lanesLabel = lanes
     ? m(
         msg`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`,
@@ -132,7 +228,22 @@ export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, t
         .join(" · ")
     : m(msg("Completed"));
   const pill = [buildsLabel, percent].filter(Boolean).join(" · ");
-  return { tasks: visible, single, summary, compact, title, buildsLabel, lanesLabel, pill };
+  const defaultExpanded = visible.some(
+    (task) =>
+      task.ui?.presentation === "expanded" ||
+      (!task.ui?.presentation && task.lanes.some((lane) => lane.ui?.presentation === "expanded")),
+  );
+  return {
+    tasks: visible,
+    single,
+    summary,
+    compact,
+    title,
+    buildsLabel,
+    lanesLabel,
+    pill,
+    defaultExpanded,
+  };
 }
 
 export function progressStrip(view: ReturnType<typeof progressOverview>, m: M) {
@@ -145,7 +256,7 @@ export function progressStrip(view: ReturnType<typeof progressOverview>, m: M) {
           const display = progressValue(row, m);
           return {
             id: row.id,
-            label: row.label,
+            label: [transferLabel(row, m), row.label].filter(Boolean).join(" · "),
             state: row.state,
             width: display.width,
             value:
@@ -154,8 +265,10 @@ export function progressStrip(view: ReturnType<typeof progressOverview>, m: M) {
         })
       : [];
   const lane = single && rows.length === 1 ? rows[0] : undefined;
-  const activity = lane ? [lane.label, lane.detail].filter(Boolean).join(" · ") : "";
-  const label = single?.label ?? view.buildsLabel;
+  const transfer = single && isTransfer(single) ? progressRow(single, m) : null;
+  const activity =
+    transfer?.rate || (lane ? [lane.label, lane.detail].filter(Boolean).join(" · ") : "");
+  const label = transfer?.label ?? single?.label ?? view.buildsLabel;
   const detail = lanesLabel || single?.detail;
   const state =
     single?.state ??

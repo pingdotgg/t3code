@@ -132,6 +132,7 @@ export function taskProgressLabels(
   m: M,
   environmentId: EnvironmentId,
   overrides: Overrides = {},
+  showCompleted = false,
 ) {
   const { done, steps, current } = progress;
   const total = steps.length;
@@ -179,6 +180,9 @@ export function taskProgressLabels(
   const currentRow = rows.find((row) => row.step === current);
   return {
     rows,
+    visibleRows:
+      showCompleted || !done ? rows : rows.filter(({ step }) => step.status !== "completed"),
+    completedLabel: `${m(msg("Completed"))} (${done})`,
     percent,
     currentPercent:
       showPercent && !expanded && currentRow?.value !== undefined ? currentRow.percentage : null,

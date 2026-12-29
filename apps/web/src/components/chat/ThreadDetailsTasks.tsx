@@ -156,6 +156,7 @@ function TaskChecklist({
   surface: "composer" | "compact" | "full";
 }) {
   const [open, setOpen] = useState<boolean>();
+  const [showCompleted, setShowCompleted] = useState(false);
   const expanded = open ?? surface === "full";
   const showPercent = useClientSettings((settings) => settings.showTaskPercentage);
   const overrides = useClientSettings((settings) => settings.taskPercentageOverrides);
@@ -166,6 +167,7 @@ function TaskChecklist({
     useMessages(),
     environmentId,
     overrides,
+    showCompleted,
   );
   const composer = surface === "composer";
   const Chevron = expanded ? ChevronUpIcon : ChevronDownIcon;
@@ -227,7 +229,7 @@ function TaskChecklist({
           )}
         >
           <Trace role="list" data-plan-steps="">
-            {labels.rows.map((row) => (
+            {labels.visibleRows.map((row) => (
               <div
                 key={row.step.id}
                 role="listitem"
@@ -242,6 +244,22 @@ function TaskChecklist({
               </div>
             ))}
           </Trace>
+          {progress.done > 0 && (
+            <div className="mt-1">
+              <InlineButton
+                tone="muted"
+                aria-expanded={showCompleted}
+                onClick={() => setShowCompleted(!showCompleted)}
+              >
+                {showCompleted ? (
+                  <ChevronUpIcon className="size-3.5" />
+                ) : (
+                  <ChevronDownIcon className="size-3.5" />
+                )}
+                {labels.completedLabel}
+              </InlineButton>
+            </div>
+          )}
         </div>
       )}
     </div>

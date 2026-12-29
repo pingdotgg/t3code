@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Abortable, shell-free child process at the filesystem traversal boundary.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -63,7 +64,7 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       sizes.set(path, item);
       return item;
     }
-    async function scan(root: string, signal: AbortSignal, listing: boolean) {
+    async function scan(root: string, signal: AbortSignal, listing: boolean, index?: string) {
       if (!binary || (restricted && root === "/Volumes")) return;
       const version = generation;
       const mountInfo =
@@ -73,6 +74,7 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
         binary,
         [
           "--disk-usage",
+          ...(index ? ["--index", index, "--cache-depth", "0"] : []),
           "--root",
           root,
           "--stay-on-filesystem",
@@ -172,8 +174,69 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       if (expected.size) return null;
       return { bytes, partial: false, entries };
     }
-    return { scan, get, aggregate };
+    async function fingerprint() {
+      const info = await NodeFSP.lstat(volume.mount, { bigint: true });
+      return NodeCrypto.createHash("sha256")
+        .update(
+          JSON.stringify([
+            volume.mount,
+            String(info.dev),
+            String(info.ino),
+            volume.fullDiskAccess,
+            excluded.filter((path) => below(volume.mount, path)),
+          ]),
+        )
+        .digest("hex")
+        .slice(0, 32);
+    }
+    async function buildIndex(dir: string, signal: AbortSignal) {
+      const id = (await fingerprint()) + NodeCrypto.randomBytes(16).toString("hex");
+      await NodeFSP.mkdir(dir, { recursive: true, mode: 0o700 });
+      const result = await scan(volume.mount, signal, false, NodePath.join(dir, id + ".sqlite"));
+      if (!result) throw new Error("Storage index unavailable");
+      return id;
+    }
+    async function readIndex(
+      dir: string,
+      id: string,
+      path: string,
+      offset: number,
+      search: string | undefined,
+      signal: AbortSignal,
+    ) {
+      if (!binary || !/^[a-f0-9]{64}$/.test(id) || !id.startsWith(await fingerprint())) {
+        throw new Error("Storage index no longer matches this disk");
+      }
+      const child = run(
+        binary,
+        [
+          "--disk-list",
+          NodePath.join(dir, id + ".sqlite"),
+          path,
+          String(offset),
+          ...(search === undefined ? [] : [search]),
+        ],
+        { signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+      );
+      child.child.stdin?.end();
+      const { stdout } = await child;
+      const page = JSON.parse(stdout) as {
+        entries: { path: string; directory: boolean; ino: string; bytes: number }[];
+        totalBytes: number;
+        partial: boolean;
+        more: boolean;
+      };
+      if (
+        !valid(page.totalBytes) ||
+        page.entries.length > 100 ||
+        page.entries.some((entry) => !valid(entry.bytes))
+      ) {
+        throw new Error("Invalid disk index page");
+      }
+      return { ...page, partial: page.partial || tcc.some((p) => below(volume.mount, p)) };
+    }
+    return { scan, get, aggregate, buildIndex, readIndex };
   }
-  return { invalidate, forVolume, version: () => generation };
+  return { invalidate, forVolume, available: !!binary, version: () => generation };
 }
 export type StorageEngine = ReturnType<typeof createStorageEngine>;

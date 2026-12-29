@@ -120,8 +120,8 @@ it("queues only permitted open selections and leaves just the rejected batch sel
   };
   const result = await enqueue(entries)?.start({ rule, ...options, workflow });
   expect(sent.map((input) => input.options)).toEqual([
-    { ...options, scope: "acme/app", workflow },
-    { ...options, scope: "acme/api", workflow },
+    { ...options, scope: "acme/app", debounceSeconds: 5, workflow },
+    { ...options, scope: "acme/api", debounceSeconds: 5, workflow },
   ]);
   expect(result).toContain("Unavailable");
   expect(selection.pending).toBe(false);

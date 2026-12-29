@@ -139,6 +139,9 @@ export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 export const APP_STORAGE_PATH = "~/.t3";
 
 export const HostStorageAnalyzeInput = Schema.Struct({
+  /** Search the disk recursively by name. An empty query lists the largest files. */
+  search: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+  offset: Schema.optionalKey(NonNegativeInt),
   mount: NonBlankString,
   path: Schema.optionalKey(NonBlankString),
 });
@@ -269,6 +272,8 @@ export const HostStorageAnalysis = Schema.Struct({
   path: NonBlankString,
   parent: Schema.NullOr(NonBlankString),
   totalBytes: NonNegativeInt,
+  indexId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  nextOffset: Schema.optionalKey(NonNegativeInt),
   entries: Schema.Array(HostStorageEntry),
   appData: Schema.optionalKey(
     Schema.Struct({
@@ -288,6 +293,7 @@ export const HostStorageMount = Schema.Struct({
 });
 export const HostStorageStartInput = Schema.Struct({
   ...HostStorageMount.fields,
+  allDisks: Schema.optionalKey(Schema.Boolean),
   profiles: HostScanBuildArtifactsInput.fields.profiles,
   disk: Schema.Boolean,
 });

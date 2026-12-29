@@ -128,21 +128,33 @@ In **Settings → System → Performance**, enter the speaker’s private IPv4 a
 
 ### Storage analysis
 
-Open **Settings → System → Storage**, select a disk and start a scan. The connected host keeps working after you leave and saves the latest results for up to eight volumes. Return from any authorized client to explore folders or cancel a running scan. **Clear results** forgets the saved analysis without touching your files.
+Open **Settings → System → Storage** and choose **Analyze storage** for one drive or **Scan all disks** for all local drives. The host scans accessible files and folders recursively and keeps a private SQLite index for each disk. You can leave the page and return from another authorized client.
+
+Choose a disk to browse its saved folders, search by file or folder name, or open **Largest files**. Results show sizes from the last scan. The host checks that an item still exists and is safe to change before offering rename, move or Trash. **Rescan** refreshes the index. Canceling keeps the previous scan. **Clear results** removes the selected disk’s saved analysis and index without changing your files.
+
+Network drives, symlinks, private AK Code data and protected locations are excluded. A partial scan can omit unreadable items. On macOS, Full Disk Access lets the host see more folders.
 
 ![Storage analysis](./docs/screenshots/ak-dark-storage.png)
 
 ### Live checklist
 
+Open **Tasks** to see what remains. The count includes completed tasks. Select **Completed** to review or hide them. Agents can call `t3_update_tasks` with a complete checklist and an optional integer `percent` for each step, such as `{"steps":[{"text":"Build","status":"completed"},{"text":"Upload","status":"running","percent":45}]}`.
+
 Select **%** next to **Tasks** above the composer to see progress for each task. Enter a value from 0 to 100 for an unfinished task, or clear it to follow the agent again. Edits stay on this device until the agent reports a change to that task. Select a linked subagent below a task to open its thread.
 
-![Live checklist](./docs/screenshots/ak-dark-tasks.png)
+![Remaining tasks with reported percentages and a completed count](./docs/screenshots/ak-dark-remaining-tasks.png)
 
 ### Parallel subagents
 
 By default, AK Code asks agents to split independent work across available subagents. This can use more of your plan. Ask the agent to work alone for one request, or turn off **Settings → Threads → Parallel subagents** for the server.
 
 ![Parallel subagents in Threads settings](./docs/screenshots/ak-dark-parallel-subagents.png)
+
+### Upload and download progress
+
+Expand a transfer to see individual files. Use **Transfer display** to choose whether to show bytes, speed, time remaining and system resources. [Learn how to follow transfers](./docs/user/transfer-progress.md).
+
+![Transfer display options for a download batch](./docs/screenshots/ak-dark-transfer-display.png)
 
 ### Remote file transfers
 
@@ -258,7 +270,7 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
 
 <p align="center">
   <img src="./docs/screenshots/ak-dark-storage-quick-clean.png" width="85%" alt="Quick Clean with a reclaimable space estimate and cleanup actions" />
-  <img src="./docs/screenshots/ak-dark-storage-explorer.png" width="85%" alt="Disk Explorer with clickable folder paths and proportional usage bars" />
+  <img src="./docs/screenshots/ak-dark-storage-index.png" width="85%" alt="Disk Explorer with scan, search and largest file controls" />
 </p>
 
 <table>

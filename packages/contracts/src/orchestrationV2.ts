@@ -1874,6 +1874,15 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 });
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
+export const RunTaskSteps = Schema.Array(
+  Schema.Struct({
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+    status: OrchestrationV2PlanStep.fields.status,
+    percent: OrchestrationV2PlanStep.fields.percent,
+    agentId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  }),
+).check(Schema.isMaxLength(100));
+
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
@@ -4293,6 +4302,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("run.tasks.update"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    steps: RunTaskSteps,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

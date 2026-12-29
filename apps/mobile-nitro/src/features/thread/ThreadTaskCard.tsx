@@ -94,6 +94,7 @@ function Checklist({
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const [showCompleted, setShowCompleted] = useState(false);
   const [expanded, setExpanded] = useState(details);
   const showPercent = useAtomValue(
     preferencesAtom,
@@ -103,7 +104,15 @@ function Checklist({
     preferencesAtom,
     (preferences) => preferences.taskPercentageOverrides,
   );
-  const labels = taskProgressLabels(progress, expanded, showPercent, m, environmentId, overrides);
+  const labels = taskProgressLabels(
+    progress,
+    expanded,
+    showPercent,
+    m,
+    environmentId,
+    overrides,
+    showCompleted,
+  );
   const edit = async (row: TaskRow) => {
     const input = await prompt({
       title: row.step.text,
@@ -188,7 +197,7 @@ function Checklist({
   );
   const rows = expanded && (
     <View layout={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12, paddingTop: 4 }}>
-      {labels.rows.map((row) => {
+      {labels.visibleRows.map((row) => {
         const { step } = row;
         return (
           <View key={step.id} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -250,6 +259,22 @@ function Checklist({
           </View>
         );
       })}
+      {progress.done > 0 && (
+        <Pressable
+          onPress={() => setShowCompleted(!showCompleted)}
+          accessibilityTitle={labels.completedLabel}
+          layout={{ flexDirection: "row", gap: 6, alignItems: "center", minHeight: 40 }}
+        >
+          <Icon
+            name={showCompleted ? "chevron.up" : "chevron.down"}
+            size={12}
+            color={theme.muted}
+          />
+          <Text fontSize={12} color={theme.muted}>
+            {labels.completedLabel}
+          </Text>
+        </Pressable>
+      )}
     </View>
   );
   if (details)
