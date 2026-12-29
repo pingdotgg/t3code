@@ -124,3 +124,27 @@ it("detects conflicts in included Niri configs without changing either file", as
   await expect(setup.preview(target(), install)).rejects.toThrow("already used");
   expect((await NodeFSP.readdir(directory)).sort()).toEqual(["config.kdl", "keys.kdl"]);
 });
+it("previews and applies Niri configs with multiple binds blocks and slashdashed children", async () => {
+  await NodeFSP.writeFile(
+    path,
+    'binds /- {\n    Ctrl+Shift+2 { quit; }\n}\nbinds {\n    Mod+Q { quit; }\n}\nbinds {\n    Mod+T { spawn "kitty"; }\n}\ninclude "keys.kdl"\n',
+    { mode: 0o640 },
+  );
+  const included = NodePath.join(directory, "keys.kdl");
+  await NodeFSP.writeFile(
+    included,
+    "binds /- {\n    Ctrl+Shift+2 { quit; }\n}\nbinds {\n    Mod+1 { focus-workspace 1; }\n}\nbinds {\n    Mod+2 { focus-workspace 2; }\n}\n",
+  );
+  const preview = await setup.preview(target(), install);
+  expect(preview.after).toContain(
+    `binds {\n    Mod+T { spawn "kitty"; }\n    ${captureConfigBinding("niri", appId, "Ctrl+Shift+2")}\n}\n`,
+  );
+  await setup.apply(preview.id, "niri");
+  expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.after);
+
+  await NodeFSP.writeFile(
+    included,
+    "binds {\n    Shift+Ctrl+2 { quit; }\n}\nbinds {\n    Mod+2 { focus-workspace 2; }\n}\n",
+  );
+  await expect(setup.preview(target(), install)).rejects.toThrow("already used");
+});
