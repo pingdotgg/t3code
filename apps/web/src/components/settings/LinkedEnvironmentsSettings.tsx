@@ -25,7 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { getMessages, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
 
@@ -99,6 +99,9 @@ const linkFailureToast = (title: string, failure: unknown, message: string) =>
       failure._tag === "PeerLinkError",
   );
 
+/** A machine that links to its short-lived VMs has thousands of links, too many rows to draw at once. */
+const LINKS_PER_PAGE = 100;
+
 export function LinkedEnvironmentsSettings({
   environmentId,
   environmentLabel,
@@ -127,6 +130,7 @@ export function LinkedEnvironmentsSettings({
       refreshOnShow: true,
     },
   );
+  const [shown, setShown] = useState(LINKS_PER_PAGE);
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const search = searchableSetting("linked-environments");
   // A batch needs at least two other machines this app has saved.
@@ -166,13 +170,33 @@ export function LinkedEnvironmentsSettings({
           description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
         />
       ) : (
-        links.data.links.map((link) => (
-          <LinkedEnvironmentRow
-            key={link.environmentId}
-            environmentId={environmentId}
-            link={link}
-          />
-        ))
+        <>
+          {links.data.links.slice(0, shown).map((link) => (
+            <LinkedEnvironmentRow
+              key={link.environmentId}
+              environmentId={environmentId}
+              link={link}
+            />
+          ))}
+          {links.data.links.length > shown ? (
+            <div className={ITEM_ROW_CLASSNAME}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-full"
+                onClick={() => setShown(shown + LINKS_PER_PAGE)}
+              >
+                {gt`${plural(
+                  { count: links.data.links.length - shown },
+                  {
+                    one: part`Show more (${{ count: links.data.links.length - shown }} left)`,
+                    other: part`Show more (${{ count: links.data.links.length - shown }} left)`,
+                  },
+                )}`}
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </SettingsSection>
   );
