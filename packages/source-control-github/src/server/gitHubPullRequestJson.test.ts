@@ -8,6 +8,7 @@ import {
   toRepositoryReferences,
   toPullRequestWatchFingerprint,
   decodePullRequestFilesJson,
+  toFilesPatch,
   decodePullRequestStacksJson,
   LenientPullRequestList,
   reviewThreadConversation,
@@ -318,6 +319,7 @@ describe("pull request detail decoding", () => {
         }
       : {
           __typename: "CheckRun",
+          id: "CR_test",
           name: "",
           status: "COMPLETED",
           conclusion: null,
@@ -1126,7 +1128,7 @@ describe("review submission payload", () => {
 
 describe("decodePullRequestFilesJson", () => {
   it("points an added file at /dev/null on the left and a removed one on the right", () => {
-    const result = expectSuccess(
+    const page = expectSuccess(
       decodePullRequestFilesJson(
         JSON.stringify([
           { filename: "src/new.ts", status: "added", patch: "@@ -0,0 +1 @@\n+hello" },
@@ -1135,7 +1137,7 @@ describe("decodePullRequestFilesJson", () => {
       ),
     );
 
-    expect(result.patch).toBe(
+    expect(toFilesPatch(page.files).patch).toBe(
       [
         "diff --git a/src/new.ts b/src/new.ts",
         "new file mode 100644",
@@ -1155,7 +1157,7 @@ describe("decodePullRequestFilesJson", () => {
   });
 
   it("names both paths of a rename, counting its hunks against the old one", () => {
-    const result = expectSuccess(
+    const page = expectSuccess(
       decodePullRequestFilesJson(
         JSON.stringify([
           {
@@ -1168,7 +1170,7 @@ describe("decodePullRequestFilesJson", () => {
       ),
     );
 
-    expect(result.patch).toBe(
+    expect(toFilesPatch(page.files).patch).toBe(
       [
         "diff --git a/src/old.ts b/src/new.ts",
         "similarity index 0%",
@@ -1185,7 +1187,7 @@ describe("decodePullRequestFilesJson", () => {
   });
 
   it("still lists a file GitHub sent no hunks for, and says what was withheld", () => {
-    const result = expectSuccess(
+    const page = expectSuccess(
       decodePullRequestFilesJson(
         JSON.stringify([
           { filename: "logo.png", status: "modified", additions: 4, deletions: 2 },
@@ -1200,10 +1202,11 @@ describe("decodePullRequestFilesJson", () => {
       ),
     );
 
+    const result = toFilesPatch(page.files);
     expect(result.patch).toContain("diff --git a/logo.png b/logo.png");
     expect(result.patch).toContain("diff --git a/src/app.ts b/src/app.ts");
     expect(result.truncated).toBe(true);
-    expect(result.rawCount).toBe(2);
+    expect(page.rawCount).toBe(2);
   });
 });
 
@@ -1294,6 +1297,8 @@ describe("pull request watch fingerprints", () => {
     const pullRequest = (input: {
       readonly running: number;
       readonly failed: number;
+      readonly ids?: ReadonlyArray<string>;
+      readonly hasNextPage?: boolean;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
       readonly removals: number;
@@ -1312,6 +1317,8 @@ describe("pull request watch fingerprints", () => {
             commit: {
               statusCheckRollup: {
                 contexts: {
+                  nodes: (input.ids ?? []).map((id) => ({ __typename: "CheckRun", id })),
+                  pageInfo: { hasNextPage: input.hasNextPage ?? false },
                   checkRunCountsByState: [
                     { state: "IN_PROGRESS", count: input.running },
                     { state: "FAILURE", count: input.failed },
@@ -1342,6 +1349,13 @@ describe("pull request watch fingerprints", () => {
 
     expect(checkFinished.status).not.toBe(before.status);
     expect(checkFinished.remarks).toBe(before.remarks);
+    const failed = { ...base, running: 0, failed: 2 };
+    const first = fingerprint({ ...failed, ids: ["a", "b"] });
+    const retried = fingerprint({ ...failed, ids: ["a", "c"] });
+    expect(retried.status).not.toBe(first.status);
+    expect(retried.remarks).toBe(first.remarks);
+    expect(fingerprint({ ...failed, ids: ["c", "a"] })).toEqual(retried);
+    expect(fingerprint({ ...failed, hasNextPage: true }).checksTruncated).toBe(true);
     expect(summaryEdited.remarks).not.toBe(before.remarks);
     expect(summaryEdited.status).toBe(before.status);
     expect(replied.remarks).not.toBe(before.remarks);
