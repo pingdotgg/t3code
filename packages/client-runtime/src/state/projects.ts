@@ -107,7 +107,7 @@ export function adaptBrowseQueryForEnvironment(input: {
     ? input.targetInitialQuery
     : "~/";
   if (isWindowsPlatform(input.targetPlatform)) {
-    return trimmed.startsWith("/") ? fallback : input.query;
+    return trimmed.startsWith("/") && !/^\/\/(?!\/)/.test(trimmed) ? fallback : input.query;
   }
   if (isUnsupportedWindowsProjectPath(trimmed, input.targetPlatform)) {
     return fallback;

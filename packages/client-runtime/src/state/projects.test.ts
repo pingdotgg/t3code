@@ -52,6 +52,18 @@ describe("adaptBrowseQueryForEnvironment", () => {
       targetInitialQuery: "C:\\work\\",
       expected: "C:\\work\\",
     },
+    {
+      query: "//server/share/repo/",
+      targetPlatform: "win32",
+      targetInitialQuery: "C:\\work\\",
+      expected: "//server/share/repo/",
+    },
+    {
+      query: "///srv/app",
+      targetPlatform: "Win32",
+      targetInitialQuery: "C:\\work\\",
+      expected: "C:\\work\\",
+    },
     { query: "C:\\work\\app", targetPlatform: "Linux", targetInitialQuery: "~/", expected: "~/" },
     {
       query: ".\\sub\\app",
