@@ -3065,23 +3065,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       runId: RunId,
       revision: number,
     ) {
-      if (!(yield* promptSuggestionsEnabled)) return;
+      const skip = (reason: "disabled" | "filtered" | "stale") =>
+        Effect.logDebug("orchestration-v2.opencode-prompt-suggestion-skipped", { reason });
+      if (!(yield* promptSuggestionsEnabled)) return yield* skip("disabled");
       const current = () =>
         streamFailure === undefined &&
         threads.get(state.sessionId) === state &&
         state.suggestionRevision === revision &&
         state.active === undefined &&
         !busy.has(state.sessionId);
-      if (!current()) return;
+      if (!current()) return yield* skip("stale");
       const result = yield* client.session
         .generate({
           sessionID: Session.ID.make(state.sessionId),
           prompt: PROMPT_SUGGESTION_INSTRUCTION,
         })
         .pipe(Effect.timeout(PROMPT_SUGGESTION_TIMEOUT));
-      if (!(yield* promptSuggestionsEnabled) || !current()) return;
+      if (!(yield* promptSuggestionsEnabled)) return yield* skip("disabled");
+      if (!current()) return yield* skip("stale");
       const text = offerablePromptSuggestion(source, result.text);
-      if (text === null) return;
+      if (text === null) return yield* skip("filtered");
       yield* emit({
         type: "prompt_suggestion.updated",
         driver,

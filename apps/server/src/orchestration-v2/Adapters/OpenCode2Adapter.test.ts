@@ -57,8 +57,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -248,6 +251,42 @@ const suggestionSeq = (text: string) => [
   out("session.generate", suggestionRequest),
   reply("session.generate", { data: { text } }),
 ];
+const awaitPromptSuggestionLog = (message: string, reason?: string) => {
+  const seen = Deferred.makeUnsafe<void>();
+  const logger = Logger.make<unknown, void>(({ message: entry }) => {
+    const [text, annotations] = Array.isArray(entry) ? entry : [entry];
+    if (text !== message) return;
+    if (
+      reason !== undefined &&
+      !(
+        typeof annotations === "object" &&
+        annotations !== null &&
+        Reflect.get(annotations, "reason") === reason
+      )
+    ) {
+      return;
+    }
+    Deferred.doneUnsafe(seen, Effect.void);
+  });
+  return {
+    wait: Deferred.await(seen).pipe(
+      Effect.timeoutOrElse({
+        duration: "5 seconds",
+        orElse: () =>
+          Effect.die(
+            new Error(
+              `Timed out waiting for prompt suggestion log "${message}"${reason === undefined ? "" : ` (${reason})`}`,
+            ),
+          ),
+      }),
+      TestClock.withLive,
+    ),
+    layer: Layer.mergeAll(
+      Logger.layer([logger], { mergeWithExisting: false }),
+      Layer.succeed(References.MinimumLogLevel, "Debug"),
+    ),
+  };
+};
 const steerSeq = (id: string, text: string, input: Record<string, unknown> | string = "<any>") =>
   reqData("session.prompt", input, {
     id,
@@ -6630,23 +6669,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("skips next-prompt suggestions when the setting is off", () =>
-    Effect.gen(function* () {
+  it.effect("skips next-prompt suggestions when the setting is off", () => {
+    const skipped = awaitPromptSuggestionLog(
+      "orchestration-v2.opencode-prompt-suggestion-skipped",
+      "disabled",
+    );
+    return Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
         [...promptSeq(), execStart(), textEnded(ASSISTANT, "Done."), execOk()],
         { promptSuggestions: Effect.succeed(false) },
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      yield* skipped.wait;
       assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
-    }),
-  );
+    }).pipe(Effect.provide(skipped.layer));
+  });
 
   it.effect.each(["", "Delegated task finished."] as const)(
     "drops a filtered next-prompt response (%j)",
-    (text) =>
-      Effect.gen(function* () {
-        const generated = yield* Deferred.make<void>();
+    (text) => {
+      const skipped = awaitPromptSuggestionLog(
+        "orchestration-v2.opencode-prompt-suggestion-skipped",
+        "filtered",
+      );
+      return Effect.gen(function* () {
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
@@ -6655,24 +6701,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...suggestionSeq(text),
           ],
-          {
-            promptSuggestions: Effect.succeed(true),
-            beforeResponse: (path) =>
-              path === `/api/session/${SESSION}/generate`
-                ? Deferred.succeed(generated, undefined).pipe(Effect.asVoid)
-                : Effect.void,
-          },
+          { promptSuggestions: Effect.succeed(true) },
         );
         assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-        yield* Deferred.await(generated);
-        for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+        yield* skipped.wait;
         assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
-      }),
+      }).pipe(Effect.provide(skipped.layer));
+    },
   );
 
-  it.effect("ignores generation failures and suggests after a later turn", () =>
-    Effect.gen(function* () {
-      const generated = yield* Deferred.make<void>();
+  it.effect("ignores generation failures and suggests after a later turn", () => {
+    const failed = awaitPromptSuggestionLog("orchestration-v2.opencode-prompt-suggestion-failed");
+    return Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
@@ -6687,25 +6727,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
           ...suggestionSeq("Check the second turn."),
         ],
-        {
-          promptSuggestions: Effect.succeed(true),
-          beforeResponse: (path) =>
-            path === `/api/session/${SESSION}/generate`
-              ? Deferred.succeed(generated, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-        },
+        { promptSuggestions: Effect.succeed(true) },
       );
       assert.equal((yield* thread.turn("first")).terminal.status, "completed");
-      yield* Deferred.await(generated);
-      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      yield* failed.wait;
       const second = yield* thread.turn("second");
       assert.equal(second.terminal.status, "completed");
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.equal(suggestion.runId, second.turn.runId);
       assert.equal(suggestion.text, "Check the second turn.");
       assert.lengthOf(harness.eventsOf("prompt_suggestion.updated"), 1);
-    }),
-  );
+    }).pipe(Effect.provide(failed.layer));
+  });
 
   it.effect("does not suggest after an interrupted turn", () =>
     Effect.gen(function* () {
@@ -6714,7 +6747,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         { promptSuggestions: Effect.succeed(true) },
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
-      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
       assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
     }),
   );
