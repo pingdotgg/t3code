@@ -227,13 +227,15 @@ function clampMenuPosition(
   preferredTop: number,
   view: Window,
 ) {
-  const rect = menu.getBoundingClientRect();
-  const left = Math.min(Math.max(4, preferredLeft), Math.max(4, view.innerWidth - rect.width - 4));
+  // Layout dimensions stay unscaled while the entrance animation runs.
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  const left = Math.min(Math.max(4, preferredLeft), Math.max(4, view.innerWidth - width - 4));
   // Windows and Linux draw the window buttons over the page, whatever the menu's z-index.
   const minTop = windowControlsOverlayHeight(view) + 4;
   const top = Math.min(
     Math.max(minTop, preferredTop),
-    Math.max(minTop, view.innerHeight - rect.height - 4),
+    Math.max(minTop, view.innerHeight - height - 4),
   );
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
@@ -786,7 +788,7 @@ export function showContextMenuFallback<T extends string>(
         }
         // A fixed menu near the right edge shrinks to the space left; measure its real width.
         menu.style.width = "max-content";
-        const { width } = menu.getBoundingClientRect();
+        const width = menu.offsetWidth;
         const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
         const roomRight = view.innerWidth - preferredLeft;
         const flipLeft = width > roomRight && roomLeft > roomRight;
