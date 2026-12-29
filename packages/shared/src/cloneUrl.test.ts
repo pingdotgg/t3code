@@ -158,10 +158,21 @@ describe("cloneUrlForProtocol", () => {
       "git@host.example:~git/repo.git",
       "git@host.example:./repo.git",
       "git@host.example:team/../other/repo.git",
+      "ssh://git@host.example/~/repo.git",
+      "ssh://git@host.example/~git/repo.git",
+      "ssh://git@host.example/%7Egit/repo.git",
+      "ssh://git@host.example/%7egit/repo.git",
     ]) {
       expect(cloneUrlForProtocol(url, "https")).toBeNull();
       expect(cloneUrlForProtocol(url, "ssh")).toBe(url);
     }
+    // A tilde later in the path is a plain folder name, and SCP sends `%7E` literally.
+    expect(cloneUrlForProtocol("ssh://git@host.example/team/~repo.git", "https")).toBe(
+      "https://host.example/team/~repo.git",
+    );
+    expect(cloneUrlForProtocol("git@host.example:%7Egit/repo.git", "https")).toBe(
+      "https://host.example/%257Egit/repo.git",
+    );
   });
 
   it("keeps the URL as is for its own protocol and drops HTTPS credentials on switch", () => {

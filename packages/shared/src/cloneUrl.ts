@@ -84,7 +84,11 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
   // SCP paths are relative to the login's home (`~/repo`, `team/../repo`); an HTTPS
   // URL would read `~` as a folder and collapse `.`/`..` to a different repository.
+  // Git expands a leading `~`/`~user` in ssh:// paths too, decoding a leading `%7E`
+  // there while sending it literally in SCP paths, so only ssh:// blocks the escape.
   if (parsed.scp && /^~[^/]*(\/|$)|(^|\/)\.\.?(\/|$)/.test(parsed.path)) return null;
+  if (!parsed.scp && parsed.protocol === "ssh" && /^(?:~|%7e)[^/]*(\/|$)/i.test(parsed.path))
+    return null;
   // SCP treats a raw URL query or fragment as part of the host or repository path.
   if (parsed.protocol === "https" && /[?#]/.test(url)) return null;
   // Azure's transports use different hosts and put the repository marker in
