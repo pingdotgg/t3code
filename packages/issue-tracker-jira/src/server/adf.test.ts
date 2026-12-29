@@ -53,6 +53,25 @@ describe("adf", () => {
       attrs: { colspan: 2 },
       content: [paragraph("Both")],
     };
+    const task = (state: "TODO" | "DONE", value: string) => ({
+      type: "taskItem",
+      attrs: { state },
+      content: [text(value)],
+    });
+    const nestedChecklist = {
+      type: "taskList",
+      content: [
+        task("DONE", "Ship"),
+        {
+          type: "taskList",
+          content: [
+            task("TODO", "Notes"),
+            { type: "taskList", content: [task("DONE", "Checksums")] },
+          ],
+        },
+        task("TODO", "Announce"),
+      ],
+    };
     const document = {
       type: "doc",
       content: [
@@ -83,6 +102,7 @@ describe("adf", () => {
           ],
         },
         { type: "mediaSingle", content: [{ type: "media", attrs: { id: "m" } }] },
+        nestedChecklist,
       ],
     };
     expect(adfToMarkdown(document)).toBe(
@@ -90,6 +110,7 @@ describe("adf", () => {
         "@Theo see https://acme.atlassian.net/browse/ENG-1 is In Progress 🎉 today",
         "| Both |  |\n| --- | --- |\n| 1 | 2 |",
         "_(attachment, open in Jira to view)_",
+        "- [x] Ship\n  - [ ] Notes\n    - [x] Checksums\n- [ ] Announce",
       ].join("\n\n"),
     );
     // Each of these alone is something a rewrite from markdown would drop or flatten.
@@ -106,6 +127,7 @@ describe("adf", () => {
       table(["tableCell", "tableCell"]),
       table(["tableHeader", "tableHeader"], ["tableHeader", "tableCell"]),
       { type: "tableCell", attrs: { rowspan: 2 }, content: [paragraph("tall")] },
+      nestedChecklist,
     ];
     expect(lossy.filter((node) => !hasUnwritableContent({ type: "doc", content: [node] }))).toEqual(
       [],
@@ -113,50 +135,5 @@ describe("adf", () => {
     expect(hasUnwritableContent(document)).toBe(true);
     expect(hasUnwritableContent(markdownToAdf(MARKDOWN))).toBe(false);
     expect(adfToMarkdown(null)).toBe("");
-  });
-
-  it("renders nested Jira checklists as indented task items", () => {
-    const item = (state: "TODO" | "DONE", label: string) => ({
-      type: "taskItem",
-      attrs: { localId: label, state },
-      content: [{ type: "text", text: label }],
-    });
-    const document = {
-      type: "doc",
-      content: [
-        {
-          type: "taskList",
-          attrs: { localId: "outer" },
-          content: [
-            item("DONE", "Ship release"),
-            {
-              type: "taskList",
-              attrs: { localId: "inner" },
-              content: [
-                item("TODO", "Write notes"),
-                item("DONE", "Tag build"),
-                {
-                  type: "taskList",
-                  attrs: { localId: "deep" },
-                  content: [item("DONE", "Verify checksums")],
-                },
-              ],
-            },
-            item("TODO", "Announce"),
-          ],
-        },
-      ],
-    };
-
-    expect(adfToMarkdown(document)).toBe(
-      [
-        "- [x] Ship release",
-        "  - [ ] Write notes",
-        "  - [x] Tag build",
-        "    - [x] Verify checksums",
-        "- [ ] Announce",
-      ].join("\n"),
-    );
-    expect(hasUnwritableContent(document)).toBe(true);
   });
 });
