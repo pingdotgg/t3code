@@ -116,22 +116,31 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
 ) {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const hosts = (yield* broker.listExternalHosts(scope.environmentId)).flatMap(
-    ({ canOpen, handedTabs, ...host }) => {
+    ({ canOpen, tabs, ...host }) => {
       if (!canOpen) return [];
-      // A tab another thread took is that thread's, and is not shown to this one.
-      const offered = handedTabs.flatMap(({ tabId, threadId, url, title }) =>
-        threadId === null ? [{ tabId, url, title, note: HANDED_TAB_NOTE }] : [],
+      // A tab another thread has is that thread's, and is not shown to this one.
+      const offered = tabs.flatMap(({ tabId, threadId, handedOver, url, title }) =>
+        handedOver && threadId === null ? [{ tabId, url, title, note: HANDED_TAB_NOTE }] : [],
       );
-      return [offered.length === 0 ? host : { ...host, handedTabs: offered }];
+      const own = tabs.flatMap(({ tabId, threadId, url, title }) =>
+        threadId === scope.thread.threadId ? [{ tabId, url, title }] : [],
+      );
+      return [
+        {
+          ...host,
+          ...(offered.length === 0 ? {} : { handedTabs: offered }),
+          ...(own.length === 0 ? {} : { tabs: own }),
+        },
+      ];
     },
   );
   return hosts.length > 0 && (yield* access) !== undefined ? hosts : [];
 });
 
 /**
- * Picks the host for one preview call: the agent's `browserHostId`, else the thread's binding,
- * else, where `prefer` is set and the thread has not chosen, the one browser that can show the
- * page. A chosen browser that cannot or may not serve this turn fails the call; it never falls
+ * Picks the host for one preview call: the agent's `browserHostId`, else the browser that holds
+ * the call's tab, else the thread's binding, else, where `prefer` is set and the thread has not
+ * chosen, the one browser that can show the page. A chosen browser that cannot or may not serve this turn fails the call; it never falls
  * back. `access` is this turn's access when the caller already read it.
  */
 export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")(function* (
@@ -156,22 +165,23 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
   }
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const followsBinding = input.tabId === undefined || isExternalBrowserTabId(input.tabId);
-  // A tab the user handed over says which browser it is in, whatever the thread used before.
-  // One that another thread took is not this thread's to find.
+  // A thread may have tabs in several browsers. Each of its tabs, and a handed tab no thread took,
+  // is reached in the browser that holds it; the binding only places calls that name no tab.
   const { tabId } = input;
-  const handedHost =
+  const tabHost =
     input.browserHostId === undefined && tabId !== undefined && isExternalBrowserTabId(tabId)
-      ? (yield* broker.listExternalHosts(scope.environmentId)).find((host) =>
-          host.handedTabs.some(
-            (tab) =>
-              tab.tabId === tabId &&
-              (tab.threadId === null || tab.threadId === scope.thread.threadId),
+      ? (yield* broker.listExternalHosts(scope.environmentId)).flatMap(({ clientId, tabs }) =>
+          tabs.flatMap((tab) =>
+            tab.tabId === tabId &&
+            (tab.threadId === scope.thread.threadId || (tab.handedOver && tab.threadId === null))
+              ? [{ clientId, handedOver: tab.handedOver }]
+              : [],
           ),
-        )
+        )[0]
       : undefined;
   const chosen =
     input.browserHostId ??
-    handedHost?.clientId ??
+    tabHost?.clientId ??
     (followsBinding ? yield* broker.getThreadBinding(scope.thread.threadId) : null);
   // A thread told to stay in the built-in preview is not offered the preferred browser again.
   if (chosen === BUILTIN_BROWSER_HOST_ID) return BUILTIN;
@@ -233,6 +243,6 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
     kind: "external",
     clientId: host.clientId,
     ...access,
-    ...(handedHost === undefined ? {} : { handed: true }),
+    ...(tabHost?.handedOver === true ? { handed: true } : {}),
   };
 });
