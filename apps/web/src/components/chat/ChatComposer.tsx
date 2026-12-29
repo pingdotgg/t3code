@@ -1710,8 +1710,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     iconOnlyBlockCount: expandedControlsIconOnlyBlockCount,
   } = useRestingComposerControlsLayout(null, true);
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const canSubmitWhileUnavailable =
+    environmentUnavailable !== null &&
+    !operateScopeDenied &&
+    canQueueOffline &&
+    !activePendingProgress &&
+    activePendingApproval === null &&
+    multipleModelSelections === null &&
+    !noProviderAvailable &&
+    !projectSelectionRequired;
   const showResumeAction =
     canResume &&
+    environmentUnavailable === null &&
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
@@ -1722,15 +1732,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendDisabled ||
     noProviderAvailable ||
     projectSelectionRequired ||
-    environmentUnavailable !== null ||
+    (environmentUnavailable !== null && !canSubmitWhileUnavailable) ||
     (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : showResumeAction
       ? gt`Resume thread`
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
-        ? gt`Open composer to compact and send`
-        : gt`Send message`;
+      : canSubmitWhileUnavailable
+        ? gt`Queue message offline`
+        : props.resumeCompactionTokens !== null && !props.keepFullHistory
+          ? gt`Open composer to compact and send`
+          : gt`Send message`;
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
 
@@ -2551,15 +2563,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : null;
   });
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
-  const canSubmitWhileUnavailable =
-    environmentUnavailable !== null &&
-    !operateScopeDenied &&
-    canQueueOffline &&
-    !activePendingProgress &&
-    activePendingApproval === null &&
-    multipleModelSelections === null &&
-    !noProviderAvailable &&
-    !projectSelectionRequired;
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
     noProviderAvailable,

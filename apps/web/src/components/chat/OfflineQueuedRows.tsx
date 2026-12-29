@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { queuedDisplayText } from "@t3tools/client-runtime/state/thread-outbox";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { msg, useMessages } from "gt-react";
 import { AlertCircleIcon, ClockIcon, PencilIcon, RotateCcwIcon, XIcon } from "lucide-react";
@@ -32,11 +33,9 @@ function OfflineQueuedRow(props: {
   const releaseHoldRef = useRef<(() => void) | null>(null);
   const failed = props.entry.failure !== undefined;
   const editable = !busy && !inFlight && props.entry.dispatchAttempted !== true;
-  const rawEditableText = stripAttachmentOnlyBootstrapPrompt(
-    props.entry.text || props.entry.draftText,
-  );
+  const text = props.entry.text || props.entry.draftText;
   const label =
-    rawEditableText.trim() ||
+    queuedDisplayText(text) ||
     (props.entry.attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases outbox edit hold on unmount
@@ -56,9 +55,19 @@ function OfflineQueuedRow(props: {
   const handleBeginEdit = () => {
     if (!editable) return;
     releaseHold();
-    releaseHoldRef.current = holdWebOutboxMessage(props.entry.messageId);
-    setDraft(rawEditableText);
-    setEditing(true);
+    setBusy(true);
+    releaseHoldRef.current = holdWebOutboxMessage(props.entry, (held) => {
+      setBusy(false);
+      if (!held) {
+        releaseHold();
+        toastManager.add(
+          stackedThreadToast({ type: "error", title: m(msg("Could not update queued message")) }),
+        );
+        return;
+      }
+      setDraft(stripAttachmentOnlyBootstrapPrompt(text));
+      setEditing(true);
+    });
   };
 
   const handleCancelEdit = () => {
@@ -69,54 +78,22 @@ function OfflineQueuedRow(props: {
   const handleSaveEdit = () => {
     const trimmed = draft.trim();
     if (busy || (trimmed.length === 0 && props.entry.attachments.length === 0)) return;
-    setBusy(true);
-    void editWebOutboxMessage(props.entry.messageId, trimmed)
-      .then((saved) => {
-        if (!saved) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: m(msg("Could not update queued message")),
-            }),
-          );
-          return;
-        }
-        setEditing(false);
-        releaseHold();
-      })
-      .catch(() => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Could not update queued message")),
-          }),
-        );
-      })
-      .finally(() => setBusy(false));
+    runAction(
+      editWebOutboxMessage(props.entry.messageId, trimmed),
+      m(msg("Could not update queued message")),
+      handleCancelEdit,
+    );
   };
 
-  const handleRetry = () => {
-    if (busy || inFlight) return;
+  const runAction = (action: Promise<unknown>, title: string, onSuccess?: () => void) => {
     setBusy(true);
-    void retryWebOutboxMessage(props.entry.messageId)
-      .catch(() => {
-        toastManager.add(
-          stackedThreadToast({ type: "error", title: m(msg("Could not retry queued message")) }),
-        );
-      })
-      .finally(() => setBusy(false));
-  };
-
-  const handleRemove = () => {
-    if (busy || inFlight) return;
-    setBusy(true);
-    void removeWebOutboxMessage(props.entry.messageId)
-      .catch(() => {
-        toastManager.add(
-          stackedThreadToast({ type: "error", title: m(msg("Could not remove queued message")) }),
-        );
-      })
-      .finally(() => setBusy(false));
+    void action
+      .catch(() => false)
+      .then((ok) => {
+        setBusy(false);
+        if (ok) onSuccess?.();
+        else toastManager.add(stackedThreadToast({ type: "error", title }));
+      });
   };
 
   return (
@@ -141,11 +118,14 @@ function OfflineQueuedRow(props: {
           </div>
         ) : null}
         {editing ? (
-          <div className="flex min-w-[260px] flex-col gap-2">
+          <div className="flex w-80 max-w-full flex-col gap-2">
             <textarea
+              aria-label={m(msg("Queued message"))}
+              disabled={busy}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   handleCancelEdit();
@@ -206,7 +186,12 @@ function OfflineQueuedRow(props: {
             size="icon-xs"
             disabled={busy || inFlight || editing}
             aria-label={m(msg({ context: "verb, retries a failed queued message" })`Retry`)}
-            onClick={handleRetry}
+            onClick={() =>
+              runAction(
+                retryWebOutboxMessage(props.entry.messageId),
+                m(msg("Could not retry queued message")),
+              )
+            }
           >
             <RotateCcwIcon className="size-3.5" />
           </Button>
@@ -229,7 +214,12 @@ function OfflineQueuedRow(props: {
           size="icon-xs"
           disabled={busy || inFlight || editing}
           aria-label={m(msg({ context: "verb, menu action" })`Remove`)}
-          onClick={handleRemove}
+          onClick={() =>
+            runAction(
+              removeWebOutboxMessage(props.entry.messageId),
+              m(msg("Could not remove queued message")),
+            )
+          }
         >
           <XIcon className="size-3.5" />
         </Button>
@@ -298,11 +288,7 @@ export function OfflineQueuedRows(props: {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-2">
       {rows.map((entry) => (
-        <OfflineQueuedRow
-          key={entry.messageId as MessageId}
-          entry={entry}
-          previewUrls={previewUrls}
-        />
+        <OfflineQueuedRow key={entry.messageId} entry={entry} previewUrls={previewUrls} />
       ))}
     </div>
   );

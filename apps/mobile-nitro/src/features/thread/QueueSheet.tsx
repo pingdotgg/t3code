@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { queuedDisplayText } from "@t3tools/client-runtime/state/thread-outbox";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -19,15 +20,9 @@ import type {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-  stripAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
-  composerFileLinksToPlainText,
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
@@ -99,17 +94,6 @@ function QueuedAutomationSender(props: {
       </Text>
     </View>
   );
-}
-
-/** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
-function queuedDisplayText(text: string): string {
-  return isAttachmentOnlyBootstrapPrompt(text)
-    ? ""
-    : assistantCitationsToPlainText(
-        composerFileLinksToPlainText(
-          replaceComposerContextReferences(text, (reference) => reference.label),
-        ),
-      ).trim();
 }
 
 function QueueContent() {
@@ -188,7 +172,8 @@ function OfflineQueuedRow(props: {
             style={{ background: theme.inputBackground, cornerRadius: 10 }}
           >
             <TextInput
-              layout={{ height: 44 }}
+              multiline
+              layout={{ minHeight: 72 }}
               defaultValue={draft}
               onTextChanged={({ text }) => setDraft(text)}
             />
@@ -312,7 +297,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [busyOffline, setBusyOffline] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ reason: string; direct?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
   const totalQueued = queuedRuns.length + offlineMessages.length;
   const mentionedModels = useMentionedModels(
@@ -342,18 +327,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     return saved;
   };
 
-  const retryOffline = async (id: MessageId) => {
+  const changeOffline = async (action: (id: MessageId) => Promise<unknown>, id: MessageId) => {
     if (busyOffline) return;
+    setFailure(null);
     setBusyOffline(true);
-    await retryQueuedExistingMessage(id).catch(() => false);
+    const saved = await action(id).catch(() => false);
     setBusyOffline(false);
-  };
-
-  const removeOffline = async (id: MessageId) => {
-    if (busyOffline) return;
-    setBusyOffline(true);
-    await removeQueuedExistingMessage(id).catch(() => null);
-    setBusyOffline(false);
+    if (!saved) setFailure({ reason: m(msg("Could not update thread")), direct: true });
   };
 
   const act = async (runId: RunId, action: QueueAction) => {
@@ -406,7 +386,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
       const reason = atomCommandFailureMessage(result, mNow);
-      setFailure({ reason, move: beforeRunId !== undefined });
+      setFailure({ reason, direct: beforeRunId !== undefined });
     }
   };
 
@@ -436,7 +416,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
-          {failure.move
+          {failure.direct
             ? failure.reason
             : m(msg`Could not send queued message. ${{ reason: failure.reason }}`)}
         </Text>
@@ -614,8 +594,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           entry={entry}
           busy={busyOffline}
           onSaveEdit={saveOfflineEdit}
-          onRetry={(id) => void retryOffline(id)}
-          onRemove={(id) => void removeOffline(id)}
+          onRetry={(id) => void changeOffline(retryQueuedExistingMessage, id)}
+          onRemove={(id) => void changeOffline(removeQueuedExistingMessage, id)}
         />
       ))}
     </ScrollPage>

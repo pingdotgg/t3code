@@ -1,7 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
-  type MessageId,
+  MessageId,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -13,9 +13,16 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Semaphore from "effect/Semaphore";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -202,6 +209,16 @@ function groupOutboxMessagesByThread<T extends OrderedOutboxMessage>(
   return allUnchanged && previous !== undefined ? previous : result;
 }
 
+export function queuedDisplayText(text: string): string {
+  return isAttachmentOnlyBootstrapPrompt(text)
+    ? ""
+    : assistantCitationsToPlainText(
+        composerFileLinksToPlainText(
+          replaceComposerContextReferences(text, (reference) => reference.label),
+        ),
+      ).trim();
+}
+
 /** Rebinds draft attachment IDs inside composer context records to their uploaded server IDs. */
 export function rebindOutboxContextAttachments(
   context: OrchestrationMessageContext | undefined,
@@ -222,25 +239,38 @@ export function rebindOutboxContextAttachments(
   return changed ? { ...context, records } : context;
 }
 
-/** Runs async work over `items` with bounded concurrency while preserving output order. */
-export async function runWithConcurrency<T, R>(
+// One removal signal spans all threads of an environment until it is unpaired.
+const uploadPermits = new WeakMap<AbortSignal, Semaphore.Semaphore>();
+
+export async function runOutboxUploads<T, R>(
+  environment: AbortSignal,
   items: ReadonlyArray<T>,
   concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
+  worker: (item: T) => Promise<R>,
 ): Promise<Array<R>> {
-  if (items.length === 0) return [];
-  const results = Array.from<R>({ length: items.length });
-  let cursor = 0;
-  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const permits = uploadPermits.get(environment) ?? Semaphore.makeUnsafe(concurrency);
+  uploadPermits.set(environment, permits);
+  const results = new Array<R>(items.length);
+  let failure: { error: unknown } | undefined;
+  // Wait for active uploads to persist their ids before retrying a failed batch.
   await Promise.all(
-    Array.from({ length: limit }, async () => {
-      while (cursor < items.length) {
-        const index = cursor;
-        cursor += 1;
-        results[index] = await worker(items[index]!, index);
-      }
-    }),
+    items.map((item, index) =>
+      Effect.runPromise(
+        permits.withPermit(
+          Effect.promise(async () => {
+            if (failure) return;
+            try {
+              environment.throwIfAborted();
+              results[index] = await worker(item);
+            } catch (error) {
+              failure ??= { error };
+            }
+          }),
+        ),
+      ),
+    ),
   );
+  if (failure) throw failure.error;
   return results;
 }
 
@@ -263,6 +293,7 @@ export async function runOutboxAtomCommand<W, A, E>(
 export interface OutboxEntryBase extends OrderedOutboxMessage {
   readonly commandId: CommandId;
   readonly dispatchAttempted?: boolean | undefined;
+  readonly compactBeforeSend?: boolean | undefined;
   readonly failure?: string | undefined;
 }
 
@@ -298,13 +329,14 @@ export interface ThreadOutboxControllerHost<T extends OutboxEntryBase> {
     threadId: ThreadId,
     signal: AbortSignal,
   ) => Promise<"deleted" | "send" | "retry">;
-  readonly withThreadLock?: <R>(threadKey: string, fn: () => Promise<R>) => Promise<R | null>;
-  readonly beforeDeliver?: (threadKey: string) => Promise<void>;
-  readonly prepareRetry?: (entry: T) => T;
+  readonly serialize?: <R>(fn: () => Promise<R>) => Promise<R>;
+  readonly withMessageLock?: <R>(id: MessageId, fn: () => Promise<R>) => Promise<R | null>;
+  readonly load?: (expected?: T, requireHead?: boolean) => Promise<ReadonlyArray<T> | null>;
   readonly dispatch: (
     entry: T,
     signal: AbortSignal,
     patchEntry: (updater: (current: T) => T) => Promise<void>,
+    beforeSend: () => Promise<void>,
   ) => Promise<void>;
   readonly onDelivered?: (entry: T) => void;
   readonly onRemoved?: (entry: T) => void;
@@ -438,6 +470,7 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
   let nextOrder = 0;
 
   const serialize = <R>(fn: () => Promise<R>): Promise<R> => {
+    if (host.serialize) return host.serialize(fn);
     const next = mutationQueue.then(fn, fn);
     mutationQueue = next.then(
       () => undefined,
@@ -483,27 +516,9 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     registry.set(messagesAtom, next);
   };
 
-  const hydrate = (loaded: ReadonlyArray<T>) => {
-    const maxByThread = new Map<string, number>();
-    let maxOrd = 0;
-    for (const m of loaded) {
-      const ord = m.order ?? 0;
-      if (ord > maxOrd) maxOrd = ord;
-      const key = scopedThreadKey({ environmentId: m.environmentId, threadId: m.threadId });
-      if (ord > (maxByThread.get(key) ?? -1)) maxByThread.set(key, ord);
-    }
-    const existing = readMessages();
-    const existingIds = new Set(existing.map((m) => m.messageId));
-    let cursor = Math.max(nextOrder, maxOrd);
-    const rebased = existing.map((m) => {
-      const key = scopedThreadKey({ environmentId: m.environmentId, threadId: m.threadId });
-      const maxRestored = maxByThread.get(key);
-      if (maxRestored === undefined || (m.order !== undefined && m.order > maxRestored)) return m;
-      cursor += 1;
-      return { ...m, order: cursor };
-    });
-    nextOrder = cursor;
-    replaceMessages([...loaded.filter((m) => !existingIds.has(m.messageId)), ...rebased]);
+  const refresh = async (expected?: T, requireHead = false) => {
+    const loaded = await host.load?.(expected, requireHead);
+    if (loaded) replaceMessages(loaded);
   };
 
   const patchMessage = (messageId: MessageId, updater: (current: T) => T): Promise<void> =>
@@ -526,25 +541,23 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     inFlightThreads.add(threadKey);
     toggle(inFlightIdsAtom, initialHead.messageId, true);
     let shouldRedrain = false;
-    let activeId = initialHead.messageId;
+    const activeId = initialHead.messageId;
     try {
       const run = async () => {
-        if (host.beforeDeliver) {
+        if (host.load) {
           try {
-            await host.beforeDeliver(threadKey);
+            await serialize(() => refresh(initialHead, true));
           } catch {
             scheduleRetry(activeId);
             return;
           }
         }
         const head = registry.get(byThreadKeyAtom)[threadKey]?.[0];
-        if (!head || head.failure !== undefined || registry.get(heldAtom)[head.messageId] === true)
+        if (!head || head.messageId !== initialHead.messageId) {
+          shouldRedrain = true;
           return;
-        if (head.messageId !== activeId) {
-          toggle(inFlightIdsAtom, activeId, false);
-          activeId = head.messageId;
-          toggle(inFlightIdsAtom, activeId, true);
         }
+        if (head.failure !== undefined || registry.get(heldAtom)[head.messageId]) return;
         const signal = host.removalSignal(head.environmentId);
         if (signal.aborted) return;
         const removeHead = async () => {
@@ -570,6 +583,7 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
           return;
         }
         const get = <A>(a: Atom.Atom<A>) => registry.get(a);
+        if (!host.canOperateEnvironment(get, head.environmentId)) return;
         const action = resolveThreadOutboxDeliveryAction({
           isCreation: false,
           threadExists: host.readThreadExists(get, head.environmentId, head.threadId),
@@ -598,16 +612,24 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
             return;
           }
         }
-        if (head.dispatchAttempted !== true) {
-          try {
-            await patchMessage(head.messageId, (m) => ({ ...m, dispatchAttempted: true }));
-          } catch {
-            scheduleRetry(head.messageId);
-            return;
+        const beforeSend = async () => {
+          if (signal.aborted || !host.canOperateEnvironment(get, head.environmentId)) {
+            throw new ConnectionTransientError({
+              reason: "transport",
+              detail: "Session unavailable",
+            });
           }
-        }
+          if (!head.dispatchAttempted) {
+            await patchMessage(head.messageId, (m) => ({ ...m, dispatchAttempted: true }));
+          }
+        };
         try {
-          await host.dispatch(head, signal, (updater) => patchMessage(head.messageId, updater));
+          await host.dispatch(
+            head,
+            signal,
+            (updater) => patchMessage(head.messageId, updater),
+            beforeSend,
+          );
         } catch (error) {
           if (signal.aborted) return;
           if (shouldRetryThreadOutboxDelivery(error)) {
@@ -637,7 +659,7 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
           scheduleRetry(head.messageId);
         }
       };
-      const ran = host.withThreadLock ? await host.withThreadLock(threadKey, run) : await run();
+      const ran = await withMessageLock(activeId, run);
       if (ran === null) scheduleRetry(activeId, 5_000);
     } finally {
       toggle(inFlightIdsAtom, activeId, false);
@@ -670,10 +692,12 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
           withOrder = { ...entry, order: nextOrder };
         }
         const cur = readMessages();
-        const next = [...cur.filter((m) => m.messageId !== withOrder.messageId), withOrder];
+        const next = cur.filter((m) => m.messageId !== withOrder.messageId);
+        next.push(withOrder);
         const persisted = await host.persistUpsert(withOrder, next);
         if (signal.aborted) return null;
-        replaceMessages([...cur.filter((m) => m.messageId !== persisted.messageId), persisted]);
+        next[next.length - 1] = persisted;
+        replaceMessages(next);
         return persisted;
       });
     } finally {
@@ -683,131 +707,53 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     }
   };
 
+  const holds = new Map<MessageId, number>();
   const hold = (messageId: MessageId): (() => void) => {
     let released = false;
+    holds.set(messageId, (holds.get(messageId) ?? 0) + 1);
     toggle(heldAtom, messageId, true);
     return () => {
       if (released) return;
       released = true;
+      const remaining = (holds.get(messageId) ?? 1) - 1;
+      if (remaining > 0) {
+        holds.set(messageId, remaining);
+        return;
+      }
+      holds.delete(messageId);
       toggle(heldAtom, messageId, false);
     };
   };
 
-  const runWithOptionalThreadLock = async <R>(
-    threadKey: string,
-    fn: () => Promise<R>,
-  ): Promise<R | null> => (host.withThreadLock ? host.withThreadLock(threadKey, fn) : fn());
+  const withMessageLock = <R>(id: MessageId, fn: () => Promise<R>) =>
+    host.withMessageLock ? host.withMessageLock(id, fn) : fn();
 
-  const retry = async (messageId: MessageId): Promise<boolean> => {
-    if (registry.get(inFlightIdsAtom)[messageId] === true || acceptedPendingCleanup.has(messageId))
-      return false;
-    const initial = readMessages().find((m) => m.messageId === messageId);
-    if (!initial || initial.failure === undefined) return false;
-    const threadKey = scopedThreadKey({
-      environmentId: initial.environmentId,
-      threadId: initial.threadId,
-    });
-    const release = hold(messageId);
+  const mutate = async (id: MessageId, change: (current: T) => T | null | undefined) => {
+    const busy = () => registry.get(inFlightIdsAtom)[id] || acceptedPendingCleanup.has(id);
+    const initial = readMessages().find((m) => m.messageId === id);
+    if (!initial || busy()) return null;
+    const release = hold(id);
     try {
-      const saved = await runWithOptionalThreadLock(threadKey, () =>
+      return await withMessageLock(id, () =>
         serialize(async () => {
-          if (
-            registry.get(inFlightIdsAtom)[messageId] === true ||
-            acceptedPendingCleanup.has(messageId)
-          ) {
-            return false;
-          }
-          if (host.beforeDeliver) await host.beforeDeliver(threadKey);
+          if (host.load) await refresh(initial);
           const cur = readMessages();
-          const target = cur.find((m) => m.messageId === messageId);
-          if (!target || target.failure === undefined) return false;
-          const updated: T = host.prepareRetry
-            ? host.prepareRetry(target)
-            : ({
-                ...target,
-                commandId: CommandId.make(host.randomUUID()),
-                dispatchAttempted: undefined,
-                failure: undefined,
-              } as T);
-          const next = cur.map((m) => (m.messageId === messageId ? updated : m));
-          const persisted = await host.persistUpsert(updated, next);
-          attempts.delete(messageId);
-          clearRetryTimer(messageId);
-          replaceMessages(cur.map((m) => (m.messageId === messageId ? persisted : m)));
-          return true;
-        }),
-      );
-      return saved === true;
-    } finally {
-      release();
-    }
-  };
-
-  const update = async (messageId: MessageId, updater: (current: T) => T): Promise<boolean> => {
-    if (registry.get(inFlightIdsAtom)[messageId] === true || acceptedPendingCleanup.has(messageId))
-      return false;
-    const initial = readMessages().find((m) => m.messageId === messageId);
-    if (!initial || initial.dispatchAttempted === true) return false;
-    const threadKey = scopedThreadKey({
-      environmentId: initial.environmentId,
-      threadId: initial.threadId,
-    });
-    const release = hold(messageId);
-    try {
-      const saved = await runWithOptionalThreadLock(threadKey, () =>
-        serialize(async () => {
-          if (
-            registry.get(inFlightIdsAtom)[messageId] === true ||
-            acceptedPendingCleanup.has(messageId)
-          ) {
-            return false;
+          const target = cur.find((m) => m.messageId === id);
+          if (!target || busy() || !host.isSameMessage(initial, target)) return null;
+          const updated = change(target);
+          if (updated === undefined) return null;
+          if (updated === null) {
+            const next = cur.filter((m) => m.messageId !== id);
+            await host.persistRemove(target, next);
+            replaceMessages(next);
+            host.onRemoved?.(target);
+          } else {
+            const next = cur.map((m) => (m.messageId === id ? updated : m));
+            const saved = await host.persistUpsert(updated, next);
+            replaceMessages(next.map((m) => (m.messageId === id ? saved : m)));
           }
-          if (host.beforeDeliver) await host.beforeDeliver(threadKey);
-          const cur = readMessages();
-          const target = cur.find((m) => m.messageId === messageId);
-          if (!target || target.dispatchAttempted === true) return false;
-          const updated = updater(target);
-          const next = cur.map((m) => (m.messageId === messageId ? updated : m));
-          const persisted = await host.persistUpsert(updated, next);
-          replaceMessages(cur.map((m) => (m.messageId === messageId ? persisted : m)));
-          return true;
-        }),
-      );
-      return saved === true;
-    } finally {
-      release();
-    }
-  };
-
-  const remove = async (messageId: MessageId): Promise<T | null> => {
-    if (registry.get(inFlightIdsAtom)[messageId] === true || acceptedPendingCleanup.has(messageId))
-      return null;
-    const initial = readMessages().find((m) => m.messageId === messageId);
-    if (!initial) return null;
-    const threadKey = scopedThreadKey({
-      environmentId: initial.environmentId,
-      threadId: initial.threadId,
-    });
-    const release = hold(messageId);
-    try {
-      return await runWithOptionalThreadLock(threadKey, () =>
-        serialize(async () => {
-          if (
-            registry.get(inFlightIdsAtom)[messageId] === true ||
-            acceptedPendingCleanup.has(messageId)
-          ) {
-            return null;
-          }
-          if (host.beforeDeliver) await host.beforeDeliver(threadKey);
-          const cur = readMessages();
-          const target = cur.find((m) => m.messageId === messageId);
-          if (!target) return null;
-          const next = cur.filter((m) => m.messageId !== messageId);
-          await host.persistRemove(target, next);
-          attempts.delete(messageId);
-          clearRetryTimer(messageId);
-          replaceMessages(next);
-          host.onRemoved?.(target);
+          attempts.delete(id);
+          clearRetryTimer(id);
           return target;
         }),
       );
@@ -815,6 +761,32 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
       release();
     }
   };
+
+  const prepareRetry = (entry: T) => ({
+    ...entry,
+    commandId: CommandId.make(host.randomUUID()),
+    ...(entry.compactBeforeSend
+      ? {
+          compactCommandId: CommandId.make(host.randomUUID()),
+          compactMessageId: MessageId.make(host.randomUUID()),
+        }
+      : {}),
+    dispatchAttempted: undefined,
+    failure: undefined,
+  });
+
+  const retry = async (id: MessageId) =>
+    (await mutate(id, (entry) =>
+      entry.failure === undefined ? undefined : prepareRetry(entry),
+    )) !== null;
+
+  const update = async (id: MessageId, updater: (current: T) => T) =>
+    (await mutate(id, (entry) => {
+      if (entry.dispatchAttempted) return undefined;
+      return updater(entry.failure === undefined ? entry : prepareRetry(entry));
+    })) !== null;
+
+  const remove = (id: MessageId) => mutate(id, () => null);
 
   const clearEnvironment = (environmentId: EnvironmentId): Promise<void> =>
     serialize(async () => {
@@ -882,8 +854,8 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     isInFlightAtom,
     sendableAtom,
     readyHeadsAtom,
-    hydrate,
-    replaceMessages,
+    hydrate: replaceMessages,
+    reload: () => serialize(refresh),
     enqueue,
     hold,
     update,

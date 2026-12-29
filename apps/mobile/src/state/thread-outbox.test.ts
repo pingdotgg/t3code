@@ -705,10 +705,9 @@ describe("thread outbox", () => {
   });
 
   it("shared controller drains FIFO on reconnect, preserves unrelated thread identity, and caps upload concurrency", async () => {
-    const { createThreadOutboxController, runWithConcurrency } =
+    const { createThreadOutboxController, runOutboxUploads } =
       await import("@t3tools/client-runtime/state/thread-outbox");
     const Atom = await import("effect/reactivity/Atom");
-    const AtomRegistry = await import("effect/reactivity/AtomRegistry");
     const { scopedThreadKey } = await import("@t3tools/client-runtime/environment");
 
     const registry = AtomRegistry.make();
@@ -717,78 +716,77 @@ describe("thread outbox", () => {
     const tA = ThreadId.make("t-a");
     const tB = ThreadId.make("t-b");
     const delivered: Array<string> = [];
-    const ctrl = createThreadOutboxController<{
-      readonly environmentId: EnvironmentId;
-      readonly threadId: ThreadId;
-      readonly messageId: MessageId;
-      readonly commandId: CommandId;
-      readonly order?: number;
-      readonly createdAt: string;
-      readonly failure?: string;
-    }>({
+    const drained = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const ctrl = createThreadOutboxController<QueuedThreadMessage>({
       registry,
       labelPrefix: "test",
       randomUUID: () => "u-1",
-      isSameMessage: (a, b) => a.messageId === b.messageId && a.failure === b.failure,
+      isSameMessage: Object.is,
       isEnvironmentConnected: (get) => get(connected),
       canOperateEnvironment: () => true,
       readShellStatus: () => "live",
       readThreadExists: () => true,
-      removalSignal: () => new AbortController().signal,
-      persistUpsert: async (e) => e,
+      removalSignal: () => signal,
+      persistUpsert: async (e) => {
+        if (e.text === "edited") throw new Error("Disk full");
+        return e;
+      },
       persistRemove: async () => undefined,
       persistClearEnvironment: async () => undefined,
-      dispatch: async (e) => {
+      dispatch: async (e, _signal, _patch, beforeSend) => {
+        await beforeSend();
         delivered.push(e.messageId);
+        if (delivered.length === 3) drained.resolve();
       },
       formatFailure: () => "failed",
     });
     const stop = ctrl.start();
     try {
-      await ctrl.enqueue({
-        environmentId: envId,
-        threadId: tA,
-        messageId: MessageId.make("m1"),
-        commandId: CommandId.make("c1"),
-        createdAt: "2026-12-29T10:00:00.000Z",
-      });
-      await ctrl.enqueue({
-        environmentId: envId,
-        threadId: tB,
-        messageId: MessageId.make("b1"),
-        commandId: CommandId.make("cb1"),
-        createdAt: "2026-12-29T10:00:00.000Z",
-      });
+      const entry = (messageId: string, threadId = tA) =>
+        queuedMessage({
+          environmentId: envId,
+          threadId,
+          messageId,
+          createdAt: "2026-12-29T10:00:00.000Z",
+        });
+      const first = entry("m1");
+      await ctrl.enqueue(first);
+      await ctrl.enqueue(entry("b1", tB));
       const refB = registry.get(
         ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
       );
-      await ctrl.enqueue({
-        environmentId: envId,
-        threadId: tA,
-        messageId: MessageId.make("m2"),
-        commandId: CommandId.make("c2"),
-        createdAt: "2026-12-29T10:00:00.000Z",
-      });
+      await ctrl.enqueue(entry("m2"));
       expect(
         registry.get(
           ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
         ),
       ).toBe(refB);
+      const release = ctrl.hold(first.messageId);
+      await expect(ctrl.update(first.messageId, (m) => ({ ...m, text: "edited" }))).rejects.toThrow(
+        "Disk full",
+      );
       registry.set(connected, true);
-      await vi.waitFor(() => {
-        expect(delivered.filter((id) => id.startsWith("m"))).toEqual(["m1", "m2"]);
-      });
+      expect(registry.get(ctrl.readyHeadsAtom).map((m) => m.threadId)).toEqual([tB]);
+      release();
+      await drained.promise;
+      expect(delivered.filter((id) => id.startsWith("m"))).toEqual(["m1", "m2"]);
       let active = 0;
       let peak = 0;
-      const out = await runWithConcurrency([1, 2, 3, 4, 5, 6], 3, async (n) => {
-        active += 1;
-        peak = Math.max(peak, active);
+      const upload = async (n: number) => {
+        peak = Math.max(peak, ++active);
         await Promise.resolve();
         active -= 1;
         return n * 2;
-      });
-      expect(peak).toBeLessThanOrEqual(3);
-      expect(out).toEqual([2, 4, 6, 8, 10, 12]);
+      };
+      const out = await Promise.all(
+        [
+          [1, 2, 3],
+          [4, 5, 6],
+        ].map((items) => runOutboxUploads(signal, items, 3, upload)),
+      );
+      expect(peak).toBe(3);
+      expect(out.flat()).toEqual([2, 4, 6, 8, 10, 12]);
     } finally {
       stop();
     }

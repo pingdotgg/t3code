@@ -14,7 +14,7 @@ import {
   outboxStageCommandId,
   rebindOutboxContextAttachments,
   runOutboxAtomCommand,
-  runWithConcurrency,
+  runOutboxUploads,
   shouldRetryThreadOutboxDelivery,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -43,13 +43,14 @@ import { useEffect } from "react";
 
 import { environmentFileUploadLimit } from "../components/chat/composerAttachmentFiles";
 import { newMessageId, randomUUID } from "../lib/utils";
+import { readVoiceRecording } from "../lib/voiceRecordingStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "./assets";
 import { attachmentEnvironment } from "./attachments";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
-import { readEnvironmentScope, readPreparedConnection } from "./session";
+import { environmentSession, sessionHasScope, readPreparedConnection } from "./session";
 import { environmentShell } from "./shell";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 
@@ -58,7 +59,7 @@ const MESSAGES_STORE = "messages";
 const BLOBS_STORE = "blobs";
 const META_STORE = "meta";
 const ENV_INDEX = "by_environment";
-const ORDER_INDEX = "by_order";
+const THREAD_INDEX = "by_thread_order";
 const BROADCAST_CHANNEL = "t3code:thread-outbox";
 
 const WebQueuedAttachmentSchema = Schema.Struct({
@@ -122,7 +123,7 @@ function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   if (dbPromise !== null) return dbPromise;
   dbPromise = new Promise<IDBDatabase | null>((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
       const db = req.result;
       const store = db.objectStoreNames.contains(MESSAGES_STORE)
@@ -131,9 +132,10 @@ function openDb(): Promise<IDBDatabase | null> {
       if (!store.indexNames.contains(ENV_INDEX)) {
         store.createIndex(ENV_INDEX, "environmentId", { unique: false });
       }
-      if (!store.indexNames.contains(ORDER_INDEX)) {
-        store.createIndex(ORDER_INDEX, "order", { unique: false });
+      if (!store.indexNames.contains(THREAD_INDEX)) {
+        store.createIndex(THREAD_INDEX, ["environmentId", "threadId", "order"]);
       }
+      if (store.indexNames.contains("by_order")) store.deleteIndex("by_order");
       if (!db.objectStoreNames.contains(BLOBS_STORE)) db.createObjectStore(BLOBS_STORE);
       if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE);
     };
@@ -156,12 +158,26 @@ function openDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function idbLoadMessages(): Promise<ReadonlyArray<WebQueuedThreadMessage>> {
+async function idbLoadMessages(
+  expected?: WebQueuedThreadMessage,
+  requireHead = false,
+): Promise<ReadonlyArray<WebQueuedThreadMessage> | null> {
   const db = await openDb();
   if (!db) return [];
   const tx = db.transaction(MESSAGES_STORE, "readonly");
   const store = tx.objectStore(MESSAGES_STORE);
-  if ((await idbReq(store.count())) === 0) {
+  // Another tab may have changed this row. Only reload the queue when our snapshot is stale.
+  if (expected) {
+    const key = [expected.environmentId, expected.threadId];
+    const current = await idbReq(
+      requireHead
+        ? store
+            .index(THREAD_INDEX)
+            .get(IDBKeyRange.bound([...key, 0], [...key, Number.MAX_SAFE_INTEGER]))
+        : store.get(expected.messageId),
+    );
+    if (isWebQueuedMessage(current) && sameWebMessage(current, expected)) return null;
+  } else if ((await idbReq(store.count())) === 0) {
     await idbTx(tx);
     return [];
   }
@@ -175,7 +191,7 @@ async function idbPutMessage(
   blobs?: ReadonlyMap<string, Blob>,
 ): Promise<WebQueuedThreadMessage> {
   const db = await openDb();
-  if (!db) return message;
+  if (!db) throw new Error("IndexedDB unavailable");
   const tx = db.transaction([MESSAGES_STORE, BLOBS_STORE, META_STORE], "readwrite");
   const msgStore = tx.objectStore(MESSAGES_STORE);
   const blobStore = tx.objectStore(BLOBS_STORE);
@@ -264,9 +280,7 @@ function attachCrossTabSync(): void {
     broadcastChannel = new BroadcastChannel(BROADCAST_CHANNEL);
     broadcastChannel.onmessage = (event) => {
       if (event.data?.sender === tabId) return;
-      void idbLoadMessages()
-        .then((loaded) => webOutboxController.replaceMessages(loaded))
-        .catch(() => undefined);
+      void webOutboxController.reload().catch(() => undefined);
     };
   } catch {
     broadcastChannel = null;
@@ -331,14 +345,14 @@ class OutboxAttachmentTransferError extends Schema.TaggedError<OutboxAttachmentT
 
 const isOutboxAttachmentTransferError = Schema.is(OutboxAttachmentTransferError);
 
-async function putAttachmentBlob(
+async function uploadAttachmentBlob(
   url: string,
   mimeType: string,
   blob: Blob,
   signal: AbortSignal,
 ): Promise<void> {
   const response = await globalThis.fetch(url, {
-    method: "PUT",
+    method: "POST",
     headers: { "Content-Type": mimeType || "application/octet-stream" },
     body: blob,
     signal,
@@ -374,7 +388,8 @@ async function prepareOutboxAttachments(
   );
   const idMap = new Map<string, string>();
   const mintedIds: Array<string> = [];
-  const attachments = await runWithConcurrency(
+  const attachments = await runOutboxUploads(
+    signal,
     message.attachments,
     ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
     async (att) => {
@@ -423,7 +438,8 @@ async function prepareOutboxAttachments(
           },
           transport: (url) =>
             Effect.tryPromise({
-              try: (transportSignal) => putAttachmentBlob(url, att.mimeType, blob, transportSignal),
+              try: (transportSignal) =>
+                uploadAttachmentBlob(url, att.mimeType, blob, transportSignal),
               catch: (err) =>
                 isOutboxAttachmentTransferError(err)
                   ? err
@@ -433,7 +449,14 @@ async function prepareOutboxAttachments(
         { signal },
       );
       if (upload.status === "failed") {
-        if (upload.attachmentId) mintedIds.push(upload.attachmentId);
+        if (upload.attachmentId) {
+          deletePendingAttachmentUpload({
+            registry: appAtomRegistry,
+            remove: attachmentEnvironment.remove,
+            environmentId: message.environmentId,
+            attachmentId: upload.attachmentId,
+          });
+        }
         throw upload.error;
       }
       mintedIds.push(upload.attachmentId);
@@ -450,6 +473,16 @@ async function prepareOutboxAttachments(
   return { attachments, idMap, mintedIds };
 }
 
+const editing = new Set<MessageId>();
+
+function withWebMessageLock<R>(id: MessageId, fn: () => Promise<R>): Promise<R | null> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks?.request) return fn();
+  return locks.request(`t3code:outbox:message:${id}`, { ifAvailable: true }, (lock) =>
+    lock ? fn() : null,
+  );
+}
+
 const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>({
   registry: appAtomRegistry,
   labelPrefix: "web",
@@ -458,8 +491,8 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
   isSameMessage: sameWebMessage,
   isEnvironmentConnected: (get, envId) =>
     get(environmentPresentations.connectionPhaseAtom(envId)) === "connected",
-  canOperateEnvironment: (_get, envId) =>
-    readEnvironmentScope(envId, AuthOrchestrationOperateScope),
+  canOperateEnvironment: (get, envId) =>
+    sessionHasScope(get(environmentSession.sessionStateAtom(envId)), AuthOrchestrationOperateScope),
   readShellStatus: (get, envId) => get(environmentShell.statusAtom(envId)),
   readThreadExists: (get, envId, threadId) =>
     get(environmentThreadShells.threadShellAtom({ environmentId: envId, threadId })) !== null,
@@ -501,32 +534,9 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
       return "retry";
     }
   },
-  withThreadLock(threadKey, fn) {
-    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
-    if (!locks?.request) return fn();
-    return locks.request(`t3code:outbox:thread:${threadKey}`, { ifAvailable: true }, (lock) =>
-      lock ? fn() : null,
-    );
-  },
-  async beforeDeliver() {
-    const loaded = await idbLoadMessages();
-    webOutboxController.replaceMessages(loaded);
-  },
-  prepareRetry(entry) {
-    return {
-      ...entry,
-      commandId: CommandId.make(randomUUID()),
-      dispatchAttempted: undefined,
-      ...(entry.compactBeforeSend
-        ? {
-            compactCommandId: CommandId.make(randomUUID()),
-            compactMessageId: newMessageId(),
-          }
-        : {}),
-      failure: undefined,
-    };
-  },
-  async dispatch(message, signal, patchEntry) {
+  withMessageLock: (id, fn) => (editing.has(id) ? fn() : withWebMessageLock(id, fn)),
+  load: idbLoadMessages,
+  async dispatch(message, signal, patchEntry, beforeSend) {
     const { attachments, idMap, mintedIds } = await prepareOutboxAttachments(
       message,
       signal,
@@ -616,6 +626,7 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
         );
         await patchEntry((cur) => ({ ...cur, compactBeforeSend: false })).catch(() => undefined);
       }
+      await beforeSend();
       await runOutboxAtomCommand(
         appAtomRegistry,
         threadEnvironment.startTurn,
@@ -667,12 +678,10 @@ let loadPromise: Promise<void> | null = null;
 export function loadWebThreadOutbox(): Promise<void> {
   if (loadPromise !== null) return loadPromise;
   attachCrossTabSync();
-  loadPromise = idbLoadMessages()
-    .then((loaded) => webOutboxController.hydrate(loaded))
-    .catch((err) => {
-      loadPromise = null;
-      throw err;
-    });
+  loadPromise = webOutboxController.reload().catch((err) => {
+    loadPromise = null;
+    throw err;
+  });
   return loadPromise;
 }
 
@@ -701,6 +710,7 @@ export async function enqueueWebOutboxMessage(input: {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly dispatchMode?: ComposerDispatchMode;
+  readonly dispatchAttempted?: boolean;
   readonly compactBeforeSend?: boolean;
   readonly compactCommandId?: CommandId;
   readonly compactMessageId?: MessageId;
@@ -708,23 +718,18 @@ export async function enqueueWebOutboxMessage(input: {
   readonly syncBranch?: string;
   readonly createdAt: string;
 }): Promise<WebQueuedThreadMessage | null> {
+  const signal = getRemovalSignal(input.environmentId);
   await loadWebThreadOutbox();
   const blobs = new Map<string, Blob>();
-  const attachments: Array<WebQueuedAttachment> = input.attachments.map((att) => {
-    const blobKey = att.blob ? `${input.messageId}:${att.id}` : undefined;
-    if (blobKey && att.blob) blobs.set(blobKey, att.blob);
-    return {
-      id: att.id,
-      type: att.type,
-      name: att.name,
-      mimeType: att.mimeType,
-      sizeBytes: att.sizeBytes,
-      ...(blobKey ? { blobKey } : {}),
-      ...(att.uploadedAttachmentId ? { uploadedAttachmentId: att.uploadedAttachmentId } : {}),
-      ...(att.imageSource ? { imageSource: att.imageSource } : {}),
-      ...(att.fileSource ? { fileSource: att.fileSource } : {}),
-    };
-  });
+  const attachments: Array<WebQueuedAttachment> = [];
+  for (const { blob, ...att } of input.attachments) {
+    const bytes = blob ?? (att.type === "file" ? await readVoiceRecording(att) : null);
+    if (!bytes && !att.uploadedAttachmentId) return null;
+    const blobKey = `${input.messageId}:${att.id}`;
+    if (bytes) blobs.set(blobKey, bytes);
+    attachments.push(bytes ? { ...att, blobKey } : att);
+  }
+  if (signal.aborted) return null;
   if (blobs.size > 0) pendingBlobsByMessageId.set(input.messageId, blobs);
   try {
     return await webOutboxController.enqueue({
@@ -740,6 +745,7 @@ export async function enqueueWebOutboxMessage(input: {
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
+      ...(input.dispatchAttempted ? { dispatchAttempted: true } : {}),
       ...(input.compactBeforeSend
         ? {
             compactBeforeSend: true,
@@ -767,7 +773,37 @@ export const webOutboxFailedCountForEnvironmentAtom = webOutboxController.failed
 export const isWebOutboxMessageInFlightAtom = webOutboxController.isInFlightAtom;
 export const hasWebOutboxBacklog = (environmentId: EnvironmentId, threadId: ThreadId) =>
   webOutboxController.hasBacklog({ environmentId, threadId });
-export const holdWebOutboxMessage = webOutboxController.hold;
+export function holdWebOutboxMessage(
+  entry: WebQueuedThreadMessage,
+  onReady: (held: boolean) => void,
+) {
+  const id = entry.messageId;
+  const release = webOutboxController.hold(id);
+  const done = Promise.withResolvers<void>();
+  let released = false;
+  void withWebMessageLock(id, async () => {
+    const loaded = await idbLoadMessages(entry);
+    if (loaded || released) return false;
+    editing.add(id);
+    try {
+      onReady(true);
+      await done.promise;
+    } finally {
+      editing.delete(id);
+    }
+    return true;
+  })
+    .catch(() => false)
+    .then((held) => {
+      if (!held && !released) onReady(false);
+    })
+    // Waking delivery before the browser releases the lock costs a full retry interval.
+    .finally(release);
+  return () => {
+    released = true;
+    done.resolve();
+  };
+}
 export const editWebOutboxMessage = (
   messageId: MessageId,
   nextDraftText: string,
@@ -776,7 +812,6 @@ export const editWebOutboxMessage = (
     ...cur,
     text: restoreAttachmentOnlyBootstrapPrompt(nextDraftText, cur.attachments.length > 0),
     draftText: nextDraftText,
-    failure: undefined,
   }));
 export const retryWebOutboxMessage = webOutboxController.retry;
 export const removeWebOutboxMessage = webOutboxController.remove;

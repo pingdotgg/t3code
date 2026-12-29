@@ -586,21 +586,19 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
   readThreadExists: (get, envId, threadId) =>
     get(environmentThreadShells.threadShellAtom({ environmentId: envId, threadId })) !== null,
   removalSignal,
-  persistUpsert: (entry, allNext) =>
-    runSerialized(async () => {
-      await writeOutbox(readOutbox(), allNext);
-      return entry;
-    }),
-  persistRemove: (entry, allNext) =>
-    runSerialized(async () => {
-      await writeOutbox(readOutbox(), allNext);
-      discardAttachmentFiles(entry.attachments);
-    }),
-  persistClearEnvironment: (_envId, removed, allNext) =>
-    runSerialized(async () => {
-      await writeOutbox(readOutbox(), allNext).catch(() => undefined);
-      for (const m of removed) discardAttachmentFiles(m.attachments);
-    }),
+  serialize: runSerialized,
+  async persistUpsert(entry, allNext) {
+    await writeOutbox(readOutbox(), allNext);
+    return entry;
+  },
+  async persistRemove(entry, allNext) {
+    await writeOutbox(readOutbox(), allNext);
+    discardAttachmentFiles(entry.attachments);
+  },
+  async persistClearEnvironment(_envId, removed, allNext) {
+    for (const m of removed) (pendingDiskCleanup ??= []).push(...m.attachments);
+    await writeOutbox(readOutbox(), allNext).catch(() => undefined);
+  },
   async checkMissingThread(environmentId, threadId, signal) {
     if (signal.aborted) return "retry";
     const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -623,19 +621,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
       return "retry";
     }
   },
-  prepareRetry: (entry) => ({
-    ...entry,
-    commandId: CommandId.make(randomUUID()),
-    dispatchAttempted: undefined,
-    ...(entry.compactBeforeSend
-      ? {
-          compactCommandId: CommandId.make(randomUUID()),
-          compactMessageId: MessageId.make(randomUUID()),
-        }
-      : {}),
-    failure: undefined,
-  }),
-  async dispatch(message, signal, patchEntry) {
+  async dispatch(message, signal, patchEntry, beforeSend) {
     const uploaded = await uploadAttachmentsForSend(
       message.environmentId,
       message.attachments,
@@ -730,6 +716,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
       if (signal.aborted) return;
       await patchEntry((cur) => ({ ...cur, compactBeforeSend: false })).catch(() => undefined);
     }
+    await beforeSend();
     await runOutboxAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
@@ -789,7 +776,6 @@ export const editQueuedExistingMessage = (
   existingOutbox.update(messageId, (cur) => ({
     ...cur,
     text: restoreAttachmentOnlyBootstrapPrompt(nextText, cur.attachments.length > 0),
-    failure: undefined,
   }));
 export const retryQueuedExistingMessage = existingOutbox.retry;
 export const removeQueuedExistingMessage = existingOutbox.remove;
@@ -797,9 +783,10 @@ export const removeQueuedExistingMessage = existingOutbox.remove;
 export async function enqueueExistingThreadMessage(
   message: Omit<QueuedExistingMessage, "order" | "failure">,
 ): Promise<boolean> {
+  const signal = removalSignal(message.environmentId);
   if (!(await startThreadOutbox())) return false;
   const pairings = await readPairings();
-  if (pairings === null) return false;
+  if (signal.aborted || pairings === null) return false;
   const pairingId = pairings.get(message.environmentId);
   if (pairingId === undefined) return false;
   const saved = await existingOutbox

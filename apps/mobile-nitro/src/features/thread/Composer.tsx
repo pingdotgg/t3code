@@ -165,6 +165,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { randomUUID } from "../../platform/native.ts";
 import {
   enqueueExistingThreadMessage,
+  existingCountForThreadAtom,
   hasQueuedExistingMessages,
   startThreadOutbox,
 } from "../../state/threadOutbox.ts";
@@ -1223,7 +1224,7 @@ export const Composer = memo(function Composer(props: {
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
-    uploadStatuses,
+    connected ? uploadStatuses : {},
   );
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,
@@ -1242,6 +1243,8 @@ export const Composer = memo(function Composer(props: {
   const canSendDictation =
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
+  const offlineCount = useAtomValue(existingCountForThreadAtom(composerKey));
+  const hasQueue = offlineCount > 0 || (controls?.queuedCount ?? 0) > 0;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
@@ -1259,7 +1262,7 @@ export const Composer = memo(function Composer(props: {
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
-      deliveryDeferred: !draftRunsLocally && (!connected || (controls?.queuedCount ?? 0) > 0),
+      deliveryDeferred: !draftRunsLocally && (!connected || hasQueue),
     },
     m,
   );
@@ -1278,7 +1281,7 @@ export const Composer = memo(function Composer(props: {
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
-    idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
+    idle: controls?.busy !== true && !hasQueue,
   });
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
@@ -1387,7 +1390,7 @@ export const Composer = memo(function Composer(props: {
     const eligibleForOffline = props.onSend === undefined && !sideChat && approvals.length === 0;
     if (eligibleForOffline) {
       const outboxReady = await startThreadOutbox().catch(() => false);
-      if (!outboxReady) {
+      if (!outboxReady && !connected) {
         setError(m(msg("Could not queue message.")));
         return;
       }
@@ -1621,6 +1624,7 @@ export const Composer = memo(function Composer(props: {
     const sendCompactCommandId = compactFirst ? CommandId.make(randomUUID()) : undefined;
     const sendCompactMessageId = compactFirst ? MessageId.make(randomUUID()) : undefined;
     const sendMeta = eligibleForOffline ? readOutboxMeta() : null;
+    let dispatchAttempted = false;
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1638,7 +1642,10 @@ export const Composer = memo(function Composer(props: {
       modelSelection: picks.selection,
       ...(sendMeta?.runtimeMode !== undefined ? { runtimeMode: sendMeta.runtimeMode } : {}),
       ...(eligibleForOffline ? { resendAfterSocketLoss: false } : {}),
-      onSent: messageSent,
+      onSent: () => {
+        dispatchAttempted = true;
+        messageSent();
+      },
     });
     if (
       result?._tag === "Failure" &&
@@ -1646,13 +1653,14 @@ export const Composer = memo(function Composer(props: {
       (Cause.hasInterrupts(result.cause) ||
         shouldRetryThreadOutboxDelivery(Cause.squash(result.cause)))
     ) {
-      const meta = readOutboxMeta();
-      if (meta.modelSelection !== null) {
+      const meta = sendMeta;
+      if (meta && meta.modelSelection !== null) {
         const captured = await enqueueExistingThreadMessage({
           environmentId,
           threadId: props.threadRef.threadId,
           messageId: sendMessageId,
           commandId: sendCommandId,
+          dispatchAttempted,
           text: reviewComments.text,
           attachments: sending,
           ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),

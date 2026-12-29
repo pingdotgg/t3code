@@ -305,10 +305,18 @@ async function transfer(
     if (signal.aborted) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-    throw new Error(
-      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
-      { cause },
+    const detail = mNow(
+      msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
     );
+    // The same native call reads the file. A missing file will not heal on reconnect.
+    if (
+      /NSURLErrorDomain Code=-100[134569]\b|\b(?:UnknownHost|SocketTimeout|Connect|Socket|NoRouteToHost)Exception\b|network (?:request failed|is unreachable)/i.test(
+        String(cause),
+      )
+    ) {
+      throw new ConnectionTransientError({ reason: "transport", detail });
+    }
+    throw new Error(detail, { cause });
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);

@@ -1356,6 +1356,17 @@ export function useComposerSend(input: ComposerSendInput) {
         .getComposerDraft(composerDraftTarget);
       sendInFlightRef.current = true;
       await loadWebThreadOutbox().catch(() => undefined);
+      const draftAfterOutboxHydrate = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      if (composerDraftContentChanged(draftBeforeOfflineEnqueue, draftAfterOutboxHydrate)) {
+        sendInFlightRef.current = false;
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
       if (activeEnvironmentUnavailable || hasWebOutboxBacklog(environmentId, threadIdForSend)) {
         handledOffline = true;
         const { payload, releasable } = buildOutboxPayload(
@@ -1372,11 +1383,11 @@ export function useComposerSend(input: ComposerSendInput) {
           if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
           if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
           clearUsageLimitsFor(routeThreadKey);
-          releaseDraftAttachments(releasable);
           const currentDraft = useComposerDraftStore
             .getState()
             .getComposerDraft(composerDraftTarget);
           if (!composerDraftContentChanged(draftBeforeOfflineEnqueue, currentDraft)) {
+            releaseDraftAttachments(releasable);
             clearComposerDraftContent(composerDraftTarget);
             if (isCurrentRouteThread()) {
               composerImagesRef.current = [];
@@ -1399,16 +1410,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       sendInFlightRef.current = false;
       if (handledOffline) return;
-      const draftAfterOutboxHydrate = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      if (composerDraftContentChanged(draftBeforeOfflineEnqueue, draftAfterOutboxHydrate)) {
-        setThreadError(
-          threadIdForSend,
-          m(msg("Draft changed while preparing this message. Review it and send again.")),
-        );
-        return;
-      }
     }
 
     const readLiveAttachmentCapabilities = () =>
@@ -1838,6 +1839,7 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
+          ...(eligibleForOfflineOutbox ? { resendAfterSocketLoss: false } : {}),
         },
       });
       if (compactResult._tag === "Failure") {
@@ -1849,6 +1851,7 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
+    let dispatchAttempted = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
@@ -1931,7 +1934,10 @@ export function useComposerSend(input: ComposerSendInput) {
           createdAt: messageCreatedAt,
           waitForSession: true,
           ...(eligibleForOfflineOutbox ? { resendAfterSocketLoss: false } : {}),
-          onSent: markMessageSent,
+          onSent: () => {
+            dispatchAttempted = true;
+            markMessageSent();
+          },
         },
       });
       const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -2031,7 +2037,9 @@ export function useComposerSend(input: ComposerSendInput) {
         turnDispatchMode === "steer" || turnDispatchMode === "restart" ? turnDispatchMode : "queue",
         compactBeforeSend && !compactSucceeded,
       );
-      const captured = await enqueueWebOutboxMessage(payload).catch(() => null);
+      const captured = await enqueueWebOutboxMessage({ ...payload, dispatchAttempted }).catch(
+        () => null,
+      );
       if (captured) {
         capturedToOutbox = true;
         setOptimisticUserMessages((existing) =>
@@ -2042,6 +2050,10 @@ export function useComposerSend(input: ComposerSendInput) {
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) releaseDraftAttachments(releasable);
+        if (isCurrentRouteThread()) {
+          if (submissionIntent === "background") handleNewThreadInActiveProject();
+          else advanceToNextThread?.();
+        }
       }
     }
     if (failure !== null && !serverRemoved && !capturedToOutbox) {
