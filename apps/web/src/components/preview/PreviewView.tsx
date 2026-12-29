@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -79,8 +79,7 @@ import { randomUUID } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { PreviewAnnotationSpeech } from "./PreviewAnnotationSpeech";
 import { previewBridge } from "./previewBridge";
-import { type PreviewAction, subscribePreviewAction } from "./previewActionBus";
-import { registerCommands } from "~/shortcuts/dispatcher";
+import { subscribePreviewAction } from "./previewActionBus";
 import { isHiddenFromPanel } from "./agentOpenedPreviews";
 import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
@@ -215,7 +214,6 @@ export function PreviewView({
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
-  const rootRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
@@ -1017,45 +1015,11 @@ export function PreviewView({
         if (action === "preview.find") onPreviewAction("find");
       },
     );
-    const run = (action: PreviewAction) => (event: KeyboardEvent) => {
-      if (!rootRef.current?.getClientRects().length) return false;
-      event.preventDefault();
-      event.stopPropagation();
-      onPreviewAction(action);
-    };
-    const unsubscribeCommands =
-      view === window
-        ? undefined
-        : registerCommands(
-            {
-              "preview.refresh": run("refresh"),
-              "preview.focusUrl": run("focus-url"),
-              "preview.zoomIn": run("zoom-in"),
-              "preview.zoomOut": run("zoom-out"),
-              "preview.resetZoom": run("reset-zoom"),
-            },
-            {
-              view,
-              context: () => ({ previewOpen: true, previewFocus: true }),
-              when: () => {
-                const active = view.document.activeElement;
-                return (
-                  active !== null &&
-                  readEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope) &&
-                  (active.closest("[data-browser-surface-overlay]") !== null ||
-                    (active.closest("[data-preview-panel-mode]")?.contains(rootRef.current) ===
-                      true &&
-                      !active.closest("[data-side-chat-pane]")))
-                );
-              },
-            },
-          );
     return () => {
       unsubscribeAction();
       unsubscribeMenu?.();
-      unsubscribeCommands?.();
     };
-  }, [visible, view, threadRef.environmentId]);
+  }, [visible, view]);
 
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
@@ -1086,7 +1050,6 @@ export function PreviewView({
 
   return (
     <div
-      ref={rootRef}
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
