@@ -11,11 +11,9 @@ import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/base
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  assistantCitationDirection,
   createAssistantTextSelector,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
-import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -354,8 +352,6 @@ function AssistantCitationSheetContent(props: {
   const theme = useTheme();
   const m = useMessages();
   const { citation } = props;
-  const direction = assistantCitationDirection(citation);
-  const textAlign = direction === "rtl" ? "end" : undefined;
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -384,22 +380,16 @@ function AssistantCitationSheetContent(props: {
         <View layout={{ width: 4 }} style={{ background: theme.primary, cornerRadius: 2 }} />
         <View layout={{ flex: 1, gap: 4 }}>
           {citation.prefix ? (
-            <Text fontSize={14} lineHeight={20} color={theme.muted} textAlign={textAlign}>
-              {withTextDirectionMark(contextBefore(citation.prefix), direction)}
+            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+              {contextBefore(citation.prefix)}
             </Text>
           ) : null}
-          <Text
-            fontSize={15}
-            lineHeight={22}
-            fontWeight="medium"
-            color={theme.foreground}
-            textAlign={textAlign}
-          >
-            {withTextDirectionMark(citation.text, direction)}
+          <Text fontSize={15} lineHeight={22} fontWeight="medium" color={theme.foreground}>
+            {citation.text}
           </Text>
           {citation.suffix ? (
-            <Text fontSize={14} lineHeight={20} color={theme.muted} textAlign={textAlign}>
-              {withTextDirectionMark(contextAfter(citation.suffix), direction)}
+            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+              {contextAfter(citation.suffix)}
             </Text>
           ) : null}
         </View>
