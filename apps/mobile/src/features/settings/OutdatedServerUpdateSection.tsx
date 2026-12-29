@@ -36,7 +36,9 @@ export function OutdatedServerUpdateSection({
   const describe = useAtomCommand(describeOutdatedServer, { reportFailure: false });
   const update = useAtomCommand(updateOutdatedServer, { reportFailure: false });
   const state = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
-  const [checkResult, startCheck] = useAtom(environmentReleaseCheckAtom(environmentId));
+  const [checkResult, startCheck] = useAtom(environmentReleaseCheckAtom(environmentId), {
+    mode: "promiseExit",
+  });
   const release = releaseCheckValue(checkResult);
   const checking = checkResult.waiting;
   // Starting an update replaces a failed check's message with the update's own state.
@@ -50,7 +52,7 @@ export function OutdatedServerUpdateSection({
   function check() {
     if (busy) return;
     setCheckErrorDismissed(false);
-    startCheck(async () => {
+    void startCheck(async () => {
       const description = await describe(environmentId);
       if (AsyncResult.isFailure(description)) throw squashAtomCommandFailure(description);
       return description.value.serverVersion;
