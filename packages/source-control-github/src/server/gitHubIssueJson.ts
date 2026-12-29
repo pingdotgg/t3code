@@ -230,13 +230,15 @@ function toEventFields(
   }
 }
 
+// Hidden (minimized) comments are left out, as they are for pull requests: a maintainer marked them
+// spam, off-topic, or outdated, and they should not reach readers or agents.
 function toComments(
   raw: Comments | null | undefined,
   viewer: string | null,
 ): ReadonlyArray<IssueComment> {
   return (raw?.nodes ?? []).flatMap((comment) => {
     const id = trimmed(comment?.id);
-    if (comment == null || id === null) return [];
+    if (comment == null || id === null || comment.isMinimized) return [];
     return [
       {
         id,
