@@ -109,13 +109,16 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
-// Clicking empty space in the composer focuses its wrapper, but Chromium targets the next paste
-// at the element nearest the selection, often a button that does not have focus.
-function isUnfocusedComposerPaste(event: Event): boolean {
-  if (!event.isTrusted || !isElementOfAnyWindow(event.target)) return false;
-  const active = eventDocument(event).activeElement;
-  if (!active?.matches('[data-workspace-area="composer"]')) return false;
-  return active.contains(event.target);
+// Chromium targets a paste at the selection, and a click on empty space can leave that in a nearby
+// button that does not have focus.
+function isPasteIntoUnfocusedControl(event: Event): boolean {
+  if (event.type !== "paste" || !event.isTrusted) return false;
+  let focused = eventDocument(event).activeElement;
+  while (focused) {
+    if (focused.closest(TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+    focused = focused.shadowRoot?.activeElement ?? null;
+  }
+  return true;
 }
 
 export function shouldRedirectInputToComposer(event: Event): boolean {
@@ -125,7 +128,7 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (
     eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR) &&
-    !isUnfocusedComposerPaste(event)
+    !isPasteIntoUnfocusedControl(event)
   ) {
     return false;
   }
