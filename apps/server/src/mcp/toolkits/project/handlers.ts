@@ -588,7 +588,7 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
-      const result = yield* ThreadMessageIntake.launchThread({
+      const launchInput: ThreadLaunch.ThreadLaunchInput = {
         commandId,
         threadId,
         projectId,
@@ -628,7 +628,15 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
           : { workflowRun: input.workflowRun }),
-      }).pipe(
+      };
+      const result = yield* SpawnGroup.withSpawnGroup(
+        scope,
+        context.threads,
+        replaying ? undefined : caller?.id,
+        (group) =>
+          ThreadMessageIntake.launchThread(group ? { ...launchInput, group } : launchInput),
+        (result, group) => result.projection.thread.group?.id === group.id,
+      ).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
@@ -654,12 +662,6 @@ const launchesThread = McpToolAccess.startsThreads(
       );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
-      // A retry leaves the thread's group to the user. One that raced the first call only
-      // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
-        yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
-          SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
-        );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* (yield* LaunchNotices.LaunchNotices).watch({

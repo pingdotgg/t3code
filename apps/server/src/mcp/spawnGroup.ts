@@ -14,19 +14,6 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
 /**
- * Puts a thread this machine just created in `group`. The command id is the thread's, so it joins
- * a launch group once, and never again after the user moves it.
- */
-export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: ThreadGroup) =>
-  threads.dispatch({
-    type: "thread.group.set",
-    commandId: CommandId.make(`spawn-group:child:${threadId}`),
-    threadId,
-    group,
-    expectedGroup: null,
-  });
-
-/**
  * The launches in flight for one parent. A launch enters before it reads the parent, so one that
  * still waits on its claim counts. The parent leaves a group made here only when the last launch
  * ends and no thread joined that group. A launch that succeeds beside one that fails keeps the
@@ -92,12 +79,36 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     );
   });
 
-/**
- * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
- * joins a new group first, so racing launches share it, and leaves it if no thread joins.
- * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
- * the parent's command run one time per launched thread.
- */
+/** Resolve membership before creation so the first shell already belongs to its group. */
+export const withSpawnGroup = Effect.fn("SpawnGroup.withSpawnGroup")(function* <A, E, R>(
+  scope: McpInvocationScope,
+  threads: Threads,
+  parentId: ThreadId | undefined,
+  launch: (group: ThreadGroup | undefined) => Effect.Effect<A, E, R>,
+  joined: (result: A, group: ThreadGroup) => boolean,
+  once?: string,
+) {
+  if (scope.threadGroups !== true || parentId === undefined) return yield* launch(undefined);
+  return yield* Effect.acquireUseRelease(
+    enterBatch(parentId),
+    (batch) =>
+      Effect.gen(function* () {
+        const group = yield* claimGroup(batch, threads, parentId, once);
+        if (group === undefined) return yield* launch(undefined);
+        return yield* launch(group).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (Exit.isSuccess(exit) ? joined(exit.value, group) : Exit.hasInterrupts(exit))
+                batch.joined.add(group.id);
+            }),
+          ),
+        );
+      }),
+    (batch) => leaveBatch(threads, parentId, batch),
+  );
+});
+
+/** A linked peer already launched its thread. Claim its group only once across retries. */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
   threads: Threads,
@@ -105,19 +116,20 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once?: string,
 ) {
-  if (scope.threadGroups !== true) return;
-  yield* Effect.acquireUseRelease(
-    enterBatch(parentId),
-    (batch) => groupInBatch(batch, threads, parentId, joinChild, once),
-    (batch) => leaveBatch(threads, parentId, batch),
-  );
+  yield* withSpawnGroup(
+    scope,
+    threads,
+    parentId,
+    (group) => (group === undefined ? Effect.void : joinChild(group)),
+    () => true,
+    once,
+  ).pipe(Effect.ignore);
 });
 
-const groupInBatch = Effect.fnUntraced(function* <E, R>(
+const claimGroup = Effect.fnUntraced(function* (
   batch: Batch,
   threads: Threads,
   parentId: ThreadId,
-  joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once: string | undefined,
 ) {
   if (batch.undoing !== undefined) yield* Deferred.await(batch.undoing);
@@ -162,15 +174,6 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
       if (sameThreadGroup(current, parent.group)) return;
       group = current;
     }
-    if (group === undefined) return;
   }
-  const used = group;
-  yield* joinChild(used).pipe(
-    Effect.onExit((exit) =>
-      Effect.sync(() => {
-        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
-      }),
-    ),
-    Effect.ignore,
-  );
+  return group;
 });

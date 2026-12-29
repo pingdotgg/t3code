@@ -32,6 +32,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
@@ -142,6 +143,7 @@ const makeTestLayer = () => {
               modelSelection: input.modelSelection,
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
+              ...(input.group === undefined ? {} : { group: input.group }),
               branch: null,
               worktreePath: null,
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
@@ -584,6 +586,14 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
+      const events = yield* EventStore.EventStoreV2;
+      const [creation] = yield* Stream.runCollect(
+        events.read({ threadId: first, eventType: "thread.created" }),
+      );
+      assert.deepEqual(
+        creation?.event.type === "thread.created" && creation.event.payload.group,
+        group,
+      );
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
