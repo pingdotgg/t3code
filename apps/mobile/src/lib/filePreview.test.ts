@@ -70,6 +70,7 @@ vi.mock("../features/read-aloud/playback", () => ({
     subscribe: () => () => {},
     isReading: () => false,
     stop: vi.fn(),
+    stopMatching: vi.fn(),
   },
 }));
 vi.mock("expo-audio", () => ({
@@ -232,6 +233,7 @@ vi.mock("../native/SelectableMarkdownText", () => ({
       embeds.map(([, alt, href], index) =>
         createElement(
           Fragment,
+          // oxlint-disable-next-line react/no-array-index-key -- the mock's embeds never reorder
           { key: index },
           props.renderImage?.({ href: href!, alt: alt!, title: null }),
         ),

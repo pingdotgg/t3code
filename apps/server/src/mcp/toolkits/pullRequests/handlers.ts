@@ -100,6 +100,8 @@ import {
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
   snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
+  OPENED_PULL_REQUEST_NEXT,
+  UNLINKED_PULL_REQUEST_NEXT,
 } from "./tools.ts";
 import { INLINE_PATCH_MAX_CHARS, patchFileName, patchFiles, savePatch } from "./patchFile.ts";
 import { shortenStatusComment } from "./shortenStatusComment.ts";
@@ -955,18 +957,19 @@ const make = Effect.gen(function* () {
       nextCursor: diff.nextCursor === null ? null : readCursors.encode({ diff: diff.nextCursor }),
     };
     const inline = { patch: diff.patch, ...page };
-    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
+    const large = diff.patch.length > INLINE_PATCH_MAX_CHARS;
+    if (!large && !diff.omittedFileStats?.length) return inline;
+    const files = patchFiles(diff.patch, diff.omittedFileStats);
+    if (!large) return { ...inline, files };
     const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.map((patchFile) => ({
-        files: patchFiles(diff.patch, diff.omittedFileStats),
-        patchFile,
-        ...page,
-      })),
+      Effect.map((patchFile) => ({ files, patchFile, ...page })),
       Effect.catch((cause) =>
-        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(Effect.as(inline)),
+        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(
+          Effect.as({ ...inline, files }),
+        ),
       ),
     );
   });
@@ -1235,6 +1238,7 @@ const make = Effect.gen(function* () {
             repository: target.repository,
             number: target.number,
             wasLinked: false,
+            next: UNLINKED_PULL_REQUEST_NEXT,
           };
         const wasLinked = yield* engine
           .dispatch({
@@ -1255,6 +1259,7 @@ const make = Effect.gen(function* () {
           repository: target.repository,
           number: target.number,
           wasLinked,
+          next: UNLINKED_PULL_REQUEST_NEXT,
         };
       }),
     ),
@@ -1654,9 +1659,10 @@ const make = Effect.gen(function* () {
                 },
               }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
-          ...(thread.lineage.relationshipToParent === "subagent"
-            ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+          next:
+            thread.lineage.relationshipToParent === "subagent"
+              ? CHILD_PULL_REQUEST_REPORT_NEXT
+              : OPENED_PULL_REQUEST_NEXT,
         };
       }),
     ),

@@ -884,12 +884,12 @@ function serializeNode(
   }
 }
 
-interface SoleCodeBlockScan {
-  pre: Element | null;
+interface SoleCodeScan {
+  code: Element | null;
   other: boolean;
 }
 
-function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
+function scanForSoleCode(node: Node, scan: SoleCodeScan, topLevel = false): void {
   for (const child of node.childNodes) {
     if (scan.other) return;
     if (child.nodeType === Node.TEXT_NODE) {
@@ -909,9 +909,12 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
       continue;
     }
     if (isSkippedElement(element)) continue;
-    if (element.tagName === "PRE") {
-      if (scan.pre) scan.other = true;
-      else scan.pre = element;
+    if (
+      element.tagName === "PRE" ||
+      (topLevel && element.tagName === "CODE" && element.textContent)
+    ) {
+      if (scan.code) scan.other = true;
+      else scan.code = element;
       continue;
     }
     if (element.tagName === "IMG" || element.tagName === "HR") {
@@ -919,20 +922,13 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
       continue;
     }
     if (element.tagName === "LI") {
-      const preBeforeItem = scan.pre;
-      scanForSoleCodeBlock(element, scan);
-      if (!scan.other && scan.pre === preBeforeItem) scan.other = true;
+      const codeBeforeItem = scan.code;
+      scanForSoleCode(element, scan);
+      if (!scan.other && scan.code === codeBeforeItem) scan.other = true;
       continue;
     }
-    scanForSoleCodeBlock(element, scan);
+    scanForSoleCode(element, scan, topLevel && element.tagName === "P");
   }
-}
-
-// Selecting a block's final newline pulls in its closing pre even when only code was highlighted.
-function soleCodeBlock(container: Node): Element | null {
-  const scan: SoleCodeBlockScan = { pre: null, other: false };
-  scanForSoleCodeBlock(container, scan);
-  return scan.other ? null : scan.pre;
 }
 
 function tidyMarkdown(markdown: string): string {
@@ -952,8 +948,14 @@ function tidyMarkdown(markdown: string): string {
 }
 
 export function serializeRenderedMarkdownFragment(container: Node): string {
-  const codeBlock = soleCodeBlock(container);
-  if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
+  // Dragging just past code clones its wrapper, and a triple-click clones its paragraph too.
+  // Inline code nested any deeper can belong to a link or table.
+  const scan: SoleCodeScan = { code: null, other: false };
+  scanForSoleCode(container, scan, true);
+  if (!scan.other && scan.code) {
+    const text = scan.code.textContent ?? "";
+    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
+  }
   return tidyMarkdown(serializeChildren(container));
 }
 
@@ -1289,21 +1291,22 @@ function htmlCellContent(cell: Element): string {
   let pendingBlockEdge = false;
   for (const token of tokens) {
     if (token === CELL_LINE_BREAK) {
-      html = `${html.replace(/ +$/, "")}<br>`;
+      html += "<br>";
       atLineStart = true;
       pendingBlockEdge = false;
     } else if (token === CELL_BLOCK_EDGE) {
       pendingBlockEdge = true;
     } else {
-      const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
+      // A break, a block edge or the cell's end is on each side of a text token.
+      const text = token.replace(/^ +| +$/g, "");
       if (!text) continue;
-      if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
+      if (pendingBlockEdge && !atLineStart) html += "<br>";
       html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
   }
-  return html.replace(/ +$/, "");
+  return html;
 }
 
 /** Physical alignment for a paste target; logical values follow the table direction. */
@@ -1601,6 +1604,8 @@ function cloneWithListMarkers(range: Range, container: Element): void {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
+      // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
+      if (firstCopied && isList(firstCopied)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
         taskBoxes.push([clone, checkbox]);
