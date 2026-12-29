@@ -155,6 +155,22 @@ describe("resolveDraftProjectSelection", () => {
     ).toEqual({ kind: "select", project: projects[1] });
   });
 
+  it("puts shared content in the first offered project when the shown one is archived", () => {
+    const archived = { ...makeProject("archived"), archivedAt: "2026-07-02T00:00:00.000Z" };
+    expect(
+      resolveDraftProjectSelection(
+        null,
+        [archived, ...projects],
+        projects.map((project) => makeScope([project])),
+        {
+          incomingShareId: "share",
+          pickerClosed: true,
+          shownProject: archived,
+        },
+      ),
+    ).toEqual({ kind: "select", project: projects[0] });
+  });
+
   it("keeps the draft when the picker closes after a choice", () => {
     expect(
       resolveDraftProjectSelection("environment:t3code-2", projects, [makeScope(projects)], {

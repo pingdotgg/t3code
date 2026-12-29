@@ -211,7 +211,11 @@ export function resolveDraftProjectSelection(
     return { kind: "select", project: last };
   }
   const onlyScope = projectScopes.length === 1 ? projectScopes[0] : null;
-  const fallback = onlyScope?.representative ?? (draft.pickerClosed ? draft.shownProject : null);
+  const offered =
+    draft.shownProject && isPickableProjectMember(draft.shownProject)
+      ? draft.shownProject
+      : projectScopes[0]?.representative;
+  const fallback = onlyScope?.representative ?? (draft.pickerClosed ? offered : null);
   return fallback ? { kind: "select", project: fallback } : { kind: "pick" };
 }
 
