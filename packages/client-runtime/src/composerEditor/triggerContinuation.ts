@@ -4,6 +4,7 @@ import {
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
+import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 import { composerModelMentionMatcher } from "../composerModelMentions.ts";
 
 export interface ComposerTriggerSnapshot {
@@ -152,10 +153,13 @@ export function settleComposerSearch<
   if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
     const typed = foldName(text);
+    // File search ignores a leading "./", so its results match without it. A space right after it is prose.
+    const unprefixed = typed.replace(PATH_QUERY_PREFIX_PATTERN, "");
+    const pathQuery = /^\s/u.test(unprefixed) ? typed : unprefixed;
     const matchesModel = composerModelMentionMatcher(text);
     return (item: T) =>
       foldName(item.label).includes(typed) ||
-      (item.path !== undefined && foldName(item.path).includes(typed)) ||
+      (item.path !== undefined && foldName(item.path).includes(pathQuery)) ||
       (item.modelSearchText !== undefined && matchesModel(item.modelSearchText));
   };
   if (!/\s/u.test(trigger.query)) {
