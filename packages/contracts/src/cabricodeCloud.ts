@@ -689,7 +689,14 @@ const AccountGroup = HttpApiGroup.make("account")
 /** Public: the sign-in page reads it. */
 const SsoDiscoveryGroup = HttpApiGroup.make("ssoDiscovery").add(
   HttpApiEndpoint.get("list", "/v1/auth/sso-providers", {
-    success: Schema.Struct({ providers: Schema.Array(CabriCodeSsoProviderSummary) }),
+    success: Schema.Struct({
+      providers: Schema.Array(CabriCodeSsoProviderSummary),
+      /**
+       * Where a sign-in through a provider has to run: the dashboard is often served elsewhere.
+       * Absent from a server older than the client.
+       */
+      authOrigin: Schema.optionalKey(Schema.String),
+    }),
   }),
 );
 

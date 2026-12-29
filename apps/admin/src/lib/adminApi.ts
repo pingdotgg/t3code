@@ -1,6 +1,7 @@
 import { CabriCodeAdminApi } from "@t3tools/contracts/cabricodeAdmin";
 import {
   CabriCodeAuthError,
+  CabriCodeCloudApi,
   CabriCodeConflictError,
   CabriCodeForbiddenError,
   CabriCodeNotFoundError,
@@ -81,6 +82,14 @@ const makeClient = (token: string) =>
     transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
   });
 type AdminClient = Effect.Success<ReturnType<typeof makeClient>>;
+
+/** Needs no session: the sign-in page asks for it. */
+export const listSignInProviders = (signal: AbortSignal) =>
+  HttpApiClient.make(CabriCodeCloudApi, { baseUrl: window.location.origin }).pipe(
+    Effect.flatMap((client) => client.ssoDiscovery.list()),
+    Effect.provide(FetchHttpClient.layer),
+    (effect) => Effect.runPromise(effect, { signal }),
+  );
 
 /** Runs one admin call as a query or mutation function; it rejects with the API's typed error. */
 export const callAdmin = <A, E>(

@@ -227,9 +227,8 @@ export function ProviderFields({
         />
         <p className="pl-6 text-xs text-muted-foreground">
           While the provider is enabled, nobody with an address in its domains can sign in or sign
-          up with a password. Superadmins keep password access, to get back in when the provider
-          fails. This dashboard takes only passwords, so organization owners and admins in these
-          domains can no longer open it.
+          up with a password, here or in the apps. Superadmins keep password access, to get back in
+          when the provider fails.
         </p>
       </div>
     </>
@@ -306,8 +305,8 @@ function ProviderList() {
         </FormDialog>
       </div>
       <Alert role="note">
-        Single sign-on covers signing in to the web, desktop and mobile apps. This dashboard only
-        takes a password, on purpose: it is how you get back in when a provider is down or set up
+        Single sign-on covers this dashboard and the web, desktop and mobile apps. A superadmin's
+        password always works too: it is how you get back in when a provider is down or set up
         wrong. Keep a password on at least one superadmin account.
       </Alert>
       <QueryState query={providers}>

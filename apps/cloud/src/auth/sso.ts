@@ -10,6 +10,7 @@ import type { CloudDatabase } from "../db.ts";
 import { placeOf } from "../outboundAddress.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import { ssoGroupMappings, ssoProviders } from "../persistence/schema.ts";
+import { ADMIN_SSO_START_PATH } from "./adminSso.ts";
 import type { AuditHeaders } from "./audit.ts";
 import { addMember, changeRoles } from "./memberships.ts";
 import { highestOrgRole, holdsRole, isActiveUser } from "./organizations.ts";
@@ -298,7 +299,7 @@ const REFUSED_PARAMETERS = ["idToken", "scopes", "additionalParams"];
 
 /**
  * Single sign-on through the providers stored in the database. They are read on every request, so
- * disabling one ends it at once, for sign-ins under way too. Only these two endpoints see them:
+ * disabling one ends it at once, for sign-ins under way too. Only these three endpoints see them:
  * nobody links a provider to an account by hand.
  */
 export const sso = (db: CloudDatabase, config: Config) => {
@@ -330,7 +331,8 @@ export const sso = (db: CloudDatabase, config: Config) => {
     hooks: {
       before: [
         {
-          matcher: ({ path }) => path === "/sign-in/social" || path === "/callback/:id",
+          matcher: ({ path }) =>
+            path === "/sign-in/social" || path === "/callback/:id" || path === ADMIN_SSO_START_PATH,
           handler: createAuthMiddleware(async (ctx) => {
             const isSignIn = ctx.path === "/sign-in/social";
             if (isSignIn && REFUSED_PARAMETERS.some((name) => ctx.body?.[name] !== undefined)) {
@@ -339,7 +341,11 @@ export const sso = (db: CloudDatabase, config: Config) => {
                 message: `Single sign-on does not accept ${REFUSED_PARAMETERS.join(", ")}.`,
               });
             }
-            const providerId: unknown = isSignIn ? ctx.body?.provider : ctx.params?.id;
+            const providerId: unknown = isSignIn
+              ? ctx.body?.provider
+              : ctx.path === ADMIN_SSO_START_PATH
+                ? ctx.query?.providerId
+                : ctx.params?.id;
             const provider =
               typeof providerId === "string" ? await load(providerId, ctx.context) : undefined;
             return { context: { context: { socialProviders: provider ? [provider] : [] } } };

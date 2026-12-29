@@ -28,6 +28,7 @@ import { findPendingInvitation } from "../auth/auth.ts";
 import * as Bootstrap from "../auth/Bootstrap.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import { listEnabledProviders } from "../auth/sso.ts";
+import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
@@ -260,9 +261,10 @@ const layerSsoDiscovery = HttpApiBuilder.group(
   "ssoDiscovery",
   Effect.fnUntraced(function* (handlers) {
     const db = yield* CloudDb.CloudDb;
+    const { publicOrigin } = yield* CloudConfig.CloudConfig;
     return handlers.handle("list", () =>
       db.run("list-enabled-sso-providers", listEnabledProviders).pipe(
-        Effect.map((providers) => ({ providers })),
+        Effect.map((providers) => ({ providers, authOrigin: publicOrigin })),
         CloudDb.dieOnDatabaseError,
       ),
     );

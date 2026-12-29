@@ -118,7 +118,7 @@ describe("single sign-on providers", () => {
     });
     const page = await openPage("/sso", SsoProvidersPage);
     const empty = await page.html();
-    expect(empty).toContain("This dashboard only takes a password");
+    expect(empty).toContain("Single sign-on covers this dashboard");
     expect(empty).toContain("No provider yet.");
 
     await page.mutate(() =>

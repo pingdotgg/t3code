@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plays the browsers outside the server.
 import type * as NodeHttp from "node:http";
 
+import { generateCodeChallenge } from "better-auth/oauth2";
 import { and, eq } from "drizzle-orm";
 import type { JWTPayload } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -283,6 +284,7 @@ describe("a provider", () => {
       displayName: "Acme SSO",
       kind: "oidc",
     });
+    expect(listed.json.authOrigin).toBe("http://cloud.test");
     const changed = await update({ clientSecret: "another-secret", displayName: "Acme" });
     expect(changed.json).toMatchObject({ hasClientSecret: true, displayName: "Acme" });
     const [row] = await cloud.db
@@ -409,4 +411,51 @@ describe("a provider", () => {
       }),
     );
   });
+});
+
+it("signs in to the dashboard over HTTPS with a cookie of that hostname alone", async () => {
+  const admin = "https://admin.test";
+  const secure = await startCloud(
+    { publicOrigin: "https://cloud.test", webOrigins: ["https://cloud.test", admin] },
+    cloud.db,
+  );
+  try {
+    const id = await newUser("hedy");
+    const verifier = "v".repeat(43);
+    const query = new URLSearchParams({
+      providerId,
+      returnOrigin: admin,
+      codeChallenge: await generateCodeChallenge(verifier),
+    });
+    const started = await secure.client()("GET", `/api/auth/admin-sso/start?${query}`);
+    const grant = new URLSearchParams(idp.authorize(started.headers.location!, person("hedy")));
+    const returned = await secure.client({ cookie: cookiesOf(started.headers) })(
+      "GET",
+      `/api/auth/callback/${providerId}?${grant}`,
+    );
+    const landed = new URL(returned.headers.location!);
+    expect(landed.origin).toBe(admin);
+    const exchanged = await secure.client({ origin: admin })(
+      "POST",
+      "/api/auth/admin-sso/exchange",
+      { code: landed.searchParams.get("sso_code"), codeVerifier: verifier },
+      { host: "admin.test" },
+    );
+    expect(exchanged.status, exchanged.text).toBe(200);
+    const cookies = exchanged.headers["set-cookie"] ?? [];
+    expect(cookies.length).toBeGreaterThan(0);
+    for (const cookie of cookies) {
+      expect(cookie).toMatch(/^__Host-cabricode\./u);
+      expect(cookie).toMatch(/; Secure/iu);
+      expect(cookie).toMatch(/; HttpOnly/iu);
+      expect(cookie).not.toMatch(/; Domain=/iu);
+    }
+    const session = await secure.client({ cookie: cookiesOf(exchanged.headers) })(
+      "GET",
+      "/api/auth/get-session",
+    );
+    expect(session.json.user.id).toBe(id);
+  } finally {
+    await secure.stop();
+  }
 });
