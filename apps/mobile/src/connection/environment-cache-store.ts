@@ -155,6 +155,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       try: () => compress(text),
       catch: (cause) => persistenceError("save-thread", cause),
     });
+  const packShell = (text: string) =>
+    Effect.tryPromise({
+      try: () => compress(text),
+      catch: (cause) => persistenceError("save-shell", cause),
+    });
   const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
     encodeThreadText(stored).pipe(
       Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
@@ -194,15 +199,10 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
           snapshot,
           ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+        const packed = yield* packShell(payload);
         yield* waitUntilScrollIdle;
         yield* database
-          .saveCache(
-            environmentId,
-            "shell",
-            "snapshot",
-            ORCHESTRATION_CACHE_SCHEMA_VERSION,
-            payload,
-          )
+          .saveCache(environmentId, "shell", "snapshot", ORCHESTRATION_CACHE_SCHEMA_VERSION, packed)
           .pipe(Effect.mapError(mapDatabaseError("save-shell")));
       },
     ),

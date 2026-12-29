@@ -661,4 +661,26 @@ describe("mobile SQLite environment cache store", () => {
       }
     }),
   );
+
+  it.effect("compresses shell cache payloads before writing to SQLite", () =>
+    Effect.gen(function* () {
+      const saved: Array<string | Uint8Array> = [];
+      const encodedPayload = new Uint8Array([1, 2, 3, 4]);
+      const compress = vi.fn(async (_text: string) => encodedPayload);
+      const memory = makeDatabase();
+      const database = MobileDatabase.MobileDatabase.of({
+        ...memory.database,
+        saveCache: (_environmentId, _kind, _cacheKey, _schemaVersion, payload) =>
+          Effect.sync(() => {
+            saved.push(payload);
+          }),
+      });
+      const store = yield* EnvironmentCacheStore.make(compress).pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, database),
+      );
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
+      expect(compress).toHaveBeenCalledTimes(1);
+      expect(saved).toEqual([encodedPayload]);
+    }),
+  );
 });
