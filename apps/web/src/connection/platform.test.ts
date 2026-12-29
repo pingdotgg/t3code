@@ -495,6 +495,10 @@ describe("desktop primary bearer refresh", () => {
       expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
         Option.some("desktop-bearer-token-2"),
       );
+      currentToken = "desktop-bearer-token-3";
+      expect(yield* resolveDesktopPrimaryBearerToken("http")).toEqual(
+        Option.some("desktop-bearer-token-3"),
+      );
       expect(getBearerToken.mock.calls.filter(([rejected]) => rejected !== undefined)).toEqual([
         ["desktop-bearer-token-1"],
       ]);

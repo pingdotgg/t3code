@@ -427,10 +427,14 @@ const PRIMARY_SESSION_CHECK_TIMEOUT = Duration.seconds(3);
 
 export const resolveDesktopPrimaryBearerToken = Effect.fn(
   "web.connectionPlatform.primaryAuth.bearerToken",
-)(function* () {
+)(function* (purpose: "connect" | "http" = "connect") {
   // Replaces a token the server no longer accepts. The attempt itself reports a server that is down,
   // and building the client dies when the desktop app has no address for its server yet.
-  if (typeof window !== "undefined" && window.desktopBridge !== undefined) {
+  if (
+    purpose === "connect" &&
+    typeof window !== "undefined" &&
+    window.desktopBridge !== undefined
+  ) {
     yield* requestSessionStateEffect.pipe(
       Effect.provide(primaryHttpLayer),
       Effect.timeoutOption(PRIMARY_SESSION_CHECK_TIMEOUT),
@@ -491,6 +495,7 @@ const layerCapabilities = Layer.effectContext(
     });
     const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
       bearerToken: resolveDesktopPrimaryBearerToken(),
+      httpBearerToken: resolveDesktopPrimaryBearerToken("http"),
     });
     const ssh = ClientCapabilities.SshEnvironmentGateway.of({
       provision: Effect.fn("web.connectionPlatform.ssh.provision")(

@@ -222,6 +222,31 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     );
   });
 
+  it.effect(
+    "loads earlier turns with the current desktop session while the socket stays open",
+    () => {
+      const host = HttpAuth.host("env-http-primary", { httpBaseUrl: "http://127.0.0.1:3773" });
+      return Story.make({ name: "desktop-session-rotation", hosts: [host] })(
+        Story.Client.setPlatformPrimary(host, { bearerToken: "at-connect" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        HttpAuth.respond(host, "thread-history", { kind: "ok" }),
+        Story.do("desktop replaces the expiring session", (state) =>
+          state.platform.setPrimaryBearerToken("renewed"),
+        ),
+        HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+        HttpAuth.expectSuccess(THREAD_HISTORY),
+        HttpAuth.expectLastCall({ authorizationHeader: "Bearer renewed", hostRequestCount: 1 }),
+        Story.do("the desktop credential becomes unavailable", (state) =>
+          state.platform.setPrimaryBearerToken(null),
+        ),
+        HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+        HttpAuth.expectFailure({ _tag: "RemoteEnvironmentAuthFetchError" }),
+        HttpAuth.expectLastCall({ hostRequestCount: 0 }),
+        Story.Connection.expectTransport(host, { socketCount: 1 }),
+      );
+    },
+  );
+
   it.effect("bypasses relay renewal and DPoP signing for cookie and bearer credentials", () => {
     const host = HttpAuth.host("env-http-cookie-bearer", {
       httpBaseUrl: CURRENT_ORIGIN,

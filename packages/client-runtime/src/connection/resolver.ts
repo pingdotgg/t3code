@@ -105,6 +105,15 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
     });
     return {
       ...authorized,
+      httpAuthorization: {
+        _tag: "Bearer" as const,
+        token: bearerToken.value,
+        currentToken: (auth.httpBearerToken ?? auth.bearerToken).pipe(
+          Effect.flatMap((token) =>
+            Effect.fromOption(token, () => credentialMissingError(target.environmentId)),
+          ),
+        ),
+      },
       target,
     } satisfies PreparedConnection;
   });
