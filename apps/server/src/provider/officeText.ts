@@ -32,6 +32,13 @@ const engines = {
   },
 };
 
+// The same document as the plain format. The engines only read it, so its macros never run.
+const plainExtensions = new Map([
+  [".docm", ".docx"],
+  [".pptm", ".pptx"],
+  [".xlsm", ".xlsx"],
+]);
+
 function isOfficeExtension(extension: string): extension is keyof typeof engines {
   return Object.hasOwn(engines, extension);
 }
@@ -49,7 +56,8 @@ async function assertExpandedSize(path: string) {
   }
 }
 
-export async function extractOfficeText(path: string, extension: string) {
+export async function extractOfficeText(path: string, fileExtension: string) {
+  const extension = plainExtensions.get(fileExtension) ?? fileExtension;
   if (!isOfficeExtension(extension)) throw new Error("Unsupported document type");
   await assertExpandedSize(path);
   const { markdown, truncated, diagnostics } = await engines[extension](
