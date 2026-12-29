@@ -4071,6 +4071,63 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #68927 agy streams a background command's output to its task log, not over ACP
+  it.effect.each([
+    { hold: "a held turn", detached: false },
+    { hold: "a detached command", detached: true },
+  ])("keeps awaiting $hold while its task log grows", ({ detached }) =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-task-log-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.6.4",
+          ...(detached ? { holdsFirstPrompt: true, skipInitialUsage: true } : {}),
+        },
+      );
+      let log = "";
+      const writeOutput = Effect.suspend(() => {
+        log += "test passed\n";
+        return profile.writeFile(SESSION_ID, "tasks", "task-2.log", log);
+      });
+      yield* profile.writeCommandStep(2, agy.command.toolCallId);
+      yield* writeOutput;
+      const turn = yield* agy.thread.startTurn("run the suite");
+      if (detached) {
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(3, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      } else {
+        yield* agy.awaitPromptSettled();
+      }
+
+      for (let elapsed = 0; elapsed < 40; elapsed += 10) {
+        yield* TestClock.adjust("10 minutes");
+        yield* writeOutput;
+      }
+      if (detached) {
+        const pending = agy.harness.eventsOf("provider_thread.updated").at(-1)
+          ?.providerThread.pendingBackgroundTasks;
+        assert.deepEqual(
+          pending?.map(({ taskId, awaited }) => ({ taskId, awaited })),
+          [{ taskId: agy.command.toolCallId, awaited: true }],
+        );
+      } else {
+        assert.lengthOf(
+          agy.harness.eventsOf("turn.terminal"),
+          0,
+          "the turn ended while its command was still writing output",
+        );
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #68248 a later turn could not wait on a command an earlier turn left running
   it.effect("waits on a running command from an earlier turn by its native task ID", () =>
     Effect.gen(function* () {
