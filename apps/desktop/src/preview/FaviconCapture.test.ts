@@ -334,25 +334,71 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
   });
 
-  it("halves ICO-embedded DIB height and rejects truncated or INT32_MIN DIB headers", async () => {
-    const maxIcoDib = sourceIco(sourceDibInfo(1024, 2048));
-    expect(sourceDimensions(maxIcoDib)).toEqual({ width: 1024, height: 1024 });
-    expect(sourceDimensions(sourceIco(sourceDibInfo(32, -32)))).toEqual({
-      width: 32,
-      height: 16,
-    });
-    expect(sourceDimensions(sourceIco(sourceDibCore(32, 32)))).toEqual({
-      width: 32,
-      height: 16,
-    });
-    expect(sourceDimensions(sourceIco(sourceDibInfo(1024, 2050)))).toBeNull();
-    expect(sourceDimensions(sourceIco(sourceDibInfo(16, 3)))).toBeNull();
+  it("halves ICO-embedded DIB heights with integer division and rejects malformed DIB headers", async () => {
+    const maxDirDib = sourceIco([{ data: sourceDibInfo(256, 512), width: 0, height: 0 }]);
+    expect(sourceDimensions(maxDirDib, 256 * 256)).toEqual({ width: 256, height: 256 });
+    expect(
+      sourceDimensions(
+        sourceIco([{ data: sourceDibInfo(256, 514), width: 0, height: 0 }]),
+        256 * 256,
+      ),
+    ).toBeNull();
+
+    const oddHeightIco = sourceIco([{ data: sourceDibInfo(16, 33), width: 16, height: 16 }]);
+    expect(sourceDimensions(oddHeightIco)).toEqual({ width: 16, height: 16 });
+    expect(
+      sourceDimensions(sourceIco([{ data: sourceDibInfo(16, 31), width: 16, height: 15 }])),
+    ).toEqual({ width: 16, height: 15 });
+    expect(
+      sourceDimensions(
+        sourceIco([
+          { data: sourceDibInfo(32, 64), width: 32, height: 32 },
+          { data: sourceDibInfo(16, 33), width: 16, height: 16 },
+        ]),
+      ),
+    ).toEqual({ width: 32, height: 32 });
+    expect(
+      sourceDimensions(sourceIco([{ data: sourceDibInfo(32, -33), width: 32, height: 16 }])),
+    ).toEqual({ width: 32, height: 16 });
+    expect(
+      sourceDimensions(sourceIco([{ data: sourceDibCore(32, 32), width: 32, height: 16 }])),
+    ).toEqual({ width: 32, height: 16 });
+
+    expect(
+      sourceDimensions(sourceIco([{ data: sourceDibInfo(16, 1), width: 16, height: 1 }])),
+    ).toBeNull();
     expect(sourceDimensions(sourceIco(sourceDibInfo(16, 32, 108, 40)))).toBeNull();
+    expect(sourceDimensions(sourceIco(sourceDibInfo(-16, 32)))).toBeNull();
     expect(
       sourceDimensions(sourceIco(sourceDibInfo(1, -2_147_483_648)), Number.MAX_SAFE_INTEGER),
     ).toBeNull();
+
+    let rasterCode = "";
+    const { webContents } = makeWebContents({
+      rasterize: async (code) => {
+        rasterCode = code;
+        return PNG;
+      },
+    });
     expect(
-      sourceDimensions(sourceIco(sourceDibInfo(-2_147_483_648, 2)), Number.MAX_SAFE_INTEGER),
+      await captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [`data:image/x-icon;base64,${oddHeightIco.toString("base64")}`],
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "captured", dataUrl: PNG });
+    expect(rasterCode).toContain('"width":16,"height":16');
+  });
+
+  it("uses ICO directory dimensions for scaling while validating embedded entries against maxPixels", async () => {
+    const mixedPngIco = sourceIco([
+      { data: sourcePng(256, 256), width: 0, height: 0 },
+      { data: sourcePng(512, 256), width: 16, height: 16 },
+    ]);
+    expect(sourceDimensions(mixedPngIco)).toEqual({ width: 256, height: 256 });
+    expect(
+      sourceDimensions(sourceIco([{ data: makeUnsafePng(), width: 16, height: 16 }])),
     ).toBeNull();
 
     let rasterCode = "";
@@ -366,36 +412,11 @@ describe("captureFavicon", () => {
       await captureFavicon({
         webContents,
         pageUrl: "https://example.com/page",
-        candidates: [`data:image/x-icon;base64,${maxIcoDib.toString("base64")}`],
+        candidates: [`data:image/x-icon;base64,${mixedPngIco.toString("base64")}`],
         signal: new AbortController().signal,
       }),
     ).toEqual({ kind: "captured", dataUrl: PNG });
-    expect(rasterCode).toContain('"width":1024,"height":1024');
-  });
-
-  it("uses real PNG dimensions for PNG-in-ICO entries larger than 256px", async () => {
-    const largePngIco = sourceIco([
-      { data: sourceDibInfo(16, 32), width: 16, height: 16 },
-      { data: sourcePng(512, 256), width: 0, height: 0 },
-    ]);
-    expect(sourceDimensions(largePngIco)).toEqual({ width: 512, height: 256 });
-
-    let rasterCode = "";
-    const { webContents } = makeWebContents({
-      rasterize: async (code) => {
-        rasterCode = code;
-        return PNG;
-      },
-    });
-    expect(
-      await captureFavicon({
-        webContents,
-        pageUrl: "https://example.com/page",
-        candidates: [`data:image/x-icon;base64,${largePngIco.toString("base64")}`],
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({ kind: "captured", dataUrl: PNG });
-    expect(rasterCode).toContain('"width":512,"height":256');
+    expect(rasterCode).toContain('"width":256,"height":256');
   });
 
   it("accepts 25-29 byte lossless VP8L WebP headers while keeping 30-byte checks for VP8/VP8X", async () => {

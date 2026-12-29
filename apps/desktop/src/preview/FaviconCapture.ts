@@ -533,8 +533,9 @@ function dibDimensions(buffer: Buffer): ImageDimensions | null {
   }
 
   // ICO DIB headers double height to cover both the XOR color bitmap and AND mask.
-  if (width <= 0 || rawHeight < 2 || rawHeight % 2 !== 0) return null;
-  return { width, height: rawHeight / 2 };
+  const height = Math.floor(rawHeight / 2);
+  if (width <= 0 || height <= 0) return null;
+  return { width, height };
 }
 
 function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | null {
@@ -551,6 +552,9 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
   let height = 0;
   for (let index = 0; index < count; index += 1) {
     const offset = 6 + index * 16;
+    width = Math.max(width, buffer[offset] === 0 ? 256 : buffer[offset]!);
+    height = Math.max(height, buffer[offset + 1] === 0 ? 256 : buffer[offset + 1]!);
+    if (!safeDimensions({ width, height }, maxPixels)) return null;
     const byteLength = buffer.readUInt32LE(offset + 8);
     const imageOffset = buffer.readUInt32LE(offset + 12);
     if (
@@ -558,15 +562,11 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
       imageOffset < 6 + count * 16 ||
       imageOffset > buffer.byteLength ||
       byteLength > buffer.byteLength - imageOffset
-    ) {
+    )
       return null;
-    }
     const embedded = buffer.subarray(imageOffset, imageOffset + byteLength);
     const embeddedDimensions = pngDimensions(embedded) ?? dibDimensions(embedded);
     if (!safeDimensions(embeddedDimensions, maxPixels)) return null;
-    width = Math.max(width, embeddedDimensions.width);
-    height = Math.max(height, embeddedDimensions.height);
-    if (!safeDimensions({ width, height }, maxPixels)) return null;
   }
   return { width, height };
 }
