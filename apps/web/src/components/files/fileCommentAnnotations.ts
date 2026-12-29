@@ -287,6 +287,7 @@ export function relocateFileCommentAnnotationsOnReload(
     const [first] = entries;
     if (first) lineNumber = first.endLine;
     else if (lineNumber > linesAfter.length) lineNumber = Math.max(1, linesAfter.length);
+    if (lineNumber !== annotation.lineNumber) changed = true;
     return { lineNumber, metadata: { entries } };
   });
   if (!changed) return null;

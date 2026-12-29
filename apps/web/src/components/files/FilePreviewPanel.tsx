@@ -1955,6 +1955,9 @@ function FilePreviewPanelContent({
     previewPath !== null && showsLargeText
       ? `${threadRef.threadId}:${previewPath}:${workspaceMutationId ?? ""}:${fileRefreshRevision}`
       : null;
+  if (loadedFullText !== null && loadedFullText.key !== fullTextKey) {
+    setLoadedFullText(null);
+  }
   const relocatableFileContents =
     previewPath === null || showsEditableFile || file.hasLocalEdit
       ? null
@@ -2853,7 +2856,9 @@ export function WorkspaceLargeTextPreview(props: {
       revealLine={props.revealLine}
       revealRequestId={props.revealRequestId}
       wordWrap={props.wordWrap}
-      {...(props.onFullTextLoaded ? { onFullTextLoaded: props.onFullTextLoaded } : {})}
+      {...(props.onFullTextLoaded && !assetUrl.waiting && loaded.revision === contentRevision
+        ? { onFullTextLoaded: props.onFullTextLoaded }
+        : {})}
       {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
     />
   );
