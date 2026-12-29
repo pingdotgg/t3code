@@ -390,7 +390,8 @@ export const layer: Layer.Layer<
       if (restoreFiles && !(yield* isolated)) return yield* sharedWorkspace();
 
       // Before the provider conversation changes: a rewind with nothing to restore is refused.
-      // Outside a task folder these are the worktree's submodules.
+      // Outside a task folder these are the worktree's submodules. They restore with the worktree,
+      // from its checkpoint: their own snapshots have gaps, and go when the worktree is removed.
       const readable = restoreFiles
         ? yield* checkpoints.repositoryScopesIfReadable({
             rootScope: scope,
@@ -413,7 +414,8 @@ export const layer: Layer.Layer<
         repositories.length === 0
           ? []
           : (yield* projections.getCheckpointContext(input.threadId)).checkpoints;
-      const repositoryTargets = repositories.flatMap((repository) => {
+      const ownTargets = taskFolder === null ? [] : repositories;
+      const repositoryTargets = ownTargets.flatMap((repository) => {
         const target = repositoryRewindCheckpoint(
           recorded.filter((candidate) => candidate.scopeId === repository.id),
           targetOrdinal,
@@ -421,7 +423,7 @@ export const layer: Layer.Layer<
         return target === null ? [] : [{ scope: repository, checkpoint: target }];
       });
       // Changed by a discarded run, with no snapshot of how it was before: left as it is.
-      const unrestorable = repositories.filter(
+      const changedWithoutTarget = repositories.filter(
         (repository) =>
           !repositoryTargets.some((target) => target.scope.id === repository.id) &&
           recorded.some(
@@ -432,6 +434,14 @@ export const layer: Layer.Layer<
               (candidate.status === "ready" || candidate.runId !== null),
           ),
       );
+      const unrestorable =
+        taskFolder !== null
+          ? changedWithoutTarget
+          : yield* Effect.filter(changedWithoutTarget, (submodule) =>
+              checkpoints
+                .hasSnapshot({ cwd: submodule.cwd, checkpointRef: checkpoint.ref })
+                .pipe(Effect.map((restorable) => !restorable)),
+            );
       if (unrestorable.length > 0) {
         yield* Effect.logWarning("Edit from here cannot restore repositories without a snapshot", {
           threadId: input.threadId,
@@ -541,7 +551,7 @@ export const layer: Layer.Layer<
                 restoreFiles,
               });
       if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
+        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...ownTargets] });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(

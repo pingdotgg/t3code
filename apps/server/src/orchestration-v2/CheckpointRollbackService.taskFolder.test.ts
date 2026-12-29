@@ -826,3 +826,64 @@ it.live("a plain worktree's rewind names a submodule whose snapshot was refused"
     }),
   ),
 );
+
+it.live(
+  "a plain worktree's rewind completes when a submodule's snapshots went with its checkout",
+  () =>
+    withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, write, read } = thread;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const child = path.join(folders.shop, "child");
+        const files = [path.join(folders.shop, "a.txt"), path.join(child, "a.txt")] as const;
+        const edit = (contents: string) =>
+          Effect.forEach(files, (file) => write(file, contents), { discard: true });
+        yield* thread.turn(1, edit("1"));
+        yield* thread.turn(2, edit("2"));
+        for (const { ref } of (yield* thread.records).checkpoints) {
+          yield* thread.run(child, "update-ref", "-d", ref);
+        }
+        const requestId = CommandId.make("command:rewind:recreated");
+
+        yield* thread.rewind(1, requestId);
+
+        assert.deepEqual(yield* Effect.forEach(files, read), ["1", "2"]);
+        assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
+          requestId,
+          repositories: ["child"],
+        });
+      }),
+    ),
+);
+
+it.live("a plain worktree's rewind restores a submodule its own records missed a turn of", () =>
+  withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const file = path.join(folders.shop, "child", "README.md");
+      yield* thread.turn(1, write(path.join(folders.shop, "a.txt"), "1"));
+      yield* thread.turn(2, write(file, "two\n"));
+      yield* thread.turn(3, write(file, "three\n"));
+      // A restart during turn 2 leaves only the baseline turn 3 took.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const childScope = checkpointScopes.find((scope) => scope.label === "child")!;
+      for (const checkpoint of checkpoints) {
+        if (checkpoint.scopeId !== childScope.id || checkpoint.ordinalWithinScope === 3) continue;
+        yield* thread.apply({
+          type: "checkpoint.captured",
+          nodeId: checkpoint.nodeId,
+          payload:
+            checkpoint.ordinalWithinScope === 2
+              ? { ...checkpoint, runId: null }
+              : { ...checkpoint, status: "stale" },
+        });
+      }
+
+      yield* thread.rewind(1, CommandId.make("command:rewind:gap"));
+
+      assert.equal(yield* read(file), "start\n");
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+    }),
+  ),
+);
