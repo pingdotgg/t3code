@@ -14048,5 +14048,10 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Folder bazowy",
+  "eff7084a512aa140": ["Dodawanie projektu zaczyna się w tym folderze. Zostaw puste, aby użyć ", ["path"], "."],
+  "f40146e8bbf3761e": "Brak",
+  "3eb70b43b74b6b09": "Własne",
+  "20a81e67862a0c7b": "Instrukcje tytułów"
 }

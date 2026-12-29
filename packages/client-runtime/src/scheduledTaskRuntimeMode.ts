@@ -30,7 +30,7 @@ export function scheduledTaskRuntimeModeNotice(
 /** The modes the task's provider offers, plus its own `mode`, with why runs cannot use one now. */
 export function scheduledTaskRuntimeModeChoices<Choice extends { readonly mode: RuntimeMode }>(
   choices: ReadonlyArray<Choice>,
-  mode: RuntimeMode,
+  mode: RuntimeMode | undefined,
   offered: ReadonlyArray<RuntimeMode> | undefined,
   limits: ReadonlyArray<ProviderRuntimeModeLimit> | undefined,
   resolve: M = mSource,

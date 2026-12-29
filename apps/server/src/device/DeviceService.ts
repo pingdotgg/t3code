@@ -96,8 +96,8 @@ const sshProbePrerequisites = new Map([
     "Connected over SSH, but Node is not on this host's PATH for non-interactive SSH commands.",
   ],
   [
-    "Node 22.12 or newer is required on the device host.",
-    "Connected over SSH, but this host's Node is older than 22.12. Install Node 22.12 or newer.",
+    "Node 24 or newer is required on the device host.",
+    "Connected over SSH, but this host's Node is older than 24. Install Node 24 or newer.",
   ],
   [
     "npm is missing from the non-interactive SSH PATH.",
