@@ -136,6 +136,8 @@ export interface WebQueuedThreadMessageDraftInput {
   readonly syncBranch?: string;
   readonly worktreeBootstrap?: WebQueuedWorktreeBootstrap;
   readonly dispatchAttempted?: boolean;
+  /** Optional clear epoch captured before async attachment recovery so removal invalidates the send. */
+  readonly expectedClearEpoch?: number;
   readonly createdAt: string;
 }
 
@@ -725,68 +727,97 @@ export function setWebOfflineEditSaving(threadKey: string, saving: boolean): voi
 
 /** Tracks synchronous in-flight enqueues per thread so an online send never races ahead of an IndexedDB write. */
 const pendingEnqueuesByThread = new Map<string, number>();
-const pendingEnvironmentClears = new Set<EnvironmentId>();
+/** Fallback in-memory pending clears used only when localStorage is unavailable. */
+const fallbackPendingEnvironmentClears = new Map<EnvironmentId, string>();
 const environmentClearEpochs = new Map<EnvironmentId, number>();
 const environmentAbortListeners = new Set<(environmentId: EnvironmentId) => void>();
 const crossTabWakeListeners = new Set<(threadKey?: string) => void>();
 
-function readPendingClearEnvironments(): Set<EnvironmentId> {
-  const pending = new Set<EnvironmentId>(pendingEnvironmentClears);
+export function readWebOutboxEnvironmentClearEpoch(environmentId: EnvironmentId): number {
+  return environmentClearEpochs.get(environmentId) ?? 0;
+}
+
+function readPendingClearMap(): {
+  readonly shared: boolean;
+  readonly map: Map<EnvironmentId, string>;
+} {
   try {
     if (typeof localStorage !== "undefined") {
       const raw = localStorage.getItem(OUTBOX_PENDING_CLEARS_KEY);
+      const map = new Map<EnvironmentId, string>();
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          for (const item of parsed) {
-            if (typeof item === "string" && item.length > 0) {
-              pending.add(EnvironmentId.make(item));
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          for (const [envId, token] of Object.entries(parsed)) {
+            if (envId.length > 0 && typeof token === "string" && token.length > 0) {
+              map.set(EnvironmentId.make(envId), token);
             }
           }
         }
       }
+      // Shared storage is authoritative across tabs; retire stale local fallback entries.
+      fallbackPendingEnvironmentClears.clear();
+      return { shared: true, map };
     }
   } catch {
-    // Ignore storage/parse errors and fall back to in-memory set.
+    // Fall back to in-memory tracking when localStorage is unavailable.
   }
-  return pending;
+  return { shared: false, map: new Map(fallbackPendingEnvironmentClears) };
 }
 
-function writePendingClearEnvironments(pending: ReadonlySet<EnvironmentId>): void {
+function writePendingClearMap(map: ReadonlyMap<EnvironmentId, string>): boolean {
   try {
-    if (typeof localStorage === "undefined") return;
-    if (pending.size === 0) localStorage.removeItem(OUTBOX_PENDING_CLEARS_KEY);
-    else localStorage.setItem(OUTBOX_PENDING_CLEARS_KEY, JSON.stringify([...pending]));
+    if (typeof localStorage === "undefined") return false;
+    if (map.size === 0) {
+      localStorage.removeItem(OUTBOX_PENDING_CLEARS_KEY);
+    } else {
+      const record: Record<string, string> = {};
+      for (const [envId, token] of map) record[envId] = token;
+      localStorage.setItem(OUTBOX_PENDING_CLEARS_KEY, JSON.stringify(record));
+    }
+    fallbackPendingEnvironmentClears.clear();
+    return true;
   } catch {
-    // Ignore storage quota or private-mode restrictions.
+    return false;
   }
 }
 
-function markEnvironmentClearPending(environmentId: EnvironmentId): void {
-  pendingEnvironmentClears.add(environmentId);
-  const all = readPendingClearEnvironments();
-  all.add(environmentId);
-  writePendingClearEnvironments(all);
+function markEnvironmentClearPending(environmentId: EnvironmentId): string {
+  const token = randomUUID();
+  const { map } = readPendingClearMap();
+  map.set(environmentId, token);
+  if (!writePendingClearMap(map)) {
+    fallbackPendingEnvironmentClears.set(environmentId, token);
+  }
+  return token;
 }
 
-function clearEnvironmentClearPending(environmentId: EnvironmentId): void {
-  pendingEnvironmentClears.delete(environmentId);
-  const all = readPendingClearEnvironments();
-  all.delete(environmentId);
-  writePendingClearEnvironments(all);
+function clearEnvironmentClearPending(environmentId: EnvironmentId, expectedToken: string): void {
+  const { shared, map } = readPendingClearMap();
+  if (map.get(environmentId) !== expectedToken) return;
+  map.delete(environmentId);
+  if (shared) {
+    if (!writePendingClearMap(map)) {
+      fallbackPendingEnvironmentClears.delete(environmentId);
+    }
+  } else {
+    fallbackPendingEnvironmentClears.delete(environmentId);
+  }
 }
 
 async function flushPendingEnvironmentClears(targetEnvironmentId?: EnvironmentId): Promise<void> {
-  const pending = readPendingClearEnvironments();
-  const targets =
+  const { map } = readPendingClearMap();
+  const targets: Array<readonly [EnvironmentId, string]> =
     targetEnvironmentId !== undefined
-      ? pending.has(targetEnvironmentId)
-        ? [targetEnvironmentId]
+      ? map.has(targetEnvironmentId)
+        ? [[targetEnvironmentId, map.get(targetEnvironmentId)!]]
         : []
-      : [...pending];
-  for (const environmentId of targets) {
+      : [...map.entries()];
+  for (const [environmentId, clearToken] of targets) {
+    // Re-verify another tab did not already complete this clear generation before touching storage.
+    if (readPendingClearMap().map.get(environmentId) !== clearToken) continue;
     await activeStorage.clearEnvironment(environmentId);
-    clearEnvironmentClearPending(environmentId);
+    clearEnvironmentClearPending(environmentId, clearToken);
   }
 }
 
@@ -913,7 +944,7 @@ export function loadWebThreadOutbox(): Promise<void> {
   loadPromise = serialize(async () => {
     await flushPendingEnvironmentClears().catch(() => undefined);
     const versionBefore = readStorageVersion();
-    const pendingClears = readPendingClearEnvironments();
+    const pendingClears = readPendingClearMap().map;
     const loaded = (await activeStorage.loadMessages()).filter(
       (entry) => !pendingClears.has(entry.environmentId),
     );
@@ -931,7 +962,7 @@ function reloadWebThreadOutbox(expectedVersion?: string): Promise<void> {
     if (expectedVersion !== undefined && expectedVersion === syncedStorageVersion) return;
     await flushPendingEnvironmentClears().catch(() => undefined);
     const versionBefore = readStorageVersion();
-    const pendingClears = readPendingClearEnvironments();
+    const pendingClears = readPendingClearMap().map;
     const loaded = (await activeStorage.loadMessages()).filter(
       (entry) => !pendingClears.has(entry.environmentId),
     );
@@ -956,7 +987,11 @@ export async function enqueueWebOutboxMessage(
     environmentId: input.environmentId,
     threadId: input.threadId,
   });
-  const clearEpochAtStart = environmentClearEpochs.get(input.environmentId) ?? 0;
+  const clearEpochAtStart =
+    input.expectedClearEpoch ?? readWebOutboxEnvironmentClearEpoch(input.environmentId);
+  if (readWebOutboxEnvironmentClearEpoch(input.environmentId) !== clearEpochAtStart) {
+    throw new Error("Environment was removed while queueing message.");
+  }
   pendingEnqueuesByThread.set(threadKey, (pendingEnqueuesByThread.get(threadKey) ?? 0) + 1);
   try {
     await loadWebThreadOutbox();
@@ -983,7 +1018,7 @@ export async function enqueueWebOutboxMessage(
         throw new Error("Environment was removed while queueing message.");
       }
       // If a prior removal failed to clear IndexedDB, finish clearing stale pre-removal rows first.
-      if (readPendingClearEnvironments().has(input.environmentId)) {
+      if (readPendingClearMap().map.has(input.environmentId)) {
         await flushPendingEnvironmentClears(input.environmentId);
       }
       const nextMessage: WebQueuedThreadMessage = {
@@ -1101,6 +1136,16 @@ export function retryWebOutboxMessage(
 ): Promise<WebQueuedThreadMessage | null> {
   return updateWebOutboxMessage(messageId, (current) => {
     if (current.status !== "failed") return null;
+    // Preserve commandId when an earlier attempt may have reached the server so retry deduplicates.
+    if (current.dispatchAttempted === true) {
+      return {
+        ...current,
+        status: "queued",
+        claimedAt: undefined,
+        claimToken: undefined,
+        failureReason: undefined,
+      };
+    }
     return {
       ...current,
       commandId: CommandId.make(randomUUID()),
@@ -1237,7 +1282,7 @@ export function readWebOutboxBlob(blobKey: string): Promise<Blob | null> {
 
 export function clearWebThreadOutboxEnvironment(environmentId: EnvironmentId): Promise<void> {
   environmentClearEpochs.set(environmentId, (environmentClearEpochs.get(environmentId) ?? 0) + 1);
-  markEnvironmentClearPending(environmentId);
+  const clearToken = markEnvironmentClearPending(environmentId);
   for (const listener of environmentAbortListeners) listener(environmentId);
   for (const [threadKey, session] of Object.entries(appAtomRegistry.get(webOfflineEditsAtom))) {
     if (session && threadKey.startsWith(`${environmentId}:`)) {
@@ -1249,8 +1294,10 @@ export function clearWebThreadOutboxEnvironment(environmentId: EnvironmentId): P
   );
   setMessages(remainingInMemory);
   return serialize(async () => {
-    await activeStorage.clearEnvironment(environmentId);
-    clearEnvironmentClearPending(environmentId);
+    if (readPendingClearMap().map.get(environmentId) === clearToken) {
+      await activeStorage.clearEnvironment(environmentId);
+      clearEnvironmentClearPending(environmentId, clearToken);
+    }
     const remaining = readWebOutboxMessages().filter(
       (entry) => entry.environmentId !== environmentId,
     );
@@ -1266,8 +1313,8 @@ export function setWebOutboxStorageForTests(storage: WebOutboxStorage): void {
   mutationQueue = Promise.resolve();
   syncedStorageVersion = null;
   pendingEnqueuesByThread.clear();
-  pendingEnvironmentClears.clear();
-  writePendingClearEnvironments(new Set());
+  fallbackPendingEnvironmentClears.clear();
+  writePendingClearMap(new Map());
   environmentClearEpochs.clear();
   for (const release of offlineEditHoldsByThreadKey.values()) release();
   offlineEditHoldsByThreadKey.clear();

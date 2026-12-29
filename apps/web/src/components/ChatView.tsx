@@ -781,10 +781,15 @@ export default function ChatView(props: ChatViewProps) {
     const editDraftId = offlineOutboxEditDraftId(routeThreadRef, message.messageId);
     const initialPrompt = stripAttachmentOnlyBootstrapPrompt(message.draftText || message.text);
     const store = useComposerDraftStore.getState();
-    store.clearComposerContent(editDraftId);
-    store.clearDraftThread(editDraftId);
-    store.setPrompt(editDraftId, initialPrompt);
-    store.setRuntimeMode(editDraftId, message.runtimeMode);
+    const existingEditDraft = store.getComposerDraft(editDraftId);
+    if (existingEditDraft === null || existingEditDraft.prompt.trim().length === 0) {
+      store.clearComposerContent(editDraftId);
+      store.clearDraftThread(editDraftId);
+      store.setPrompt(editDraftId, initialPrompt);
+      store.setRuntimeMode(editDraftId, message.runtimeMode);
+    } else if (existingEditDraft.runtimeMode === null) {
+      store.setRuntimeMode(editDraftId, message.runtimeMode);
+    }
     setWebOfflineEditSession(routeThreadKey, {
       messageId: message.messageId,
       threadKey: routeThreadKey,

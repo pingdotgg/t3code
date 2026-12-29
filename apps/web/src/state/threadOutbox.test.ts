@@ -136,6 +136,23 @@ describe("web threadOutbox store and delivery", () => {
     await updateWebOutboxMessage(queued.messageId, (current) => ({
       ...current,
       status: "failed",
+      failureReason: "attachment upload failed after ambiguous dispatch",
+    }));
+    // Ambiguous failed row (dispatchAttempted still true) must stay locked from edits and keep commandId on retry.
+    expect(
+      await saveEditedWebOutboxMessage(queued.messageId, { text: "v3", draftText: "v3" }),
+    ).toEqual({
+      _tag: "sending",
+    });
+    const ambiguousRetry = await retryWebOutboxMessage(queued.messageId);
+    expect(ambiguousRetry?.commandId).toBe(queued.commandId);
+    expect(ambiguousRetry?.dispatchAttempted).toBe(true);
+
+    // Confirmed server refusal clears dispatchAttempted so retry rotates command IDs.
+    await updateWebOutboxMessage(queued.messageId, (current) => ({
+      ...current,
+      status: "failed",
+      dispatchAttempted: undefined,
       failureReason: "server refused",
     }));
     const retried = await retryWebOutboxMessage(queued.messageId);

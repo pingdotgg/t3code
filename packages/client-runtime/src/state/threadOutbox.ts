@@ -231,13 +231,23 @@ export function computeOutboxLeaseRemainingMs(
   return Math.max(100, leaseMs - elapsed);
 }
 
-/** Only rows that have not been dispatched yet (or failed terminally) may be edited in place. */
+/** True only when the server explicitly rejected the dispatch command (safe to edit or rotate commandId). */
+export function isConfirmedOutboxRejection(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "_tag" in error &&
+    error._tag === "OrchestrationDispatchCommandError"
+  );
+}
+
+/** Only rows that have not been ambiguously dispatched may be edited in place. */
 export function canEditOutboxMessage(
   status: "queued" | "sending" | "failed",
   dispatchAttempted: boolean | undefined,
 ): boolean {
   if (status === "sending") return false;
-  if (status === "queued" && dispatchAttempted === true) return false;
+  if (dispatchAttempted === true) return false;
   return true;
 }
 

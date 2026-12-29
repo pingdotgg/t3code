@@ -418,21 +418,26 @@ describe("mobile-nitro existing-thread outbox controller", () => {
     }
   });
 
-  it("ref-counts holds across failed removals and blocks edits after dispatchAttempted is persisted", async () => {
-    let failTransient = true;
+  it("ref-counts holds across failed removals and keeps ambiguous sends locked even after preparation failure", async () => {
+    let attempt = 0;
     const h = makeHarness({
       dispatch: async (message, _signal, _onCompacted, onBeforeDispatch) => {
-        await onBeforeDispatch();
-        if (failTransient) {
-          failTransient = false;
+        attempt += 1;
+        if (attempt === 1) {
+          await onBeforeDispatch();
           throw Object.assign(new Error("socket dropped"), { _tag: "ConnectionTransientError" });
+        }
+        if (attempt === 2) {
+          // Non-confirmed preparation failure after an earlier ambiguous dispatch.
+          throw new Error("attachment read error");
         }
         h.delivered.push(message.messageId);
       },
     });
     const stop = h.controller.start();
     try {
-      await h.controller.enqueue(makeMessage("m-hold"), async () => "p1");
+      const initial = makeMessage("m-hold");
+      await h.controller.enqueue(initial, async () => "p1");
       // Editor holds m-hold; a failed removeMessage must NOT drop the editor's hold.
       const releaseEditHold = h.controller.holdMessage(MessageId.make("m-hold"));
       h.setFailNextPersist(true);
@@ -444,14 +449,31 @@ describe("mobile-nitro existing-thread outbox controller", () => {
       expect(h.delivered).toEqual([]);
       expect(h.getPersisted()[0]?.dispatchAttempted).toBeUndefined();
 
-      // Releasing editor hold lets delivery attempt and persist dispatchAttempted before failing transiently.
+      // Releasing editor hold lets attempt 1 set dispatchAttempted, then attempt 2 fails during preparation.
       releaseEditHold();
       await vi.waitFor(() => {
         expect(h.getPersisted()[0]?.dispatchAttempted).toBe(true);
       });
-      // Because dispatch may have reached the server, in-place edit is rejected.
       expect(await h.controller.editMessage(MessageId.make("m-hold"), { text: "mutated" })).toBe(
         "sending",
+      );
+
+      // Trigger retry timer by toggling connection so attempt 2 marks failed without clearing dispatchAttempted.
+      h.registry.set(h.connectedAtom, false);
+      h.registry.set(h.connectedAtom, true);
+      await vi.waitFor(() => {
+        expect(h.registry.get(h.controller.messagesForThreadAtom(keyA))[0]?.failure).toBe(
+          "attachment read error",
+        );
+      });
+      // Still locked against edits AND retry preserves commandId for server idempotency.
+      expect(await h.controller.editMessage(MessageId.make("m-hold"), { text: "mutated" })).toBe(
+        "sending",
+      );
+      h.registry.set(h.connectedAtom, false);
+      expect(await h.controller.retryMessage(MessageId.make("m-hold"))).toBe(true);
+      expect(h.registry.get(h.controller.messagesForThreadAtom(keyA))[0]?.commandId).toBe(
+        initial.commandId,
       );
     } finally {
       stop();

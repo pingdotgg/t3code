@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   computeOutboxLeaseRemainingMs,
+  isConfirmedOutboxRejection,
   isOutboxClaimClockSkewed,
   outboxStageCommandId,
   rebindOutboxContextAttachments,
@@ -929,7 +930,6 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
                 await updateWebOutboxMessage(head.messageId, (current) => ({
                   ...current,
                   status: "failed",
-                  dispatchAttempted: undefined,
                   claimedAt: undefined,
                   claimToken: undefined,
                   failureReason: reason,
@@ -1139,13 +1139,14 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               attempts.delete(claimed.messageId);
               clearRetryTimer(claimed.messageId);
               releaseFamily(claimed.messageId);
+              const confirmedRejection = isConfirmedOutboxRejection(error);
               const reason = await runtime.formatFailure(error);
               await updateWebOutboxMessage(claimed.messageId, (current) =>
                 ownsClaim(current)
                   ? {
                       ...current,
                       status: "failed",
-                      dispatchAttempted: undefined,
+                      dispatchAttempted: confirmedRejection ? undefined : current.dispatchAttempted,
                       claimedAt: undefined,
                       claimToken: undefined,
                       failureReason: reason,

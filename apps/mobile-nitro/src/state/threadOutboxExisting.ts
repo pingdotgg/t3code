@@ -3,6 +3,7 @@ import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell
 import {
   canEditOutboxMessage,
   groupOutboxMessagesByThread,
+  isConfirmedOutboxRejection,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
@@ -313,6 +314,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
   const settleMessages = (
     matches: (message: QueuedExistingMessage) => boolean,
     failure?: string,
+    clearDispatchAttempted = false,
   ): Promise<void> =>
     host.runSerialized(async () => {
       const current = readMessages();
@@ -323,7 +325,13 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
         attempts.delete(message.messageId);
         clearRetryTimer(message.messageId);
         releaseFamily(message.messageId);
-        if (failure !== undefined) return [{ ...message, failure }];
+        if (failure !== undefined) {
+          if (clearDispatchAttempted) {
+            const { dispatchAttempted: _cleared, ...rest } = message;
+            return [{ ...rest, failure }];
+          }
+          return [{ ...message, failure }];
+        }
         discarded.push(...message.attachments);
         return [];
       });
@@ -493,6 +501,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
       await settleMessages(
         (entry) => entry.messageId === head.messageId,
         host.formatFailure(error),
+        isConfirmedOutboxRejection(error),
       );
     } finally {
       toggle(inFlightIdsAtom, head.messageId, false);
@@ -605,11 +614,17 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
       if (!target || target.failure === undefined) return false;
       const next = current.map((entry) => {
         if (entry.messageId !== messageId) return entry;
-        const { failure: _failure, dispatchAttempted: _attempted, ...rest } = entry;
+        const { failure: _failure, ...rest } = entry;
+        // Preserve commandId when an earlier attempt may already have reached the server
+        // so retry hits server-side idempotency instead of starting a duplicate turn.
+        if (entry.dispatchAttempted === true) {
+          return rest;
+        }
+        const { dispatchAttempted: _attempted, ...fresh } = rest;
         return {
-          ...rest,
+          ...fresh,
           commandId: CommandId.make(host.randomUUID()),
-          ...(rest.compactBeforeSend
+          ...(fresh.compactBeforeSend
             ? {
                 compactCommandId: CommandId.make(host.randomUUID()),
                 compactMessageId: MessageId.make(host.randomUUID()),

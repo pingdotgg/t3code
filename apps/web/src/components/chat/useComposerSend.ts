@@ -85,6 +85,7 @@ import {
   enqueueWebOutboxMessage,
   ensureWebOutboxSynced,
   hasWebOutboxBacklog,
+  readWebOutboxEnvironmentClearEpoch,
 } from "../../state/threadOutbox";
 import { triggerWebThreadOutboxDrain } from "../../state/threadOutboxDelivery";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -1453,6 +1454,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? dispatchMode
           : "queue";
       enqueueInFlightRef.current = true;
+      const offlineClearEpoch = readWebOutboxEnvironmentClearEpoch(environmentId);
       const {
         outboxAttachments: offlineAttachments,
         adoptedIds: offlineAdoptedIds,
@@ -1478,6 +1480,7 @@ export function useComposerSend(input: ComposerSendInput) {
             ? { syncBranch: localCheckoutBranchMismatch.currentBranch }
             : {}),
           ...(offlineWorktreeBootstrap ? { worktreeBootstrap: offlineWorktreeBootstrap } : {}),
+          expectedClearEpoch: offlineClearEpoch,
           createdAt: offlineCreatedAt,
         }),
       );
@@ -2330,6 +2333,7 @@ export function useComposerSend(input: ComposerSendInput) {
         shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(failure)) ||
         environmentDisconnected)
     ) {
+      const captureClearEpoch = readWebOutboxEnvironmentClearEpoch(environmentId);
       const {
         outboxAttachments: capturedAttachments,
         adoptedIds: capturedAdoptedIds,
@@ -2384,6 +2388,7 @@ export function useComposerSend(input: ComposerSendInput) {
             : {}),
           ...(capturedWorktreeBootstrap ? { worktreeBootstrap: capturedWorktreeBootstrap } : {}),
           ...(turnStartAttempted ? { dispatchAttempted: true } : {}),
+          expectedClearEpoch: captureClearEpoch,
           createdAt: messageCreatedAt,
         });
         capturedToOutbox = true;
