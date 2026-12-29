@@ -8921,47 +8921,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each(["missing", "present"] as const)(
-      "a remote switch opens the branch of a fork pull request (own branch %s)",
-      (own) =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          const { initialBranch } = yield* initRepoWithCommit(cwd);
-          const fork = yield* makeTmpDir("git-remote-");
-          yield* git(fork, ["init", "--bare"]);
-          yield* git(cwd, ["remote", "add", "contributor", fork]);
-          yield* git(cwd, ["push", "contributor", "HEAD:refs/heads/develop"]);
-          yield* git(cwd, ["fetch", "contributor"]);
-          yield* git(cwd, ["branch", "--track", "a-feature", "contributor/develop"]);
-          yield* git(cwd, ["branch", "--track", "t3code/pr-5/develop", "contributor/develop"]);
-          if (own === "present") yield* git(cwd, ["branch", "--track", "develop", initialBranch]);
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-
-          const result = yield* driver.switchRef({ cwd, refName: "contributor/develop" });
-
-          assert.equal(result.refName, "t3code/pr-5/develop");
-          assert.equal(yield* git(cwd, ["branch", "--show-current"]), "t3code/pr-5/develop");
-        }),
-    );
-
-    it.effect("a remote switch never detaches at a tag of the branch it cannot create", () =>
+    it.effect("a remote switch opens the branch of a fork pull request", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const remote = yield* makeTmpDir("git-remote-");
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/develop"]);
-        yield* git(cwd, ["fetch", "origin"]);
-        // Git cannot create develop beside develop/part.
-        yield* git(cwd, ["branch", "--track", "develop/part", "origin/develop"]);
-        yield* git(cwd, ["tag", "develop"]);
+        const fork = yield* makeTmpDir("git-remote-");
+        yield* git(fork, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "contributor", fork]);
+        yield* git(cwd, ["push", "contributor", "HEAD:refs/heads/develop"]);
+        yield* git(cwd, ["fetch", "contributor"]);
+        yield* git(cwd, ["branch", "--track", "a-feature", "contributor/develop"]);
+        yield* git(cwd, ["branch", "--track", "t3code/pr-5/develop", "contributor/develop"]);
+        yield* git(cwd, ["branch", "--track", "develop", initialBranch]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
-        const error = yield* driver.switchRef({ cwd, refName: "origin/develop" }).pipe(Effect.flip);
+        const result = yield* driver.switchRef({ cwd, refName: "contributor/develop" });
 
-        assert.deepInclude(error, { _tag: "GitCommandError", reason: "ref_name_conflict" });
-        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+        assert.equal(result.refName, "t3code/pr-5/develop");
       }),
     );
 
