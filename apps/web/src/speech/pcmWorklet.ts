@@ -110,7 +110,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         this.levelSamples = 0;
       }
     }
-    if (!this.meterOnly && frames > 0) {
+    if (!this.meterOnly) {
       this.hasInput = true;
       this.resampler.pushInto(mono, this.emitChunk);
     }

@@ -220,19 +220,16 @@ export function createBrowserPcmCapture(
       const pending = new Promise<void>((resolve, reject) => {
         stopped = { resolve, reject };
       });
-      // Only raw recordings skip transcriber preparation.
-      const rawRecording = !stopAcceptingAudio;
       const failStop = () =>
         stopped?.reject(translatableError(msg("Microphone capture did not stop.")));
       let timeout = setTimeout(() => {
-        if (!rawRecording || chunks.length || signal?.aborted) return failStop();
-        // A busy renderer can run the timer before any queued worklet messages.
-        // Give the port two 100 ms chunks' worth of time to deliver the stop reply.
+        // After a long stall this timer can run before the audio and stop reply already queued on
+        // the port, so give those a moment to arrive.
         timeout = setTimeout(failStop, 200);
       }, 5_000);
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet.port.postMessage("stop");
-      if (rawRecording) releaseMicrophone();
+      releaseMicrophone();
       try {
         await pending;
         if (!feed && chunks.length) {
