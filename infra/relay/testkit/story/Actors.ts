@@ -1191,26 +1191,6 @@ export const Webhook = {
     ),
 };
 
-export const Telemetry = {
-  send: (
-    projectId: string,
-    signal: "metrics" | "traces" | "logs",
-    body: unknown,
-    options?: { readonly ip?: string },
-  ): Runner.StoryStep =>
-    step("telemetry", `POST ${signal}`, (state) =>
-      state
-        .http("POST", `/v1/mobile/observe/${projectId}/v1/${signal}`, {
-          headers: {
-            "content-type": "application/json",
-            "cf-connecting-ip": options?.ip ?? "203.0.113.7",
-          },
-          body: typeof body === "string" ? body : encodeJson(body),
-        })
-        .pipe(Effect.asVoid),
-    ),
-};
-
 // ── External boundary controls ──────────────────────────────────────────────────────────────
 
 export const Cloudflare = {

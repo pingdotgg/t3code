@@ -83,6 +83,9 @@ export function FileTree({
   const [lastRevealRequestSeq, setLastRevealRequestSeq] = useState(revealRequest?.seq ?? 0);
   const [revealTarget, setRevealTarget] = useState(revealRequest?.path ?? selected);
   const [revealSeq, setRevealSeq] = useState(0);
+  const [start, setStart] = useState(0);
+  const scroll = useRef<HTMLDivElement>(null);
+  const lastRevealedSeq = useRef(-1);
   if (lastSelected !== selected) {
     setLastSelected(selected);
     if (path) setExpanded(new Set([...expanded, ...ancestors(path)]));
@@ -95,33 +98,36 @@ export function FileTree({
     setRevealTarget(revealRequest.path);
     setRevealSeq((n) => n + 1);
   }
-  const scroll = useRef<HTMLDivElement>(null);
-  const lastRevealedSeq = useRef(-1);
-  const changes = data.changes.filter((item) => !hideTests || !isTestChangedFile(item.path));
-  const files = data.files.filter((file) => !hideTests || !isTestChangedFile(file));
+  const changes = hideTests
+    ? data.changes.filter((item) => !isTestChangedFile(item.path))
+    : data.changes;
+  const files = hideTests ? data.files.filter((file) => !isTestChangedFile(file)) : data.files;
   const tree = fileTree(files);
   const byPath = new Map(changes.map((item) => [item.path, item]));
-  const [start, setStart] = useState(0);
   const rows: { path: string; name: string; depth: number; folder: boolean }[] = [];
-  function flatten(nodes: typeof tree.root, depth: number) {
-    for (const entry of [...nodes.values()].sort(
-      (a, b) =>
-        Number(b.children.size > 0) - Number(a.children.size > 0) || a.name.localeCompare(b.name),
-    )) {
-      const folder = entry.children.size > 0;
-      rows.push({ path: entry.path, name: entry.name, folder, depth });
-      if (folder && expanded.has(entry.path)) flatten(entry.children, depth + 1);
-    }
-  }
-  if (filesTab) flatten(tree.root, 0);
-  else
-    for (const change of changes)
+  if (!filesTab) {
+    for (const change of changes) {
+      const slash = change.path.lastIndexOf("/");
       rows.push({
         path: change.path,
-        name: change.path.split("/").at(-1)!,
+        name: slash < 0 ? change.path : change.path.slice(slash + 1),
         depth: 0,
         folder: false,
       });
+    }
+  } else {
+    const flatten = (nodes: typeof tree.root, depth: number) => {
+      for (const entry of [...nodes.values()].sort(
+        (a, b) =>
+          Number(b.children.size > 0) - Number(a.children.size > 0) || a.name.localeCompare(b.name),
+      )) {
+        const folder = entry.children.size > 0;
+        rows.push({ path: entry.path, name: entry.name, folder, depth });
+        if (folder && expanded.has(entry.path)) flatten(entry.children, depth + 1);
+      }
+    };
+    flatten(tree.root, 0);
+  }
   const revealIndex = rows.findIndex((item) => item.path === revealTarget);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal only on selection change or explicit reveal, never on folder toggles.
   useLayoutEffect(() => {

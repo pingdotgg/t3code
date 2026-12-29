@@ -23,25 +23,14 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
 /**
- * Per-project stores; admins lock the top-level key and the lock reaches every project. The
- * telemetry level is each user's choice: a policy can turn telemetry off with `telemetry: false`
- * and can never raise it.
+ * Per-project stores; admins lock the top-level key and the lock reaches every project.
  */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
-  "telemetryTier",
-  "telemetryTierUpdatedAt",
 ]);
-
-/**
- * Startup resolves OTLP endpoints from the settings file and desktop bootstrap input before the policy
- * loads, and the user's OTLP environment variables outrank them, so a managed value would look
- * enforced without being.
- */
-const ENVIRONMENT_OVERRIDDEN_KEYS: ReadonlySet<string> = new Set(["observability"]);
 
 /** Legacy settings the server derives from another on every write; manage that one instead. */
 const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
@@ -328,12 +317,7 @@ export function listManageableSettings() {
       : [[path, value]];
   };
   return Object.entries(ServerSettings.fields)
-    .filter(
-      ([key]) =>
-        !UNMANAGEABLE_KEYS.has(key) &&
-        !ENVIRONMENT_OVERRIDDEN_KEYS.has(key) &&
-        !DERIVED_FROM.has(key),
-    )
+    .filter(([key]) => !UNMANAGEABLE_KEYS.has(key) && !DERIVED_FROM.has(key))
     .flatMap(([key, field]) => leaves(key, getPath(builtIn, [key]), field.ast))
     .toSorted(([left], [right]) => left.localeCompare(right));
 }
@@ -355,12 +339,6 @@ export function makeManagedSettings(
     }
     if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
       return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
-    }
-    if (ENVIRONMENT_OVERRIDDEN_KEYS.has(head)) {
-      return {
-        _tag: "Invalid",
-        reason: `"${path}" is resolved at startup from each user's environment, settings file and desktop bootstrap input, which a policy cannot override`,
-      };
     }
     const source = DERIVED_FROM.get(head);
     if (source !== undefined) {

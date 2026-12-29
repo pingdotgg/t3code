@@ -1478,22 +1478,6 @@ const RelayHooksGroup = HttpApiGroup.make("hooks")
   )
   .annotate(OpenApi.Description, "Forward webhook requests to an environment.");
 
-export const RelayMobileTelemetrySignal = Schema.Literals(["logs", "metrics", "traces"]);
-export type RelayMobileTelemetrySignal = typeof RelayMobileTelemetrySignal.Type;
-
-// expo-observe appends `<easProjectId>/v1/<signal>` to its endpoint URL and cannot send credentials.
-const RelayMobileTelemetryParams = Schema.Struct({
-  projectId: Schema.String.check(Schema.isGUID()),
-  signal: RelayMobileTelemetrySignal,
-});
-const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
-  .add(
-    HttpApiEndpoint.post("ingest", "/v1/mobile/observe/:projectId/v1/:signal", {
-      params: RelayMobileTelemetryParams,
-    }),
-  )
-  .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
-
 // Clerk signs with Svix headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
   .add(HttpApiEndpoint.post("clerk", "/v1/webhooks/clerk"))
@@ -1510,7 +1494,6 @@ export const RelayApi = HttpApi.make("RelayApi")
     RelayServerGroup,
     RelayHostEnrollmentGroup,
     RelayHooksGroup,
-    RelayMobileTelemetryGroup,
     RelayAccountWebhooksGroup,
   )
   .annotate(OpenApi.Title, "Pipeline Relay API")

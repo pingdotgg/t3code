@@ -35,7 +35,6 @@ import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSe
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -234,34 +233,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("reads telemetry as off from a settings file that exists but cannot be read", () =>
-    Effect.gen(function* () {
-      const { settingsPath } = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const savedTier = Effect.map(
-        ServerSettingsModule.readServerSettingsFromDisk,
-        (settings) => settings.telemetryTier,
-      );
-      // No file is a first run.
-      assert.equal(yield* savedTier, "minimal");
-      yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "full" }`);
-      assert.equal(yield* savedTier, "full");
-      yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "off"`);
-      assert.equal(yield* savedTier, "off");
-      // A read error is not a missing file: a directory stands in for a file that cannot be read.
-      yield* fs.remove(settingsPath);
-      yield* fs.makeDirectory(settingsPath);
-      assert.equal(yield* savedTier, "off");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-settings-disk-" }),
-          ManagedPolicy.layerTest(),
-        ),
-      ),
-    ),
-  );
-
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -344,7 +315,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
 
       yield* serverSettings.updateSettings({
-        observability: { otlpTracesUrl: "http://localhost:4318/v1/traces" },
         textGenerationModelSelection: {
           instanceId: ProviderInstanceId.make("codex"),
           model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
@@ -360,14 +330,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
 
       const next = yield* serverSettings.updateSettings({
-        observability: { otlpMetricsUrl: "http://localhost:4318/v1/metrics" },
         textGenerationModelSelection: {
           options: [{ id: "fastMode", value: false }],
         },
       });
 
-      assert.equal(next.observability.otlpTracesUrl, "http://localhost:4318/v1/traces");
-      assert.equal(next.observability.otlpMetricsUrl, "http://localhost:4318/v1/metrics");
       assert.deepEqual(
         next.textGenerationModelSelection,
         createModelSelection(
@@ -382,39 +349,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect(
-    "shows clients saved OTLP URLs redacted and keeps them when the redacted form is saved back",
-    () =>
-      Effect.gen(function* () {
-        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-        const tracesUrl = "https://user:otlp-password@otel.example/v1/traces?api_key=otlp-key";
-        const metricsUrl = "http://localhost:4318/v1/metrics";
-        const saved = yield* serverSettings.updateSettings({
-          observability: { otlpTracesUrl: tracesUrl, otlpMetricsUrl: metricsUrl },
-        });
-
-        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-          secretReferences: true,
-        });
-        assert.notInclude(JSON.stringify(client), "otlp-password");
-        assert.notInclude(JSON.stringify(client), "otlp-key");
-        assert.equal(client.observability.otlpMetricsUrl, metricsUrl);
-        // The same form the server config reports for a running endpoint, so Settings can compare them.
-        assert.equal(client.observability.otlpTracesUrl, redactConfiguredUrl(tracesUrl));
-
-        const echoed = yield* serverSettings.updateSettings({
-          observability: client.observability,
-        });
-        assert.equal(echoed.observability.otlpTracesUrl, tracesUrl);
-        assert.equal(echoed.observability.otlpMetricsUrl, metricsUrl);
-
-        const edited = yield* serverSettings.updateSettings({
-          observability: { otlpTracesUrl: "https://otel.example/v1/traces" },
-        });
-        assert.equal(edited.observability.otlpTracesUrl, "https://otel.example/v1/traces");
-      }).pipe(Effect.provide(layerServerSettings())),
-  );
-
   it.effect("keeps an external settings edit that the watcher has not reloaded yet", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -427,12 +361,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         contents: `{ "responseStreamingMode": "turn" }`,
       });
       yield* serverSettings.updateSettings({
-        observability: { otlpTracesUrl: "http://localhost:4318/v1/traces" },
+        enableAgentBrowserAccess: false,
       });
 
       const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
       assert.equal(saved.responseStreamingMode, "turn");
-      assert.equal(saved.observability.otlpTracesUrl, "http://localhost:4318/v1/traces");
+      assert.isFalse(saved.enableAgentBrowserAccess);
 
       yield* writeFileStringAtomically({
         filePath: config.settingsPath,
@@ -468,7 +402,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const error = yield* Effect.flip(
         serverSettings.updateSettings({
-          observability: { otlpTracesUrl: "http://localhost:4318/v1/traces" },
+          enableAgentBrowserAccess: false,
         }),
       );
 

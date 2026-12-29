@@ -336,7 +336,6 @@ import {
   providersIgnoringCheckedAtAtom,
   serverEnvironment,
 } from "../state/server";
-import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
@@ -763,15 +762,6 @@ export default function ChatView(props: ChatViewProps) {
     status: threadStatus,
     hasError: threadSyncError !== null,
   });
-  const syncingPrimaryThread =
-    environmentId === primaryEnvironment?.environmentId &&
-    threadSyncError === null &&
-    (threadSyncPhase === "loading" || threadSyncPhase === "syncing");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep telemetry off the link while this view catches up.
-  useEffect(
-    () => (syncingPrimaryThread ? holdBrowserTraceUploads() : undefined),
-    [syncingPrimaryThread],
-  );
   const threadLoadError =
     threadSyncPhase === "failed" && serverProjection === null ? threadSyncError : null;
   // After a failed load the detail is still missing, and a send would treat the thread as empty.

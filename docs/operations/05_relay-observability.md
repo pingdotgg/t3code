@@ -1,6 +1,6 @@
 # Relay observability
 
-The relay Alchemy stack (`infra/relay`) provisions stage-scoped Axiom datasets (`t3-code-relay-traces-<stage>`, `t3-code-mobile-logs-<stage>`, `t3-code-mobile-metrics-<stage>`), scoped write-only ingest tokens, the `t3-code-mobile-sourcemaps-<stage>` R2 bucket, and health dashboards (`t3-code-relay-health`, `t3-code-mobile-health`).
+The relay Alchemy stack (`infra/relay`) provisions the stage-scoped Axiom dataset (`t3-code-relay-traces-<stage>`), scoped write-only ingest token, and health dashboard (`t3-code-relay-health`).
 
 When T3 Connect is failing for users, post it at `https://status.t3.codes/admin` first ([status page](../../infra/status/README.md)). Its checks change the uptime bars, but only a maintainer can post an outage.
 
@@ -20,27 +20,3 @@ Threshold monitors in [`infra/relay/src/monitoring.ts`](../../infra/relay/src/mo
 - **Agent-activity publishes answering 429:** Each Worker isolate sheds publishes for 30 s at a time while they run slowly, so host retries cannot keep Postgres saturated. Shed requests carry `relay.agent_activity.shed`. It ends by itself once a publish is stored quickly; notifications are late meanwhile. Fix the slow database, not the 429s.
 - **Database metrics missing:** The PlanetScale service token in `PLANETSCALE_METRICS_TOKEN_ID` / `PLANETSCALE_METRICS_TOKEN` (org permission `read_metrics_endpoints`) expires after 90 days. Create a new one, update both GitHub secrets, and redeploy. `relay.database_health.planetscale_failed` and `hyperdrive_failed` on the sample span, with a matching warning log, show which source broke.
 - **Account deletions failing:** A Clerk account deletion keeps failing. `select * from relay_account_deletions where completed_at is null order by attempts desc` shows which, and the failed `relay.account_deletion.delete_account` span under each `relay.account_deletion.process_pending` sweep names the stage (usually Cloudflare tunnel teardown). The row stays and retries every 5 minutes until it succeeds.
-
-## Mobile crashes and errors
-
-The mobile app sends `expo-observe` telemetry to the relay (`/v1/mobile/observe`), which forwards logs, metrics, and spans to Axiom and symbolicates release Hermes JS stacks using source maps from R2 (`relay.symbolication.status` records the outcome).
-
-- **Counting real native crashes:** Fatal JS errors also trigger a native abort; filter out `relay.crash.js_fatal` (and Android OS `SIGKILL`s, which indicate memory pressure/swiping) when counting native crashes:
-
-  ```apl
-  ['t3-code-mobile-logs-prod']
-  | where ['attributes.expo.error.source'] == 'nativeCrash'
-  | where isnull(['attributes.relay.crash.js_fatal'])
-  | summarize count() by ['attributes.exception.type'], ['attributes.exception.message']
-  ```
-
-- **Symbolicating iOS native crashes:** Download the build's dSYM archive from R2 at `ios/dsym/<easBuildId>.zip` and resolve offsets (`T3Code + <offset>`):
-
-  ```sh
-  unzip <easBuildId>.zip
-  atos -arch arm64 -o T3Code.app.dSYM/Contents/Resources/DWARF/T3Code -l 0x100000000 \
-    $(printf '0x%x' $((0x100000000 + <offset>)))
-  ```
-
-- **Source map upload secret:** `MOBILE_SOURCEMAPS_R2` comes from Alchemy output `mobileSourceMapsUploadCredentials` (`cd infra/relay && vp exec alchemy state read T3CodeRelay/prod/output --reveal`, which needs AWS credentials for the [state key](../../infra/state-key/README.md)). Store it as a GitHub Actions secret (for OTA updates) and as an EAS `production`-only secret (never `preview`, which runs PR code).
-- **Mobile alerts ([`infra/relay/src/mobileTelemetry/monitoring.ts`](../../infra/relay/src/mobileTelemetry/monitoring.ts)):** Crash spikes right after a release usually indicate a bad OTA—roll back in EAS. Android OS-kill spikes lag releases and point to memory leaks or main-thread freezes.

@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, maskHostRequestAddress } from "@t3tools/shared/hostRequest";
 import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -242,7 +241,6 @@ const postHostProof = Effect.fn("cloud.host_enrollment.post")(
     const response = yield* HttpClientRequest.post(url).pipe(
       HttpClientRequest.bodyJson({ proof }),
       Effect.flatMap(http.execute),
-      withRelayClientTracing,
       Effect.mapError(unreachable),
     );
     if (response.status >= 200 && response.status < 300) {

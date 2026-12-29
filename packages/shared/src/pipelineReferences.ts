@@ -183,37 +183,116 @@ export function cjkBigrams(text: string): string[] {
   });
 }
 
+const HAN_RE = /\p{Script=Han}/u;
+const SINGLE_HAN_RE = /^\p{Script=Han}$/u;
+
+let lastFuzzyQuery:
+  | {
+      readonly raw: string;
+      readonly needle: string;
+      readonly terms: readonly string[];
+      readonly hasSurrogates: boolean;
+    }
+  | undefined;
+
+function prepareFuzzyQuery(query: string) {
+  if (lastFuzzyQuery?.raw === query) return lastFuzzyQuery;
+  const needle = query.trim().toLowerCase();
+  let terms: string[] = [];
+  let hasSurrogates = false;
+  if (needle) {
+    const words = needle.split(/\s+/);
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (word.length >= 2 && !HAN_RE.test(word)) terms.push(word);
+    }
+    for (const bigram of cjkBigrams(needle)) terms.push(bigram);
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (SINGLE_HAN_RE.test(word)) terms.push(word);
+    }
+    for (let i = 0; i < needle.length; i++) {
+      const code = needle.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdfff) {
+        hasSurrogates = true;
+        break;
+      }
+    }
+  }
+  lastFuzzyQuery = { raw: query, needle, terms, hasSurrogates };
+  return lastFuzzyQuery;
+}
+
 export function fuzzyScore(
   query: string,
   ...fields: readonly (string | null | undefined)[]
 ): number {
-  const needle = query.trim().toLowerCase();
+  const { needle, terms, hasSurrogates } = prepareFuzzyQuery(query);
   if (!needle) return 1;
-  const terms = [
-    ...needle.split(/\s+/).filter((word) => word.length >= 2 && !/\p{Script=Han}/u.test(word)),
-    ...cjkBigrams(needle),
-    ...needle.split(/\s+/).filter((word) => /^\p{Script=Han}$/u.test(word)),
-  ];
-  return Math.max(
-    0,
-    ...fields.map((raw, index) => {
-      if (!raw) return 0;
-      const field = raw.toLowerCase();
-      const weight = index === 0 ? 1 : index === 1 ? 0.9 : 0.6;
-      const offset = field.indexOf(needle);
-      if (field === needle) return 100 * weight;
-      if (offset === 0) return 80 * weight;
-      if (offset > 0) return (60 - Math.min(30, offset)) * weight;
+  const needleLen = needle.length;
+  const termCount = terms.length;
+  let best = 0;
+  for (let index = 0; index < fields.length; index++) {
+    const raw = fields[index];
+    if (!raw) continue;
+    const weight = index === 0 ? 1 : index === 1 ? 0.9 : 0.6;
+    if (100 * weight <= best) continue;
+    const field = raw.toLowerCase();
+    if (field === needle) {
+      best = 100 * weight;
+      continue;
+    }
+    const offset = field.indexOf(needle);
+    if (offset === 0) {
+      const candidate = 80 * weight;
+      if (candidate > best) best = candidate;
+      continue;
+    }
+    if (offset > 0) {
+      const candidate = (60 - Math.min(30, offset)) * weight;
+      if (candidate > best) best = candidate;
+      continue;
+    }
+    let matchedSubseq = false;
+    if (!hasSurrogates) {
+      let pos = 0;
+      matchedSubseq = true;
+      for (let k = 0; k < needleLen; k++) {
+        const at = field.indexOf(needle[k]!, pos);
+        if (at < 0) {
+          matchedSubseq = false;
+          break;
+        }
+        pos = at + 1;
+      }
+    } else {
       let consumed = 0;
       for (const char of field) {
         if (char === needle[consumed]) consumed++;
-        if (consumed === needle.length) return 20 * weight;
+        if (consumed === needleLen) {
+          matchedSubseq = true;
+          break;
+        }
       }
-      const hits = terms.filter((term) => field.includes(term)).length;
-      const ratio = hits / terms.length;
-      return terms.length >= 2 && (hits >= 2 || ratio >= 0.5) ? (10 + 30 * ratio) * weight : 0;
-    }),
-  );
+    }
+    if (matchedSubseq) {
+      const candidate = 20 * weight;
+      if (candidate > best) best = candidate;
+      continue;
+    }
+    if (termCount >= 2) {
+      let hits = 0;
+      for (let t = 0; t < termCount; t++) {
+        if (field.includes(terms[t]!)) hits++;
+      }
+      const ratio = hits / termCount;
+      if (hits >= 2 || ratio >= 0.5) {
+        const candidate = (10 + 30 * ratio) * weight;
+        if (candidate > best) best = candidate;
+      }
+    }
+  }
+  return best;
 }
 
 export function rankReferenceCandidates<

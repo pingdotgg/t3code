@@ -7,7 +7,30 @@ import {
 } from "@t3tools/shared/wrappedReport";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
-import { listsVendorModels, modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
+
+const DATED_SNAPSHOT = /-\d{8}$/u;
+const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
+const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["cursor", "grok", "kiro", "muse"]);
+const CLAUDE_INDIRECT_AUTH: ReadonlySet<string> = new Set(["bedrock", "cloudProvider"]);
+const SIGNS_IN_TO_VENDOR: Readonly<Record<string, (type: string | undefined) => boolean>> = {
+  antigravity: (type) => type === "oauth-personal" || type === "gemini-api-key",
+  codex: (type) => type === "chatgpt" || type === "apiKey",
+  claudeAgent: (type) => type !== undefined && !CLAUDE_INDIRECT_AUTH.has(type),
+};
+
+const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
+  status === "ready" &&
+  modelsIncomplete !== true &&
+  auth.endpoint === undefined &&
+  auth.endpointUnknown !== true &&
+  auth.type !== "customEndpoint" &&
+  (VENDOR_CATALOG_DRIVERS.has(driver) ||
+    (Object.hasOwn(SIGNS_IN_TO_VENDOR, driver) && SIGNS_IN_TO_VENDOR[driver]!(auth.type)));
+
+export function modelIdCandidates(model: string): ReadonlyArray<string> {
+  const leaf = model.slice(model.lastIndexOf("/") + 1);
+  return [model, leaf, leaf.replace(DATED_SNAPSHOT, ""), leaf.replace(EFFORT_SUFFIX, "")];
+}
 
 interface NamedModel {
   readonly slug: string;

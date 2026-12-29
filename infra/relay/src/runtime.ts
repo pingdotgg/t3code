@@ -48,7 +48,6 @@ import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as RelayHttpApi from "./http/Api.ts";
 import * as DocsPage from "./http/docsPage.ts";
-import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
 import * as Observability from "./observability.ts";
 import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as WebCrypto from "./WebCrypto.ts";
@@ -147,7 +146,6 @@ export const layerRelayRuntime = Layer.empty.pipe(
 export const layerRelayHttpApp = Layer.mergeAll(
   layerRelayApi,
   HookForwarder.layerApi.pipe(Layer.provide(HookForwarder.layer)),
-  MobileTelemetry.layerApi,
   AccountDeletion.layerApi,
 ).pipe(
   Layer.provideMerge(RelayHttpApi.layerClientAuth),

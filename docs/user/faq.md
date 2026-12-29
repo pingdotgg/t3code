@@ -27,7 +27,7 @@ Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/
 
 ## Can I connect more than 3 machines with Pipeline Connect?
 
-Yes. Link a paid Pipeline Chat account from your account menu → **Pipeline Chat → Link Pipeline Chat**: Pipeline Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with Pipeline Chat](./remote-access.md#more-machines-with-t3-chat).
+Yes. Link a paid Pipeline Chat account from your account menu → **Pipeline Chat → Link Pipeline Chat**: Pipeline Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with Pipeline Chat](./remote-access.md#more-machines-with-pipeline-chat).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -65,7 +65,7 @@ No. Pipeline focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. With Pipeline Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); Pipeline's relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
-By default, Pipeline sends usage events with hashed IDs, provider and model names, token counts and timings. A custom model name is replaced by a label. Connection diagnostics are also on. Choose **Off**, **Minimal** or **Full** in **Settings → General → Privacy & telemetry** in the web or desktop app, or set `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` on the host. The mobile app's own crash reports and connection traces have separate switches in **Settings → About Pipeline → Diagnostics**. See [Product usage data](./telemetry.md).
+Pipeline does not collect product usage telemetry or upload remote crash diagnostics; logs and trace files remain local on your host machine.
 
 ## Worktrees are eating my disk. How do I clean them up?
 

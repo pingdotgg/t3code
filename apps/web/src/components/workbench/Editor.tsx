@@ -91,6 +91,68 @@ function estimatedScrollTop(line: number) {
   return Math.max(0, (line - 1) * 22 - 280);
 }
 
+type Hunk = WorkbenchDocument["hunks"][number];
+type HunkRange = Hunk["additions"][number];
+const hunkRangeIndex = new WeakMap<
+  Hunk,
+  {
+    readonly additions: ReadonlyMap<number, readonly HunkRange[]>;
+    readonly deletions: ReadonlyMap<number, readonly HunkRange[]>;
+  }
+>();
+
+function indexRangesByLine(items: readonly HunkRange[]) {
+  const byLine = new Map<number, HunkRange[]>();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    let list = byLine.get(item.line);
+    if (!list) {
+      list = [];
+      byLine.set(item.line, list);
+    }
+    list.push(item);
+  }
+  return byLine;
+}
+
+function hunkRangesForLine(hunk: Hunk | undefined, old: boolean, line: number) {
+  if (!hunk) return undefined;
+  let indexed = hunkRangeIndex.get(hunk);
+  if (!indexed) {
+    indexed = {
+      additions: indexRangesByLine(hunk.additions),
+      deletions: indexRangesByLine(hunk.deletions),
+    };
+    hunkRangeIndex.set(hunk, indexed);
+  }
+  return (old ? indexed.deletions : indexed.additions).get(line);
+}
+
+function visibleWindow<T extends { readonly top: number; readonly height: number }>(
+  items: readonly T[],
+  minBottom: number,
+  maxTop: number,
+): readonly T[] {
+  const len = items.length;
+  if (len === 0) return items;
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const item = items[mid]!;
+    if (item.top + item.height < minBottom) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (items[mid]!.top <= maxTop) lo = mid + 1;
+    else hi = mid;
+  }
+  return items.slice(start, lo);
+}
+
 function Tokens({
   tokens,
   activeColumn,
@@ -104,9 +166,7 @@ function Tokens({
   inspect: (op: Request["operation"], col: number, rect: DOMRect) => void;
   leave: () => void;
 }) {
-  const ranges = (row.old ? row.hunk?.deletions : row.hunk?.additions)?.filter(
-    (item) => item.line === row.line,
-  );
+  const ranges = hunkRangesForLine(row.hunk, row.old, row.line);
   let start = 0;
   const parts: React.ReactNode[] = [];
   for (const token of tokens?.length ? tokens : [{ content: row.text, color: undefined }]) {
@@ -334,9 +394,7 @@ export function Editor({
       setRequest(next);
     }
   }
-  const visible = positioned.filter(
-    (item) => item.top + item.height >= scroll - 350 && item.top <= scroll + 2200,
-  );
+  const visible = visibleWindow(positioned, scroll - 350, scroll + 2200);
   return (
     <div
       data-code-theme={id}

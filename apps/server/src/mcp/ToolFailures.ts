@@ -36,7 +36,7 @@ export const declaredFailureCode = (error: unknown) => {
 };
 
 /** How long after a tool failed a feedback report about that tool is taken to mean that failure. */
-export const TOOL_FAILURE_REPORT_WINDOW_MS = 10 * 60_000;
+const TOOL_FAILURE_REPORT_WINDOW_MS = 10 * 60_000;
 const MAX_THREADS = 256;
 
 const makeToolFailures = () => {

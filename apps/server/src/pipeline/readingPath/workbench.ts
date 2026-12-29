@@ -14,8 +14,11 @@ import { makeNavigation } from "./navigation.ts";
 
 const snapshotId = (parts: readonly unknown[]) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-const sourceLines = (content: string) =>
-  content.split("\n").filter((line, index, lines) => index !== lines.length - 1 || line !== "");
+function sourceLines(content: string) {
+  const lines = content.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
 
 const pulls = Schema.decodeEffect(
   Schema.fromJsonString(
@@ -39,12 +42,43 @@ function compare(base: string, head: string): Api.WorkbenchDocument {
   if (base === head) return { base, head, hunks: [] };
   const before = sourceLines(base),
     after = sourceLines(head);
-  const changes = diffArrays(before, after, { timeout: 180 }) ?? [
-    { removed: true, added: false, count: before.length },
-    { added: true, removed: false, count: after.length },
-  ];
-  let first = 1,
-    oldFirst = 1;
+  const minLen = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < minLen && before[prefix] === after[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const midBeforeLen = before.length - prefix - suffix;
+  const midAfterLen = after.length - prefix - suffix;
+  if (midBeforeLen === 0 && midAfterLen === 0) return { base, head, hunks: [] };
+  const changes: ReadonlyArray<{
+    readonly added?: boolean;
+    readonly removed?: boolean;
+    readonly count: number;
+  }> =
+    midBeforeLen === 0
+      ? [{ added: true, removed: false, count: midAfterLen }]
+      : midAfterLen === 0
+        ? [{ removed: true, added: false, count: midBeforeLen }]
+        : midBeforeLen === 1 && midAfterLen === 1
+          ? [
+              { removed: true, added: false, count: 1 },
+              { added: true, removed: false, count: 1 },
+            ]
+          : (diffArrays(
+              before.slice(prefix, before.length - suffix),
+              after.slice(prefix, after.length - suffix),
+              { timeout: 180 },
+            ) ?? [
+              { removed: true, added: false, count: midBeforeLen },
+              { added: true, removed: false, count: midAfterLen },
+            ]);
+  let first = 1 + prefix,
+    oldFirst = 1 + prefix;
   const hunks: Hunk[] = [];
   for (let i = 0; i < changes.length; i++) {
     const change = changes[i]!;
@@ -104,7 +138,13 @@ function changedFiles(names: string, stats: string) {
   return result;
 }
 
-type Snapshot = { projectId: string; cwd: string; data: Api.WorkspaceSnapshot; paths: Set<string> };
+type Snapshot = {
+  projectId: string;
+  cwd: string;
+  data: Api.WorkspaceSnapshot;
+  paths: Set<string>;
+  changesByPath: Map<string, Change>;
+};
 type PullInfo = {
   readonly number: number;
   readonly title: string;
@@ -114,6 +154,9 @@ type PullInfo = {
 const PULL_CACHE_TTL_MS = 60_000;
 const PULL_PROBE_FAILURE_TTL_MS = 30_000;
 const PULL_PROBE_TIMEOUT_MS = 2_500;
+const MAX_DOC_CACHE_ENTRIES = 32;
+const MAX_DOC_CACHE_CHARS = 16_000_000;
+const RACY_MTIME_WINDOW_MS = 5;
 
 export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   targets: Effect.Success<typeof makeTargets>,
@@ -122,10 +165,32 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   const navigation = yield* makeNavigation;
   const entries = yield* WorkspaceEntries.WorkspaceEntries;
   const snapshots = new Map<string, Snapshot>();
+  const docCache = new Map<
+    string,
+    { readonly stamp: string; readonly chars: number; readonly doc: Api.WorkbenchDocument }
+  >();
+  let docCacheChars = 0;
   const pullCache = new Map<
     string,
     { readonly expiresAt: number; readonly pull: PullInfo | undefined }
   >();
+  function cacheDocument(key: string, stamp: string, doc: Api.WorkbenchDocument) {
+    const chars = doc.base.length + doc.head.length;
+    if (chars > MAX_DOC_CACHE_CHARS) return;
+    const prev = docCache.get(key);
+    if (prev) {
+      docCacheChars -= prev.chars;
+      docCache.delete(key);
+    }
+    docCache.set(key, { stamp, chars, doc });
+    docCacheChars += chars;
+    while (docCache.size > MAX_DOC_CACHE_ENTRIES || docCacheChars > MAX_DOC_CACHE_CHARS) {
+      const oldestKey = docCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      docCacheChars -= docCache.get(oldestKey)!.chars;
+      docCache.delete(oldestKey);
+    }
+  }
   function cachePull(key: string, pull: PullInfo | undefined, expiresAt: number) {
     pullCache.delete(key);
     pullCache.set(key, { expiresAt, pull });
@@ -149,7 +214,13 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     ]);
     const data = { ...workspace, snapshot };
     snapshots.delete(snapshot);
-    snapshots.set(snapshot, { projectId: input.projectId, cwd, data, paths: new Set(files) });
+    snapshots.set(snapshot, {
+      projectId: input.projectId,
+      cwd,
+      data,
+      paths: new Set(files),
+      changesByPath: new Map(changes.map((change) => [change.path, change])),
+    });
     if (snapshots.size > 24) snapshots.delete(snapshots.keys().next().value!);
     return data;
   }
@@ -356,11 +427,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     const current = snapshots.get(input.snapshot);
     if (!current || current.projectId !== input.projectId) return yield* new ReadingPathConflict();
     const { data } = current;
-    if (
-      "path" in input &&
-      !current.paths.has(input.path) &&
-      !data.changes.some((change) => change.path === input.path)
-    )
+    if ("path" in input && !current.paths.has(input.path) && !current.changesByPath.has(input.path))
       return yield* new ReadingPathInvalid({ code: "file" });
     if (data.services.length && (yield* source.commit(current, "HEAD") ?? "") !== data.head)
       return yield* new ReadingPathConflict();
@@ -371,7 +438,23 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   ) {
     const current = yield* resolve(input);
     const { data } = current;
-    const change = data.changes.find((entry) => entry.path === input.path);
+    const change = current.changesByPath.get(input.path);
+    const cacheKey = `${input.snapshot}\0${input.path}`;
+    const stampInfo =
+      change?.status === "D"
+        ? { stamp: "D", mtimeMs: 0 }
+        : yield* source.worktreeStamp(current, input.path);
+    if (stampInfo !== null) {
+      const cached = docCache.get(cacheKey);
+      if (cached && cached.stamp === stampInfo.stamp) {
+        const now = yield* Clock.currentTimeMillis;
+        if (change?.status === "D" || now - stampInfo.mtimeMs >= RACY_MTIME_WINDOW_MS) {
+          docCache.delete(cacheKey);
+          docCache.set(cacheKey, cached);
+          return cached.doc;
+        }
+      }
+    }
     const head = change?.status === "D" ? "" : yield* source.worktreeFile(current, input.path);
     const base = !change
       ? head
@@ -379,7 +462,9 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
         ? ""
         : yield* source.blob(current, data.mergeBase, change.oldPath ?? input.path);
     if (base === null || head === null) return yield* new ReadingPathInvalid({ code: "file" });
-    return compare(base, head);
+    const doc = compare(base, head);
+    if (stampInfo !== null) cacheDocument(cacheKey, stampInfo.stamp, doc);
+    return doc;
   });
   const inspect = Effect.fn("DiffWorkbench.inspect")(function* (
     input: typeof Api.InspectRequest.Type,

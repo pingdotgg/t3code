@@ -1,13 +1,9 @@
-import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -69,53 +65,6 @@ const layerEnvironmentFor = (
       ),
     ),
   );
-
-interface ExportedRequest {
-  readonly url: string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-const layerCollector = (requests: Array<ExportedRequest>) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      Effect.sync(() => {
-        requests.push({
-          url: request.url,
-          headers: request.headers,
-          body:
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
-        });
-        return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
-      }),
-    ),
-  );
-
-// A developer's own OTEL_* variables would otherwise pick the endpoints.
-const layerEmptyEnv = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
-
-const encodeObservabilitySettingsFile = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({ observability: Schema.Record(Schema.String, Schema.String) }),
-  ),
-);
-
-const writeObservabilitySettings = Effect.fn(function* (
-  environmentLayer: ReturnType<typeof layerEnvironmentFor>,
-  observability: Readonly<Record<string, string>>,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const { path, serverSettingsPath } = yield* Effect.gen(function* () {
-    const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    return environment;
-  }).pipe(Effect.provide(environmentLayer));
-  yield* fileSystem.makeDirectory(path.dirname(serverSettingsPath), { recursive: true });
-  yield* fileSystem.writeFileString(
-    serverSettingsPath,
-    encodeObservabilitySettingsFile({ observability }),
-  );
-});
 
 describe("DesktopObservability", () => {
   it.effect("buffers backend child output and persists it only when a failure is reported", () =>
@@ -190,10 +139,7 @@ describe("DesktopObservability", () => {
           (record) => record.name === "desktop.observability.backendOutput.writeOutputChunk",
         ),
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv)),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("retains only the last mebibyte of backend child output", () =>
@@ -257,42 +203,6 @@ describe("DesktopObservability", () => {
       assert.equal(text.split("\n", 1)[0], "chec");
       assert.equal(new TextEncoder().encode(text).byteLength, 2 * (maxBufferedBytes - 1) + 4);
       assert.isFalse(text.includes("y"));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv)),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("stops every export when the OpenTelemetry SDK is disabled", () => {
-    const requests: Array<ExportedRequest> = [];
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-observability-test-",
-      });
-      const layerEnvironment = layerEnvironmentFor(baseDir);
-      yield* writeObservabilitySettings(layerEnvironment, {
-        otlpTracesUrl: "https://settings.example.com/v1/traces",
-        otlpLogsUrl: "https://settings.example.com/v1/logs",
-      });
-
-      yield* Effect.scoped(
-        Effect.logInfo("desktop log stays local when disabled").pipe(
-          Effect.withSpan("desktop-disabled-test"),
-          Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
-        ),
-      );
-
-      assert.lengthOf(requests, 0);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          layerCollector(requests),
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { OTEL_SDK_DISABLED: "true" } })),
-        ),
-      ),
-    );
-  });
 });

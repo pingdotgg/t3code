@@ -163,58 +163,337 @@ export function parseReadingChain(code: string): Chain | null {
   return null;
 }
 
+const PATH_TRIGRAM_BUCKETS = 1 << 15;
+const PATH_TRIGRAM_MASK = PATH_TRIGRAM_BUCKETS - 1;
+
+function pathTrigramHash(c0: number, c1: number, c2: number) {
+  let h = (c0 * 37 + c1) * 37 + c2;
+  h ^= h >>> 13;
+  return h & PATH_TRIGRAM_MASK;
+}
+
+interface PreparedPaths {
+  readonly lower: readonly string[];
+  readonly baseStart: Int32Array;
+  readonly lenPenalty: Float64Array;
+  readonly charMask: Uint32Array;
+  trigrams: (number[] | undefined)[] | null;
+}
+
+const preparedPathsCache = new WeakMap<readonly string[], PreparedPaths>();
+
+function charMaskOf(text: string): number {
+  let mask = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) mask |= 1 << 26;
+    else if (code === 47) mask |= 1 << 27;
+    else if (code === 46) mask |= 1 << 28;
+    else if (code === 45) mask |= 1 << 29;
+    else if (code === 95) mask |= 1 << 30;
+  }
+  return mask >>> 0;
+}
+
+function preparePaths(paths: readonly string[]): PreparedPaths {
+  const cached = preparedPathsCache.get(paths);
+  if (cached) return cached;
+  const count = paths.length;
+  const lower = new Array<string>(count);
+  const baseStart = new Int32Array(count);
+  const lenPenalty = new Float64Array(count);
+  const charMask = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    const text = paths[i]!.toLowerCase();
+    lower[i] = text;
+    baseStart[i] = text.lastIndexOf("/") + 1;
+    lenPenalty[i] = text.length / 50;
+    charMask[i] = charMaskOf(text);
+  }
+  const prepared: PreparedPaths = { lower, baseStart, lenPenalty, charMask, trigrams: null };
+  preparedPathsCache.set(paths, prepared);
+  return prepared;
+}
+
+function ensurePathTrigrams(prepared: PreparedPaths): (number[] | undefined)[] {
+  if (prepared.trigrams) return prepared.trigrams;
+  const postings = new Array<number[] | undefined>(PATH_TRIGRAM_BUCKETS);
+  const seen = new Int32Array(PATH_TRIGRAM_BUCKETS).fill(-1);
+  const { lower } = prepared;
+  for (let id = 0; id < lower.length; id++) {
+    const text = lower[id]!;
+    const len = text.length;
+    if (len < 3) continue;
+    let c0 = text.charCodeAt(0);
+    let c1 = text.charCodeAt(1);
+    for (let i = 2; i < len; i++) {
+      const c2 = text.charCodeAt(i);
+      const key = pathTrigramHash(c0, c1, c2);
+      if (seen[key] !== id) {
+        seen[key] = id;
+        const list = postings[key];
+        if (list === undefined) postings[key] = [id];
+        else list.push(id);
+      }
+      c0 = c1;
+      c1 = c2;
+    }
+  }
+  prepared.trigrams = postings;
+  return postings;
+}
+
+function intersectSortedIds(a: readonly number[], b: readonly number[]): number[] {
+  const out: number[] = [];
+  if (a.length === 0 || b.length === 0) return out;
+  if (a.length * 8 < b.length) {
+    let lo = 0;
+    for (let i = 0; i < a.length; i++) {
+      const target = a[i]!;
+      let hi = b.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const val = b[mid]!;
+        if (val === target) {
+          out.push(target);
+          lo = mid + 1;
+          break;
+        }
+        if (val < target) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      if (lo >= b.length) break;
+    }
+    return out;
+  }
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const va = a[i]!;
+    const vb = b[j]!;
+    if (va === vb) {
+      out.push(va);
+      i++;
+      j++;
+    } else if (va < vb) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return out;
+}
+
+function substringCandidates(prepared: PreparedPaths, needle: string): readonly number[] {
+  const postings = ensurePathTrigrams(prepared);
+  const lists: (readonly number[])[] = [];
+  let c0 = needle.charCodeAt(0);
+  let c1 = needle.charCodeAt(1);
+  for (let i = 2; i < needle.length; i++) {
+    const c2 = needle.charCodeAt(i);
+    const list = postings[pathTrigramHash(c0, c1, c2)];
+    if (list === undefined || list.length === 0) return [];
+    lists.push(list);
+    c0 = c1;
+    c1 = c2;
+  }
+  if (lists.length === 1) return lists[0]!;
+  lists.sort((a, b) => a.length - b.length);
+  let current = lists[0]!;
+  for (let i = 1; i < lists.length; i++) {
+    current = intersectSortedIds(current, lists[i]!);
+    if (current.length === 0) return [];
+  }
+  return current;
+}
+
+interface ScoredHit {
+  readonly path: string;
+  readonly score: number;
+  readonly index: number;
+}
+
+function worseHit(a: ScoredHit, b: ScoredHit) {
+  return a.score < b.score || (a.score === b.score && a.index > b.index);
+}
+
+function siftUp(heap: ScoredHit[], idx: number) {
+  const item = heap[idx]!;
+  while (idx > 0) {
+    const parent = (idx - 1) >>> 1;
+    if (!worseHit(item, heap[parent]!)) break;
+    heap[idx] = heap[parent]!;
+    idx = parent;
+  }
+  heap[idx] = item;
+}
+
+function siftDown(heap: ScoredHit[], idx: number) {
+  const len = heap.length;
+  const item = heap[idx]!;
+  while (true) {
+    const left = (idx << 1) + 1;
+    if (left >= len) break;
+    const right = left + 1;
+    const child = right < len && worseHit(heap[right]!, heap[left]!) ? right : left;
+    if (!worseHit(heap[child]!, item)) break;
+    heap[idx] = heap[child]!;
+    idx = child;
+  }
+  heap[idx] = item;
+}
+
+function pushTopHit(heap: ScoredHit[], limit: number, path: string, score: number, index: number) {
+  if (heap.length < limit) {
+    heap.push({ path, score, index });
+    siftUp(heap, heap.length - 1);
+  } else if (score > heap[0]!.score || (score === heap[0]!.score && index < heap[0]!.index)) {
+    heap[0] = { path, score, index };
+    siftDown(heap, 0);
+  }
+}
+
+function subsequenceScore(text: string, needleCodes: Uint16Array, needleLen: number): number {
+  const textLen = text.length;
+  const c0 = needleCodes[0]!;
+  let p = 0;
+  while (p < textLen && text.charCodeAt(p) !== c0) p++;
+  if (p >= textLen) return -1;
+  let score = p === 0 ? 4 : 0;
+  p++;
+  for (let k = 1; k < needleLen; k++) {
+    const target = needleCodes[k]!;
+    if (p < textLen && text.charCodeAt(p) === target) {
+      score += 4;
+      p++;
+      continue;
+    }
+    p++;
+    while (p < textLen && text.charCodeAt(p) !== target) p++;
+    if (p >= textLen) return -1;
+    p++;
+  }
+  return score;
+}
+
 export function fuzzyFiles(paths: readonly string[], query: string) {
   const needle = query.toLowerCase();
   if (!needle) return paths.slice(0, 100);
-  const hits: { path: string; score: number }[] = [];
-  for (const path of paths) {
-    const text = path.toLowerCase();
-    let index = 0,
-      score = 0;
-    for (const char of needle) {
-      const at = text.indexOf(char, index);
-      if (at < 0) {
-        index = -1;
-        break;
-      }
-      score += at === index ? 4 : 0;
-      index = at + 1;
-    }
-    if (index < 0) continue;
-    score +=
-      (text.slice(text.lastIndexOf("/") + 1).startsWith(needle)
-        ? 100
-        : text.includes(needle)
-          ? 50
-          : 0) -
-      text.length / 50;
-    hits.push({ path, score });
+  const prepared = preparePaths(paths);
+  const { lower, baseStart, lenPenalty, charMask } = prepared;
+  const queryMask = charMaskOf(needle);
+  const needleLen = needle.length;
+  const limit = 100;
+  let hasSurrogates = false;
+  const needleCodes = new Uint16Array(needleLen);
+  for (let i = 0; i < needleLen; i++) {
+    const code = needle.charCodeAt(i);
+    needleCodes[i] = code;
+    if (code >= 0xd800 && code <= 0xdfff) hasSurrogates = true;
   }
-  return hits
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 100)
-    .map((hit) => hit.path);
+  const heap: ScoredHit[] = [];
+  const maxNonContiguous = 4 * (needleLen - 1);
+
+  if (needleLen >= 3 && !hasSurrogates) {
+    const candidates = substringCandidates(prepared, needle);
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const i = candidates[ci]!;
+      const text = lower[i]!;
+      const hasSub = text.startsWith(needle, baseStart[i]!) ? 100 : text.includes(needle) ? 50 : 0;
+      if (hasSub === 0) continue;
+      const subseq = subsequenceScore(text, needleCodes, needleLen);
+      if (subseq < 0) continue;
+      pushTopHit(heap, limit, paths[i]!, subseq + hasSub - lenPenalty[i]!, i);
+    }
+    // Non-contiguous matches stay strictly below 4*(L-1), so 100 contiguous hits above it are final.
+    if (heap.length === limit && heap[0]!.score >= maxNonContiguous) {
+      heap.sort((a, b) => b.score - a.score || a.index - b.index);
+      return heap.map((hit) => hit.path);
+    }
+    let visited: Set<number> | null = null;
+    if (candidates.length > 0) {
+      visited = new Set<number>();
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const i = candidates[ci]!;
+        if (lower[i]!.includes(needle)) visited.add(i);
+      }
+    }
+    for (let i = 0; i < paths.length; i++) {
+      if ((charMask[i]! & queryMask) !== queryMask) continue;
+      if (visited?.has(i)) continue;
+      if (heap.length === limit && maxNonContiguous - lenPenalty[i]! < heap[0]!.score) continue;
+      const subseq = subsequenceScore(lower[i]!, needleCodes, needleLen);
+      if (subseq < 0) continue;
+      pushTopHit(heap, limit, paths[i]!, subseq - lenPenalty[i]!, i);
+    }
+    heap.sort((a, b) => b.score - a.score || a.index - b.index);
+    return heap.map((hit) => hit.path);
+  }
+
+  const needleChars = Array.from(needle);
+  for (let i = 0; i < paths.length; i++) {
+    if ((charMask[i]! & queryMask) !== queryMask) continue;
+    const text = lower[i]!;
+    let subseq: number;
+    if (!hasSurrogates) {
+      subseq = subsequenceScore(text, needleCodes, needleLen);
+    } else {
+      let index = 0;
+      subseq = 0;
+      for (let k = 0; k < needleChars.length; k++) {
+        const at = text.indexOf(needleChars[k]!, index);
+        if (at < 0) {
+          subseq = -1;
+          break;
+        }
+        if (at === index) subseq += 4;
+        index = at + 1;
+      }
+    }
+    if (subseq < 0) continue;
+    const score =
+      subseq +
+      (text.startsWith(needle, baseStart[i]!) ? 100 : text.includes(needle) ? 50 : 0) -
+      lenPenalty[i]!;
+    pushTopHit(heap, limit, paths[i]!, score, i);
+  }
+  heap.sort((a, b) => b.score - a.score || a.index - b.index);
+  return heap.map((hit) => hit.path);
 }
 
+type FileTreeNode = { path: string; name: string; children: Map<string, FileTreeNode> };
+type FileTreeResult = { root: Map<string, FileTreeNode>; folders: Set<string> };
+const fileTreeCache = new WeakMap<readonly string[], FileTreeResult>();
+
 export function fileTree(paths: readonly string[]) {
-  type Node = { path: string; name: string; children: Map<string, Node> };
-  const root = new Map<string, Node>();
+  const cached = fileTreeCache.get(paths);
+  if (cached) return cached;
+  const root = new Map<string, FileTreeNode>();
   const folders = new Set<string>();
-  for (const path of paths) {
-    let parent = root,
-      prefix = "";
-    for (const name of path.split("/")) {
-      prefix = prefix ? prefix + "/" + name : name;
-      if (prefix !== path) folders.add(prefix);
+  for (let i = 0; i < paths.length; i++) {
+    const path = paths[i]!;
+    let parent = root;
+    let start = 0;
+    while (true) {
+      const slash = path.indexOf("/", start);
+      const isFile = slash < 0;
+      const name = isFile ? path.slice(start) : path.slice(start, slash);
+      const prefix = isFile ? path : path.slice(0, slash);
+      if (!isFile) folders.add(prefix);
       let node = parent.get(name);
       if (!node) {
         node = { path: prefix, name, children: new Map() };
         parent.set(name, node);
       }
+      if (isFile) break;
       parent = node.children;
+      start = slash + 1;
     }
   }
-  return { root, folders };
+  const result = { root, folders };
+  fileTreeCache.set(paths, result);
+  return result;
 }
 export function ancestors(path: string) {
   const result: string[] = [];
@@ -275,28 +554,87 @@ export const defaultUsageFilters = {
   preview: false,
 };
 
+const INDEX_FILE_RE = /^index\./i;
+const MARKDOWN_FILE_RE = /\.mdx?$/i;
+
+function suffixStartAtDepth(path: string, depth: number): number {
+  let pos = path.length;
+  for (let d = 0; d < depth; d++) {
+    const slash = path.lastIndexOf("/", pos - 1);
+    if (slash < 0) return 0;
+    pos = slash;
+  }
+  return pos + 1;
+}
+
+function computeDisambiguatedLabels(paths: ReadonlySet<string>): Map<string, string> {
+  const labels = new Map<string, string>();
+  let pending: { readonly path: string; start: number }[] = [];
+  for (const path of paths) {
+    pending.push({ path, start: suffixStartAtDepth(path, 3) });
+  }
+  while (pending.length > 0) {
+    const counts = new Map<string, number>();
+    const suffixes = new Array<string>(pending.length);
+    for (let i = 0; i < pending.length; i++) {
+      const entry = pending[i]!;
+      const suffix = entry.start === 0 ? entry.path : entry.path.slice(entry.start);
+      suffixes[i] = suffix;
+      counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+    }
+    const next: { readonly path: string; start: number }[] = [];
+    for (let i = 0; i < pending.length; i++) {
+      const entry = pending[i]!;
+      const suffix = suffixes[i]!;
+      if (counts.get(suffix)! <= 1 || entry.start === 0) {
+        labels.set(entry.path, suffix);
+      } else {
+        const prevSlash = entry.path.lastIndexOf("/", entry.start - 2);
+        next.push({ path: entry.path, start: prevSlash < 0 ? 0 : prevSlash + 1 });
+      }
+    }
+    pending = next;
+  }
+  return labels;
+}
+
 export function usageRows(
   references: readonly Api.CodeLocation[],
   changes: Api.WorkspaceSnapshot["changes"],
   scope: UsageScope,
   filters: typeof defaultUsageFilters,
 ) {
-  const changed = new Set(changes.map((item) => item.path));
-  const names = new Map<string, Set<string>>();
-  for (const { path } of references) {
-    const name = path.split("/").at(-1)!;
-    const paths = names.get(name) ?? new Set<string>();
-    paths.add(path);
-    names.set(name, paths);
+  const changed = scope === "changed" ? new Set(changes.map((item) => item.path)) : null;
+  const names = filters.directories ? null : new Map<string, Set<string>>();
+  if (names) {
+    for (let i = 0; i < references.length; i++) {
+      const path = references[i]!.path;
+      const slash = path.lastIndexOf("/");
+      const name = slash < 0 ? path : path.slice(slash + 1);
+      let paths = names.get(name);
+      if (!paths) {
+        paths = new Set<string>();
+        names.set(name, paths);
+      }
+      paths.add(path);
+    }
   }
-  return references.flatMap((hit) => {
-    if (scope === "changed" && !changed.has(hit.path)) return [];
+  const groupLabels = new Map<string, Map<string, string>>();
+  const singleLabels = new Map<string, string>();
+  const rows: {
+    hit: Api.CodeLocation;
+    kind: NonNullable<Api.CodeLocation["kind"]>;
+    label: string;
+  }[] = [];
+  for (let i = 0; i < references.length; i++) {
+    const hit = references[i]!;
+    if (changed && !changed.has(hit.path)) continue;
     if (scope === "tests" || scope === "production") {
       const inTests = hit.inTests ?? isTestChangedFile(hit.path);
-      if (inTests !== (scope === "tests")) return [];
+      if (inTests !== (scope === "tests")) continue;
     }
     const kind =
-      hit.kind ?? (hit.imported ? "import" : /\.mdx?$/i.test(hit.path) ? "comment" : "read");
+      hit.kind ?? (hit.imported ? "import" : MARKDOWN_FILE_RE.test(hit.path) ? "comment" : "read");
     const visible =
       kind === "import" || kind === "export"
         ? filters.imports
@@ -305,23 +643,36 @@ export function usageRows(
           : kind === "comment"
             ? filters.comments
             : filters.reads;
-    if (!visible) return [];
-    const parts = hit.path.split("/");
-    const name = parts.at(-1)!;
-    const paths = names.get(name)!;
-    let depth = /^index\./i.test(name) || paths.size > 1 ? 3 : 1;
-    while (depth < parts.length && paths.size > 1) {
-      const suffix = parts.slice(-depth).join("/");
-      if (
-        ![...paths].some(
-          (path) => path !== hit.path && (path === suffix || path.endsWith("/" + suffix)),
-        )
-      )
-        break;
-      depth++;
+    if (!visible) continue;
+    let label: string;
+    if (filters.directories) {
+      label = hit.path;
+    } else {
+      const slash = hit.path.lastIndexOf("/");
+      const name = slash < 0 ? hit.path : hit.path.slice(slash + 1);
+      const paths = names!.get(name)!;
+      if (paths.size > 1) {
+        let labels = groupLabels.get(name);
+        if (!labels) {
+          labels = computeDisambiguatedLabels(paths);
+          groupLabels.set(name, labels);
+        }
+        label = labels.get(hit.path)!;
+      } else if (INDEX_FILE_RE.test(name)) {
+        let cached = singleLabels.get(hit.path);
+        if (cached === undefined) {
+          const parts = hit.path.split("/");
+          cached = parts.length <= 3 ? hit.path : parts.slice(-3).join("/");
+          singleLabels.set(hit.path, cached);
+        }
+        label = cached;
+      } else {
+        label = name;
+      }
     }
-    return [{ hit, kind, label: filters.directories ? hit.path : parts.slice(-depth).join("/") }];
-  });
+    rows.push({ hit, kind, label });
+  }
+  return rows;
 }
 
 export interface WorkbenchTabState<T extends { readonly path: string }> {

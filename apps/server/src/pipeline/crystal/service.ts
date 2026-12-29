@@ -263,27 +263,49 @@ const make = Effect.gen(function* () {
 
   const detail = Effect.fn("Crystal.detail")(function* (id: string) {
     const crystal = yield* getCrystal(sql, id);
-    const materials = yield* Effect.forEach(
-      yield* materialRows(id),
-      Effect.fnUntraced(function* (row) {
-        const ref = decodeMaterial(row.ref);
-        const message =
-          ref.kind === "turn" ? yield* getKnowledgeMessage(sql, ref.threadId, ref.anchorId) : null;
-        const [bundle] = ref.kind === "bundle" ? yield* bundleById(ref.bundleId) : [];
-        const preview = message
-          ? materialText(message.text).replace(/\s+/g, " ").slice(0, 200)
-          : bundle?.name;
-        return { ...row, ref, ...(preview ? { preview } : {}) };
-      }),
+    const rawMaterials = yield* materialRows(id);
+    const decoded = rawMaterials.map((row) => ({ row, ref: decodeMaterial(row.ref) }));
+    const turnMessageIds = [
+      ...new Set(decoded.flatMap(({ ref }) => (ref.kind === "turn" ? [ref.anchorId] : []))),
+    ];
+    const bundleIds = [
+      ...new Set(decoded.flatMap(({ ref }) => (ref.kind === "bundle" ? [ref.bundleId] : []))),
+    ];
+    const [messageList, bundleList, related] = yield* Effect.all([
+      turnMessageIds.length > 0
+        ? sql<KnowledgeMessage>`
+            ${messageRows(sql)}
+            AND m.message_id IN (SELECT value FROM json_each(${encodeAnchors(turnMessageIds)}))
+          `
+        : Effect.succeed([]),
+      bundleIds.length > 0
+        ? sql<{ id: string; name: string | null }>`
+            SELECT id, name FROM pipeline_crystal_bundles
+            WHERE id IN (SELECT value FROM json_each(${encodeAnchors(bundleIds)}))
+          `
+        : Effect.succeed([]),
+      sql<(typeof CrystalDetail.Type.related)[number]>`
+        SELECT c.id, c.name, c.stage, count(*) AS shared
+        FROM pipeline_crystal_materials mine
+        JOIN pipeline_crystal_materials other USING (kind, ref)
+        JOIN pipeline_crystals c ON c.id = other.crystal_id
+        WHERE mine.crystal_id = ${id} AND other.crystal_id <> ${id}
+        GROUP BY c.id ORDER BY shared DESC, c.id LIMIT 8
+      `,
+    ]);
+    const messageMap = new Map(
+      messageList.map((msg) => [`${msg.threadId}\0${msg.id}`, msg] as const),
     );
-    const related = yield* sql<(typeof CrystalDetail.Type.related)[number]>`
-      SELECT c.id, c.name, c.stage, count(*) AS shared
-      FROM pipeline_crystal_materials mine
-      JOIN pipeline_crystal_materials other USING (kind, ref)
-      JOIN pipeline_crystals c ON c.id = other.crystal_id
-      WHERE mine.crystal_id = ${id} AND other.crystal_id <> ${id}
-      GROUP BY c.id ORDER BY shared DESC, c.id LIMIT 8
-    `;
+    const bundleMap = new Map(bundleList.map((bundle) => [bundle.id, bundle.name] as const));
+    const materials = decoded.map(({ row, ref }) => {
+      const message =
+        ref.kind === "turn" ? (messageMap.get(`${ref.threadId}\0${ref.anchorId}`) ?? null) : null;
+      const bundleName = ref.kind === "bundle" ? bundleMap.get(ref.bundleId) : null;
+      const preview = message
+        ? materialText(message.text).replace(/\s+/g, " ").slice(0, 200)
+        : bundleName;
+      return { ...row, ref, ...(preview ? { preview } : {}) };
+    });
     return {
       crystal,
       materials,

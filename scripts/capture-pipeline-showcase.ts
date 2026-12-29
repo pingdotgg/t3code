@@ -267,7 +267,6 @@ printf '[{"key":"PIPELINE_RELAY_TOKEN","value":"%s"}]\\n' "\${PIPELINE_SHOWCASE_
     XDG_DATA_HOME: path.join(home, "data"),
     XDG_CACHE_HOME: path.join(home, "cache"),
     T3CODE_HOME: home,
-    T3CODE_TELEMETRY_ENABLED: "false",
     T3CODE_LAN: "false",
     PIPELINE_SHOWCASE_NONCE: nonce,
   };

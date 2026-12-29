@@ -51,6 +51,19 @@ export class ReferenceLinks extends Context.Service<
       uri: string,
       limit?: number,
     ) => Effect.Effect<readonly PipelineReferenceLink[], SqlError.SqlError>;
+    readonly neighborsBatch: (
+      uris: readonly string[],
+      limit?: number,
+    ) => Effect.Effect<
+      ReadonlyMap<
+        string,
+        {
+          readonly incoming: readonly PipelineReferenceLink[];
+          readonly outgoing: readonly PipelineReferenceLink[];
+        }
+      >,
+      SqlError.SqlError
+    >;
     readonly counts: (
       uris: readonly string[],
     ) => Effect.Effect<ReadonlyMap<string, number>, SqlError.SqlError>;
@@ -223,6 +236,44 @@ const make = Effect.gen(function* () {
     `;
   });
 
+  const neighborsBatch = Effect.fn("ReferenceLinks.neighborsBatch")(function* (
+    uris: readonly string[],
+    limit = 20,
+  ) {
+    const result = new Map<
+      string,
+      { readonly incoming: PipelineReferenceLink[]; readonly outgoing: PipelineReferenceLink[] }
+    >();
+    if (uris.length === 0) return result;
+    const encoded = encodeStrings(uris);
+    const [incomingRows, outgoingRows] = yield* Effect.all([
+      sql<PipelineReferenceLink>`
+        WITH ranked AS (
+          SELECT ${cols},
+            row_number() OVER (PARTITION BY l.to_uri ORDER BY l.created_at DESC, l.from_uri, l.source) AS rn
+          FROM pipeline_reference_links l
+          WHERE l.to_uri IN (SELECT value FROM json_each(${encoded}))
+        )
+        SELECT fromUri, toUri, toKind, source, threadId, messageId, role, label, createdAt
+        FROM ranked WHERE rn <= ${limit} ORDER BY toUri, rn
+      `,
+      sql<PipelineReferenceLink>`
+        WITH ranked AS (
+          SELECT ${cols},
+            row_number() OVER (PARTITION BY l.from_uri ORDER BY l.created_at DESC, l.to_uri, l.source) AS rn
+          FROM pipeline_reference_links l
+          WHERE l.from_uri IN (SELECT value FROM json_each(${encoded}))
+        )
+        SELECT fromUri, toUri, toKind, source, threadId, messageId, role, label, createdAt
+        FROM ranked WHERE rn <= ${limit} ORDER BY fromUri, rn
+      `,
+    ]);
+    for (const uri of uris) result.set(uri, { incoming: [], outgoing: [] });
+    for (const row of incomingRows) result.get(row.toUri)?.incoming.push(row);
+    for (const row of outgoingRows) result.get(row.fromUri)?.outgoing.push(row);
+    return result;
+  });
+
   const counts = Effect.fn("ReferenceLinks.counts")(function* (uris: readonly string[]) {
     if (uris.length === 0) return new Map<string, number>();
     const rows = yield* sql<{ uri: string; count: number }>`
@@ -239,6 +290,7 @@ const make = Effect.gen(function* () {
     removeManual,
     backlinks,
     outlinks,
+    neighborsBatch,
     counts,
   });
 });

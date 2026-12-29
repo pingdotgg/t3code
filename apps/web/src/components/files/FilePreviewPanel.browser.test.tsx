@@ -68,9 +68,6 @@ vi.mock(import("~/hooks/useTheme"), async (original) => ({
   useTheme: () => ({ resolvedTheme: "dark" }) as never,
   useRenderedAppearance: () => "dark",
 }));
-vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
-  useWorkspaceMutationRefresh: vi.fn(),
-}));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: () => state.mintUrl,

@@ -2,9 +2,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import { mSource, msg } from "gt-react";
-
-import type { MessageResolver } from "../i18n/messages";
 
 import { serverEnvironment } from "./server";
 import { usePrimaryEnvironmentId } from "./environments";
@@ -46,14 +43,4 @@ export function firstManagedDenial(
     if (denial !== undefined) return denial;
   }
   return undefined;
-}
-
-/** What usage-data notices say when the policy turns product analytics off. */
-export function managedTelemetryOffMessage(
-  policy: ManagedPolicySummary | undefined,
-  resolve: MessageResolver = mSource,
-): string | undefined {
-  return policy?.limits?.telemetry === false
-    ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
-    : undefined;
 }

@@ -1,5 +1,3 @@
-import * as Axiom from "@alchemy.run/axiom";
-import { Observability } from "./observability.ts";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,7 +6,6 @@ import * as Admission from "./Admission.ts";
 import * as Cache from "./Cache.ts";
 import * as Cleanup from "./Cleanup.ts";
 import * as NativeClients from "./NativeClients.ts";
-import * as Savings from "./Savings.ts";
 import type { ProtocolBindings } from "./protocolTypes.ts";
 import * as Resources from "./resources.ts";
 
@@ -23,7 +20,6 @@ export const layer = Worker.make(
     })),
   ),
   Effect.gen(function* () {
-    const savings = yield* Cloudflare.D1.QueryDatabase(yield* Resources.Savings);
     const database = yield* Cloudflare.D1.QueryDatabase(yield* Resources.Index);
     const artifacts = yield* Cloudflare.R2.ReadWriteBucket(yield* Resources.Artifacts);
     const nativeClients = yield* Cloudflare.R2.ReadWriteBucket(yield* Resources.NativeClients);
@@ -62,25 +58,14 @@ export const layer = Worker.make(
       ),
     );
     const admission = yield* Admission.Admission.pipe(Effect.provide(Admission.layer));
-    const savingsLayer = Savings.layer.pipe(
-      Layer.provide(Layer.effect(Savings.Database, savings.raw)),
-    );
     const runtime = Cache.layer.pipe(
       Layer.provide([
         Layer.succeed(Admission.Admission, admission),
         Layer.effect(Cache.Bindings, bindings),
-        savingsLayer,
       ]),
     );
     yield* Cloudflare.Workers.cron("* * * * *", () =>
       Cleanup.run().pipe(Effect.provide(runtime), Effect.orDie),
-    );
-    yield* Cloudflare.Workers.cron("0 * * * *", () =>
-      Savings.Savings.pipe(
-        Effect.flatMap((savings) => savings.cleanup.pipe(Effect.andThen(savings.emitTotals()))),
-        Effect.provide(savingsLayer),
-        Effect.orDie,
-      ),
     );
     return {
       fetch: Effect.gen(function* () {
@@ -101,11 +86,6 @@ export const layer = Worker.make(
       Cloudflare.R2.ReadWriteBucketBinding,
       Cloudflare.Workers.RateLimitBinding,
       Cloudflare.Workers.CronEventSourceLive,
-      Layer.unwrap(
-        Effect.map(Observability, ({ traces, token }) =>
-          Axiom.Telemetry({ serviceName: "t3-task-cache", traces, token }),
-        ),
-      ),
     ]),
   ),
 );

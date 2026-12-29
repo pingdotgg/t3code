@@ -36,6 +36,7 @@ import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as Bws from "../secrets/BwsBlindProxy.ts";
 import * as PipelineKnowledge from "../pipeline/layer.ts";
+import * as ReadingPath from "../pipeline/readingPath/service.ts";
 import { TurnReferences } from "../pipeline/references/context.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
@@ -94,7 +95,6 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -209,7 +209,6 @@ const layerSecrets = Layer.mergeAll(
 const layerIdentityAndStores = Layer.mergeAll(
   ServerEnvironment.layer,
   AssetSigner.layer,
-  AnalyticsService.layer,
   DocumentText.layer,
   EnvironmentThemeService.layer,
   HomeWidgets.layer,
@@ -322,6 +321,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(PipelineKnowledge.layerLive),
+  Layer.provide(ReadingPath.layer),
   Layer.provide(WorkspaceFileSystem.layer),
   Layer.provide(
     KnownWorkspaces.layer.pipe(

@@ -1,39 +1,37 @@
-# Diffs and workspace files
+# Code workbench and diffs
 
-Inspect changes, browse or edit workspace files, and send line-specific feedback directly to your agent without leaving the thread.
+Inspect changes, browse workspace files, jump across definitions and usages, preview Markdown, and send line-specific references directly to your agent without leaving the thread.
 
-## Diff pane
+## Code workbench
 
-Open the Diff pane in the right panel (web and desktop) and choose a source from the source picker:
+Open the **Code** workbench in the right panel (web and desktop) to browse files and review branch changes in one place:
 
-- **Turn changes**: Files edited, committed, or conflict-resolved by a specific turn (excludes unrelated files brought in by `git pull`/`merge`/`rebase`).
-- **Uncommitted**: Current working-tree changes.
-- **Changes**: Full branch comparison against your base branch.
-- **Commits**: Inspect up to the newest 100 local commits individually.
+- **View modes**: Switch between **In-Editor Review** (full file with inline diff markers and base-code peek), **Unified Diff** (stacked additions and deletions), **Pure Source** (clean file view), and **Markdown Preview** (for `.md`/`.mdx` files).
+- **File tree & tabs**: Switch between **Changes** (working-tree and branch diff against the base ref) and **Files** (full workspace tree), open multiple file tabs, pin tabs, and toggle **Hide test files**.
+- **Symbol navigation**: Hover for signatures and docs, click symbols for definitions and usages (filtered by imports, reads, writes, comments, changed files, production, or tests), and view Code Vision usage counts and blame authors.
+- **QuickSearch (`Cmd/Ctrl+P`)**: Fuzzy-jump to any workspace file or search symbols and text across the repository (optionally scoped to changed files).
 
-In [multi-repo projects](./multi-repo-projects.md), use the repository picker beside the source picker to filter by repository.
-
-- **Find in diff**: Click into a diff and press `mod+f` to search across all loaded files (automatically unfolds matching files; `Enter` / `Shift+Enter` navigates matches).
+In [multi-repo projects](./multi-repo-projects.md), use the repository switcher at the top of the file tree to switch mounted repositories.
 
 ## Workspace files
 
-Open files from agent file links, the file picker, or the Diff pane to read or edit them (editing over a remote connection requires `filesystem:write`).
+Open files from agent file links, QuickSearch, or the file tree.
 
 On web and desktop, a file link in the chat opens in a dialog, so the right panel keeps what it was showing. **Open in panel** moves the file beside the conversation, and folder links always open there. To open files in the panel every time, change **Settings → Chat → Open file links in**.
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
-- Edits save on their own. If an agent changes the same file while you edit it, Pipeline keeps both texts and asks which one to use.
+- Edits in standalone file previews save on their own. If an agent changes the same file while you edit it, Pipeline keeps both texts and asks which one to use.
 
-## Inline review comments
+## Line references and review comments
 
-Select lines in any diff or workspace file to leave a review comment. Comments attach to your composer as inline context chips so you can collect feedback across multiple files and send it to the agent in one message.
+Click the `+` button in the editor gutter (or quote a base-code peek block) to insert a file/line reference directly into the composer. In pull request reviews, select lines in any diff to leave inline review comments.
 
 ## Diff settings
 
 Configure defaults in **Settings → Diffs & pull requests**:
 
-- **Diff layout**: Unified (stacked) or split (side-by-side).
+- **Diff layout**: Unified (stacked) or split (side-by-side) for pull request diffs.
 - **Diff colors**: Standard or colorblind-friendly palettes.
 - **Hide whitespace changes**: Ignore whitespace-only edits.
 - **Default diff file state**: Expanded or collapsed by default.

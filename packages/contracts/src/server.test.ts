@@ -694,10 +694,6 @@ describe("sparse ServerSettings wire encoding", () => {
         worktreeOnMerge: true,
         logsAfterDays: 14,
       },
-      observability: {
-        ...DEFAULT_SERVER_SETTINGS.observability,
-        otlpTracesUrl: "https://collector.example.test/v1/traces",
-      },
       cloudSpeechCredentials: {
         ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
         openai: "configured",
@@ -869,9 +865,6 @@ describe("sparse ServerSettings wire encoding", () => {
       observability: {
         logsDirectoryPath: "/tmp/logs",
         localTracingEnabled: false,
-        otlpTracesEnabled: false,
-        otlpMetricsEnabled: false,
-        otlpLogsEnabled: false,
       },
       sparseSettings: { defaultAutoPull: true },
     });

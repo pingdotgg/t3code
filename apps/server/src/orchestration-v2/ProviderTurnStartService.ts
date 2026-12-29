@@ -81,7 +81,6 @@ import {
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
-import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -497,7 +496,6 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const eventSink = yield* EventSink.EventSinkV2;
-    const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -836,12 +834,6 @@ export const layer: Layer.Layer<
         if (!written.committed) return "stopped" as const;
         if (status === "starting") return "switched" as const;
         yield* launches.finish(attempt.id, false);
-        yield* turnAnalytics.runSettled({
-          runId,
-          status,
-          completedAt: now,
-          childrenRunning: false,
-        });
         return "settled" as const;
       },
     );
@@ -2259,14 +2251,7 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      const walkthrough =
-        /阅读链路|阅读链|功能导读|带我读|(?:梳理|讲解|导读).{0,30}(?:调用链|代码链路|分支改动|PR)|reading[ -]chain|walk(?:through| me through).{0,60}(?:PR|branch|code|feature)|(?:PR|branch|code|feature) walkthrough/i.test(
-          userText,
-        );
       const turnContext = [
-        walkthrough
-          ? 'Only for an explicit request in this turn for a PR/branch or feature code walkthrough, inspect the actual checkout and verify each 1-based line. Include one fenced reading-chain JSON block with this shape: {"kind":"pr","slices":[{"label":"Slice A","title":"…","steps":[{"symbol":"name","kind":"function","service":"mounted repository name","path":"repo/relative.ts","line":1,"children":[]}]}]}. Use kind "feature" for existing source without diff. Children are steps. Never add this block to ordinary replies or later turns unless requested again.'
-          : "",
         referencedObjects,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })

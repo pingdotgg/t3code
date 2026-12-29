@@ -41,7 +41,6 @@ import {
   ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
-  TelemetryTier,
   decodeSparseServerSettings,
 } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
@@ -765,135 +764,11 @@ export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boole
 export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.investigatesCheckout !== false;
 
-export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
-export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
-
-export const TelemetryLockSource = Schema.Literals(["managed_policy", "environment"]);
-export type TelemetryLockSource = typeof TelemetryLockSource.Type;
-
-export const ServerTelemetryStatus = Schema.Struct({
-  /** The tier this host runs at, after managed policy and environment variables. */
-  effectiveTier: TelemetryTier,
-  /** The saved choice. It differs from `effectiveTier` while a lock overrides it. */
-  configuredTier: TelemetryTier,
-  /** Present while a managed policy or the environment decides the tier. */
-  lockedBy: Schema.optionalKey(TelemetryLockSource),
-  /** The environment variable (such as `DO_NOT_TRACK`) or the policy's organization. */
-  lockDetail: Schema.optionalKey(TrimmedNonEmptyString),
-  /**
-   * True while a desktop host waits for the user's login shell, which can hold an opt-out.
-   * Nothing leaves the host until then. Not a saved choice and not a lock.
-   */
-  paused: Schema.optionalKey(Schema.Boolean),
-});
-export type ServerTelemetryStatus = typeof ServerTelemetryStatus.Type;
-
-/** What telemetry may leave a host right now. */
-export const sendingTelemetryTier = (status: ServerTelemetryStatus): TelemetryTier =>
-  status.paused === true ? "off" : status.effectiveTier;
-
-export class TelemetryLockedError extends Schema.TaggedError<TelemetryLockedError>()(
-  "TelemetryLockedError",
-  {
-    lockedBy: TelemetryLockSource,
-    lockDetail: Schema.optionalKey(TrimmedNonEmptyString),
-    effectiveTier: TelemetryTier,
-  },
-) {
-  override get message(): string {
-    return `Telemetry is locked to ${this.effectiveTier} by ${
-      this.lockDetail ??
-      (this.lockedBy === "managed_policy" ? "a managed policy" : "the environment")
-    }.`;
-  }
-}
-
-export const ServerSetTelemetryTierInput = Schema.Struct({
-  tier: TelemetryTier,
-  /** When the user made the choice. Defaults to now. */
-  updatedAt: Schema.optionalKey(IsoDateTime),
-  /**
-   * `fleet_sync` carries a choice from another device or host. It can only lower the tier, and
-   * it loses to a newer choice saved on this host.
-   */
-  source: Schema.optionalKey(Schema.Literal("fleet_sync")),
-  /**
-   * True when the user reviewed this host and chose to send more from it. Without it the host
-   * keeps its tier when the write would raise it, also when the host was lowered in the meantime.
-   */
-  raise: Schema.optionalKey(Schema.Boolean),
-});
-export type ServerSetTelemetryTierInput = typeof ServerSetTelemetryTierInput.Type;
-
-export const ClientErrorSource = Schema.Literals([
-  "window.error",
-  "window.unhandledrejection",
-  "router.error",
-  "react.error_boundary",
-]);
-export type ClientErrorSource = typeof ClientErrorSource.Type;
-
-/** An automatic client error report: closed categories and app frames, never free text. */
-export const ServerReportClientErrorInput = Schema.Struct({
-  runtime: Schema.Literals(["web", "desktop"]),
-  source: ClientErrorSource,
-  /** An error class name such as `TypeError`, never its message. */
-  errorTag: Schema.String.check(Schema.isPattern(/^[A-Za-z_$][\w$.]{0,63}$/)),
-  /** App source files or bundle chunks with a line, such as `assets/index-abc.js:1`. */
-  appFrames: Schema.optionalKey(
-    Schema.Array(
-      Schema.String.check(
-        Schema.isPattern(/^(?:apps|packages|dist|assets)\/[A-Za-z0-9_./-]{1,200}(?::\d{1,7})?$/),
-      ),
-    ).check(Schema.isMaxLength(8)),
-  ),
-});
-export type ServerReportClientErrorInput = typeof ServerReportClientErrorInput.Type;
-
 export const ServerObservability = Schema.Struct({
   logsDirectoryPath: TrimmedNonEmptyString,
   localTracingEnabled: Schema.Boolean,
-  otlpTracesUrl: Schema.optional(TrimmedNonEmptyString),
-  otlpTracesSource: Schema.optional(OtlpEndpointSource),
-  otlpTracesVariable: Schema.optional(TrimmedNonEmptyString),
-  otlpTracesEnabled: Schema.Boolean,
-  otlpMetricsUrl: Schema.optional(TrimmedNonEmptyString),
-  otlpMetricsSource: Schema.optional(OtlpEndpointSource),
-  otlpMetricsVariable: Schema.optional(TrimmedNonEmptyString),
-  otlpMetricsEnabled: Schema.Boolean,
-  otlpLogsUrl: Schema.optional(TrimmedNonEmptyString),
-  otlpLogsSource: Schema.optional(OtlpEndpointSource),
-  otlpLogsVariable: Schema.optional(TrimmedNonEmptyString),
-  otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Older servers accept plain JSON only. External collectors and verbose logs need all spans. */
-  browserTraceUpload: Schema.optionalKey(
-    Schema.Struct({
-      gzip: Schema.Boolean,
-      sampleRoutineSpans: Schema.Boolean,
-    }),
-  ),
-  /** Relay tracing policy for browsers opened from this server. */
-  relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
-  /** This host's telemetry tier and any lock. Absent on servers from before the three tiers. */
-  telemetry: Schema.optionalKey(ServerTelemetryStatus),
 });
 export type ServerObservability = typeof ServerObservability.Type;
-
-export const OtlpSignal = Schema.Literals(["traces", "metrics", "logs"]);
-export type OtlpSignal = typeof OtlpSignal.Type;
-
-export const OtlpEndpointCheckInput = Schema.Struct({
-  signal: OtlpSignal,
-  url: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/./i)),
-});
-export type OtlpEndpointCheckInput = typeof OtlpEndpointCheckInput.Type;
-
-export const OtlpEndpointCheckResult = Schema.Union([
-  Schema.TaggedStruct("Accepted", { latencyMs: Schema.Number }),
-  Schema.TaggedStruct("Rejected", { status: Schema.Number }),
-  Schema.TaggedStruct("Unreachable", { timedOut: Schema.Boolean }),
-]);
-export type OtlpEndpointCheckResult = typeof OtlpEndpointCheckResult.Type;
 
 /** The client tells the server what it is, so the triage context can name it. */
 export const ServerPrepareTriageInput = Schema.Struct({
@@ -1402,15 +1277,8 @@ export const ServerConfigProviderStatusDeltasPayload = Schema.Struct({
 export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
-/** Sent with a settings push when the host's telemetry status changes. Older servers send none. */
-const TelemetryStatusPush = {
-  telemetry: Schema.optionalKey(ServerTelemetryStatus),
-  relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
-};
-
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettingsFullWire,
-  ...TelemetryStatusPush,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1577,7 +1445,7 @@ export type ServerConfigStreamSettingsUpdatedEvent =
 export const ServerConfigStreamSettingsPatchedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("settingsPatched"),
-  payload: Schema.Struct({ ...ServerSettingsWirePatch.fields, ...TelemetryStatusPush }),
+  payload: ServerSettingsWirePatch,
 });
 export type ServerConfigStreamSettingsPatchedEvent =
   typeof ServerConfigStreamSettingsPatchedEvent.Type;

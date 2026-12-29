@@ -31,13 +31,6 @@ function matchProviderGroup(label: string) {
   return PROVIDER_GROUPS.find(([pattern]) => pattern.test(label))?.[1];
 }
 
-export function providerProcessGroup(name: string, command: string) {
-  const lowerName = name.toLowerCase();
-  // A script provider has a runtime name. For other processes the name alone determines the group.
-  const label = SCRIPT_RUNTIME.test(lowerName) ? command.toLowerCase() : lowerName;
-  return matchProviderGroup(label);
-}
-
 export function macAgentUsage(
   roots: ReadonlyMap<number, AgentProcess>,
   processes: ReadonlyArray<ResourceMonitorProcessTableEntry>,

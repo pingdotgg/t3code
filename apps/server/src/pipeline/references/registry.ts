@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
@@ -77,6 +78,7 @@ const safeSegment = (segment: string) =>
 const positiveReview = /^([^/]+)\/([^#]+)#([1-9][0-9]*)$/;
 const localReview = /^local:([^/]+)\/(.+)$/;
 const extractFullLimit = 24_000;
+const encodeStrings = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 interface ThreadRow {
   readonly id: string;
@@ -589,6 +591,239 @@ const make = Effect.gen(function* () {
     return [...(yield* links.backlinks(ref.uri))];
   });
 
+  const resolveBatch = Effect.fn("ReferenceRegistry.resolveBatch")(function* (
+    uris: ReadonlySet<string>,
+    scope: ReferenceScope,
+  ) {
+    const parsed: { readonly uri: string; readonly ref: Reference }[] = [];
+    const crystalIds: string[] = [];
+    const snippetIds: string[] = [];
+    const threadIds = new Set<string>();
+    const messagePairs: {
+      readonly uri: string;
+      readonly threadId: string;
+      readonly messageId: string;
+    }[] = [];
+    const bundleIds: string[] = [];
+    const feishuIds: string[] = [];
+    const fallbackUris: string[] = [];
+
+    for (const uri of uris) {
+      const ref = parseReferenceUri(uri);
+      if (!ref) return yield* new PipelineKnowledgeInvalid({ code: "invalid_uri" });
+      parsed.push({ uri, ref });
+      switch (ref.kind) {
+        case "crystal":
+          crystalIds.push(ref.id);
+          break;
+        case "snippet":
+          snippetIds.push(ref.id);
+          break;
+        case "thread":
+          threadIds.add(ref.id);
+          break;
+        case "message": {
+          const [threadId = "", messageId = ""] = ref.segments;
+          threadIds.add(threadId);
+          messagePairs.push({ uri, threadId, messageId });
+          break;
+        }
+        case "bundle":
+          bundleIds.push(ref.id);
+          break;
+        case "feishu":
+          feishuIds.push(ref.id);
+          break;
+        default:
+          fallbackUris.push(uri);
+          break;
+      }
+    }
+
+    const detailsByUri = new Map<
+      string,
+      Omit<PipelineResolvedReference, "uri" | "kind" | "exists"> | null
+    >();
+
+    const [
+      crystalRows,
+      snippetRows,
+      threadRows,
+      latestThreadMsgRows,
+      messageBatchRows,
+      bundleRows,
+      feishuRows,
+      fallbackResolved,
+    ] = yield* Effect.all([
+      crystalIds.length > 0
+        ? sql`
+            SELECT ${crystalColumns(sql)} FROM pipeline_crystals
+            WHERE stage = 'formal' AND id IN (SELECT value FROM json_each(${encodeStrings(crystalIds)}))
+          `
+        : Effect.succeed([]),
+      snippetIds.length > 0
+        ? sql<{
+            id: string;
+            title: string;
+            text: string;
+            threadId: string | null;
+            messageId: string | null;
+          }>`
+            SELECT id, title, text, thread_id AS threadId, message_id AS messageId
+            FROM pipeline_snippets WHERE id IN (SELECT value FROM json_each(${encodeStrings(snippetIds)}))
+          `
+        : Effect.succeed([]),
+      threadIds.size > 0
+        ? sql<ThreadRow>`
+            SELECT ${threadColumns} FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL AND thread_id IN (SELECT value FROM json_each(${encodeStrings([...threadIds])}))
+          `
+        : Effect.succeed([]),
+      threadIds.size > 0
+        ? sql<KnowledgeMessage>`
+            WITH ranked AS (
+              SELECT m.message_id AS id, m.thread_id AS threadId, m.role, m.created_at AS createdAt,
+                     coalesce(json_extract(m.payload_json, '$.text'), '') AS text,
+                     row_number() OVER (PARTITION BY m.thread_id ORDER BY m.created_at DESC, m.message_id DESC) AS rn
+              FROM orchestration_v2_projection_messages m
+              JOIN orchestration_v2_projection_threads t USING (thread_id)
+              WHERE t.deleted_at IS NULL AND m.role IN ('user', 'assistant') AND m.streaming = 0
+                AND m.thread_id IN (SELECT value FROM json_each(${encodeStrings([...threadIds])}))
+            )
+            SELECT id, threadId, role, createdAt, text FROM ranked WHERE rn = 1
+          `
+        : Effect.succeed([]),
+      messagePairs.length > 0
+        ? sql<KnowledgeMessage>`
+            ${messageRows(sql)}
+            AND m.message_id IN (SELECT value FROM json_each(${encodeStrings([...new Set(messagePairs.map((pair) => pair.messageId))])}))
+          `
+        : Effect.succeed([]),
+      bundleIds.length > 0
+        ? sql<{ id: string; title: string | null; anchors: string; threadId: string }>`
+            SELECT id, name AS title, anchor_ids AS anchors, thread_id AS threadId
+            FROM pipeline_crystal_bundles WHERE id IN (SELECT value FROM json_each(${encodeStrings(bundleIds)}))
+          `
+        : Effect.succeed([]),
+      feishuIds.length > 0
+        ? sql<{
+            id: string;
+            text: string;
+            reply: string | null;
+            threadId: string | null;
+          }>`
+            SELECT id, text, reply_text AS reply, spawned_thread_id AS threadId
+            FROM pipeline_feishu_tickets WHERE id IN (SELECT value FROM json_each(${encodeStrings(feishuIds)}))
+          `
+        : Effect.succeed([]),
+      fallbackUris.length > 0
+        ? Effect.forEach(fallbackUris, (uri) => resolve(uri, false, scope), { concurrency: 4 })
+        : Effect.succeed([]),
+    ]);
+
+    const crystalMap = new Map(crystalRows.map(decodeCrystal).map((row) => [row.id, row] as const));
+    const snippetMap = new Map(snippetRows.map((row) => [row.id, row] as const));
+    const threadMap = new Map(threadRows.map((row) => [row.id, row] as const));
+    const latestThreadMsgMap = new Map(
+      latestThreadMsgRows.map((row) => [row.threadId, row] as const),
+    );
+    const messageMap = new Map(
+      messageBatchRows.map((row) => [`${row.threadId}\0${row.id}`, row] as const),
+    );
+    const bundleMap = new Map(bundleRows.map((row) => [row.id, row] as const));
+    const feishuMap = new Map(feishuRows.map((row) => [row.id, row] as const));
+    const fallbackMap = new Map(fallbackResolved.map((node) => [node.uri, node] as const));
+
+    return parsed.map(({ uri, ref }): PipelineResolvedReference => {
+      const fb = fallbackMap.get(ref.uri);
+      if (fb) return fb;
+      let details: Omit<PipelineResolvedReference, "uri" | "kind" | "exists"> | null = null;
+      switch (ref.kind) {
+        case "crystal": {
+          const crystal = crystalMap.get(ref.id);
+          if (crystal) details = { title: crystal.name, summary: squashText(crystalBody(crystal)) };
+          break;
+        }
+        case "snippet": {
+          const row = snippetMap.get(ref.id);
+          if (row) {
+            details = {
+              title: row.title,
+              summary: squashText(row.text),
+              ...(row.threadId === null ? {} : { threadId: row.threadId }),
+              ...(row.messageId ? { messageId: row.messageId } : {}),
+            };
+          }
+          break;
+        }
+        case "thread": {
+          const thread = threadMap.get(ref.id);
+          if (thread) {
+            const latest = latestThreadMsgMap.get(ref.id);
+            details = {
+              title: thread.title,
+              summary: squashText(stripSecretNotes(latest?.text ?? "")),
+              threadId: ref.id,
+            };
+          }
+          break;
+        }
+        case "message": {
+          const [threadId = "", messageId = ""] = ref.segments;
+          const message = messageMap.get(`${threadId}\0${messageId}`);
+          if (message) {
+            const thread = threadMap.get(threadId);
+            details = {
+              title: thread?.title ? `${thread.title} · ${message.role}` : message.role,
+              summary: squashText(stripSecretNotes(message.text)),
+              threadId,
+              messageId,
+            };
+          }
+          break;
+        }
+        case "bundle": {
+          const row = bundleMap.get(ref.id);
+          if (row) {
+            const anchors = decodeBundleAnchors(row.anchors);
+            details = {
+              title: row.title ?? ref.id,
+              summary: `${anchors.length} referenced turns`,
+              threadId: row.threadId,
+            };
+          }
+          break;
+        }
+        case "feishu": {
+          const ticket = feishuMap.get(ref.id);
+          if (ticket) {
+            details = {
+              title: squashText(ticket.text).slice(0, 90) || `Feishu #${ref.id}`,
+              summary: squashText(ticket.text || ticket.reply || "Feishu image ticket"),
+              ...(ticket.threadId === null ? {} : { threadId: ticket.threadId }),
+            };
+          }
+          break;
+        }
+        default:
+          details = detailsByUri.get(uri) ?? null;
+          break;
+      }
+      return {
+        uri: ref.uri,
+        kind: ref.kind,
+        exists: details !== null,
+        ...(details ?? {
+          title: ref.id,
+          summary:
+            ref.kind === "scratch"
+              ? "Temporary reference expired or missing"
+              : "Reference unavailable",
+        }),
+      };
+    });
+  });
+
   const graph = Effect.fn("ReferenceRegistry.graph")(function* (
     uri: string,
     depth: 1 | 2,
@@ -605,12 +840,15 @@ const make = Effect.gen(function* () {
     let frontier = [ref.uri];
     for (let level = 0; level < depth && frontier.length > 0; level++) {
       const next: string[] = [];
+      const batchTargets = frontier.filter((node) => node !== ref.uri);
+      const batchNeighbors =
+        batchTargets.length > 0 ? yield* links.neighborsBatch(batchTargets, 20) : null;
       for (const node of frontier) {
-        const [incoming, outgoing] =
+        const pair =
           node === ref.uri
-            ? [backlinks, outlinks]
-            : yield* Effect.all([links.backlinks(node, 20), links.outlinks(node, 20)]);
-        for (const edge of [...incoming, ...outgoing]) {
+            ? { incoming: backlinks, outgoing: outlinks }
+            : (batchNeighbors?.get(node) ?? { incoming: [], outgoing: [] });
+        for (const edge of [...pair.incoming, ...pair.outgoing]) {
           const other = edge.fromUri === node ? edge.toUri : edge.fromUri;
           if (!uris.has(other)) {
             if (uris.size >= 64) continue;
@@ -632,9 +870,7 @@ const make = Effect.gen(function* () {
       }
       frontier = next;
     }
-    const nodes = yield* Effect.forEach(uris, (node) => resolve(node, false, scope), {
-      concurrency: 4,
-    });
+    const nodes = yield* resolveBatch(uris, scope);
     return { nodes, edges: [...edges.values()], backlinks, outlinks };
   });
 

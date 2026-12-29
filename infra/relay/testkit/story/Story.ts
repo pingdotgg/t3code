@@ -16,7 +16,6 @@ export {
   reap,
   response,
   status,
-  Telemetry,
   User,
   Webhook,
 } from "./Actors.ts";

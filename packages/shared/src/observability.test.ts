@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -20,7 +20,6 @@ import {
   makeLocalFileTracer,
   makeTraceSink,
   type TraceRecord,
-  OtlpHeadersFromString,
 } from "./observability.ts";
 
 describe("errorTag", () => {
@@ -397,24 +396,5 @@ describe("observability", () => {
         );
       }),
     );
-  });
-});
-
-describe("OtlpHeadersFromString", () => {
-  const decode = Schema.decodeUnknownSync(OtlpHeadersFromString);
-
-  it.each([
-    {
-      name: "decodes percent-encoded values",
-      input: "authorization=Basic%20abc%3D%3D,x-tenant=t3",
-      expected: { authorization: "Basic abc==", "x-tenant": "t3" },
-    },
-    {
-      name: "keeps literal equals signs inside a value",
-      input: "authorization=Bearer abc==",
-      expected: { authorization: "Bearer abc==" },
-    },
-  ])("$name", ({ input, expected }) => {
-    expect(decode(input)).toEqual(expected);
   });
 });

@@ -64,7 +64,7 @@ If it keeps failing, or the app says **This device can't reach T3 Connect**, che
 - **Link not yet applied**: Restart Pipeline on the host (`pipeline service restart` or restart desktop app).
 - **Expired session**: Sign out of Pipeline Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `pipeline auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid Pipeline Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Machine limit reached**: Deregister an unused host or [link a paid Pipeline Chat account](./remote-access.md#more-machines-with-pipeline-chat), then restart the host.
 
 ## The clock is off
 
