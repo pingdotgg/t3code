@@ -2,11 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import {
-  LOGS_MAX_CHARS,
+  LOGS_MAX_BYTES,
   problemSignature,
   projectLogFile,
   type LogWindow,
 } from "./problemReportLogs.ts";
+
+const encodedBytes = (text: string) => new TextEncoder().encode(JSON.stringify(text)).length;
 
 const window: LogWindow = { from: 1_000_000, to: 2_000_000 };
 const nanos = (ms: number) => `${BigInt(ms) * 1_000_000n}`;
@@ -103,10 +105,21 @@ describe("projectLogFile", () => {
       span({ startTimeUnixNano: nanos(1_000_001 + index), name: `span-${index}` }),
     ).join("\n");
     const projected = projectLogFile("server.trace.ndjson", text, window, [], 2000);
-    expect(projected.lines.join("\n").length).toBeLessThanOrEqual(2000);
+    expect(encodedBytes(projected.lines.join("\n"))).toBeLessThanOrEqual(2000);
     expect(projected.lines.at(-1)).toContain("span-4999");
     expect(projected.cut).toBe(true);
-    expect(LOGS_MAX_CHARS).toBe(800 * 1024);
+  });
+
+  it("measures its share as the bytes the lines take inside the JSON body", () => {
+    // Quotes double when the excerpt is a JSON string, and non-ASCII takes several bytes.
+    const text = Array.from({ length: 2000 }, (_, index) =>
+      span({ startTimeUnixNano: nanos(1_000_001 + index), name: `ü"é" ${index}` }),
+    ).join("\n");
+    const projected = projectLogFile("server.trace.ndjson", text, window, [], 4000);
+    expect(projected.cut).toBe(true);
+    expect(encodedBytes(projected.lines.join("\n"))).toBeLessThanOrEqual(4000);
+    // Room for the rest of the report inside TruSphere's 1 MB JSON limit.
+    expect(LOGS_MAX_BYTES).toBeLessThanOrEqual(900 * 1024);
   });
 });
 

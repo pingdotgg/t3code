@@ -78,7 +78,7 @@ interface ProblemReport {
     frames: string[]; // extractAppStackFrames: repo-relative file:line only
   } | null;
   note: string | null; // the person's note, scrubbed, ≤ 2000 chars
-  logs: { name: string; text: string }[]; // ≤ 800 KB together, NDJSON excerpts
+  logs: { name: string; text: string }[]; // ≤ 700 KB together as encoded in the JSON body
 }
 ```
 
@@ -115,7 +115,7 @@ The report carries no name or email.
 `POST /api/v1/trucode/problem-reports` — NIP-98 + `X-Kev-Binding` (`createTrucodeWorkAuth`, the
 other `/api/v1/trucode/*` routes' auth), JSON body = `ProblemReport` (≤ 1 MB, the auth's limit).
 
-- **Flag**: `trucode.problem_reports.enabled` per person; off → 503 `PROBLEM_REPORTS_DISABLED`.
+- **Flag**: `trucode.problemReports.enabled` per person; off → 503 `PROBLEM_REPORTS_DISABLED`.
 - **Project**: env `TRUCODE_PROBLEM_REPORTS_PROJECT` (The Hub's Work project key, `HUB`); unset →
   503 `PROBLEM_REPORTS_NOT_CONFIGURED`. Configured, not hard-coded.
 - **Writer**: env `TRUCODE_PROBLEM_REPORTS_ACTOR` (a user id with write access to that project).

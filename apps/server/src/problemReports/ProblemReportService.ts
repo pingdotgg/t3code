@@ -30,7 +30,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import {
   LOG_WINDOW_MS,
-  LOGS_MAX_CHARS,
+  LOGS_MAX_BYTES,
   logExcerptText,
   problemSignature,
   projectLogFile,
@@ -132,7 +132,7 @@ export const makeWith = (input: {
     from: number,
     to: number,
   ) {
-    const share = Math.floor(LOGS_MAX_CHARS / REPORT_LOG_FILES.length);
+    const share = Math.floor(LOGS_MAX_BYTES / REPORT_LOG_FILES.length);
     const logs: Array<{ name: string; text: string }> = [];
     for (const file of REPORT_LOG_FILES) {
       const projected = projectLogFile(

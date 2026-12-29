@@ -8,11 +8,18 @@ import type { ProblemCrash, ProblemReportKind } from "@t3tools/contracts/problem
 import { scrubErrorTag, scrubFeedbackText } from "@t3tools/shared/telemetryScrub";
 
 export const LOG_WINDOW_MS = 15 * 60_000;
-/** All excerpts together; TruSphere's JSON limit is 1 MB. */
-export const LOGS_MAX_CHARS = 800 * 1024;
+/**
+ * All excerpts together, as bytes inside the JSON body: TruSphere refuses bodies over 1 MB, and
+ * the rest of a report (a 2000-character note, frames, headers) fits in what is left.
+ */
+export const LOGS_MAX_BYTES = 700 * 1024;
 /** Successful spans quicker than this are counted, not listed. */
 const QUICK_SPAN_MS = 100;
 const CAUSE_MAX_CHARS = 300;
+const utf8 = new TextEncoder();
+
+/** A line's bytes once its excerpt is a JSON string: escaped, UTF-8, plus its `\\n` separator. */
+const encodedBytes = (line: string) => utf8.encode(JSON.stringify(line)).length;
 
 export const REPORT_LOG_FILES = [
   "server.trace.ndjson",
@@ -95,7 +102,7 @@ export function projectLogFile(
   text: string,
   window: LogWindow,
   sensitive: ReadonlyArray<string>,
-  maxChars = LOGS_MAX_CHARS,
+  maxBytes = LOGS_MAX_BYTES,
 ): ProjectedLog {
   const kept: Array<{ readonly t: number; readonly line: string }> = [];
   let droppedQuick = 0;
@@ -128,9 +135,10 @@ export function projectLogFile(
   let size = 0;
   for (let index = kept.length - 1; index >= 0; index -= 1) {
     const line = kept[index]!.line;
-    if (size + line.length + 1 > maxChars) break;
+    const bytes = encodedBytes(line);
+    if (size + bytes > maxBytes) break;
     lines.push(line);
-    size += line.length + 1;
+    size += bytes;
   }
   lines.reverse();
   return { lines, droppedQuick, cut: lines.length < kept.length };
