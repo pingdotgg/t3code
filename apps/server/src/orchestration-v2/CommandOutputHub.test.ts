@@ -1,10 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import { type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
+import {
+  type OrchestrationV2AppThread,
   OrchestrationV2CommandOutputFrame,
-  OrchestrationV2TurnItem,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -55,7 +56,10 @@ function applyFrame(
   frame: OrchestrationV2CommandOutputFrame,
 ): TerminalOutputState {
   return frame.kind === "replace"
-    ? appendTerminalOutput({ ...EMPTY_TERMINAL_OUTPUT, truncated: frame.truncated }, frame.text)
+    ? appendTerminalOutput(
+        { ...EMPTY_TERMINAL_OUTPUT, truncated: frame.truncated, lineOffset: frame.lineOffset },
+        frame.text,
+      )
     : appendTerminalOutput(state, frame.text);
 }
 
@@ -227,6 +231,63 @@ layer("CommandOutputHub", (it) => {
         });
         assert.equal(yield* Queue.take(frames), "ended");
       }),
+  );
+
+  it.effect("a late subscriber resumes a cursor inside the cropped prefix", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      const target = { threadId, itemId: ITEM_ID };
+      const line = "..Status: streaming | ".padEnd(TERMINAL_OUTPUT_TAIL_CHARS + 2, ".");
+      const codec = Schema.fromJsonString(OrchestrationV2CommandOutputFrame);
+      const roundtrip = (frame: OrchestrationV2CommandOutputFrame) =>
+        Schema.encodeEffect(codec)(frame).pipe(Effect.flatMap(Schema.decodeEffect(codec)));
+      for (const chunk of line.match(/.{1,16384}/gu)!) {
+        yield* hub.append({ ...target, chunk });
+      }
+      yield* hub.append({ ...target, chunk: "\u001b[1G" });
+      const frames = yield* subscribeFrames(threadId);
+      const first = yield* roundtrip(yield* takeFrame(frames));
+      assert.deepInclude(first, { kind: "replace", lineOffset: 2, running: true, truncated: true });
+      const client = applyFrame(EMPTY_TERMINAL_OUTPUT, first);
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ ...target, chunk: "X" });
+      const next = yield* takeFrame(frames);
+      assert.equal(next.kind, "append");
+      assert.equal(applyFrame(client, next).text, line.slice(2));
+
+      // A trailing carriage return keeps the pending prefix redraw for late subscribers.
+      yield* hub.append({ ...target, chunk: "\rOK\r" });
+      const redrawFrames = yield* subscribeFrames(threadId);
+      const redrawFirst = yield* roundtrip(yield* takeFrame(redrawFrames));
+      assert.deepInclude(redrawFirst, {
+        kind: "replace",
+        lineOffset: 2,
+        running: true,
+        truncated: true,
+      });
+      const redrawClient = applyFrame(EMPTY_TERMINAL_OUTPUT, redrawFirst);
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ ...target, chunk: "\u001b[2C\u001b[K" });
+      const redrawNext = yield* takeFrame(redrawFrames);
+      assert.equal(redrawNext.kind, "append");
+      assert.equal(applyFrame(redrawClient, redrawNext).text, "OK");
+
+      // Erasing the entire cropped line clears lineOffset before a subsequent rewrite.
+      yield* hub.append({ ...target, chunk: line, replace: true });
+      yield* hub.append({ ...target, chunk: "\u001b[2K" });
+      const erasedFrames = yield* subscribeFrames(threadId);
+      const erasedFirst = yield* roundtrip(yield* takeFrame(erasedFrames));
+      assert.equal(erasedFirst.kind, "replace");
+      assert.isUndefined(erasedFirst.lineOffset);
+      const erasedClient = applyFrame(EMPTY_TERMINAL_OUTPUT, erasedFirst);
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ ...target, chunk: "\rX" });
+      const erasedNext = yield* takeFrame(erasedFrames);
+      assert.equal(erasedNext.kind, "append");
+      assert.equal(applyFrame(erasedClient, erasedNext).text, "X");
+    }),
   );
 
   it.effect("a finished command sends only its bounded final output", () =>

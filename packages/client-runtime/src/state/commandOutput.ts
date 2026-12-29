@@ -31,7 +31,10 @@ export function applyCommandOutputFrame(
   view: CommandOutputView,
   frame: OrchestrationV2CommandOutputFrame,
 ): CommandOutputView {
-  const base = frame.kind === "replace" ? EMPTY_TERMINAL_OUTPUT : view.output;
+  const base =
+    frame.kind === "replace"
+      ? { ...EMPTY_TERMINAL_OUTPUT, lineOffset: frame.lineOffset }
+      : view.output;
   return {
     output: appendTerminalOutput(
       { ...base, truncated: base.truncated || frame.truncated },

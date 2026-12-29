@@ -22,6 +22,94 @@ const spans = (text: string) => terminalOutputSpans(text, TERMINAL_PALETTES.dark
 
 describe("appendTerminalOutput", () => {
   it.each([
+    ["\u001b[1GX", "345678"],
+    ["\u001b[2GX", "345678"],
+    ["\u001b[2GXY", "Y45678"],
+    ["\u001b[7DXY", "Y45678"],
+    ["\rOK", "345678"],
+    ["\rNEW", "W45678"],
+    ["\r\t!", "45678!"],
+    ["\r\u001b[Kok", "ok"],
+    ["\rOK\u001b[K", "OK"],
+    ["\u001b[2K\rX", "X"],
+    ["\u001b[2K\u001b[2GX", " X"],
+    ["\rOK\r\u001b[2C\u001b[K", "OK"],
+    ["\r\u001b[31mOK\u001b[0m\u001b[K", "\u001b[0;31mOK\u001b[0m"],
+    ["\r\u001b[31mOK\u001b[0m\r\u001b[2C\u001b[K", "\u001b[0;31mOK\u001b[0m"],
+    ["\rOK\r\ngo", "678\ngo"],
+    ["\rNEW\u001b[K", "NEW"],
+    ["\u001b[1GZ\u001b[K", "Z"],
+    ["\nnext\u001b[2GX", "nXxt"],
+  ])("applies %j in the original columns of a cropped line", (edit, expected) => {
+    const line = "12345678";
+    const splits = Array.from({ length: edit.length - 1 }, (_, i) => [
+      line,
+      edit.slice(0, i + 1),
+      edit.slice(i + 1),
+    ]);
+    for (const chunks of [[line + edit], [line, edit], [line, ...edit], ...splits]) {
+      const buffer = new TerminalOutputBuffer(6);
+      for (const chunk of chunks) buffer.append(chunk);
+      expect(buffer.read().text).toBe(expected);
+      expect(feed(chunks, 6).text).toBe(expected);
+    }
+  });
+
+  it("preserves full-line edits without cropping", () => {
+    const line = "123456";
+    for (const [edit, expected] of [
+      ["\u001b[1GX", "X23456"],
+      ["\u001b[2GX", "1X3456"],
+      ["\rOK", "OK3456"],
+      ["\u001b[2K\rX", "X"],
+      ["\rOK\r\u001b[2C\u001b[K", "OK"],
+    ] as const) {
+      for (const chunks of [[line + edit], [line, edit], [line, ...edit]]) {
+        const buffer = new TerminalOutputBuffer(6);
+        for (const chunk of chunks) buffer.append(chunk);
+        expect(buffer.read()).toMatchObject({ text: expected, truncated: false });
+        expect(feed(chunks, 6)).toMatchObject({ text: expected, truncated: false });
+      }
+    }
+  });
+
+  it("clears the cropped line offset after an entire-line erase", () => {
+    const line = "..Status: streaming | ".padEnd(65_538, ".");
+    const head = line.match(/.{1,16384}/gu)!;
+    for (const tail of [["\u001b[2K\rX"], ["\u001b[2K", "\rX"]]) {
+      const buffer = new TerminalOutputBuffer();
+      for (const chunk of [...head, ...tail]) buffer.append(chunk);
+      const fromBuffer = buffer.read();
+      const fromFeed = feed([...head, ...tail]);
+      expect(fromBuffer.text).toBe("X");
+      expect(fromBuffer.lineOffset).toBeUndefined();
+      expect(fromFeed.text).toBe("X");
+      expect(fromFeed.lineOffset).toBeUndefined();
+    }
+  });
+
+  it("keeps a cropped prefix redraw across a trailing carriage return", () => {
+    const line = "..Status: streaming | ".padEnd(65_538, ".");
+    const head = line.match(/.{1,16384}/gu)!;
+    for (const tail of [["\rOK\r\u001b[2C\u001b[K"], ["\rOK\r", "\u001b[2C\u001b[K"]]) {
+      const buffer = new TerminalOutputBuffer();
+      for (const chunk of [...head, ...tail]) buffer.append(chunk);
+      const fromBuffer = buffer.read();
+      const fromFeed = feed([...head, ...tail]);
+      expect(fromBuffer.text).toBe("OK");
+      expect(fromBuffer.lineOffset).toBeUndefined();
+      expect(fromFeed.text).toBe("OK");
+      expect(fromFeed.lineOffset).toBeUndefined();
+    }
+  });
+
+  it("counts discarded code points without counting colour escapes", () => {
+    const state = feed(["\u001b[31mabc😀" + "x".repeat(12), "\u001b[5GX"], 12);
+    expect(state.lineOffset).toBe(4);
+    expect(state.text).toBe("\u001b[0;31mXxxxxxxxxxxx");
+  });
+
+  it.each([
     ["progress bar", "[1/3]\r[2/3]\r[3/3] done\nnext", "[3/3] done\nnext"],
     ["bar that ends each frame with a return", "10%\r20%\r", "20%"],
     [

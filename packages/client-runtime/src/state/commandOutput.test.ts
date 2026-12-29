@@ -3,6 +3,64 @@ import { describe, expect, it } from "vite-plus/test";
 import { applyCommandOutputFrame, EMPTY_COMMAND_OUTPUT } from "./commandOutput.ts";
 
 describe("applyCommandOutputFrame", () => {
+  it("uses the original columns when resuming a cropped running command", () => {
+    const initial = applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, {
+      kind: "replace",
+      text: "abcdef",
+      lineOffset: 2,
+      truncated: true,
+      running: true,
+    });
+    const result = applyCommandOutputFrame(initial, {
+      kind: "append",
+      text: "\u001b[2GXY",
+      truncated: true,
+      running: true,
+    });
+    expect(result.output.text).toBe("Ybcdef");
+  });
+
+  it("handles line erases and split trailing-CR redraws on a cropped stream and after resume", () => {
+    const line = "..Status: streaming | ".padEnd(65_538, ".");
+    const head = line.match(/.{1,16384}/gu)!;
+    const applyAll = (chunks: ReadonlyArray<string>) =>
+      chunks.reduce(
+        (view, text, index) =>
+          applyCommandOutputFrame(view, {
+            kind: "append",
+            text,
+            truncated: index >= head.length - 1,
+            running: true,
+          }),
+        EMPTY_COMMAND_OUTPUT,
+      );
+
+    for (const [tail, expected] of [
+      [["\u001b[2K\rX"], "X"],
+      [["\u001b[2K", "\rX"], "X"],
+      [["\rOK\r\u001b[2C\u001b[K"], "OK"],
+      [["\rOK\r", "\u001b[2C\u001b[K"], "OK"],
+      [["\r\u001b[31mOK\u001b[0m\r", "\u001b[2C\u001b[K"], "\u001b[0;31mOK\u001b[0m"],
+    ] as const) {
+      expect(applyAll([...head, ...tail]).output.text).toBe(expected);
+      const beforeLast = applyAll([...head, ...tail.slice(0, -1)]).output;
+      const resumed = applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, {
+        kind: "replace",
+        text: beforeLast.text + beforeLast.pending,
+        ...(beforeLast.lineOffset ? { lineOffset: beforeLast.lineOffset } : {}),
+        truncated: beforeLast.truncated,
+        running: true,
+      });
+      const afterResume = applyCommandOutputFrame(resumed, {
+        kind: "append",
+        text: tail.at(-1)!,
+        truncated: true,
+        running: true,
+      });
+      expect(afterResume.output.text).toBe(expected);
+    }
+  });
+
   it("continues an escape and a redraw split across appends", () => {
     let view = applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, {
       kind: "replace",

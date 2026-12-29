@@ -294,11 +294,12 @@ export const make = Effect.gen(function* () {
             if (tail === undefined) {
               return { kind: "replace", ...persistedCommandOutput(snapshotOutput), running: true };
             }
-            const { text, pending, truncated } = tail.read();
+            const { text, pending, truncated, lineOffset } = tail.read();
             // The next append may finish a pending escape.
             return {
               kind: "replace",
               text: text + pending,
+              ...(lineOffset ? { lineOffset } : {}),
               truncated,
               running: true,
             };

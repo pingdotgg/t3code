@@ -4641,6 +4641,8 @@ export type OrchestrationV2SubscribeCommandOutputInput =
 export const OrchestrationV2CommandOutputFrame = Schema.Struct({
   kind: Schema.Literals(["replace", "append"]),
   text: Schema.String,
+  /** Number of omitted columns before the open line of a running replacement. */
+  lineOffset: Schema.optional(NonNegativeInt),
   /** The provider returned a preview. Null when the saved path is unavailable. */
   savedOutputPath: Schema.optional(Schema.NullOr(Schema.String)),
   /** Earlier output was dropped to keep the tail bounded. */
