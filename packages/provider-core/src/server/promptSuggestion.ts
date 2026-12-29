@@ -11,27 +11,15 @@ import type * as Scope from "effect/Scope";
 import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
 // A delivered steer has its own sender and attachments, with no inline history from the opening prompt.
-// A restart continuation keeps its synthetic `message` for orchestration, while `promptSuggestionMessage`
-// carries the interrupted prompt so eligibility, slash-command, and attachment-echo checks stay uniform.
+// A restart continuation is judged by the prompt it is still answering.
 export function promptSuggestionSource(
   turn: ProviderAdapterTurnInput,
   steer: ProviderAdapterTurnInput["message"] | undefined,
 ) {
-  if (steer !== undefined) {
-    const { appThread, threadId, runId } = turn;
-    return { appThread, threadId, runId, message: steer };
-  }
-  if (turn.promptSuggestionMessage !== undefined) {
-    const { appThread, threadId, runId, resume } = turn;
-    return {
-      appThread,
-      threadId,
-      runId,
-      ...(resume === undefined ? {} : { resume }),
-      message: turn.promptSuggestionMessage,
-    };
-  }
-  return turn;
+  const message = steer ?? turn.promptSuggestionMessage;
+  if (message === undefined) return turn;
+  const { appThread, threadId, runId } = turn;
+  return { appThread, threadId, runId, message };
 }
 
 // Check the current send. Tasks inherit their author's identity and imports lose the original sender.
@@ -43,11 +31,9 @@ export function canSuggestPrompt(turn: {
   readonly restartContinuationOfRunId?: ProviderAdapterTurnInput["restartContinuationOfRunId"];
 }): boolean {
   const message = turn.promptSuggestionMessage ?? turn.message;
-  const isSyntheticRestart =
-    turn.restartContinuationOfRunId !== undefined && turn.promptSuggestionMessage === undefined;
   return (
     !turn.resume &&
-    !isSyntheticRestart &&
+    (turn.restartContinuationOfRunId === undefined || turn.promptSuggestionMessage !== undefined) &&
     message.createdBy === "user" &&
     (message.creationSource === "web" || message.creationSource === "mobile") &&
     message.scheduledTaskId === undefined &&

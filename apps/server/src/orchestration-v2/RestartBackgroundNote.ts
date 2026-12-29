@@ -884,8 +884,8 @@ export function isRestartNoteContinuation(
 }
 
 /**
- * Interrupted runs a restart continuation is finishing, newest first, ending at the prompt
- * boundary (stopping at a `steering_restart` attempt). Empty for settled background-work wakes.
+ * Interrupted runs a restart continuation is finishing, newest first, back to the one that took
+ * the prompt. Empty when the turn had already settled and the restart only reports lost work.
  */
 export function restartContinuationChain(
   run: Pick<OrchestrationV2Run, "id" | "restartContinuationOfRunId">,
@@ -895,36 +895,28 @@ export function restartContinuationChain(
   >,
   attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "id" | "reason">>,
 ): ReadonlyArray<OrchestrationV2Run> {
-  if (run.restartContinuationOfRunId === undefined) return [];
-  const runsById = new Map<string, OrchestrationV2Run>();
-  for (const candidate of runs)
-    if (!runsById.has(candidate.id)) runsById.set(candidate.id, candidate);
-  const attemptsById = new Map(attempts.map((attempt) => [attempt.id, attempt]));
-  const isSettled = (candidate: OrchestrationV2Run) =>
-    candidate.status === "completed" ||
-    candidate.status === "waiting" ||
-    latestProviderTurnForAttempt(providerTurns, candidate.activeAttemptId)?.status === "completed";
-
-  const source = runsById.get(run.restartContinuationOfRunId);
-  if (source === undefined) return [];
   const chain: Array<OrchestrationV2Run> = [];
-  const visited = new Set<string>([run.id]);
-  let current: OrchestrationV2Run | undefined = source;
-  while (current !== undefined) {
-    if (visited.has(current.id) || isSettled(current)) return [];
-    visited.add(current.id);
-    chain.push(current);
-    const activeAttempt =
-      current.activeAttemptId === null ? undefined : attemptsById.get(current.activeAttemptId);
+  let current = run;
+  while (current.restartContinuationOfRunId !== undefined) {
+    const sourceId = current.restartContinuationOfRunId;
+    const source = runs.find((candidate) => candidate.id === sourceId);
     if (
-      current.restartContinuationOfRunId === undefined ||
-      activeAttempt?.reason === "steering_restart"
-    ) {
-      return chain;
-    }
-    current = runsById.get(current.restartContinuationOfRunId);
+      source === undefined ||
+      chain.includes(source) ||
+      source.status === "completed" ||
+      source.status === "waiting" ||
+      latestProviderTurnForAttempt(providerTurns, source.activeAttemptId)?.status === "completed"
+    )
+      return [];
+    chain.push(source);
+    if (
+      attempts.find((attempt) => attempt.id === source.activeAttemptId)?.reason ===
+      "steering_restart"
+    )
+      break;
+    current = source;
   }
-  return [];
+  return chain;
 }
 
 function isNoteContinuation(

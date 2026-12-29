@@ -24,7 +24,6 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
@@ -846,123 +845,72 @@ export const layer: Layer.Layer<
       },
     );
 
-    const toPromptSuggestionMessage = (
-      source: OrchestrationV2ConversationMessage,
-    ): ProviderAdapter.ProviderAdapterTurnMessage => ({
-      messageId: source.id,
-      text: source.text,
-      attachments: source.attachments,
-      createdBy: source.createdBy,
-      creationSource: source.creationSource,
-      ...(source.delegatedCompletion === undefined
-        ? {}
-        : { delegatedCompletion: source.delegatedCompletion }),
-      ...(source.scheduledTaskId === undefined ? {} : { scheduledTaskId: source.scheduledTaskId }),
-      ...(source.senderThreadId === undefined ? {} : { senderThreadId: source.senderThreadId }),
-    });
-
+    /** The prompt a restart continuation is still answering, so suggestions follow its sender. */
     const resolveRestartPromptSuggestionMessage = Effect.fn(
       "ProviderTurnStartService.resolveRestartPromptSuggestionMessage",
-    )(function* (input: {
-      readonly run: OrchestrationV2Run;
-      readonly attempt: OrchestrationV2RunAttempt;
-      readonly message: OrchestrationV2ConversationMessage;
-      readonly runs: ReadonlyArray<OrchestrationV2Run>;
-      readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
-      readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
-      readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
-    }) {
-      if (input.run.restartContinuationOfRunId === undefined) return undefined;
-      // A steering restart replaced the continuation's prompt on this run.
-      if (input.attempt.reason === "steering_restart") {
-        return toPromptSuggestionMessage(input.message);
-      }
-      const chain = restartContinuationChain(
-        input.run,
-        input.runs,
-        input.providerTurns,
-        input.attempts,
-      );
-      const originRun = chain.at(-1);
-      if (originRun === undefined) return undefined;
+    )(
+      function* (input: {
+        readonly run: OrchestrationV2Run;
+        readonly attempt: OrchestrationV2RunAttempt;
+        readonly message: OrchestrationV2ConversationMessage;
+        readonly projection: Pick<
+          OrchestrationV2ThreadProjection,
+          "runs" | "attempts" | "providerTurns"
+        >;
+      }) {
+        const { run, attempt, message, projection } = input;
+        if (run.restartContinuationOfRunId === undefined) return undefined;
+        // A steering restart replaced the continuation's prompt on this run.
+        if (attempt.reason === "steering_restart") return { ...message, messageId: message.id };
+        const chain = restartContinuationChain(
+          run,
+          projection.runs,
+          projection.providerTurns,
+          projection.attempts,
+        );
+        const origin = chain.at(-1);
+        if (origin === undefined) return undefined;
 
-      // Only delivered steers on the active attempt of each interrupted run can supersede the prompt.
-      const steerRecords = yield* projectionStore
-        .getThreadRecords(input.run.threadId, ["turnItems"], {
+        const { turnItems } = yield* projectionStore.getThreadRecords(run.threadId, ["turnItems"], {
           turnItemTypes: ["user_message"],
           turnItemStatuses: ["completed"],
-          turnItemRunIds: chain.map((candidate) => candidate.id),
-        })
-        .pipe(Effect.catch(() => Effect.undefined));
-      if (steerRecords === undefined) return undefined;
-      const steerMessageIds: Array<MessageId> = [];
-      for (const candidate of chain) {
-        const deliveredSteers = steerRecords.turnItems
-          .filter(
-            (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+          turnItemRunIds: chain.map((source) => source.id),
+        });
+        // Newest first. Only steers delivered to a run's active attempt can replace its prompt.
+        const promptIds = chain.flatMap((source) =>
+          turnItems
+            .filter((item) => item.runId === source.id && item.nodeId === source.rootNodeId)
+            .toSorted((left, right) => right.ordinal - left.ordinal)
+            .flatMap((item) =>
               item.type === "user_message" &&
-              item.runId === candidate.id &&
-              item.nodeId === candidate.rootNodeId &&
-              item.messageId !== candidate.userMessageId &&
-              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-          )
-          .toSorted(
-            (left, right) =>
-              right.ordinal - left.ordinal ||
-              (right.id < left.id ? -1 : right.id > left.id ? 1 : 0),
-          );
-        for (const steer of deliveredSteers) steerMessageIds.push(steer.messageId);
-      }
+              item.messageId !== source.userMessageId &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+                ? [item.messageId]
+                : [],
+            ),
+        );
+        const originAttempt = projection.attempts.find(
+          (source) => source.id === origin.activeAttemptId,
+        );
+        const opening =
+          origin.manualContinuationOfRunId !== undefined &&
+          originAttempt?.reason !== "steering_restart"
+            ? unsentManualContinuationSource(origin, projection)
+            : origin;
+        if (opening !== undefined) promptIds.push(opening.userMessageId);
 
-      const originActiveAttempt = input.attempts.find(
-        (candidate) => candidate.id === originRun.activeAttemptId,
-      );
-      const originManualResume =
-        originRun.manualContinuationOfRunId !== undefined &&
-        originActiveAttempt?.reason !== "steering_restart";
-      const originUnsentSource = originManualResume
-        ? unsentManualContinuationSource(originRun, {
-            runs: input.runs,
-            attempts: input.attempts,
-            providerTurns: input.providerTurns,
-          })
-        : undefined;
-      const fallbackMessageId = originManualResume
-        ? originUnsentSource?.userMessageId
-        : originRun.userMessageId;
-
-      const neededIds = [
-        ...new Set([
-          ...steerMessageIds,
-          ...(fallbackMessageId === undefined ? [] : [fallbackMessageId]),
-        ]),
-      ];
-      if (neededIds.length === 0) return undefined;
-
-      const knownMessages = new Map(input.messages.map((candidate) => [candidate.id, candidate]));
-      const missingIds = neededIds.filter((id) => !knownMessages.has(id));
-      if (missingIds.length > 0) {
-        const loaded = yield* projectionStore
-          .getMessagesById(input.run.threadId, missingIds)
-          .pipe(Effect.catch(() => Effect.undefined));
-        if (loaded === undefined) return undefined;
-        for (const [id, loadedMessage] of loaded) knownMessages.set(id, loadedMessage);
-      }
-
-      for (const steerId of steerMessageIds) {
-        const steerMessage = knownMessages.get(steerId);
-        if (steerMessage === undefined) return undefined;
-        if (
-          steerMessage.delegatedCompletion === undefined &&
-          steerMessage.notification === undefined
-        ) {
-          return toPromptSuggestionMessage(steerMessage);
+        const messages = yield* projectionStore.getMessagesById(run.threadId, promptIds);
+        for (const id of promptIds) {
+          const prompt = messages.get(id);
+          if (prompt === undefined) return undefined;
+          // Delegated results and notices arrive as steers but are not prompts.
+          if (prompt.delegatedCompletion === undefined && prompt.notification === undefined)
+            return { ...prompt, messageId: prompt.id };
         }
-      }
-      const fallbackMessage =
-        fallbackMessageId === undefined ? undefined : knownMessages.get(fallbackMessageId);
-      return fallbackMessage === undefined ? undefined : toPromptSuggestionMessage(fallbackMessage);
-    });
+        return undefined;
+      },
+      Effect.orElseSucceed(() => undefined),
+    );
 
     /** Joined steers stay queued until the provider takes the prompt, so a failed start loses none. */
     const settleJoinedSteers = Effect.fn("ProviderTurnStartService.settleJoinedSteers")(function* (
@@ -1933,10 +1881,7 @@ export const layer: Layer.Layer<
         run,
         attempt,
         message,
-        runs: projection.runs,
-        attempts: projection.attempts,
-        providerTurns,
-        messages: projection.messages,
+        projection: { ...projection, providerTurns },
       });
       const sessionResult = yield* Effect.result(
         providerSessions.open({

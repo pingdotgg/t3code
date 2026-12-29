@@ -689,7 +689,7 @@ export interface ProviderAdapterTurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
-  /** Effective prompt to evaluate for Tab suggestions when `message` is a synthetic continuation. */
+  /** The prompt a restart continuation is still answering. `message` is the server's own. */
   readonly promptSuggestionMessage?: ProviderAdapterTurnMessage;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
