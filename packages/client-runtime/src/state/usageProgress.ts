@@ -34,19 +34,31 @@ export function usageEnvironmentProgress(
 
 /** An empty subtotal can't establish zero usage while a selected report is missing or excluded. */
 export function usageCoverage(
-  environments: readonly (UsageProgressEnvironment & { readonly environmentId: EnvironmentId })[],
+  environments: readonly (UsageProgressEnvironment & {
+    readonly environmentId: EnvironmentId;
+    readonly isLeftOut?: boolean;
+  })[],
   { records, contractMismatches }: Pick<MergedUsage, "records" | "contractMismatches">,
+  {
+    selectedEnvironmentIds,
+    hiddenProviders,
+  }: {
+    /** Null for the default, every environment. */
+    readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+    readonly hiddenProviders?: ReadonlySet<UsageProviderKind>;
+  },
   resolve: M = mSource,
-  hiddenProviders?: ReadonlySet<UsageProviderKind>,
 ) {
   const mismatches = new Map(contractMismatches.map((entry) => [entry.environmentId, entry]));
   const sources: UsageSource[] = [];
   const offline = new Set<string>();
   const missing: string[] = [];
-  for (const { environmentId, label, isConnected, isPending, error, summary } of environments) {
+  for (const environment of environments) {
+    const { environmentId, label, isConnected, isPending, error, summary } = environment;
     const mismatch = mismatches.get(environmentId);
     if (mismatch) missing.push(formatUsageContractMismatch(label, mismatch, resolve));
     else if (summary !== null) sources.push(...summary.sources);
+    else if (environment.isLeftOut && selectedEnvironmentIds === null) continue;
     else if (error !== null) missing.push(resolve(msg`${{ environment: label }}: ${{ error }}`));
     else if (!isConnected && isPending)
       missing.push(resolve(msg`Connecting to ${{ target: label }}…`));

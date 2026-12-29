@@ -9,6 +9,7 @@ import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
+import { leftOutPresentationIds } from "@t3tools/client-runtime/state/workspace";
 import { AuthDiagnosticsReadScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -39,6 +40,8 @@ export interface EnvironmentUsageStatus {
   readonly label: string;
   readonly isPending: boolean;
   readonly isConnected: boolean;
+  /** Often offline and not answering while another machine can, see `leftOutEnvironmentIds`. */
+  readonly isLeftOut?: boolean;
   readonly canReadDiagnostics: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
@@ -49,8 +52,10 @@ export interface EnvironmentUsageStatus {
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
+    const presentations = get(environmentPresentations.presentationsAtom);
+    const leftOut = leftOutPresentationIds(presentations);
     const statuses: EnvironmentUsageStatus[] = [];
-    for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    for (const [environmentId, presentation] of presentations) {
       const label = presentation.entry.target.label;
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
@@ -68,6 +73,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           environmentId,
           label,
           isConnected,
+          isLeftOut: leftOut.has(environmentId),
           ...access,
           accessRequests: [],
           summary: null,
@@ -89,6 +95,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         label,
         isPending: result.waiting,
         isConnected,
+        isLeftOut: leftOut.has(environmentId),
         canReadDiagnostics: true,
         accessRequests:
           (summary?.accessRequests?.length ?? 0) === 0

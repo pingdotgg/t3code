@@ -13,6 +13,7 @@ import type { MarkedText } from "../errors/translatable.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import {
   createEnvironmentSummaryAtoms,
+  projectEnvironmentConnectionSummary,
   type EnvironmentConnectionSummary as WorkspaceEnvironment,
 } from "./presentation.ts";
 import type { EnvironmentShellSummary } from "./shell.ts";
@@ -93,6 +94,16 @@ export function leftOutEnvironmentIds(
           .filter((environment) => environment.isExpectedOffline)
           .map((environment) => environment.environmentId)
       : [],
+  );
+}
+
+export function leftOutPresentationIds(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+): ReadonlySet<EnvironmentId> {
+  return leftOutEnvironmentIds(
+    Array.from(presentations, ([environmentId, presentation]) =>
+      projectEnvironmentConnectionSummary(environmentId, presentation),
+    ),
   );
 }
 

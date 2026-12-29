@@ -581,6 +581,7 @@ export function UsagePage() {
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
                 selectedEnvironments={selectedEnvironments}
+                selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
@@ -628,6 +629,7 @@ function UsageOverview({
   showingKept,
   metric,
   selectedEnvironments,
+  selectedEnvironmentIds,
   hiddenProviders,
   refreshingUsage,
   showChatGptSharing,
@@ -640,6 +642,7 @@ function UsageOverview({
   readonly showingKept: boolean;
   readonly metric: "tokens" | "cost";
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
@@ -649,7 +652,12 @@ function UsageOverview({
   const locale = useLocale();
   const m = useMessages();
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
-  const coverage = usageCoverage(shownEnvironments, merged, m, hiddenProviders);
+  const coverage = usageCoverage(
+    shownEnvironments,
+    merged,
+    { selectedEnvironmentIds, hiddenProviders },
+    m,
+  );
   if (coverage.unavailable !== null) {
     return (
       <p

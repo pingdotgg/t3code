@@ -16,6 +16,7 @@ import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
+import { leftOutPresentationIds } from "@t3tools/client-runtime/state/workspace";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -34,6 +35,8 @@ export interface EnvironmentUsageStatus {
   readonly label: string;
   readonly isPending: boolean;
   readonly isConnected: boolean;
+  /** Often offline and not answering while another machine can, see `leftOutEnvironmentIds`. */
+  readonly isLeftOut?: boolean;
   readonly canReadDiagnostics: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
@@ -45,6 +48,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
+    const leftOut = leftOutPresentationIds(presentations);
 
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
@@ -63,6 +67,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           environmentId,
           label: presentation.entry.target.label,
           isConnected: presentation.connection.phase === "connected",
+          isLeftOut: leftOut.has(environmentId),
           ...access,
           accessRequests: [],
           summary: null,
@@ -84,6 +89,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         label: presentation.entry.target.label,
         isPending: result.waiting,
         isConnected: presentation.connection.phase === "connected",
+        isLeftOut: leftOut.has(environmentId),
         canReadDiagnostics: true,
         accessRequests:
           (summary?.accessRequests?.length ?? 0) === 0

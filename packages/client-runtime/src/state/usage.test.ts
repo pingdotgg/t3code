@@ -174,23 +174,32 @@ it("distinguishes zero usage from missing or incompatible reports without hiding
     isConnected: false,
     summary: null,
   };
+  const coverage = (
+    environments: Parameters<typeof usageCoverage>[0],
+    merged: Parameters<typeof usageCoverage>[1],
+    selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  ) => usageCoverage(environments, merged, { selectedEnvironmentIds });
   const empty = mergeUsage([laptop], USAGE_CONTRACT_VERSION);
-  expect(usageCoverage([laptop], empty).unavailable).toBeNull();
-  expect(usageCoverage([laptop, { ...desktop, summary }], empty).unavailable).toBeNull();
+  expect(coverage([laptop], empty).unavailable).toBeNull();
+  expect(coverage([laptop, { ...desktop, summary }], empty).unavailable).toBeNull();
 
-  const missing = usageCoverage([laptop, desktop], empty);
+  const missing = coverage([laptop, desktop], empty);
   expect(missing.unavailable).toContain("Desktop");
-  const partial = usageCoverage([laptop, desktop], { ...empty, records: 1 });
+  const partial = coverage([laptop, desktop], { ...empty, records: 1 });
   expect(partial.unavailable).toBeNull();
   expect(partial.messages).toContain(missing.unavailable);
-  expect(usageCoverage([laptop, { ...desktop, isPending: true }], empty).unavailable).toBe(
+  expect(coverage([laptop, { ...desktop, isPending: true }], empty).unavailable).toBe(
     "Connecting to Desktop…",
   );
+  const asleep = { ...desktop, isPending: true, isLeftOut: true };
+  expect(coverage([laptop, asleep], empty)).toEqual({ messages: [], unavailable: null });
+  expect(
+    coverage([laptop, asleep], empty, new Set([laptop.environmentId, asleep.environmentId]))
+      .unavailable,
+  ).toBe("Connecting to Desktop…");
   const denied = { ...desktop, error: "Access denied" };
   const other = { ...denied, environmentId: EnvironmentId.make("other") };
-  expect(usageCoverage([laptop, denied, other], empty).messages).toEqual([
-    "Desktop: Access denied",
-  ]);
+  expect(coverage([laptop, denied, other], empty).messages).toEqual(["Desktop: Access denied"]);
 
   for (const [contractVersion, reason] of [
     [USAGE_MERGE_COMPATIBLE_SINCE - 1, "Desktop runs an older server version"],
@@ -201,6 +210,6 @@ it("distinguishes zero usage from missing or incompatible reports without hiding
       { ...desktop, isConnected: true, summary: { ...summary, contractVersion } },
     ];
     const merged = mergeUsage(reports, USAGE_CONTRACT_VERSION);
-    expect(usageCoverage(reports, merged).unavailable).toContain(reason);
+    expect(coverage(reports, merged).unavailable).toContain(reason);
   }
 });

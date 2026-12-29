@@ -19,6 +19,8 @@ export interface EnvironmentUsageStatus {
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
   readonly isConnected: boolean;
+  /** Often offline and not answering while another machine can, see `leftOutEnvironmentIds`. */
+  readonly isLeftOut?: boolean;
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }
