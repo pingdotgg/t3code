@@ -852,37 +852,93 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
-  it.effect.each([
-    { name: "a switched project folder", worktreePath: null, folder: "feature/b", follows: true },
-    { name: "the default branch", worktreePath: null, folder: null, follows: false },
-    { name: "a worktree", worktreePath: "/worktrees/a", folder: "feature/b", follows: false },
+  interface TurnEndCase {
+    readonly name: string;
+    readonly worktreePath?: string;
+    readonly folder?: string | null;
+    readonly follows: boolean;
+    readonly late?: boolean;
+    readonly shared?: boolean;
+    readonly relationship?: "fork" | "subagent";
+    readonly other?: Partial<OrchestrationV2AppThread>;
+    readonly run?: Partial<OrchestrationV2Run>;
+  }
+
+  it.effect.each<TurnEndCase>([
+    { name: "a switched project folder", follows: true },
+    { name: "the default branch", folder: null, follows: false },
+    { name: "a worktree", worktreePath: "/worktrees/a", follows: false },
     {
       name: "a folder moved before a late delegated update",
-      worktreePath: null,
-      folder: "feature/b",
       late: true,
       follows: false,
     },
+    { shared: true, name: "a folder another thread was running in", follows: false },
     {
-      name: "a folder another thread was also running in",
-      worktreePath: null,
-      folder: "feature/b",
-      otherEndedAt: NOW,
+      shared: true,
+      name: "a folder another thread had finished in",
+      run: { completedAt: DateTime.subtract(NOW, { minutes: 1 }) },
+      follows: true,
+    },
+    {
+      shared: true,
+      name: "a folder its own fork was running in",
+      relationship: "fork",
       follows: false,
     },
     {
-      name: "a folder another thread had already finished in",
-      worktreePath: null,
-      folder: "feature/b",
-      otherEndedAt: DateTime.subtract(NOW, { minutes: 1 }),
+      shared: true,
+      name: "a folder its own subagent was running in",
+      relationship: "subagent",
       follows: true,
+    },
+    {
+      shared: true,
+      name: "a folder a since-deleted thread ran in",
+      other: { deletedAt: NOW },
+      follows: false,
+    },
+    {
+      shared: true,
+      name: "a folder a thread deleted earlier left unfinished in",
+      other: { deletedAt: DateTime.subtract(NOW, { minutes: 1 }) },
+      run: { status: "running", completedAt: null },
+      follows: true,
+    },
+    {
+      shared: true,
+      name: "a folder a since-moved thread ran in",
+      other: { worktreePath: "/moved" },
+      follows: false,
     },
   ])(
     "a turn ending on $name saves that branch and its pull request together: $follows",
-    ({ worktreePath, folder, late, otherEndedAt, follows }) =>
+    ({
+      worktreePath = null,
+      folder = "feature/b",
+      late,
+      shared,
+      relationship,
+      other,
+      run,
+      follows,
+    }) =>
       Effect.gen(function* () {
         const thread = makeThread("project-folder-thread", { branch: "feature/a", worktreePath });
-        const other = makeThread("other-thread");
+        const otherThread = makeThread("other-thread", {
+          ...other,
+          ...(relationship && {
+            lineage: {
+              rootThreadId: thread.id,
+              parentThreadId: thread.id,
+              relationshipToParent: relationship,
+            },
+          }),
+        });
+        const otherRun = runCompletedEvent(otherThread, null, {
+          id: RunId.make("other-run"),
+          ...run,
+        });
         const project = defaultProject({ id: thread.projectId });
         const activation = yield* Deferred.make<void>();
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
@@ -891,11 +947,25 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const commands: Array<OrchestrationV2ServerCommand> = [];
         const dependencies = makeHarnessLayer({
           projects: [project],
-          threads: [thread, other],
-          events:
-            otherEndedAt === undefined
-              ? []
-              : [runCompletedEvent(other, null, { completedAt: otherEndedAt })],
+          threads: [thread, otherThread],
+          events: shared ? [otherRun] : [],
+          checkpointScopes: shared
+            ? [
+                {
+                  id: CheckpointScopeId.make("scope-other"),
+                  threadId: otherThread.id,
+                  runId: RunId.make("other-run"),
+                  nodeId: NodeId.make("node-other"),
+                  parentScopeId: null,
+                  providerThreadId: null,
+                  kind: "root_run",
+                  ordinalWithinParent: 0,
+                  advancesAppRunCount: true,
+                  cwd: project.workspaceRoot,
+                  createdAt: NOW,
+                },
+              ]
+            : [],
           domainEvents: Stream.fromQueue(domainEvents),
           onPullRequestSnapshot: () => Queue.offer(snapshots, undefined).pipe(Effect.asVoid),
           onDispatch: (command) => {

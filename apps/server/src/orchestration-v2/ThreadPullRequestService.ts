@@ -256,11 +256,14 @@ export const make = Effect.gen(function* () {
       const branch = yield* git.readNonDefaultBranch(project.value.workspaceRoot);
       if (branch === null || branch === thread.branch) return;
       const shared = yield* orchestrator.hasOtherProjectFolderRun({
+        threadId,
         projectId: thread.projectId,
-        rootThreadId: thread.lineage.rootThreadId,
+        workspaceRoot: project.value.workspaceRoot,
         since: turnStartedAt,
       });
       if (shared) return;
+      const currentProject = yield* projectStore.getShell(thread.projectId);
+      if (!projectWorkspaceMatchesSnapshot(currentProject, project.value.workspaceRoot)) return;
       const uuid = yield* random.uuidV4();
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
