@@ -133,6 +133,14 @@ export const AcpOutgoingQueued = Context.Reference<Deferred.Deferred<void> | und
   { defaultValue: () => undefined },
 );
 
+/**
+ * Provided to a request call, notified synchronously with the wire JSON-RPC request id
+ * just before the request is queued for writing.
+ */
+export const AcpOutgoingRequestId = Context.Reference<
+  ((requestId: AcpError.AcpRequestId) => void) | undefined
+>("effect-acp/protocol/AcpOutgoingRequestId", { defaultValue: () => undefined });
+
 export interface AcpPatchedProtocol {
   readonly clientProtocol: RpcClient.Protocol["Service"];
   readonly serverProtocol: RpcServer.Protocol["Service"];
@@ -517,6 +525,10 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       });
       if (admissionError !== undefined) {
         return yield* admissionError;
+      }
+      if (message._tag === "Request" && requestId !== undefined) {
+        const onRequestId = yield* AcpOutgoingRequestId;
+        onRequestId?.(requestId);
       }
       if (options.testHooks?.onOutgoingWriteAdmitted !== undefined) {
         yield* options.testHooks.onOutgoingWriteAdmitted();

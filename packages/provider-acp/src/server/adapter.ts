@@ -5872,6 +5872,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (childSessionId !== null && subagent.childSessionId === null) {
             subagent.childSessionId = childSessionId;
             context.subagentsBySessionId.set(childSessionId, subagent);
+            runtime.registerChildSessionId?.(childSessionId);
             const providerThread = makeProviderThread({
               driver,
               providerInstanceId: context.input.modelSelection.instanceId,
@@ -6337,6 +6338,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (yield* Ref.get(stoppedRunQuarantine)) return true;
             const known = nativeChildren.has(event.childSessionId);
             const child = nativeChild(event.childSessionId);
+            runtime.registerChildSessionId?.(event.childSessionId);
             if (event.type === "state") {
               // Only the announcement on the parent session sets ownership; a sender does not.
               child.parentSessionId = event.parentSessionId;

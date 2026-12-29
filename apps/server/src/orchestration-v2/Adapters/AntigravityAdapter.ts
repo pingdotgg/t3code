@@ -208,6 +208,7 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${options.instanceId}.log`,
             );
+      let activeProfileMcpLogFile = profileMcpLogFile;
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
@@ -215,7 +216,17 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
-            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+            ...(profileMcpLogFile === undefined
+              ? {}
+              : {
+                  profileMcpLogFile,
+                  onSharedProcessShard: (shardId) => {
+                    const ext = options.path.extname(profileMcpLogFile);
+                    const base =
+                      ext.length > 0 ? profileMcpLogFile.slice(0, -ext.length) : profileMcpLogFile;
+                    activeProfileMcpLogFile = `${base}-${shardId}${ext}`;
+                  },
+                }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
             eagerMcpServers: ["t3-code"],
@@ -226,7 +237,7 @@ export function makeAntigravityAcpAdapterFlavor(
         runtime.prompt(...args).pipe(
           Effect.catchTags({
             AcpProcessExitedError: (error) =>
-              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
+              diagnoseAntigravityExit(error, activeProfileMcpLogFile).pipe(
                 Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               ),
           }),
@@ -293,7 +304,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 stopProfileMcpWait = stopped;
                 const ready = yield* waitForAntigravityProfileMcpServers(
                   profileDirectory,
-                  profileMcpLogFile,
+                  activeProfileMcpLogFile ?? profileMcpLogFile,
                 ).pipe(
                   Effect.provideService(FileSystem.FileSystem, options.fileSystem),
                   Effect.provideService(Path.Path, options.path),

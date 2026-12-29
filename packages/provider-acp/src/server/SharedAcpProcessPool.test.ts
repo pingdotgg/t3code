@@ -686,3 +686,508 @@ it.live(
       }
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.live(
+  "routes mcp/connect by namespaced serverId, routes native child-session updates, preserves spawn.cwd isolation, and rejects stealing an active session",
+  () =>
+    Effect.gen(function* () {
+      const protocolScript = `
+const rl = require("node:readline").createInterface({ input: process.stdin, crlfDelay: Infinity });
+let nextSess = 0;
+let nextReq = 0;
+const sessions = new Map();
+const pendingReqs = new Map();
+const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id !== undefined && msg.method === undefined && pendingReqs.has(msg.id)) {
+    const fn = pendingReqs.get(msg.id);
+    pendingReqs.delete(msg.id);
+    fn(msg);
+    return;
+  }
+  if (msg.method === "initialize") {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {
+          sessionCapabilities: { close: {}, resume: {} },
+          mcpCapabilities: { acp: true },
+        },
+        agentInfo: { name: "proto-mock", version: process.pid + "@" + process.cwd() },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    const sessionId = "proto-" + process.pid + "-" + (++nextSess);
+    const acpServer = (msg.params.mcpServers || []).find((s) => s.type === "acp");
+    sessions.set(sessionId, { wireServerId: acpServer?.serverId });
+    send({ id: msg.id, result: { sessionId } });
+    return;
+  }
+  if (msg.method === "session/resume") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sessionId = msg.params.sessionId;
+    const text = msg.params.prompt?.[0]?.text ?? "";
+    const state = sessions.get(sessionId);
+    if (text === "TEST_MCP_CONNECT") {
+      const reqId = "mcp-req-" + (++nextReq);
+      pendingReqs.set(reqId, (resp) => {
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "connected:" + (resp.result?.connectionId || "err") },
+            },
+          },
+        });
+        send({ id: msg.id, result: { stopReason: "end_turn" } });
+      });
+      send({ id: reqId, method: "mcp/connect", params: { serverId: state.wireServerId } });
+      return;
+    }
+    if (text === "TEST_CHILD_UPDATE") {
+      const childId = "child-of-" + sessionId;
+      send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-" + sessionId,
+            status: "in_progress",
+            rawOutput: { childSessionId: childId },
+          },
+        },
+      });
+      send({
+        method: "session/update",
+        params: {
+          sessionId: childId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "from-child:" + childId },
+          },
+        },
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    if (text === "TEST_V2_SUBAGENT_UPDATE") {
+      const childId = "v2-child-of-" + sessionId;
+      send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "subagent_update",
+            sessionId: childId,
+            title: "worker",
+            state: { state: "running" },
+          },
+        },
+      });
+      send({
+        method: "session/update",
+        params: {
+          sessionId: childId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "from-v2-child:" + childId },
+          },
+        },
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    if (text === "TEST_ELICITATION_REQID") {
+      const reqId = "elicit-req-" + (++nextReq);
+      pendingReqs.set(reqId, (resp) => {
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "elicit:" + (resp.result?.action || "err") + ":" + (resp.result?.content?.who || "") },
+            },
+          },
+        });
+        send({ id: msg.id, result: { stopReason: "end_turn" } });
+      });
+      send({
+        id: reqId,
+        method: "elicitation/create",
+        params: {
+          mode: "form",
+          requestId: msg.id,
+          message: "Who handles this?",
+          requestedSchema: { type: "object", properties: { who: { type: "string" } } },
+        },
+      });
+      return;
+    }
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (msg.method === "session/close") {
+    if (msg.params.sessionId === "prov-leak-close-fail") {
+      send({ id: msg.id, error: { code: -32000, message: "close failed" } });
+      return;
+    }
+    sessions.delete(msg.params.sessionId);
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.id !== undefined) send({ id: msg.id, result: {} });
+});
+`;
+      const scopeA = yield* Scope.make();
+      const scopeB = yield* Scope.make();
+      const scopeOtherCwd = yield* Scope.make();
+      try {
+        const makeOpts = (
+          spawnCwd: string,
+          cwd: string,
+        ): AcpSessionRuntime.AcpSessionRuntimeOptions => ({
+          spawn: { command: process.execPath, args: ["-e", protocolScript], cwd: spawnCwd },
+          cwd,
+          acpMcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" } as any],
+          clientCapabilities: { elicitation: { form: {} } },
+          clientInfo: { name: "t3-test", version: "0.0.1" },
+          sharedProcessPoolKey: "pool-proto-fixes",
+          sharedProcessIdleMs: 50,
+        });
+
+        const [rtA, rtB, rtOther] = yield* Effect.all(
+          [
+            AcpSessionRuntime.make(makeOpts("/tmp", "/tmp/a")).pipe(
+              Effect.provideService(Scope.Scope, scopeA),
+            ),
+            AcpSessionRuntime.make(makeOpts("/tmp", "/tmp/b")).pipe(
+              Effect.provideService(Scope.Scope, scopeB),
+            ),
+            AcpSessionRuntime.make(makeOpts("/", "/tmp/c")).pipe(
+              Effect.provideService(Scope.Scope, scopeOtherCwd),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        const mcpConnectedA: Array<string> = [];
+        const mcpConnectedB: Array<string> = [];
+        const chunksA: Array<string> = [];
+        const chunksB: Array<string> = [];
+
+        yield* rtA.handleMcpConnect((req) =>
+          Effect.sync(() => {
+            mcpConnectedA.push(req.serverId);
+            return { connectionId: "conn-A" };
+          }),
+        );
+        yield* rtB.handleMcpConnect((req) =>
+          Effect.sync(() => {
+            mcpConnectedB.push(req.serverId);
+            return { connectionId: "conn-B" };
+          }),
+        );
+        yield* rtA.handleElicitation(() =>
+          Effect.succeed({ action: "accept" as const, content: { who: "lease-A" } }),
+        );
+        yield* rtB.handleElicitation(() =>
+          Effect.succeed({ action: "accept" as const, content: { who: "lease-B" } }),
+        );
+        yield* rtA.handleSessionUpdate((n) => {
+          const upd = n.update;
+          if (upd.sessionUpdate !== "agent_message_chunk" || upd.content.type !== "text") {
+            return Effect.void;
+          }
+          const text = upd.content.text;
+          return Effect.sync(() => {
+            chunksA.push(`${n.sessionId}|${text}`);
+          });
+        });
+        yield* rtB.handleSessionUpdate((n) => {
+          const upd = n.update;
+          if (upd.sessionUpdate !== "agent_message_chunk" || upd.content.type !== "text") {
+            return Effect.void;
+          }
+          const text = upd.content.text;
+          return Effect.sync(() => {
+            chunksB.push(`${n.sessionId}|${text}`);
+          });
+        });
+
+        const [stA, stB, stOther] = yield* Effect.all([rtA.start(), rtB.start(), rtOther.start()], {
+          concurrency: "unbounded",
+        });
+
+        // 1) Same spawn.cwd shares process and runs in spawn.cwd; distinct spawn.cwd gets separate process.
+        assert.equal(
+          stA.initializeResult.agentInfo?.version,
+          stB.initializeResult.agentInfo?.version,
+        );
+        assert.isTrue(stA.initializeResult.agentInfo?.version?.endsWith("@/tmp") ?? false);
+        assert.notEqual(
+          stA.initializeResult.agentInfo?.version,
+          stOther.initializeResult.agentInfo?.version,
+        );
+        assert.isTrue(stOther.initializeResult.agentInfo?.version?.endsWith("@/") ?? false);
+
+        // 2) mcp/connect routes strictly to the originating lease and restores original serverId "t3-code".
+        yield* rtA.prompt({ prompt: [{ type: "text", text: "TEST_MCP_CONNECT" }] });
+        yield* rtB.prompt({ prompt: [{ type: "text", text: "TEST_MCP_CONNECT" }] });
+        assert.deepEqual(mcpConnectedA, ["t3-code"]);
+        assert.deepEqual(mcpConnectedB, ["t3-code"]);
+        assert.isTrue(chunksA.some((c) => c.endsWith("|connected:conn-A")));
+        assert.isTrue(chunksB.some((c) => c.endsWith("|connected:conn-B")));
+
+        // 3) Native child-session notifications (tool_call_update and ACP v2 subagent_update) route exclusively to lease A.
+        yield* rtA.prompt({ prompt: [{ type: "text", text: "TEST_CHILD_UPDATE" }] });
+        const expectedChild = `child-of-${stA.sessionId}`;
+        assert.isTrue(chunksA.includes(`${expectedChild}|from-child:${expectedChild}`));
+        assert.isFalse(chunksB.some((c) => c.includes(expectedChild)));
+
+        yield* rtA.prompt({ prompt: [{ type: "text", text: "TEST_V2_SUBAGENT_UPDATE" }] });
+        const expectedV2Child = `v2-child-of-${stA.sessionId}`;
+        assert.isTrue(chunksA.includes(`${expectedV2Child}|from-v2-child:${expectedV2Child}`));
+        assert.isFalse(chunksB.some((c) => c.includes(expectedV2Child)));
+
+        // 4) Request-scoped elicitation referencing an outgoing numeric prompt requestId routes to the originating lease.
+        yield* Effect.all(
+          [
+            rtA.prompt({ prompt: [{ type: "text", text: "TEST_ELICITATION_REQID" }] }),
+            rtB.prompt({ prompt: [{ type: "text", text: "TEST_ELICITATION_REQID" }] }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.isTrue(chunksA.some((c) => c.endsWith("|elicit:accept:lease-A")));
+        assert.isTrue(chunksB.some((c) => c.endsWith("|elicit:accept:lease-B")));
+        assert.isFalse(chunksA.some((c) => c.includes("lease-B")));
+        assert.isFalse(chunksB.some((c) => c.includes("lease-A")));
+
+        // 5) Lease B attempting to resume Lease A's committed or child session is rejected cleanly.
+        const hijackExit = yield* Effect.exit(rtB.resumeSession(stA.sessionId));
+        assert.isTrue(Exit.isFailure(hijackExit));
+        const hijackChildExit = yield* Effect.exit(rtB.resumeSession(expectedV2Child));
+        assert.isTrue(Exit.isFailure(hijackChildExit));
+      } finally {
+        yield* Scope.close(scopeA, Exit.void);
+        yield* Scope.close(scopeB, Exit.void);
+        yield* Scope.close(scopeOtherCwd, Exit.void);
+        yield* closeSharedAcpProcesses("pool-proto-fixes");
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "rejects concurrent provisional resume on the same session and quarantines shard when provisional close fails",
+  () =>
+    Effect.gen(function* () {
+      const provScript = `
+const rl = require("node:readline").createInterface({ input: process.stdin, crlfDelay: Infinity });
+let nextSess = 0;
+const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 2,
+        capabilities: { session: {} },
+        info: { name: "prov-mock", version: String(process.pid) },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({ id: msg.id, result: { sessionId: "p-" + process.pid + "-" + (++nextSess) } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params.sessionId;
+    const childId = "v2-raw-child-of-" + sid;
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "subagent_update",
+          sessionId: childId,
+          title: "v2-worker",
+          state: { state: "running" },
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: childId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "from-v2-raw:" + childId },
+        },
+      },
+    });
+    send({ id: msg.id, result: {} });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/resume") {
+    const sid = msg.params.sessionId;
+    if (sid === "shared-prov-target") {
+      setTimeout(() => {
+        send({
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replay-ok" } },
+          },
+        });
+        send({ id: msg.id, result: {} });
+      }, 80);
+      return;
+    }
+    if (sid === "prov-close-fail-target") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "BOOM" } },
+        },
+      });
+      send({ id: msg.id, result: {} });
+      return;
+    }
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/close") {
+    if (msg.params.sessionId === "prov-close-fail-target") {
+      send({ id: msg.id, error: { code: -32000, message: "refused close" } });
+      return;
+    }
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.id !== undefined) send({ id: msg.id, result: {} });
+});
+`;
+      const scopeA = yield* Scope.make();
+      const scopeB = yield* Scope.make();
+      const scopeC = yield* Scope.make();
+      try {
+        const resumeStarted = yield* Deferred.make<void>();
+        const makeOpts = (
+          cwd: string,
+          withResumeSignal = false,
+        ): AcpSessionRuntime.AcpSessionRuntimeOptions => ({
+          spawn: { command: process.execPath, args: ["-e", provScript] },
+          cwd,
+          clientInfo: { name: "t3-test", version: "0.0.1" },
+          sharedProcessPoolKey: "pool-prov-quarantine",
+          sharedProcessIdleMs: 50,
+          ...(withResumeSignal
+            ? {
+                requestLogger: (ev) =>
+                  ev.method === "session/resume" && ev.status === "started"
+                    ? Deferred.succeed(resumeStarted, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+              }
+            : {}),
+        });
+        const [rtA, rtB] = yield* Effect.all(
+          [
+            AcpSessionRuntime.make(makeOpts("/tmp/pa", true)).pipe(
+              Effect.provideService(Scope.Scope, scopeA),
+            ),
+            AcpSessionRuntime.make(makeOpts("/tmp/pb")).pipe(
+              Effect.provideService(Scope.Scope, scopeB),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const chunksA: Array<string> = [];
+        const chunksB: Array<string> = [];
+        yield* rtA.handleSessionUpdate((n) => {
+          const upd = n.update;
+          if (upd.sessionUpdate !== "agent_message_chunk" || upd.content.type !== "text") {
+            return Effect.void;
+          }
+          const text = upd.content.text;
+          return Effect.sync(() => {
+            chunksA.push(text);
+          });
+        });
+        yield* rtB.handleSessionUpdate((n) => {
+          const upd = n.update;
+          if (upd.sessionUpdate !== "agent_message_chunk" || upd.content.type !== "text") {
+            return Effect.void;
+          }
+          const text = upd.content.text;
+          return text === "BOOM"
+            ? Effect.die("handler-defect-during-provisional-drain")
+            : Effect.sync(() => {
+                chunksB.push(text);
+              });
+        });
+
+        const [stA, stB] = yield* Effect.all([rtA.start(), rtB.start()], {
+          concurrency: "unbounded",
+        });
+        assert.equal(
+          stA.initializeResult.agentInfo?.version,
+          stB.initializeResult.agentInfo?.version,
+        );
+        const initialPid = stA.initializeResult.agentInfo?.version;
+
+        // 1) Lease A starts resuming "shared-prov-target"; concurrent resume from Lease B must fail
+        // immediately without clobbering Lease A's provisional ownership or losing replay updates.
+        const resumeAFiber = yield* Effect.forkChild(rtA.resumeSession("shared-prov-target"));
+        yield* Deferred.await(resumeStarted);
+        const concurrentResumeBExit = yield* Effect.exit(rtB.resumeSession("shared-prov-target"));
+        assert.isTrue(Exit.isFailure(concurrentResumeBExit));
+        yield* Fiber.join(resumeAFiber);
+        assert.deepEqual(chunksA, ["replay-ok"]);
+        assert.deepEqual(chunksB, []);
+
+        // 1b) ACP v2 subagent_update decoded as _t3_unknown.raw.sessionId routes child updates to Lease A.
+        yield* rtA.prompt({ prompt: [{ type: "text", text: "SPAWN_V2_RAW_CHILD" }] });
+        assert.isTrue(chunksA.includes("from-v2-raw:v2-raw-child-of-shared-prov-target"));
+        assert.isFalse(chunksB.some((c) => c.includes("v2-raw-child-of-shared-prov-target")));
+
+        // 2) Lease B resumes "prov-close-fail-target"; its update worker dies during drain AFTER
+        // session/resume activated on the agent, and session/close fails -> shard must be quarantined
+        // so Lease C spawns a fresh process instead of joining the leaked shard.
+        const failedResumeExit = yield* Effect.exit(rtB.resumeSession("prov-close-fail-target"));
+        assert.isTrue(Exit.isFailure(failedResumeExit));
+
+        const rtC = yield* AcpSessionRuntime.make(makeOpts("/tmp/pc")).pipe(
+          Effect.provideService(Scope.Scope, scopeC),
+        );
+        const stC = yield* rtC.start();
+        assert.notEqual(stC.initializeResult.agentInfo?.version, initialPid);
+      } finally {
+        yield* Scope.close(scopeA, Exit.void);
+        yield* Scope.close(scopeB, Exit.void);
+        yield* Scope.close(scopeC, Exit.void);
+        yield* closeSharedAcpProcesses("pool-prov-quarantine");
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

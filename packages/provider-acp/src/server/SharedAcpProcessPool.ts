@@ -61,9 +61,9 @@ function parseMaxSessionsPerProcess(explicit: number | undefined, env: NodeJS.Pr
     return explicit;
   }
   const raw = env.T3CODE_ACP_MAX_SESSIONS_PER_PROCESS?.trim();
-  if (raw) {
+  if (raw && /^[1-9]\d*$/.test(raw)) {
     const parsed = Number.parseInt(raw, 10);
-    if (Number.isInteger(parsed) && parsed >= 1) {
+    if (Number.isSafeInteger(parsed) && parsed >= 1) {
       return parsed;
     }
   }
@@ -109,6 +109,7 @@ function computePoolKey(
   namespace: string,
   command: string,
   args: ReadonlyArray<string>,
+  spawnCwd: string | undefined,
   env: NodeJS.ProcessEnv | undefined,
   extendEnv: boolean,
   options: AcpSessionRuntimeOptions,
@@ -119,6 +120,7 @@ function computePoolKey(
       namespace,
       command,
       args,
+      spawnCwd: spawnCwd ?? null,
       extendEnv,
       env: env ?? null,
       clientInfo: options.clientInfo,
@@ -131,6 +133,144 @@ function computePoolKey(
     }),
   );
   return `${namespace}:${hash.digest("hex")}`;
+}
+
+function collectAnnouncedChildSessionIds(
+  notification: EffectAcpSchema.SessionNotification,
+): string[] {
+  const found: string[] = [];
+  const push = (value: unknown) => {
+    if (typeof value === "string" && value.length > 0 && value !== notification.sessionId) {
+      found.push(value);
+    }
+  };
+  const inspectRecord = (obj: unknown) => {
+    if (typeof obj !== "object" || obj === null) return;
+    const rec = obj as Record<string, unknown>;
+    push(rec.childSessionId);
+    push(rec.child_session_id);
+    push(rec.conversationId);
+    push(rec.conversation_id);
+    if (typeof rec._meta === "object" && rec._meta !== null) {
+      const meta = rec._meta as Record<string, unknown>;
+      push(meta.childSessionId);
+      push(meta.child_session_id);
+    }
+  };
+  const inspectContentItem = (item: unknown) => {
+    inspectRecord(item);
+    if (typeof item !== "object" || item === null) return;
+    const itemRec = item as Record<string, unknown>;
+    if (itemRec.type === "session_reference" || itemRec.type === "subagent_ref") {
+      push(itemRec.sessionId);
+    } else if (itemRec.type === "_t3_unknown") {
+      inspectRecord(itemRec.raw);
+      if (typeof itemRec.raw === "object" && itemRec.raw !== null) {
+        const rawRec = itemRec.raw as Record<string, unknown>;
+        const originalType =
+          typeof itemRec.originalType === "string"
+            ? itemRec.originalType
+            : typeof rawRec.type === "string"
+              ? rawRec.type
+              : undefined;
+        if (originalType === "session_reference" || originalType === "subagent_ref") {
+          push(rawRec.sessionId);
+        }
+      }
+    } else if (itemRec.type === "content" && itemRec.content !== undefined) {
+      inspectContentItem(itemRec.content);
+    }
+  };
+  inspectRecord(notification);
+  inspectRecord(notification.update);
+  const update = notification.update as Record<string, unknown>;
+  if (update.sessionUpdate === "subagent_update") {
+    push(update.sessionId);
+  } else if (
+    update.sessionUpdate === "session_message" &&
+    update.senderSessionId === notification.sessionId
+  ) {
+    push(update.recipientSessionId);
+  } else if (update.sessionUpdate === "_t3_unknown") {
+    const raw = update.raw;
+    inspectRecord(raw);
+    if (typeof raw === "object" && raw !== null) {
+      const rawRec = raw as Record<string, unknown>;
+      const original =
+        typeof update.originalSessionUpdate === "string"
+          ? update.originalSessionUpdate
+          : typeof rawRec.sessionUpdate === "string"
+            ? rawRec.sessionUpdate
+            : undefined;
+      if (original === "subagent_update") {
+        push(rawRec.sessionId);
+      } else if (
+        original === "session_message" &&
+        rawRec.senderSessionId === notification.sessionId
+      ) {
+        push(rawRec.recipientSessionId);
+      }
+    }
+  } else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+    inspectRecord(update.rawOutput);
+    inspectRecord(update.rawInput);
+    if (Array.isArray(update.content)) {
+      for (const item of update.content) {
+        inspectContentItem(item);
+      }
+    }
+  }
+  return found;
+}
+
+function extractParentSessionId(
+  notification: EffectAcpSchema.SessionNotification,
+): string | undefined {
+  const topMeta = (notification as { readonly _meta?: Record<string, unknown> })._meta;
+  const updMeta = (notification.update as { readonly _meta?: Record<string, unknown> })._meta;
+  const candidate =
+    topMeta?.parentSessionId ??
+    topMeta?.parent_session_id ??
+    updMeta?.parentSessionId ??
+    updMeta?.parent_session_id;
+  if (
+    typeof candidate === "string" &&
+    candidate.length > 0 &&
+    candidate !== notification.sessionId
+  ) {
+    return candidate;
+  }
+  const update = notification.update as Record<string, unknown>;
+  if (
+    update.sessionUpdate === "session_message" &&
+    typeof update.senderSessionId === "string" &&
+    update.senderSessionId.length > 0 &&
+    update.senderSessionId !== notification.sessionId
+  ) {
+    return update.senderSessionId;
+  }
+  if (
+    update.sessionUpdate === "_t3_unknown" &&
+    typeof update.raw === "object" &&
+    update.raw !== null
+  ) {
+    const rawRec = update.raw as Record<string, unknown>;
+    const original =
+      typeof update.originalSessionUpdate === "string"
+        ? update.originalSessionUpdate
+        : typeof rawRec.sessionUpdate === "string"
+          ? rawRec.sessionUpdate
+          : undefined;
+    if (
+      original === "session_message" &&
+      typeof rawRec.senderSessionId === "string" &&
+      rawRec.senderSessionId.length > 0 &&
+      rawRec.senderSessionId !== notification.sessionId
+    ) {
+      return rawRec.senderSessionId;
+    }
+  }
+  return undefined;
 }
 
 function formatConfigOptionValue(value: string | boolean): string {
@@ -370,6 +510,7 @@ interface SharedProcessSlot {
 
 interface SharedAcpProcess {
   readonly poolKey: string;
+  readonly shardId: string;
   readonly scope: Scope.Closeable;
   readonly acp: EffectAcpClient.AcpClient["Service"];
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
@@ -380,8 +521,17 @@ interface SharedAcpProcess {
   readonly leases: Set<LeaseHandlers>;
   readonly leasesBySessionId: Map<string, LeaseHandlers>;
   readonly provisionalLeasesBySessionId: Map<string, LeaseHandlers>;
+  readonly childLeasesBySessionId: Map<string, LeaseHandlers>;
+  readonly closingSessionCounts: Map<string, number>;
+  readonly leakedSessionIds: Set<string>;
+  readonly mcpServersByWireId: Map<
+    string,
+    { readonly lease: LeaseHandlers; readonly originalServerId: string }
+  >;
+  readonly toolCallOwners: Map<string, LeaseHandlers>;
   readonly mcpConnections: Map<string, LeaseHandlers>;
   readonly requestOwners: Map<string, LeaseHandlers>;
+  readonly outgoingRequestOwners: Map<string, LeaseHandlers>;
   readonly pendingMetadata: Array<EffectAcpSchema.SessionNotification>;
   readonly idleCloseMs: number;
   readonly retire: (error: EffectAcpErrors.AcpError) => Effect.Effect<void>;
@@ -393,6 +543,7 @@ interface SharedAcpProcess {
   ) => Effect.Effect<EffectAcpErrors.AcpError>;
   idleFiber: Fiber.Fiber<void, never> | undefined;
   pendingAcquires: number;
+  nextLeaseTag: number;
   closed: boolean;
   authenticated: boolean;
   readonly authLock: Semaphore.Semaphore;
@@ -463,18 +614,22 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope;
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const shardId = NodeCrypto.randomUUID().slice(0, 8);
   if (options.onBeforeSharedSpawn !== undefined) {
-    yield* options.onBeforeSharedSpawn().pipe(Effect.ignore);
+    yield* options.onBeforeSharedSpawn(shardId).pipe(Effect.ignore);
   }
+  const effectiveSpawn = options.resolveSharedSpawn
+    ? options.resolveSharedSpawn(shardId)
+    : options.spawn;
   const processScope = yield* Scope.make();
   let published = false;
   return yield* Effect.gen(function* () {
-    const extendEnv = options.spawn.extendEnv ?? options.spawn.env === undefined;
-    const sanitizedEnv = sanitizeSharedProcessEnv(options.spawn.env);
+    const extendEnv = effectiveSpawn.extendEnv ?? effectiveSpawn.env === undefined;
+    const sanitizedEnv = sanitizeSharedProcessEnv(effectiveSpawn.env);
     const spawnCommand =
-      options.spawn.shell === false
-        ? { command: options.spawn.command, args: options.spawn.args, shell: false }
-        : yield* resolveSpawnCommand(options.spawn.command, options.spawn.args, {
+      effectiveSpawn.shell === false
+        ? { command: effectiveSpawn.command, args: effectiveSpawn.args, shell: false }
+        : yield* resolveSpawnCommand(effectiveSpawn.command, effectiveSpawn.args, {
             ...(sanitizedEnv ? { env: sanitizedEnv } : {}),
             extendEnv,
           });
@@ -496,6 +651,7 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
     const child = yield* spawner
       .spawn(
         ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
+          ...(effectiveSpawn.cwd !== undefined ? { cwd: effectiveSpawn.cwd } : {}),
           ...(sanitizedEnv || scopedLaunch.env
             ? { env: { ...sanitizedEnv, ...scopedLaunch.env } }
             : {}),
@@ -509,7 +665,7 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
         Effect.mapError(
           (cause) =>
             new EffectAcpErrors.AcpSpawnError({
-              command: options.spawn.command,
+              command: effectiveSpawn.command,
               cause,
             }),
         ),
@@ -536,8 +692,17 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
     const leases = new Set<LeaseHandlers>();
     const leasesBySessionId = new Map<string, LeaseHandlers>();
     const provisionalLeasesBySessionId = new Map<string, LeaseHandlers>();
+    const childLeasesBySessionId = new Map<string, LeaseHandlers>();
+    const closingSessionCounts = new Map<string, number>();
+    const leakedSessionIds = new Set<string>();
+    const mcpServersByWireId = new Map<
+      string,
+      { readonly lease: LeaseHandlers; readonly originalServerId: string }
+    >();
+    const toolCallOwners = new Map<string, LeaseHandlers>();
     const mcpConnections = new Map<string, LeaseHandlers>();
     const requestOwners = new Map<string, LeaseHandlers>();
+    const outgoingRequestOwners = new Map<string, LeaseHandlers>();
     const pendingMetadata: Array<EffectAcpSchema.SessionNotification> = [];
     let shuttingDown = false;
 
@@ -657,7 +822,9 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
     const leaseForSession = (sessionId: string | undefined): LeaseHandlers | undefined =>
       sessionId === undefined
         ? undefined
-        : (leasesBySessionId.get(sessionId) ?? provisionalLeasesBySessionId.get(sessionId));
+        : (leasesBySessionId.get(sessionId) ??
+          provisionalLeasesBySessionId.get(sessionId) ??
+          childLeasesBySessionId.get(sessionId));
 
     const dispatchLeaseRequest = <A>(
       lease: LeaseHandlers | undefined,
@@ -677,16 +844,51 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
       ).pipe(Effect.andThen(effect));
     };
 
-    // Demux all agent-to-client notifications strictly by sessionId without blocking the shared reader.
+    // Demux all agent-to-client notifications strictly by sessionId (including native subagent
+    // child sessions) without blocking the shared reader.
     yield* acp.handleSessionUpdate((notification) =>
       Effect.sync(() => {
-        const lease = leaseForSession(notification.sessionId);
+        let lease = leaseForSession(notification.sessionId);
+        if (lease === undefined) {
+          const parentSessionId = extractParentSessionId(notification);
+          if (parentSessionId !== undefined) {
+            lease = leaseForSession(parentSessionId);
+            if (lease !== undefined) {
+              childLeasesBySessionId.set(notification.sessionId, lease);
+            }
+          }
+        }
         if (lease === undefined) {
           if (isStartupMetadataUpdate(notification)) {
             pendingMetadata.push(notification);
             if (pendingMetadata.length > maxStartupMetadataUpdates) pendingMetadata.shift();
           }
           return;
+        }
+        for (const childId of collectAnnouncedChildSessionIds(notification)) {
+          if (
+            !leasesBySessionId.has(childId) &&
+            !provisionalLeasesBySessionId.has(childId) &&
+            !childLeasesBySessionId.has(childId) &&
+            !closingSessionCounts.has(childId) &&
+            !leakedSessionIds.has(childId)
+          ) {
+            childLeasesBySessionId.set(childId, lease);
+          }
+        }
+        if (
+          notification.update.sessionUpdate === "tool_call" ||
+          notification.update.sessionUpdate === "tool_call_update"
+        ) {
+          const toolCallId = notification.update.toolCallId;
+          const status = notification.update.status;
+          if (typeof toolCallId === "string" && toolCallId.length > 0) {
+            if (status === "completed" || status === "failed") {
+              toolCallOwners.delete(toolCallId);
+            } else {
+              toolCallOwners.set(toolCallId, lease);
+            }
+          }
         }
         lease.enqueueSessionUpdate(notification);
       }),
@@ -702,16 +904,41 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
       ),
     );
     yield* acp.handleElicitation((request, context) => {
-      const sessionId =
-        "sessionId" in request && typeof request.sessionId === "string"
-          ? request.sessionId
+      const reqRecord = request as Record<string, unknown>;
+      const meta =
+        typeof reqRecord._meta === "object" && reqRecord._meta !== null
+          ? (reqRecord._meta as Record<string, unknown>)
           : undefined;
-      return dispatchLeaseRequest(
-        leaseForSession(sessionId),
-        "elicitation/create",
-        request,
-        context,
-        (lease) => lease.elicitation?.(request, context),
+      const sessionId =
+        typeof reqRecord.sessionId === "string"
+          ? reqRecord.sessionId
+          : typeof meta?.sessionId === "string"
+            ? meta.sessionId
+            : undefined;
+      const rawRequestId = reqRecord.requestId;
+      const hasRequestId = typeof rawRequestId === "string" || typeof rawRequestId === "number";
+      const requestIdentity = hasRequestId
+        ? EffectAcpProtocol.acpRequestIdentity(rawRequestId)
+        : undefined;
+      const outgoingOwner = hasRequestId
+        ? outgoingRequestOwners.get(String(rawRequestId))
+        : undefined;
+      const incomingOwner =
+        requestIdentity !== undefined ? requestOwners.get(requestIdentity) : undefined;
+      const toolCallId =
+        typeof reqRecord.toolCallId === "string"
+          ? reqRecord.toolCallId
+          : typeof meta?.toolCallId === "string"
+            ? meta.toolCallId
+            : undefined;
+      const resolvedLease =
+        leaseForSession(sessionId) ??
+        outgoingOwner ??
+        incomingOwner ??
+        (toolCallId !== undefined ? toolCallOwners.get(toolCallId) : undefined) ??
+        (leases.size === 1 ? leases.values().next().value : undefined);
+      return dispatchLeaseRequest(resolvedLease, "elicitation/create", request, context, (lease) =>
+        lease.elicitation?.(request, context),
       );
     });
     yield* acp.handleElicitationComplete((notification) => {
@@ -788,21 +1015,24 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
       ),
     );
     yield* acp.handleMcpConnect((request, context) => {
+      const wireServerId = (request as { readonly serverId?: string }).serverId;
+      const wireEntry =
+        typeof wireServerId === "string" ? mcpServersByWireId.get(wireServerId) : undefined;
       const sessionId = (request as { readonly sessionId?: string }).sessionId;
-      return dispatchLeaseRequest(
-        leaseForSession(sessionId),
-        "mcp/connect",
-        request,
-        context,
-        (lease) =>
-          lease.mcpConnect?.(request, context).pipe(
-            Effect.tap((response) =>
-              Effect.sync(() => {
-                const connectionId = (response as { readonly connectionId?: string }).connectionId;
-                if (connectionId !== undefined) mcpConnections.set(connectionId, lease);
-              }),
-            ),
+      const targetLease = wireEntry?.lease ?? leaseForSession(sessionId);
+      const forwardedRequest =
+        wireEntry !== undefined
+          ? ({ ...request, serverId: wireEntry.originalServerId } as typeof request)
+          : request;
+      return dispatchLeaseRequest(targetLease, "mcp/connect", forwardedRequest, context, (lease) =>
+        lease.mcpConnect?.(forwardedRequest, context).pipe(
+          Effect.tap((response) =>
+            Effect.sync(() => {
+              const connectionId = (response as { readonly connectionId?: string }).connectionId;
+              if (connectionId !== undefined) mcpConnections.set(connectionId, lease);
+            }),
           ),
+        ),
       );
     });
     yield* acp.handleMcpMessage((request, context) =>
@@ -924,6 +1154,7 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
 
     const sharedProcess: SharedAcpProcess = {
       poolKey,
+      shardId,
       scope: processScope,
       acp,
       initializeResult,
@@ -934,8 +1165,14 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
       leases,
       leasesBySessionId,
       provisionalLeasesBySessionId,
+      childLeasesBySessionId,
+      closingSessionCounts,
+      leakedSessionIds,
+      mcpServersByWireId,
+      toolCallOwners,
       mcpConnections,
       requestOwners,
+      outgoingRequestOwners,
       pendingMetadata,
       idleCloseMs: options.sharedProcessIdleMs ?? DEFAULT_SHARED_IDLE_CLOSE_MS,
       retire,
@@ -943,6 +1180,7 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
       enrichProcessExitWithStderr,
       idleFiber: undefined,
       pendingAcquires: 0,
+      nextLeaseTag: 1,
       closed: false,
       authenticated: false,
       authLock,
@@ -965,12 +1203,23 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   > {
+    const hasPerSessionMcpTransport =
+      (options.httpMcpServers?.length ?? 0) > 0 ||
+      (options.acpMcpServers?.length ?? 0) > 0 ||
+      (options.mcpServers?.length ?? 0) > 0;
+    // If a session relies solely on process-env terminal MCP fallback (no per-session MCP server
+    // list delivered via session/new), keep it dedicated so stripping per-session env cannot drop
+    // its only T3 MCP channel.
+    if (options.spawn.env?.T3_ACP_MCP_NODE && !hasPerSessionMcpTransport) {
+      return Option.none();
+    }
     const extendEnv = options.spawn.extendEnv ?? options.spawn.env === undefined;
     const sanitizedEnv = sanitizeSharedProcessEnv(options.spawn.env);
     const poolKey = computePoolKey(
       options.sharedProcessPoolKey,
       options.spawn.command,
       options.spawn.args,
+      options.spawn.cwd,
       sanitizedEnv,
       extendEnv,
       options,
@@ -1012,6 +1261,10 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
                 !process.closed
               ) {
                 yield* clearIdleFiber(process);
+                if (slot.invalidated) {
+                  yield* process.closeProcess();
+                  return;
+                }
                 process.idleFiber = yield* Effect.sleep(Duration.millis(process.idleCloseMs)).pipe(
                   Effect.andThen(
                     Effect.suspend(() => {
@@ -1179,10 +1432,13 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
 
     const {
       process: shared,
+      slot: ownedSlot,
       leaseScope,
       releasePendingAcquire,
       releaseSlotReservation,
     } = acquiredLease;
+    options.onSharedProcessShard?.(shared.shardId);
+    const leaseMcpPrefix = `l${shared.nextLeaseTag++}:`;
     const eventQueue = yield* Queue.unbounded<AcpSessionRuntimeEvent>();
     const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
     const configOptionsRef = yield* SubscriptionRef.make(sessionConfigOptionsFromSetup(undefined));
@@ -1214,6 +1470,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
     const configOptionUpdates = yield* Ref.make(0);
     let ownedSessionId: string | undefined;
     let provisionalSessionId: string | undefined;
+    let activatedProvisionalSessionId: string | undefined;
 
     const removeInFlightPrompt = (prompt: AcpActivePrompt) =>
       Ref.update(inFlightPromptsRef, (current) => {
@@ -1421,6 +1678,32 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
       },
     );
 
+    const isOwnedByOtherLease = (sessionId: string): boolean => {
+      const existingOwner =
+        shared.leasesBySessionId.get(sessionId) ??
+        shared.provisionalLeasesBySessionId.get(sessionId) ??
+        shared.childLeasesBySessionId.get(sessionId);
+      return existingOwner !== undefined && existingOwner !== leaseHandlers;
+    };
+
+    const isSessionClosingOrLeaked = (sessionId: string): boolean =>
+      (shared.closingSessionCounts.get(sessionId) ?? 0) > 0 ||
+      shared.leakedSessionIds.has(sessionId);
+
+    const ensureSessionNotOwnedByOtherLease = (sessionId: string) => {
+      if (isOwnedByOtherLease(sessionId) || isSessionClosingOrLeaked(sessionId)) {
+        return Effect.fail(
+          new EffectAcpErrors.AcpTransportError({
+            detail: isSessionClosingOrLeaked(sessionId)
+              ? `Shared ACP session "${sessionId}" is currently closing or unavailable.`
+              : `Shared ACP session "${sessionId}" is already owned by another active lease.`,
+            cause: undefined,
+          }),
+        );
+      }
+      return Effect.void;
+    };
+
     const addProvisionalSession = (nextSessionId: string) => {
       if (
         provisionalSessionId !== undefined &&
@@ -1430,11 +1713,29 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         shared.provisionalLeasesBySessionId.delete(provisionalSessionId);
       }
       provisionalSessionId = nextSessionId;
-      // Never overwrite a committed owner in leasesBySessionId during provisional activation.
-      if (!shared.leasesBySessionId.has(nextSessionId)) {
+      // Never overwrite a committed, provisional, child, or closing/leaked session belonging to another lease.
+      if (!isOwnedByOtherLease(nextSessionId) && !isSessionClosingOrLeaked(nextSessionId)) {
         shared.provisionalLeasesBySessionId.set(nextSessionId, leaseHandlers);
       }
     };
+
+    const claimProvisionalSession = (
+      nextSessionId: string,
+    ): Effect.Effect<void, EffectAcpErrors.AcpError> =>
+      Effect.suspend(() => {
+        if (isOwnedByOtherLease(nextSessionId) || isSessionClosingOrLeaked(nextSessionId)) {
+          return Effect.fail(
+            new EffectAcpErrors.AcpTransportError({
+              detail: isSessionClosingOrLeaked(nextSessionId)
+                ? `Shared ACP session "${nextSessionId}" is currently closing or unavailable.`
+                : `Shared ACP session "${nextSessionId}" is already owned by another active lease.`,
+              cause: undefined,
+            }),
+          );
+        }
+        addProvisionalSession(nextSessionId);
+        return Effect.void;
+      });
 
     const clearProvisionalSession = (sessionId: string) => {
       if (provisionalSessionId === sessionId) {
@@ -1444,6 +1745,71 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         shared.provisionalLeasesBySessionId.delete(sessionId);
       }
     };
+
+    const quarantineSharedSlot = Effect.fn("SharedAcpProcessPool.quarantineSharedSlot")(
+      function* () {
+        ownedSlot.invalidated = true;
+        evictSlot(poolKey, ownedSlot);
+        if (shared.leases.size === 0 && shared.pendingAcquires === 0) {
+          yield* shared.closeProcess();
+        }
+      },
+    );
+
+    const closeSessionSafely = (
+      sessionId: string,
+      closeOptions?: { readonly alreadyCounted?: boolean },
+    ): Effect.Effect<boolean> =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (closeOptions?.alreadyCounted !== true) {
+            shared.closingSessionCounts.set(
+              sessionId,
+              (shared.closingSessionCounts.get(sessionId) ?? 0) + 1,
+            );
+          }
+          const closeExit = yield* shared.acp.agent
+            .closeSession({ sessionId })
+            .pipe(Effect.timeoutOption(closeSessionTimeout), Effect.exit);
+          const remaining = (shared.closingSessionCounts.get(sessionId) ?? 1) - 1;
+          if (remaining <= 0) {
+            shared.closingSessionCounts.delete(sessionId);
+          } else {
+            shared.closingSessionCounts.set(sessionId, remaining);
+          }
+          if (Exit.isFailure(closeExit) || Option.isNone(closeExit.value)) {
+            // Permanently mark leaked sessions on this quarantined shard so even a concurrent
+            // successful close or lease finalizer cannot clear the block.
+            shared.leakedSessionIds.add(sessionId);
+            return false;
+          }
+          return !shared.leakedSessionIds.has(sessionId);
+        }),
+      );
+
+    const closeUncommittedProvisionalSession = (sessionId: string) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (activatedProvisionalSessionId === sessionId) {
+            if (
+              !shared.closed &&
+              Option.isNone(yield* Ref.get(shared.terminationErrorRef)) &&
+              !isOwnedByOtherLease(sessionId) &&
+              !isSessionClosingOrLeaked(sessionId) &&
+              shared.leasesBySessionId.get(sessionId) === undefined
+            ) {
+              if (!(yield* closeSessionSafely(sessionId))) {
+                // Quarantine the shard so no new leases join a process with a leaked session.
+                yield* quarantineSharedSlot();
+              }
+            }
+            if (activatedProvisionalSessionId === sessionId) {
+              activatedProvisionalSessionId = undefined;
+            }
+          }
+          clearProvisionalSession(sessionId);
+        }),
+      );
 
     const commitSessionId = (nextSessionId: string): string | undefined => {
       const previousSessionId = ownedSessionId;
@@ -1457,6 +1823,9 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         shared.provisionalLeasesBySessionId.delete(nextSessionId);
       }
       provisionalSessionId = undefined;
+      if (activatedProvisionalSessionId === nextSessionId) {
+        activatedProvisionalSessionId = undefined;
+      }
       if (
         previousSessionId !== undefined &&
         previousSessionId !== nextSessionId &&
@@ -1483,10 +1852,16 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         pendingBarriers.clear();
         const sessionToClose = ownedSessionId;
         const provisionalToClear = provisionalSessionId;
+        const uncommittedToClose = activatedProvisionalSessionId;
         ownedSessionId = undefined;
         provisionalSessionId = undefined;
-        if (
+        activatedProvisionalSessionId = undefined;
+        const stillOwnsSession =
           sessionToClose !== undefined &&
+          shared.leasesBySessionId.get(sessionToClose) === leaseHandlers;
+        let closeLeaked = false;
+        if (
+          stillOwnsSession &&
           !shared.closed &&
           Option.isNone(yield* Ref.get(shared.terminationErrorRef))
         ) {
@@ -1500,15 +1875,25 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
               discard: true,
             }).pipe(Effect.ignore);
           }
-          yield* shared.acp.agent
-            .closeSession({ sessionId: sessionToClose })
-            .pipe(Effect.timeoutOption(closeSessionTimeout), Effect.ignore);
+          if (!(yield* closeSessionSafely(sessionToClose))) {
+            closeLeaked = true;
+          }
         }
         if (
-          sessionToClose !== undefined &&
-          shared.leasesBySessionId.get(sessionToClose) === leaseHandlers
+          uncommittedToClose !== undefined &&
+          uncommittedToClose !== sessionToClose &&
+          !shared.closed &&
+          Option.isNone(yield* Ref.get(shared.terminationErrorRef)) &&
+          !isOwnedByOtherLease(uncommittedToClose) &&
+          !isSessionClosingOrLeaked(uncommittedToClose) &&
+          shared.leasesBySessionId.get(uncommittedToClose) === undefined
         ) {
-          shared.leasesBySessionId.delete(sessionToClose);
+          if (!(yield* closeSessionSafely(uncommittedToClose))) {
+            closeLeaked = true;
+          }
+        }
+        for (const [sid, owner] of shared.leasesBySessionId) {
+          if (owner === leaseHandlers) shared.leasesBySessionId.delete(sid);
         }
         if (
           provisionalToClear !== undefined &&
@@ -1516,14 +1901,30 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         ) {
           shared.provisionalLeasesBySessionId.delete(provisionalToClear);
         }
+        for (const [childId, owner] of shared.childLeasesBySessionId) {
+          if (owner === leaseHandlers) shared.childLeasesBySessionId.delete(childId);
+        }
+        for (const [wireServerId, entry] of shared.mcpServersByWireId) {
+          if (entry.lease === leaseHandlers) shared.mcpServersByWireId.delete(wireServerId);
+        }
+        for (const [toolCallId, owner] of shared.toolCallOwners) {
+          if (owner === leaseHandlers) shared.toolCallOwners.delete(toolCallId);
+        }
         for (const [connId, owner] of shared.mcpConnections) {
           if (owner === leaseHandlers) shared.mcpConnections.delete(connId);
         }
         for (const [reqId, owner] of shared.requestOwners) {
           if (owner === leaseHandlers) shared.requestOwners.delete(reqId);
         }
+        for (const [reqId, owner] of shared.outgoingRequestOwners) {
+          if (owner === leaseHandlers) shared.outgoingRequestOwners.delete(reqId);
+        }
         shared.leases.delete(leaseHandlers);
         releaseSlotReservation();
+        if (closeLeaked) {
+          // Quarantine a shared process that failed to close a session so no new leases join it.
+          yield* quarantineSharedSlot();
+        }
       }),
     );
 
@@ -1562,6 +1963,29 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         }),
       );
 
+    const trackOutgoingRequest = <A>(
+      effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
+    ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
+      Effect.suspend(() => {
+        const trackedKeys: Array<string> = [];
+        return effect.pipe(
+          Effect.provideService(EffectAcpProtocol.AcpOutgoingRequestId, (requestId) => {
+            const key = String(requestId);
+            trackedKeys.push(key);
+            shared.outgoingRequestOwners.set(key, leaseHandlers);
+          }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              for (const key of trackedKeys) {
+                if (shared.outgoingRequestOwners.get(key) === leaseHandlers) {
+                  shared.outgoingRequestOwners.delete(key);
+                }
+              }
+            }),
+          ),
+        );
+      });
+
     const runLoggedRequest = <A>(
       method: string,
       payload: unknown,
@@ -1569,7 +1993,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
     ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
       logRequest({ method, payload, status: "started" }).pipe(
         Effect.flatMap(() =>
-          effect.pipe(
+          trackOutgoingRequest(effect).pipe(
             Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
               Ref.get(shared.terminationErrorRef).pipe(
                 Effect.flatMap(
@@ -1615,9 +2039,27 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
           : mcpCapabilities?.http === true && httpServers.length > 0
             ? httpServers
             : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
-      return acceptsHttpMcpServers(initializeResult, options.acceptsUnadvertisedHttpMcp)
+      const filtered = acceptsHttpMcpServers(initializeResult, options.acceptsUnadvertisedHttpMcp)
         ? selected
         : selected.filter((server) => !("type" in server) || server.type !== "http");
+      // Namespace ACP-transport MCP serverIds per lease so mcp/connect routes strictly to the
+      // originating lease even when every session advertises the same logical serverId ("t3-code").
+      return filtered.map((server) => {
+        if (
+          "type" in server &&
+          server.type === "acp" &&
+          "serverId" in server &&
+          typeof server.serverId === "string"
+        ) {
+          const wireServerId = `${leaseMcpPrefix}${server.serverId}`;
+          shared.mcpServersByWireId.set(wireServerId, {
+            lease: leaseHandlers,
+            originalServerId: server.serverId,
+          });
+          return { ...server, serverId: wireServerId };
+        }
+        return server;
+      });
     };
 
     const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
@@ -1639,7 +2081,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
     ): Effect.Effect<EffectAcpSchema.LoadSessionResponse, EffectAcpErrors.AcpError> =>
       sessionLoadSemaphore.withPermits(1)(
         Effect.gen(function* () {
-          addProvisionalSession(loadPayload.sessionId);
+          yield* claimProvisionalSession(loadPayload.sessionId);
           yield* Ref.set(
             sessionLoadGateRef,
             Option.some({
@@ -1660,7 +2102,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
             }
           });
           const response = yield* Effect.raceFirst(
-            shared.acp.agent.loadSession(loadPayload),
+            trackOutgoingRequest(shared.acp.agent.loadSession(loadPayload)),
             replayWentIdle.pipe(
               Effect.andThen(
                 Effect.fail(
@@ -1686,6 +2128,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
               logRequest({ method: "session/load", payload: loadPayload, status: "failed", cause }),
             ),
           );
+          activatedProvisionalSessionId = loadPayload.sessionId;
           // Wait for every replayed session/update queued during session/load to run through
           // handlers before reading replay config options or releasing the replay gate.
           yield* drainSessionUpdates;
@@ -1697,7 +2140,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
             ? { ...response, configOptions: candidateConfigOptions }
             : response;
         }).pipe(
-          Effect.onError(() => Effect.sync(() => clearProvisionalSession(loadPayload.sessionId))),
+          Effect.onError(() => closeUncommittedProvisionalSession(loadPayload.sessionId)),
           Effect.ensuring(Ref.set(sessionLoadGateRef, Option.none())),
         ),
       );
@@ -1782,41 +2225,47 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         const additionalDirectories = sessionSetupFields(initializeResult);
         if (options.resumeSessionId) {
           sessionId = options.resumeSessionId;
-          addProvisionalSession(sessionId);
-          if (
-            initializeResult.agentCapabilities?.loadSession === true &&
-            options.resumeMethod !== "resume"
-          ) {
-            const loadPayload = {
-              sessionId,
-              cwd: options.cwd,
-              ...additionalDirectories,
-              mcpServers: sessionMcpServers(initializeResult),
-            } satisfies EffectAcpSchema.LoadSessionRequest;
-            sessionSetupResult = yield* runLoadSession(loadPayload);
-          } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
-            const resumePayload = {
-              sessionId,
-              cwd: options.cwd,
-              ...additionalDirectories,
-              mcpServers: sessionMcpServers(initializeResult),
-            } satisfies EffectAcpSchema.ResumeSessionRequest;
-            sessionSetupResult = yield* runLoggedRequest(
-              "session/resume",
-              resumePayload,
-              withStartupTimeout("session/resume", shared.acp.agent.resumeSession(resumePayload)),
-            ).pipe(
-              Effect.tap(() => drainSessionUpdates),
-              Effect.onError(() => Effect.sync(() => clearProvisionalSession(sessionId))),
-            );
-          } else {
-            clearProvisionalSession(sessionId);
+          yield* claimProvisionalSession(sessionId);
+          sessionSetupResult = yield* Effect.gen(function* () {
+            if (
+              initializeResult.agentCapabilities?.loadSession === true &&
+              options.resumeMethod !== "resume"
+            ) {
+              const loadPayload = {
+                sessionId,
+                cwd: options.cwd,
+                ...additionalDirectories,
+                mcpServers: sessionMcpServers(initializeResult),
+              } satisfies EffectAcpSchema.LoadSessionRequest;
+              return yield* runLoadSession(loadPayload);
+            }
+            if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
+              const resumePayload = {
+                sessionId,
+                cwd: options.cwd,
+                ...additionalDirectories,
+                mcpServers: sessionMcpServers(initializeResult),
+              } satisfies EffectAcpSchema.ResumeSessionRequest;
+              return yield* runLoggedRequest(
+                "session/resume",
+                resumePayload,
+                withStartupTimeout("session/resume", shared.acp.agent.resumeSession(resumePayload)),
+              ).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    activatedProvisionalSessionId = sessionId;
+                  }),
+                ),
+                Effect.tap(() => drainSessionUpdates),
+              );
+            }
             return yield* new EffectAcpErrors.AcpRequestError({
               code: -32601,
               method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
               errorMessage: "ACP agent does not advertise session/load or session/resume support",
             });
-          }
+          }).pipe(Effect.onError(() => closeUncommittedProvisionalSession(sessionId)));
+          yield* ensureSessionNotOwnedByOtherLease(sessionId);
           commitSessionId(sessionId);
         } else {
           const createPayload = {
@@ -1830,6 +2279,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
             withStartupTimeout("session/new", shared.acp.agent.createSession(createPayload)),
           );
           sessionId = created.sessionId;
+          yield* ensureSessionNotOwnedByOtherLease(sessionId);
           commitSessionId(sessionId);
           sessionSetupResult = created;
         }
@@ -1933,23 +2383,32 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
           options.acceptsUnadvertisedHttpMcp,
         ),
       } satisfies AcpSessionRuntimeStartResult;
-      const previousSessionId = yield* Effect.uninterruptible(
+      yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          const prev = commitSessionId(sessionId);
+          yield* ensureSessionNotOwnedByOtherLease(sessionId);
+          const previousSessionId = ownedSessionId;
+          if (previousSessionId !== undefined && previousSessionId !== sessionId) {
+            // Ref-count closingSessionCounts BEFORE releasing leasesBySessionId so neither another
+            // lease nor concurrent finalization can let a sibling reclaim previousSessionId.
+            shared.closingSessionCounts.set(
+              previousSessionId,
+              (shared.closingSessionCounts.get(previousSessionId) ?? 0) + 1,
+            );
+          }
+          commitSessionId(sessionId);
           yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
           yield* SubscriptionRef.set(
             configOptionsRef,
             sessionConfigOptionsFromSetup(sessionSetupResult),
           );
           yield* Ref.set(startStateRef, { _tag: "Started", result: nextState });
-          return prev;
+          if (previousSessionId !== undefined && previousSessionId !== sessionId) {
+            if (!(yield* closeSessionSafely(previousSessionId, { alreadyCounted: true }))) {
+              yield* quarantineSharedSlot();
+            }
+          }
         }),
       );
-      if (previousSessionId !== undefined && previousSessionId !== sessionId) {
-        yield* shared.acp.agent
-          .closeSession({ sessionId: previousSessionId })
-          .pipe(Effect.timeoutOption(closeSessionTimeout), Effect.ignore);
-      }
       return nextState;
     });
 
@@ -2181,10 +2640,12 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
           detail: "The ACP agent did not finish cancellation. Its session was closed.",
           cause: undefined,
         });
-        yield* shared.acp.agent
-          .closeSession({ sessionId: started.sessionId })
-          .pipe(Effect.timeoutOption(closeSessionTimeout), Effect.ignore);
+        if (!(yield* closeSessionSafely(started.sessionId))) {
+          // Unconfirmed session/close leaves a runaway prompt running; retire the shared process.
+          yield* shared.retire(error);
+        }
         yield* recordLeaseTermination(error);
+        yield* Scope.close(leaseScope, Exit.fail(error)).pipe(Effect.forkDetach, Effect.asVoid);
         return yield* error;
       }
       const failed = completed.value.find(Exit.isFailure);
@@ -2329,9 +2790,20 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
               "session/new",
               requestPayload,
               shared.acp.agent.createSession(requestPayload),
+            ).pipe(
+              Effect.flatMap((response) => {
+                if (
+                  !isOwnedByOtherLease(response.sessionId) &&
+                  !isSessionClosingOrLeaked(response.sessionId)
+                ) {
+                  activatedProvisionalSessionId = response.sessionId;
+                }
+                return adoptSession(response.sessionId, response).pipe(
+                  Effect.onError(() => closeUncommittedProvisionalSession(response.sessionId)),
+                );
+              }),
             );
           }),
-          Effect.flatMap((response) => adoptSession(response.sessionId, response)),
         ),
       loadSession: (sessionId, activationOptions) =>
         start.pipe(
@@ -2342,30 +2814,45 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
               ...sessionSetupFields(started.initializeResult),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.LoadSessionRequest;
-            return runLoadSession(requestPayload);
+            return runLoadSession(requestPayload).pipe(
+              Effect.flatMap((response) =>
+                adoptSession(sessionId, response).pipe(
+                  Effect.onError(() => closeUncommittedProvisionalSession(sessionId)),
+                ),
+              ),
+            );
           }),
-          Effect.flatMap((response) => adoptSession(sessionId, response)),
         ),
       resumeSession: (sessionId, activationOptions) =>
         start.pipe(
-          Effect.flatMap((started) => {
-            addProvisionalSession(sessionId);
-            const requestPayload = {
-              sessionId,
-              cwd: options.cwd,
-              ...sessionSetupFields(started.initializeResult),
-              mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            } satisfies EffectAcpSchema.ResumeSessionRequest;
-            return runLoggedRequest(
-              "session/resume",
-              requestPayload,
-              shared.acp.agent.resumeSession(requestPayload),
-            ).pipe(
-              Effect.tap(() => drainSessionUpdates),
-              Effect.onError(() => Effect.sync(() => clearProvisionalSession(sessionId))),
-            );
-          }),
-          Effect.flatMap((response) => adoptSession(sessionId, response)),
+          Effect.flatMap((started) =>
+            claimProvisionalSession(sessionId).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  const requestPayload = {
+                    sessionId,
+                    cwd: options.cwd,
+                    ...sessionSetupFields(started.initializeResult),
+                    mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+                  } satisfies EffectAcpSchema.ResumeSessionRequest;
+                  return runLoggedRequest(
+                    "session/resume",
+                    requestPayload,
+                    shared.acp.agent.resumeSession(requestPayload),
+                  ).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        activatedProvisionalSessionId = sessionId;
+                      }),
+                    ),
+                    Effect.tap(() => drainSessionUpdates),
+                    Effect.flatMap((response) => adoptSession(sessionId, response)),
+                    Effect.onError(() => closeUncommittedProvisionalSession(sessionId)),
+                  );
+                }),
+              ),
+            ),
+          ),
         ),
       forkSession: (sessionId, activationOptions, meta) =>
         start.pipe(
@@ -2381,9 +2868,20 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
               "session/fork",
               requestPayload,
               shared.acp.agent.forkSession(requestPayload),
+            ).pipe(
+              Effect.flatMap((response) => {
+                if (
+                  !isOwnedByOtherLease(response.sessionId) &&
+                  !isSessionClosingOrLeaked(response.sessionId)
+                ) {
+                  activatedProvisionalSessionId = response.sessionId;
+                }
+                return adoptSession(response.sessionId, response).pipe(
+                  Effect.onError(() => closeUncommittedProvisionalSession(response.sessionId)),
+                );
+              }),
             );
           }),
-          Effect.flatMap((response) => adoptSession(response.sessionId, response)),
         ),
       listSessions: (cursor) => {
         const requestPayload = {
@@ -2412,13 +2910,36 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         start.pipe(
           Effect.flatMap((started) => {
             const target = sessionId ?? started.sessionId;
-            const requestPayload = {
-              sessionId: target,
-            } satisfies EffectAcpSchema.CloseSessionRequest;
-            return runLoggedRequest(
-              "session/close",
-              requestPayload,
-              shared.acp.agent.closeSession(requestPayload),
+            return ensureSessionNotOwnedByOtherLease(target).pipe(
+              Effect.andThen(
+                Effect.acquireUseRelease(
+                  Effect.sync(() => {
+                    shared.closingSessionCounts.set(
+                      target,
+                      (shared.closingSessionCounts.get(target) ?? 0) + 1,
+                    );
+                  }),
+                  () => {
+                    const requestPayload = {
+                      sessionId: target,
+                    } satisfies EffectAcpSchema.CloseSessionRequest;
+                    return runLoggedRequest(
+                      "session/close",
+                      requestPayload,
+                      shared.acp.agent.closeSession(requestPayload),
+                    );
+                  },
+                  () =>
+                    Effect.sync(() => {
+                      const remaining = (shared.closingSessionCounts.get(target) ?? 1) - 1;
+                      if (remaining <= 0) {
+                        shared.closingSessionCounts.delete(target);
+                      } else {
+                        shared.closingSessionCounts.set(target, remaining);
+                      }
+                    }),
+                ),
+              ),
             );
           }),
         ),
@@ -2581,9 +3102,9 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
                     Exit.isFailure(result) &&
                     Cause.hasInterrupts(result.cause)
                   ) {
-                    yield* shared.acp.agent
-                      .closeSession({ sessionId: activePrompt.sessionId })
-                      .pipe(Effect.timeoutOption(closeSessionTimeout), Effect.ignore);
+                    if (!(yield* closeSessionSafely(activePrompt.sessionId))) {
+                      yield* quarantineSharedSlot();
+                    }
                   }
                   yield* Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore);
                   yield* removeInFlightPrompt(activePrompt);
@@ -2652,6 +3173,16 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
         ),
       notify: (method, payload) =>
         ensureConnected.pipe(Effect.andThen(shared.acp.raw.notify(method, payload))),
+      registerChildSessionId: (childSessionId) => {
+        if (
+          !shared.leasesBySessionId.has(childSessionId) &&
+          !shared.provisionalLeasesBySessionId.has(childSessionId) &&
+          !shared.childLeasesBySessionId.has(childSessionId) &&
+          !isSessionClosingOrLeaked(childSessionId)
+        ) {
+          shared.childLeasesBySessionId.set(childSessionId, leaseHandlers);
+        }
+      },
     };
 
     return Option.some(runtime);

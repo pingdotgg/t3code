@@ -772,11 +772,19 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
-        runtimeInput.cwd,
+      const shardLogFile = (shardId?: string) => {
+        if (profileMcpLogFile === undefined || shardId === undefined) return profileMcpLogFile;
+        const ext = path.extname(profileMcpLogFile);
+        const base = ext.length > 0 ? profileMcpLogFile.slice(0, -ext.length) : profileMcpLogFile;
+        return `${base}-${shardId}${ext}`;
+      };
+      const baseSpawnEnv =
         threadEnvironment === undefined
           ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
+          : { ...processEnvironment, ...threadEnvironment };
+      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+        runtimeInput.cwd,
+        baseSpawnEnv,
         profileMcpLogFile,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
@@ -788,12 +796,27 @@ export const AntigravityDriver: ProviderDriver<
         profileMcpNames,
         ...(runtimeInput.onAuthorizationUrl === undefined
           ? {
-              sharedProcessPoolKey: `antigravity:${instanceId}`,
+              // Key shared pool by authMethod so reconfiguring oauth-business <-> agent-platform
+              // never reuses an ACP process authenticated under a different credential mode.
+              sharedProcessPoolKey: `antigravity:${instanceId}:${auth.authMethod}`,
               ...(profileMcpLogFile === undefined
                 ? {}
                 : {
-                    onBeforeSharedSpawn: () =>
-                      fileSystem.remove(profileMcpLogFile, { force: true }).pipe(Effect.ignore),
+                    resolveSharedSpawn: (shardId) => {
+                      const uniqueLog = shardLogFile(shardId);
+                      if (uniqueLog === undefined) return spawn;
+                      const logFlagIdx = spawn.args.indexOf("--log-file");
+                      if (logFlagIdx === -1 || logFlagIdx + 1 >= spawn.args.length) return spawn;
+                      const nextArgs = [...spawn.args];
+                      nextArgs[logFlagIdx + 1] = uniqueLog;
+                      return { ...spawn, args: nextArgs };
+                    },
+                    onBeforeSharedSpawn: (shardId) => {
+                      const uniqueLog = shardLogFile(shardId);
+                      return uniqueLog === undefined
+                        ? Effect.void
+                        : fileSystem.remove(uniqueLog, { force: true }).pipe(Effect.ignore);
+                    },
                   }),
             }
           : {}),

@@ -154,7 +154,11 @@ export interface AcpSessionRuntimeOptions {
   /** Maximum concurrent session leases per physical shared ACP process (default 5). */
   readonly sharedProcessMaxSessions?: number;
   /** Optional hook invoked right before spawning a fresh physical shared ACP child process. */
-  readonly onBeforeSharedSpawn?: () => Effect.Effect<void>;
+  readonly onBeforeSharedSpawn?: (shardId?: string) => Effect.Effect<void>;
+  /** Optional factory producing per-physical-shard spawn args (e.g. a unique per-process log file). */
+  readonly resolveSharedSpawn?: (shardId: string) => AcpSpawnInput;
+  /** Optional callback notifying each lease which physical shared shard ID it is bound to. */
+  readonly onSharedProcessShard?: (shardId: string) => void;
 }
 
 export interface AcpSessionRequestLogEvent {
@@ -320,6 +324,8 @@ export class AcpSessionRuntime extends Context.Service<
       method: string,
       payload: unknown,
     ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    /** Registers a native child session ID owned by this lease so pooled routing delivers its updates. */
+    readonly registerChildSessionId?: (childSessionId: string) => void;
   }
 >()("@t3tools/provider-acp/server/AcpSessionRuntime") {}
 
