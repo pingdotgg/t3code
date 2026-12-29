@@ -34,7 +34,7 @@ import type {
 } from "@t3tools/contracts/review";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -635,10 +635,11 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
     null;
 
   const [scope, setScope] = useState<ReviewCommitGraphScope>("head");
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingMoreScopeKey, setLoadingMoreScopeKey] = useState<string | null>(null);
   const [pagination, setPagination] = useState<GitGraphPaginationState | null>(null);
   const [expandedCommitSha, setExpandedCommitSha] = useState<string | null>(null);
   const paginationGenRef = useRef(0);
+  const activeScopeKeyRef = useRef<string | null>(null);
 
   const selectedCwdStatusResult = useOptionalAtomValue(
     cwd !== null && cwd !== threadCwd
@@ -676,7 +677,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
 
   const refresh = () => {
     paginationGenRef.current += 1;
-    setLoadingMore(false);
+    setLoadingMoreScopeKey(null);
     setPagination(null);
     if (
       taskFolderAtom !== null &&
@@ -696,6 +697,15 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
   };
 
   const scopeKey = `${environmentId}:${cwd ?? ""}:${scope}`;
+  const loadingMore = loadingMoreScopeKey === scopeKey;
+
+  useEffect(() => {
+    activeScopeKeyRef.current = scopeKey;
+    return () => {
+      paginationGenRef.current += 1;
+    };
+  }, [scopeKey]);
+
   const pageView = resolveGitGraphPageView(data, pagination, scopeKey);
   const layout = layoutGitGraph(pageView.commits, {
     headSha: data?.headSha,
@@ -710,9 +720,9 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
 
   const handleLoadMore = async () => {
     if (cwd === null || loadingMore || !pageView.hasMore) return;
-    setLoadingMore(true);
     const requestGen = paginationGenRef.current;
     const requestScopeKey = scopeKey;
+    setLoadingMoreScopeKey(requestScopeKey);
     const baseCommits = pageView.commits;
     const expectedSnapshotToken = pageView.snapshotToken;
     const result = await runAtomCommand(
@@ -729,8 +739,10 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
       },
       { label: reviewEnvironment.commitGraphPage.label, reportFailure: false },
     );
-    if (paginationGenRef.current !== requestGen) return;
-    setLoadingMore(false);
+    if (paginationGenRef.current !== requestGen || activeScopeKeyRef.current !== requestScopeKey) {
+      return;
+    }
+    setLoadingMoreScopeKey((current) => (current === requestScopeKey ? null : current));
     if (result._tag === "Success") {
       setPagination(
         applyGitGraphPageResult({
@@ -1086,7 +1098,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
                 ],
                 onSelect: (id: string) => {
                   paginationGenRef.current += 1;
-                  setLoadingMore(false);
+                  setLoadingMoreScopeKey(null);
                   setSelectedRepoCwd(id === THREAD_FOLDER ? null : id);
                   setPagination(null);
                   setExpandedCommitSha(null);
@@ -1118,7 +1130,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
           selected={scope}
           onSelect={(next) => {
             paginationGenRef.current += 1;
-            setLoadingMore(false);
+            setLoadingMoreScopeKey(null);
             setScope(next);
             setPagination(null);
             setExpandedCommitSha(null);

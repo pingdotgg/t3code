@@ -41,7 +41,7 @@ import {
   GlobeIcon,
   TagIcon,
 } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -637,11 +637,12 @@ export default function GitGraphPanel({
   const threadKey = scopedThreadKey(threadRef);
   const storedState = useGitGraphStore((state) => selectGitGraphThreadState(state, threadKey));
   const { scope, pagination, focusedIndex, scrollOffset } = storedState;
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingMoreScopeKey, setLoadingMoreScopeKey] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const pendingFocusIndexRef = useRef<number | null>(null);
   const paginationGenRef = useRef(0);
+  const activeScopeKeyRef = useRef<string | null>(null);
 
   const serverThread = useQuietThreadShell(threadRef);
   const threadProjection = useQuietThreadProjection(threadRef);
@@ -750,6 +751,16 @@ export default function GitGraphPanel({
   const loadGraphPage = useAtomCommand(reviewEnvironment.commitGraphPage, {
     reportFailure: false,
   });
+  const scopeKey = `${activeEnvironmentId}:${cwd ?? ""}:${scope}`;
+  const loadingMore = loadingMoreScopeKey === scopeKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate in-flight pagination RPCs on scope/repo change or unmount so late completions cannot overwrite the per-thread store
+  useEffect(() => {
+    activeScopeKeyRef.current = scopeKey;
+    return () => {
+      paginationGenRef.current += 1;
+    };
+  }, [scopeKey]);
 
   if (config !== undefined && !supported) {
     return (
@@ -765,7 +776,6 @@ export default function GitGraphPanel({
   }
 
   const data = graph.data;
-  const scopeKey = `${activeEnvironmentId}:${cwd ?? ""}:${scope}`;
   const pageView = resolveGitGraphPageView(data, pagination, scopeKey);
   const layout = layoutGitGraph(pageView.commits, {
     headSha: data?.headSha,
@@ -817,16 +827,16 @@ export default function GitGraphPanel({
 
   const handleRefresh = () => {
     paginationGenRef.current += 1;
-    setLoadingMore(false);
+    setLoadingMoreScopeKey(null);
     useGitGraphStore.getState().setPagination(threadKey, null);
     graph.refresh();
   };
 
   const handleLoadMore = async () => {
     if (cwd === null || loadingMore || !pageView.hasMore) return;
-    setLoadingMore(true);
     const requestGen = paginationGenRef.current;
     const requestScopeKey = scopeKey;
+    setLoadingMoreScopeKey(requestScopeKey);
     const baseCommits = pageView.commits;
     const expectedSnapshotToken = pageView.snapshotToken;
     const result = await loadGraphPage({
@@ -838,8 +848,10 @@ export default function GitGraphPanel({
         ...(expectedSnapshotToken === undefined ? {} : { expectedSnapshotToken }),
       },
     });
-    if (paginationGenRef.current !== requestGen) return;
-    setLoadingMore(false);
+    if (paginationGenRef.current !== requestGen || activeScopeKeyRef.current !== requestScopeKey) {
+      return;
+    }
+    setLoadingMoreScopeKey((current) => (current === requestScopeKey ? null : current));
     if (result._tag === "Success") {
       useGitGraphStore.getState().setPagination(
         threadKey,
@@ -948,7 +960,7 @@ export default function GitGraphPanel({
                       }
                     }
                     paginationGenRef.current += 1;
-                    setLoadingMore(false);
+                    setLoadingMoreScopeKey(null);
                     useGitGraphStore.getState().setPagination(threadKey, null);
                   }}
                 >
@@ -994,7 +1006,7 @@ export default function GitGraphPanel({
               const next = nextValues[0];
               if (next === "head" || next === "all") {
                 paginationGenRef.current += 1;
-                setLoadingMore(false);
+                setLoadingMoreScopeKey(null);
                 useGitGraphStore.getState().setScope(threadKey, next);
               }
             }}

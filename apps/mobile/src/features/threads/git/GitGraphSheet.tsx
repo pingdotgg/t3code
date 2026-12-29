@@ -528,10 +528,11 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
   const serverConfig = selectedEnvironmentRuntime?.serverConfig ?? null;
   const supported = serverConfig?.environment.capabilities.commitGraph === true;
   const [scope, setScope] = useState<ReviewCommitGraphScope>("head");
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingMoreScopeKey, setLoadingMoreScopeKey] = useState<string | null>(null);
   const [pagination, setPagination] = useState<GitGraphPaginationState | null>(null);
   const [expandedCommitSha, setExpandedCommitSha] = useState<string | null>(null);
   const paginationGenRef = useRef(0);
+  const activeScopeKeyRef = useRef<string | null>(null);
 
   const gitStatus = useEnvironmentQuery(
     cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
@@ -557,6 +558,16 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
   });
 
   const scopeKey = `${environmentId}:${cwd ?? ""}:${scope}`;
+  const loadingMore = loadingMoreScopeKey === scopeKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate in-flight pagination RPCs on scope/repo change or unmount
+  useEffect(() => {
+    activeScopeKeyRef.current = scopeKey;
+    return () => {
+      paginationGenRef.current += 1;
+    };
+  }, [scopeKey]);
+
   const pageView = resolveGitGraphPageView(graph.data, pagination, scopeKey);
   const layout = layoutGitGraph(pageView.commits, {
     headSha: graph.data?.headSha,
@@ -572,7 +583,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
 
   const handleRefresh = () => {
     paginationGenRef.current += 1;
-    setLoadingMore(false);
+    setLoadingMoreScopeKey(null);
     setPagination(null);
     if (taskFolderQuery.error) taskFolderQuery.refresh();
     if (projectFoldersQuery.error) projectFoldersQuery.refresh();
@@ -581,9 +592,9 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
 
   const handleLoadMore = async () => {
     if (cwd === null || loadingMore || !pageView.hasMore) return;
-    setLoadingMore(true);
     const requestGen = paginationGenRef.current;
     const requestScopeKey = scopeKey;
+    setLoadingMoreScopeKey(requestScopeKey);
     const baseCommits = pageView.commits;
     const expectedSnapshotToken = pageView.snapshotToken;
     const result = await loadGraphPage({
@@ -595,8 +606,10 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
         ...(expectedSnapshotToken === undefined ? {} : { expectedSnapshotToken }),
       },
     });
-    if (paginationGenRef.current !== requestGen) return;
-    setLoadingMore(false);
+    if (paginationGenRef.current !== requestGen || activeScopeKeyRef.current !== requestScopeKey) {
+      return;
+    }
+    setLoadingMoreScopeKey((current) => (current === requestScopeKey ? null : current));
     if (result._tag === "Success") {
       setPagination(
         applyGitGraphPageResult({
@@ -883,7 +896,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
                             selected: selectedRepoId === THREAD_FOLDER,
                             onPress: () => {
                               paginationGenRef.current += 1;
-                              setLoadingMore(false);
+                              setLoadingMoreScopeKey(null);
                               setSelectedRepoCwd(null);
                               setPagination(null);
                               setExpandedCommitSha(null);
@@ -897,7 +910,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
                       selected: selectedRepoId === repo.cwd,
                       onPress: () => {
                         paginationGenRef.current += 1;
-                        setLoadingMore(false);
+                        setLoadingMoreScopeKey(null);
                         setSelectedRepoCwd(repo.cwd);
                         setPagination(null);
                         setExpandedCommitSha(null);
@@ -934,7 +947,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
               selected={scope}
               onSelect={(next) => {
                 paginationGenRef.current += 1;
-                setLoadingMore(false);
+                setLoadingMoreScopeKey(null);
                 setScope(next);
                 setPagination(null);
                 setExpandedCommitSha(null);
