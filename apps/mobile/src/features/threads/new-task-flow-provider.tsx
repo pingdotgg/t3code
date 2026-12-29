@@ -480,16 +480,27 @@ export function NewTaskFlowProvider(
     selectedProjectDraft.modelSelection ?? null,
     selectedProject?.id ?? null,
   );
-  const usableSavedModel = (secondaryModel: boolean) =>
+  const defaultSelection = projectSettings.settings.defaultModelSelection;
+  const savedSelection = savedNewThreadModel(
+    projectSettings.settings,
+    selectedProject?.id ?? null,
+    selectedProjectDraft.secondaryModel === true,
+  );
+  // A secondary model may be a legacy one, chosen on purpose. One this machine cannot run leaves
+  // the draft on the default model.
+  const projectDefaultModelSelection =
+    (savedSelection === defaultSelection
+      ? null
+      : resolveSelectableModelSelection(
+          selectedEnvironmentServerConfig,
+          savedSelection,
+          selectedProject?.id ?? null,
+        )) ??
     resolveDefaultableModelSelection(
       selectedEnvironmentServerConfig,
-      savedNewThreadModel(projectSettings.settings, selectedProject?.id ?? null, secondaryModel),
+      defaultSelection,
       selectedProject?.id ?? null,
     );
-  // A secondary model this machine cannot run leaves the draft on the default one.
-  const projectDefaultModelSelection =
-    (selectedProjectDraft.secondaryModel === true ? usableSavedModel(true) : null) ??
-    usableSavedModel(false);
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     storedStickyModelSelection,

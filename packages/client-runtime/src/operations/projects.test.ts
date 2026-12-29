@@ -408,6 +408,10 @@ describe("secondary model threads", () => {
       environmentId: laptop,
       missed: { environmentId: server },
     });
+    expect(resolve(laptop, [server])).toEqual({
+      environmentId: server,
+      missed: { environmentId: laptop },
+    });
     expect(resolve(null, [laptop, server])).toEqual({ environmentId: laptop, missed: null });
     expect(resolve(EnvironmentId.make("removed"), [laptop])).toEqual({
       environmentId: laptop,

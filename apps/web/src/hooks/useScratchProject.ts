@@ -80,12 +80,15 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
+  let latestStart = 0;
   const startScratchThread = async (
     environmentId: EnvironmentId,
     options?: Parameters<NewThreadHandler>[1],
   ) => {
+    const start = ++latestStart;
     const project = await openScratchProject(environmentId);
-    if (project) {
+    // A slow machine's answer must not replace the thread a later shortcut opened.
+    if (project && start === latestStart) {
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id), options)
         .catch((error: unknown) => reportScratchFailure(error));

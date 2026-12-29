@@ -105,7 +105,7 @@ export function availableScratchWorkspaceRoot(
 
 /**
  * Where a secondary-model thread opens: the machine chosen for it, else the one other threads
- * without a project use. `missed` names a chosen machine that cannot take a thread now.
+ * without a project use, else any that can take one. `missed` names a chosen machine that cannot.
  */
 export function resolveSecondaryThreadEnvironment<
   T extends { readonly environmentId: EnvironmentId },
@@ -115,13 +115,18 @@ export function resolveSecondaryThreadEnvironment<
   readonly usualEnvironmentId: EnvironmentId | null;
   readonly isReady: (environment: T) => boolean;
 }): { readonly environmentId: EnvironmentId | null; readonly missed: T | null } {
-  const chosen = [...input.environments].find(
-    (environment) => environment.environmentId === input.chosenEnvironmentId,
-  );
-  if (chosen && input.isReady(chosen)) {
-    return { environmentId: chosen.environmentId, missed: null };
-  }
-  return { environmentId: input.usualEnvironmentId, missed: chosen ?? null };
+  const environments = [...input.environments];
+  const ready = environments.filter(input.isReady);
+  const isChosen = (environment: T) => environment.environmentId === input.chosenEnvironmentId;
+  const opened =
+    ready.find(isChosen) ??
+    ready.find((environment) => environment.environmentId === input.usualEnvironmentId) ??
+    (input.usualEnvironmentId === null ? undefined : ready[0]);
+  const chosen = environments.find(isChosen);
+  return {
+    environmentId: opened?.environmentId ?? null,
+    missed: chosen && chosen !== opened ? chosen : null,
+  };
 }
 
 /**
