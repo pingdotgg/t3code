@@ -348,15 +348,14 @@ export function CustomModelOptionScreen() {
             ]}
             selected={preset?.id ?? CUSTOM_OPTION}
             disabled={locked}
-            onSelect={(chosen) =>
-              changeCustomModel(id, (draft) =>
-                withOptionPreset(
-                  draft,
-                  optionKey,
-                  presets.find((candidate) => candidate.id === chosen) ?? null,
-                ),
-              )
-            }
+            onSelect={(chosen) => {
+              const picked = presets.find((candidate) => candidate.id === chosen);
+              if (picked !== preset) {
+                changeCustomModel(id, (draft) =>
+                  withOptionPreset(draft, optionKey, picked ?? null),
+                );
+              }
+            }}
           />
         </GroupedSection>
       )}
