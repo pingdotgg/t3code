@@ -3,6 +3,7 @@ import {
   createPreviewStreamClient,
   previewStreamControlLabel,
   previewStreamModifiers,
+  previewStreamShortcutEditsInput,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -45,6 +46,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
+import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -940,16 +942,22 @@ export function ServerBrowserSurface(props: {
       action === "down" &&
       !shortcut &&
       (text !== undefined || event.key === "Backspace" || event.key === "Delete");
-    // Native deletion records the sentinel in undo history. Native undo can refocus the URL bar.
-    const editingShortcut =
+    // The key copies or cuts in the page, so stop the browser's own copy or cut repeating it.
+    const copiesOrCuts =
       event.ctrlKey !== event.metaKey &&
       !event.altKey &&
       !event.shiftKey &&
-      ["c", "x", "z"].includes(event.key.toLowerCase());
-    if (!shortcut || editingShortcut || event.key === "Backspace" || event.key === "Delete") {
+      ["c", "x"].includes(event.key.toLowerCase());
+    // The app skips its own shortcuts for a cancelled key, so leave a bound one alone.
+    if (
+      copiesOrCuts ||
+      (previewStreamShortcutEditsInput(event) && !hasCommandForKeyDown(event.nativeEvent))
+    ) {
       event.preventDefault();
     }
-    if (!shortcut) event.stopPropagation();
+    if (shortcut) return;
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
