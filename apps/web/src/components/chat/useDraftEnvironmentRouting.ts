@@ -134,8 +134,7 @@ const sameComposerDraftContent = (
     a.files.length === b.files.length &&
     a.files.every(
       (file, index) =>
-        file.id === b.files[index]?.id &&
-        (file.file === null) === (b.files[index]?.file === null),
+        file.id === b.files[index]?.id && (file.file === null) === (b.files[index]?.file === null),
     ));
 
 export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) {
