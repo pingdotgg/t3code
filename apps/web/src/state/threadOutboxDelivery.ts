@@ -1069,21 +1069,6 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               if (signal.aborted) return;
               const context = rebindOutboxContextAttachments(claimed.context, prepared.idMap);
 
-              // Mark dispatchAttempted only once uploads pass and we are about to hit the server,
-              // so a network drop during upload does not lock the user out of editing.
-              if (!dispatchStarted) {
-                const marked = await updateWebOutboxMessage(
-                  claimed.messageId,
-                  (current) =>
-                    current.status === "sending" && ownsClaim(current)
-                      ? { ...current, dispatchAttempted: true }
-                      : null,
-                  { silentBroadcast: true },
-                );
-                if (!marked) return;
-                dispatchStarted = true;
-              }
-
               if (claimed.syncBranch && runtime.syncBranch) {
                 await runtime.syncBranch(
                   claimed.environmentId,
@@ -1106,6 +1091,22 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
                   // Non-fatal: deterministic compactCommandId deduplicates any retry.
                 }
               }
+
+              // Mark dispatchAttempted only once uploads and preliminary stages pass and we are
+              // about to dispatch the main turn, so pre-turn rejections stay editable and retryable.
+              if (!dispatchStarted) {
+                const marked = await updateWebOutboxMessage(
+                  claimed.messageId,
+                  (current) =>
+                    current.status === "sending" && ownsClaim(current)
+                      ? { ...current, dispatchAttempted: true }
+                      : null,
+                  { silentBroadcast: true },
+                );
+                if (!marked) return;
+                dispatchStarted = true;
+              }
+
               inStartTurn = true;
               await runtime.startTurn(
                 { ...claimed, dispatchAttempted: true },

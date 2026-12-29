@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -231,15 +232,13 @@ export function computeOutboxLeaseRemainingMs(
   return Math.max(100, leaseMs - elapsed);
 }
 
-/** True only when the server explicitly rejected the dispatch command (safe to edit or rotate commandId). */
+/** True only when the server explicitly confirmed the command was rejected before commit. */
 export function isConfirmedOutboxRejection(error: unknown): boolean {
-  return (
-    error !== null &&
-    typeof error === "object" &&
-    "_tag" in error &&
-    (error._tag === "OrchestrationV2DispatchCommandError" ||
-      error._tag === "OrchestrationDispatchCommandError")
-  );
+  if (error === null || typeof error !== "object" || !("_tag" in error)) return false;
+  if (error._tag !== "OrchestrationV2DispatchCommandError") return false;
+  const rejected = "rejected" in error && error.rejected === true;
+  const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
+  return rejected || code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
 }
 
 /** Only rows that have not been ambiguously dispatched may be edited in place. */

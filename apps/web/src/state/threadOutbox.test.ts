@@ -715,7 +715,8 @@ describe("web threadOutbox store and delivery", () => {
     expect(loaded.map((row) => row.messageId)).toEqual(["m-new-pairing"]);
   });
 
-  it("clears dispatchAttempted on OrchestrationV2DispatchCommandError from startTurn so failed rows remain editable", async () => {
+  it("clears dispatchAttempted only on confirmed pre-commit rejections and keeps pre-turn compact rejections recoverable", async () => {
+    let failMode: "compact" | "ambiguous-v2" | "confirmed-v2" = "compact";
     const runtime: WebOutboxDeliveryRuntime = {
       isEnvironmentConnected: () => true,
       canOperateEnvironment: () => true,
@@ -723,28 +724,65 @@ describe("web threadOutbox store and delivery", () => {
       threadExistsInShell: () => true,
       isComposerSendInFlight: () => false,
       prepareAttachments: async () => ({ attachments: [], idMap: new Map(), mintedIds: [] }),
+      sendCompact: async () => {
+        if (failMode === "compact") {
+          throw Object.assign(new Error("compact rejected"), {
+            _tag: "OrchestrationV2DispatchCommandError",
+            rejected: true,
+          });
+        }
+      },
       startTurn: async () => {
+        if (failMode === "ambiguous-v2") {
+          throw Object.assign(new Error("post-commit replay read failed"), {
+            _tag: "OrchestrationV2DispatchCommandError",
+          });
+        }
         throw Object.assign(new Error("model rejected"), {
           _tag: "OrchestrationV2DispatchCommandError",
+          rejected: true,
         });
       },
-      formatFailure: async () => "model rejected",
+      formatFailure: async (err) => (err instanceof Error ? err.message : "failed"),
     };
-    const row = await enqueueWebOutboxMessage(makeDraft({ messageId: MessageId.make("m-v2-rej") }));
+    const row = await enqueueWebOutboxMessage(
+      makeDraft({ messageId: MessageId.make("m-v2-rej"), compactBeforeSend: true }),
+    );
     const delivery = createWebThreadOutboxDelivery(runtime);
     try {
+      // 1. Pre-turn compact rejection leaves dispatchAttempted unset so Retry rotates compactCommandId.
       await delivery.drainThread(keyA);
-      const failed = appAtomRegistry.get(webOutboxForThreadAtom(keyA))[0];
-      expect(failed?.status).toBe("failed");
-      expect(failed?.dispatchAttempted).toBeUndefined();
-      // Confirmed rejection restores editability and rotates commandId on edit/retry.
+      const afterCompactFail = appAtomRegistry.get(webOutboxForThreadAtom(keyA))[0]!;
+      expect(afterCompactFail.status).toBe("failed");
+      expect(afterCompactFail.dispatchAttempted).toBeUndefined();
+      const retriedAfterCompact = await retryWebOutboxMessage(row.messageId);
+      expect(retriedAfterCompact?.compactCommandId).not.toBe(row.compactCommandId);
+
+      // 2. Ambiguous V2 error (no `rejected: true`) keeps dispatchAttempted locked and preserves commandId.
+      failMode = "ambiguous-v2";
+      await delivery.drainThread(keyA);
+      const afterAmbiguous = appAtomRegistry.get(webOutboxForThreadAtom(keyA))[0]!;
+      expect(afterAmbiguous.status).toBe("failed");
+      expect(afterAmbiguous.dispatchAttempted).toBe(true);
+      expect(
+        await saveEditedWebOutboxMessage(row.messageId, { text: "blocked", draftText: "blocked" }),
+      ).toEqual({ _tag: "sending" });
+      const retriedAmbiguous = await retryWebOutboxMessage(row.messageId);
+      expect(retriedAmbiguous?.commandId).toBe(afterAmbiguous.commandId);
+
+      // 3. Confirmed V2 rejection (`rejected: true`) clears dispatchAttempted so edit/retry rotates commandId.
+      failMode = "confirmed-v2";
+      await delivery.drainThread(keyA);
+      const afterConfirmed = appAtomRegistry.get(webOutboxForThreadAtom(keyA))[0]!;
+      expect(afterConfirmed.status).toBe("failed");
+      expect(afterConfirmed.dispatchAttempted).toBeUndefined();
       const edited = await saveEditedWebOutboxMessage(row.messageId, {
         text: "fixed prompt",
         draftText: "fixed prompt",
       });
       expect(edited._tag).toBe("saved");
       if (edited._tag === "saved") {
-        expect(edited.message.commandId).not.toBe(row.commandId);
+        expect(edited.message.commandId).not.toBe(afterConfirmed.commandId);
       }
     } finally {
       delivery.dispose();

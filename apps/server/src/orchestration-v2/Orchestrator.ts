@@ -20846,17 +20846,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-          // Intake can release claimed files on a confirmed rejection. A dispatch error
-          // alone can also mean we lost the result after committing the message.
-          const mayHaveClaimedFiles =
+          // Intake and clients can distinguish confirmed pre-commit rejections from post-commit
+          // dispatch/replay errors that must stay ambiguous.
+          const reportConfirmedRejection =
             command.type === "queued-run.edit" ||
-            (command.type === "message.dispatch" && command.attachments.length > 0) ||
+            command.type === "message.dispatch" ||
             (command.type === "runtime-request.respond" &&
               Object.values(command.attachmentsByQuestionId ?? {}).some(
                 (files) => files.length > 0,
               ));
           if (
-            mayHaveClaimedFiles &&
+            reportConfirmedRejection &&
             receipt.status === "rejected" &&
             cause._tag === "OrchestratorDispatchError"
           ) {

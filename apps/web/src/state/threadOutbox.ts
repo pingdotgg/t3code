@@ -797,7 +797,8 @@ function markEnvironmentClearPending(environmentId: EnvironmentId): string {
   const { map } = readPendingClearMap();
   map.set(environmentId, token);
   if (writePendingClearMap(map)) {
-    fallbackPendingEnvironmentClears.delete(environmentId);
+    // `map` included every unpersisted fallback token, so all of them are now published in shared storage.
+    fallbackPendingEnvironmentClears.clear();
   } else {
     fallbackPendingEnvironmentClears.set(environmentId, token);
   }
@@ -811,7 +812,9 @@ function clearEnvironmentClearPending(environmentId: EnvironmentId, expectedToke
   const { shared, map } = readPendingClearMap();
   if (!shared || map.get(environmentId) !== expectedToken) return;
   map.delete(environmentId);
-  writePendingClearMap(map);
+  if (writePendingClearMap(map)) {
+    fallbackPendingEnvironmentClears.clear();
+  }
 }
 
 async function flushPendingEnvironmentClears(targetEnvironmentId?: EnvironmentId): Promise<void> {

@@ -3343,12 +3343,14 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
                     const code = dispatchErrorCode(detail);
+                    const rejected = ThreadMessageIntake.dispatchWasNotAccepted(cause);
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       ...(code === undefined ? {} : { code }),
+                      ...(rejected ? { rejected: true } : {}),
                       cause,
                     });
                   }),

@@ -5132,6 +5132,8 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     detail: Schema.optional(Schema.String),
     /** Absent from older servers. */
     code: Schema.optional(Schema.String),
+    /** True only when the server confirmed the command was rejected before commit. Absent from older servers. */
+    rejected: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
