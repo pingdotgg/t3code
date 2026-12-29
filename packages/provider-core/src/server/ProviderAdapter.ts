@@ -702,6 +702,7 @@ export interface ProviderAdapterTurnInput {
    * fails, fail the start without sending the prompt.
    */
   readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
+  readonly delegatedTaskWillWake?: Effect.Effect<boolean>;
   /**
    * Set when `message` carries pending context and the user's own text probably names a grouped
    * command such as `/git/hello`. An adapter whose provider has that command now sends this text

@@ -5641,6 +5641,93 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps an aged runtime while a delegated task will still wake the thread", () =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      let runningTasks = 2;
+      const acp = yield* openAcpHarness({
+        flavor: { maxRuntimeAgeBeforeTurn: "45 minutes" },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+        }),
+      });
+      const turn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* acp.harness.session.startTurn({
+          ...(yield* acp.turnInputFor(
+            acp.thread.currentProviderThread(),
+            `turn ${ordinal}`,
+            ordinal,
+          )),
+          delegatedTaskWillWake: Effect.sync(() => runningTasks > 0),
+        });
+        return (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === ordinal))
+          .status;
+      });
+
+      assert.equal(yield* turn(1), "completed");
+      yield* TestClock.adjust("50 minutes");
+      runningTasks = 1;
+      assert.equal(yield* turn(2), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0]);
+      runningTasks = 0;
+      assert.equal(yield* turn(3), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { label: "a prewarmed session", prewarm: true },
+    { label: "a fresh session", prewarm: false },
+  ])("starts $label on the replacement runtime after an age recycle", ({ prewarm }) =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      const sessionCalls: Array<string> = [];
+      const acp = yield* openAcpHarness({
+        flavor: { maxRuntimeAgeBeforeTurn: "45 minutes" },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+          onNewSession: () =>
+            Effect.sync(() => void sessionCalls.push(`new:${index}`)).pipe(
+              Effect.as(acpStartResult(`fresh-${index}`)),
+            ),
+          onLoadSession: (id) =>
+            Effect.sync(() => void sessionCalls.push(`load:${id}`)).pipe(
+              Effect.as(acpStartResult(id)),
+            ),
+          onResumeSession: (id) =>
+            Effect.sync(() => void sessionCalls.push(`resume:${id}`)).pipe(
+              Effect.as(acpStartResult(id)),
+            ),
+        }),
+      });
+      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+      yield* TestClock.adjust("50 minutes");
+      const rolledBack = yield* acp.harness.session.rollbackThread({
+        providerThread: acp.thread.currentProviderThread(),
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-acp-recycle-session"),
+          appRunOrdinal: 0,
+        },
+      });
+      if (prewarm) yield* TestClock.adjust("1 second");
+      const callsBeforeTurn = [...sessionCalls];
+      yield* acp.harness.session.startTurn(
+        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2),
+      );
+      assert.equal(
+        (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
+        "completed",
+      );
+      assert.deepEqual(callsBeforeTurn, prewarm ? ["new:0"] : []);
+      assert.deepEqual(promptRuntimes, [0, 1]);
+      assert.deepEqual(sessionCalls.slice(callsBeforeTurn.length), []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("waits for a live detached tool to finish before recycling an aged runtime", () =>
     Effect.gen(function* () {
       const promptRuntimes: Array<number> = [];

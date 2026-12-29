@@ -12672,7 +12672,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         turnPromptSentAt.get(probeSessionId),
                       )
                     : false;
-                if (!hasPendingReply) {
+                const delegatedTaskWillWake =
+                  !hasPendingReply && turnInput.delegatedTaskWillWake !== undefined
+                    ? yield* turnInput.delegatedTaskWillWake
+                    : false;
+                if (!hasPendingReply && !delegatedTaskWillWake) {
                   yield* runtimeCallbackPermit.withPermit(
                     continuationPermit.withPermit(
                       Effect.gen(function* () {
