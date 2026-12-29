@@ -31,7 +31,10 @@ test(
       await palette.getByRole("button", /^(?:Create & )?Clone \(/).tap();
       await palette.waitFor({ state: "hidden" });
 
-      const removeProject = screen.getByRole("button", "Remove project", { exact: true });
+      // The clone toast, still closing, can show the same button.
+      const removeProject = browser
+        .locator("[data-composer-banner-stack]")
+        .getByRole("button", "Remove project", { exact: true });
       await removeProject.waitFor();
       await composer.fill("Plan the next project");
       await app.screenshot("before-remove");
