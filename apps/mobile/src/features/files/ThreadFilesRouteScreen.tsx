@@ -20,7 +20,11 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { FILE_COMMENT_SECTION_TITLE } from "@t3tools/shared/reviewCommentFormat";
+import {
+  clampReviewCommentSectionId,
+  clampReviewCommentShortString,
+  FILE_COMMENT_SECTION_TITLE,
+} from "@t3tools/shared/reviewCommentFormat";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   filePreviewKind,
@@ -41,12 +45,18 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
 import { useShownValue } from "../../lib/useShownValue";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import {
+  setComposerDraftContext,
+  setComposerDraftText,
+  useComposerDraft,
+} from "../../state/use-composer-drafts";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useFreshAssetUrl, useUnloadedAssetUrl } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
@@ -70,6 +80,7 @@ import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
 import { prepareSourceFileDocument } from "./source-file-document";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { ReviewSelectionActionBar } from "../review/ReviewSheet";
+import { relocateDraftReviewComments } from "../review/reviewCommentSelection";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar } from "../../components/ui/AppBar";
@@ -914,6 +925,24 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         : null,
     [canQuoteLines, fileContents, relativePath],
   );
+  const threadKey =
+    environmentId !== null && threadId !== null ? scopedThreadKey(environmentId, threadId) : null;
+  const draft = useComposerDraft(threadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed file moves the lines they quote, so their chip, range and excerpt follow
+  useEffect(() => {
+    if (!threadKey || relativePath === null) return;
+    const sourceCommentLines = sourceCommentData.commentTargetsByRowId.values().next().value?.lines;
+    if (!sourceCommentLines) return;
+    const moved = relocateDraftReviewComments(
+      draft.text,
+      draft.context,
+      clampReviewCommentSectionId(`file:${relativePath}`),
+      [{ path: clampReviewCommentShortString(relativePath), rows: sourceCommentLines }],
+    );
+    if (!moved) return;
+    setComposerDraftContext(threadKey, moved.context);
+    setComposerDraftText(threadKey, moved.text);
+  }, [draft.context, draft.text, relativePath, sourceCommentData, threadKey]);
   const [quotedToastCount, setQuotedToastCount] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
   useEffect(() => {

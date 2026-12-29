@@ -164,6 +164,7 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
  */
 export function relocateReviewComment<
   Comment extends {
+    readonly sectionId?: string;
     readonly startIndex: number;
     readonly endIndex: number;
     readonly rangeLabel: string;
@@ -174,26 +175,36 @@ export function relocateReviewComment<
   comment: Comment,
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
 ): Comment | null {
+  const isFile = comment.sectionId !== undefined && isFileReviewSectionId(comment.sectionId);
   const { lines, found } = findDiffExcerptInRows(
     rows,
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
+    isFile,
   );
   if (!found) return null;
-  const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
+  const target = {
+    sectionId: comment.sectionId ?? "",
+    sectionTitle: "",
+    filePath: "",
+    lines,
+    ...found,
+  };
+  const selectedLines = getSelectedReviewCommentLines(target);
   const diff = clampReviewCommentText(
-    formatDiffExcerpt(getSelectedReviewCommentLines(target)),
+    isFile ? fileQuote(selectedLines) : formatDiffExcerpt(selectedLines),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
+  const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
   if (
     diff === comment.diff &&
+    rangeLabel === comment.rangeLabel &&
     found.startIndex === comment.startIndex &&
     found.endIndex === comment.endIndex
   ) {
     return null;
   }
-  const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
   const suffix = ` ${comment.rangeLabel}`;
   return {
     ...comment,

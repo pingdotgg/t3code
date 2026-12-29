@@ -13,6 +13,8 @@ import {
 } from "@t3tools/shared/path";
 import {
   buildReviewCommentTarget,
+  clampReviewCommentSectionId,
+  clampReviewCommentShortString,
   FILE_COMMENT_SECTION_TITLE,
   formatReviewSelectedRangeLabel,
   getSelectedReviewCommentLines,
@@ -41,7 +43,11 @@ import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { addReviewComment } from "../../state/reviewComments.ts";
+import {
+  addReviewComment,
+  pendingReviewCommentsAtom,
+  relocateReviewComments,
+} from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -338,6 +344,20 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         : [],
     [file, showsSource],
   );
+  const fileSectionId = clampReviewCommentSectionId(`file:${path}`);
+  const pendingReviewComments = useAtomValue(pendingReviewCommentsAtom(threadRef));
+  // Pending comments live in an app atom; a refreshed file moves the lines they quote.
+  useEffect(() => {
+    if (
+      sourceCommentLines.length === 0 ||
+      !pendingReviewComments.some((comment) => comment.record.sectionId === fileSectionId)
+    ) {
+      return;
+    }
+    relocateReviewComments(threadRef, fileSectionId, [
+      { path: clampReviewCommentShortString(path), rows: sourceCommentLines },
+    ]);
+  }, [fileSectionId, path, pendingReviewComments, sourceCommentLines, threadRef]);
   const selectionScope =
     file !== null && showsSource
       ? {

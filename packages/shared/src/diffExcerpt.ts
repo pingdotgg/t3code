@@ -27,21 +27,25 @@ export function findDiffExcerpt(
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
+  plain = false,
 ): { startIndex: number; endIndex: number } | null {
   const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
   const rawLines = body.split("\n");
   // The cut can fall after a newline or inside a hunk header, leaving no partial row to match.
-  const cutBetweenRows = truncated && /^(@|$)/.test(rawLines.at(-1)!);
+  const cutBetweenRows =
+    truncated && (plain ? rawLines.at(-1) === "" : /^(@|$)/.test(rawLines.at(-1)!));
   if (cutBetweenRows) rawLines.pop();
-  const quoted = rawLines.filter((line) => !line.startsWith("@@"));
+  const quoted = plain ? rawLines : rawLines.filter((line) => !line.startsWith("@@"));
   if (quoted.length === 0) return null;
-  const contents = quoted.map((line) => line.slice(1));
+  const contents = plain ? quoted : quoted.map((line) => line.slice(1));
   const partialIndex = truncated && !cutBetweenRows ? quoted.length - 1 : -1;
   const matchesAt = (index: number) =>
     quoted.every((text, offset) => {
       const line = lines[index + offset];
-      if (line === undefined || diffChangeMarker(line.change) !== text[0]) return false;
+      if (line === undefined || (!plain && diffChangeMarker(line.change) !== text[0])) {
+        return false;
+      }
       const content = contents[offset]!;
       return offset === partialIndex ? line.content.startsWith(content) : line.content === content;
     });
@@ -77,6 +81,7 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
+  plain = false,
 ): { readonly lines: ReadonlyArray<Line>; readonly found: DiffExcerptMatch | null } {
   let entry = rowsExcerptCache.get(rows);
   if (!entry) {
@@ -84,10 +89,10 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
     rowsExcerptCache.set(rows, entry);
   }
   const lines = entry.lines as ReadonlyArray<Line>;
-  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${excerpt}`;
+  const key = `${plain ? "1" : "0"}\n${nearIndex}\n${expectedLineCount ?? ""}\n${excerpt}`;
   let found = entry.found.get(key);
   if (found === undefined) {
-    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount);
+    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, plain);
     entry.found.set(key, found);
   }
   return { lines, found };
