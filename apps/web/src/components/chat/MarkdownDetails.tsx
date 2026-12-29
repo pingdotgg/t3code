@@ -12,6 +12,7 @@ import {
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
+import { TimelineRowCtx, type TimelineRowSharedState } from "./timelineRowContext";
 
 const focusOnMount = (element: HTMLElement | null) => {
   if (element && element.ownerDocument.activeElement === element.ownerDocument.body)
@@ -30,6 +31,12 @@ export function MarkdownDetails({
   const [isOpen, setIsOpen] = useState(open);
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
+  // Null outside a chat timeline, such as in file previews and pull requests.
+  const timeline: TimelineRowSharedState | null = use(TimelineRowCtx);
+  const holdTimelineRow = (summary: HTMLElement) => {
+    const rowId = summary.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+    if (rowId) timeline?.onToggleWorkEntry(rowId);
+  };
   const expanded = isOpen;
   const revealForFind = () => setIsOpen(true);
   // Base UI only listens for `beforematch` on a panel mounted at its first
@@ -65,6 +72,7 @@ export function MarkdownDetails({
               flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
+              holdTimelineRow(event.currentTarget);
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -94,6 +102,7 @@ export function MarkdownDetails({
         <CollapsibleTrigger
           className="group/details-summary flex w-full items-center gap-2 py-2 text-start text-sm font-medium text-foreground"
           data-markdown-details-summary=""
+          onClick={(event) => holdTimelineRow(event.currentTarget)}
           // The swap replaced a focused placeholder button.
           ref={armed === "focus" ? focusOnMount : undefined}
         >

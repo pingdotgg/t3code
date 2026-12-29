@@ -168,6 +168,7 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
 import {
+  createContext,
   memo,
   useCallback,
   useContext,
@@ -1724,12 +1725,15 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
+const HoldFeedRowContext = createContext<() => void>(() => {});
+
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
+  const holdFeedRow = useContext(HoldFeedRowContext);
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1741,6 +1745,7 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
+          holdFeedRow();
           setExpanded((value) => !value);
         }}
       >
@@ -3640,9 +3645,11 @@ function DisclosureRow(props: {
   index: number;
   layout: DisclosureLayout | null;
   dimmed: boolean;
+  onHold: (itemKey: string) => void;
   children: ReactNode;
 }) {
-  const { itemKey, layout } = props;
+  const { itemKey, layout, onHold } = props;
+  const holdRow = () => onHold(itemKey);
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -3698,7 +3705,7 @@ function DisclosureRow(props: {
             : undefined
       }
     >
-      {props.children}
+      <HoldFeedRowContext value={holdRow}>{props.children}</HoldFeedRowContext>
     </Animated.View>
   );
 }
@@ -5139,13 +5146,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const working = props.activeWorkStartedAt !== null || props.runlessWorkActive === true;
-  const captureDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
+  const captureDisclosurePosition = (
+    anchorKey: string,
+    pauseLiveFollow = false,
+    animateRows = true,
+  ) => {
     const list = listRef.current;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
       list.cancelScroll();
       list.anchorVisibleContent({ key: anchorKey });
     }
-    if (list && !working && !reduceMotion) {
+    if (animateRows && list && !working && !reduceMotion) {
       const state = list.getState();
       const anchorIndex = state.indexByKey(anchorKey);
       if (anchorIndex !== undefined) {
@@ -5182,6 +5193,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   // A cached row needs the current feed and motion preference when toggled.
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
+  // A details block shows its whole body at once, so rows sliding below would cross over it.
+  const holdFeedRow = (rowId: string) => preserveDisclosurePosition(rowId, true, false);
 
   const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
@@ -5450,6 +5463,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
+      onHold={holdFeedRow}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&
