@@ -106,7 +106,16 @@ while (!["available", "downloaded"].includes(current.status)) {
     fail(`no update found within 300s; last state ${JSON.stringify(current)}`);
   if (current.status === "error") {
     console.log(`updater error (${current.errorContext}): ${current.message}`);
-    if (++checkErrors > 5) fail(`update check keeps failing: ${current.message}`);
+    if (++checkErrors > 5) {
+      // Whether Chromium itself (whose network stack the updater uses) reaches and trusts the feed.
+      const probe = await session
+        .evaluate(
+          `fetch(${JSON.stringify(process.env.FEED_PROBE_URL ?? "")}, { cache: "no-store" }).then((r) => "HTTP " + r.status, (e) => "fetch failed: " + e)`,
+        )
+        .catch((error) => `probe failed: ${error.message}`);
+      console.log(`renderer fetch of the feed: ${probe}`);
+      fail(`update check keeps failing: ${current.message}`);
+    }
   }
   if (["idle", "up-to-date", "error"].includes(current.status) && Date.now() - lastCheck > 20_000) {
     lastCheck = Date.now();

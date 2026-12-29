@@ -52,6 +52,7 @@ const server = NodeHttps.createServer(
       "Content-Length": size,
       "Accept-Ranges": "bytes",
       "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
     });
     if (request.method === "HEAD") return response.end();
     NodeFS.createReadStream(path).pipe(response);

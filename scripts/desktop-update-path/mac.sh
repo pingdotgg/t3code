@@ -28,7 +28,7 @@ extract_app() {
   find "$dir" -maxdepth 1 -name '*.app' -print -quit
 }
 arch() { [[ $(uname -m) == arm64 ]] && echo arm64 || echo x64; }
-app_pids() { ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p) { print $1 }'; }
+app_pids() { ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p) && $2 != "awk" { print $1 }'; }
 
 # Gate 3 (Mac): every app the feed serves is Developer ID signed, notarized, and from the same team.
 signatures() {
@@ -64,12 +64,13 @@ signatures() {
     [[ $team == "$from_team" ]] || die "$name TeamIdentifier $team != $FROM_VERSION's $from_team"
     [[ $version == "$TO_VERSION" ]] || die "$name contains version $version, expected $TO_VERSION"
   done
+  # Updates install from the zips; the dmgs are only for first installs, so they are reported.
   for dmg in "$feed"/*.dmg; do
     [[ -e $dmg ]] || continue
-    say "### $(basename "$dmg")"
+    say "### $(basename "$dmg") (first-install image, not served to the updater)"
     spctl -a -t open --context context:primary-signature -vv "$dmg" 2>&1 | tee -a "$report" ||
-      die "spctl rejected $(basename "$dmg")"
-    xcrun stapler validate "$dmg" 2>&1 | tee -a "$report" || die "no stapled ticket on $(basename "$dmg")"
+      say "NOTE: $(basename "$dmg") has no code signature of its own"
+    xcrun stapler validate "$dmg" 2>&1 | tee -a "$report" || say "NOTE: no stapled ticket on $(basename "$dmg")"
   done
   say "PASS: feed apps signed, notarized, team $from_team"
 }
@@ -109,7 +110,12 @@ start_feed() {
 
 drive() {
   open -a "$APP" --args "--remote-debugging-port=$CDP_PORT"
-  node "$here/drive-update.mjs" "$CDP_PORT" "$TO_VERSION" "$out/updater-states.jsonl" 2>&1 | tee -a "$report"
+  FEED_PROBE_URL="https://localhost:$FEED_PORT/latest-mac.yml" node "$here/drive-update.mjs" \
+    "$CDP_PORT" "$TO_VERSION" "$out/updater-states.jsonl" 2>&1 | tee -a "$report" || {
+    find "$HOME/.thehub" "$HOME/.trucode" -name desktop.trace.ndjson -exec grep -h updater {} + 2>/dev/null |
+      tail -15 | cut -c1-1500 | tee -a "$report"
+    die "driving the updater failed"
+  }
 }
 
 await_update() {
@@ -142,15 +148,16 @@ verify_after() {
   codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tee -a "$report" || die "updated app fails codesign"
   spctl -a -t exec -vv "$APP" 2>&1 | tee -a "$report" || die "Gatekeeper rejects the updated app"
   say "running from the updated bundle:"
-  ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p)' | cut -c1-200 | tee -a "$report"
+  ps -axo pid=,args= | awk -v p="$APP/" 'index($0, p) && $2 != "awk"' | cut -c1-200 | tee -a "$report"
   local deadline=$((SECONDS + 180))
   while ((SECONDS < deadline)); do
-    pids=$(app_pids | paste -sd, -)
-    ports=$(lsof -nP -a -iTCP -sTCP:LISTEN -p "$pids" 2>/dev/null | awk 'NR > 1 { n = split($9, a, ":"); print a[n] }' | sort -u)
+    pids=$(app_pids | paste -sd, - || true)
+    ports=$(lsof -nP -a -iTCP -sTCP:LISTEN -p "$pids" 2>/dev/null | awk 'NR > 1 { n = split($9, a, ":"); print a[n] }' | sort -u || true)
     # shellcheck disable=SC2086 # one argument per port
     if [[ -n $ports ]] && node "$here/server-version.mjs" "$TO_VERSION" $ports | tee "$out/server-version.txt"; then
       cat "$out/server-version.txt" >>"$report"
       say "PASS: the app's server reports $TO_VERSION"
+      screenshot
       return
     fi
     sleep 10
@@ -159,9 +166,20 @@ verify_after() {
   die "no server owned by the updated app reported serverVersion $TO_VERSION"
 }
 
+# The whole screen, so the window's own controls (traffic lights) show beside the app's content.
+screenshot() {
+  open -a "$APP"
+  sleep 8
+  if screencapture -x "$out/screenshot-after-update.png"; then
+    say "screenshot: screenshot-after-update.png ($(sips -g pixelWidth -g pixelHeight "$out/screenshot-after-update.png" | awk '/pixel/ { printf "%s ", $2 }'))"
+  else
+    say "WARN: screencapture failed"
+  fi
+}
+
 collect() {
   {
-    find "$HOME/.thehub" -type f -size -20M \( -name '*.log' -o -name '*.json' -o -name '*.jsonl' -o -name '*.txt' \) 2>/dev/null
+    find "$HOME/.thehub" "$HOME/.trucode" -type f -size -50M \( -name '*.log' -o -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.txt' \) 2>/dev/null
     find "$HOME/Library/Logs" "$HOME/Library/Caches" "$HOME/Library/Application Support" -type f -size -20M \
       \( -ipath '*thehub*' -o -ipath '*The Hub*' -o -ipath '*ShipIt*' \) \( -name '*.log' -o -name '*.json' -o -name '*.yml' -o -name '*.txt' \) 2>/dev/null
   } | tr '\n' '\0' | tar --null -czf "$out/app-logs.tgz" -T - 2>/dev/null || true
