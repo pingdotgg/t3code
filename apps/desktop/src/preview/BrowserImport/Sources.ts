@@ -549,9 +549,9 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
   );
   if (declared.length > 0) {
-    const withDatabase = deduplicateProfilesByDirectory(
-      yield* filterProfilesWithCookieDatabase(definition, context, declared),
-    );
+    const existing = yield* filterProfilesWithCookieDatabase(definition, context, declared);
+    const withDatabase =
+      context.platform === "linux" ? existing : deduplicateProfilesByDirectory(existing);
     if (withDatabase.length > 0) {
       return yield* withCookieCounts(definition, context, withDatabase);
     }
