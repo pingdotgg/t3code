@@ -550,7 +550,7 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect.each(["misses the turn", "is declined"] as const)(
+  it.effect.each(["misses the turn", "is declined", "waits on an ended turn"] as const)(
     "Send now still runs a held message next when its steer %s",
     (outcome) => {
       const story = Story.make({ name: "send-now-held-steer" });
@@ -562,19 +562,33 @@ describe("Spec: Queue and Holds", () => {
         Story.runs(t1, ["failed", "queued:held", "queued:held"]),
         Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
         Story.turnStarts(t1, /agent work/),
-        Story.when(Thread.promoteQueued(t1, 0)),
-        Story.call(Provider.steerTurn, { threadId: t1, text: /follow-up/ }),
-        ...(outcome === "is declined"
+        ...(outcome === "waits on an ended turn"
           ? [
-              Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+              Story.emit(Provider.turnCompletedSnapshot(t1)),
+              Story.when(Thread.promoteQueued(t1, 0)),
               Story.emit(Provider.turnCompleted(t1)),
             ]
           : [
-              Story.emit(Provider.turnCompleted(t1)),
-              Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+              Story.when(Thread.promoteQueued(t1, 0)),
+              Story.call(Provider.steerTurn, { threadId: t1, text: /follow-up/ }),
+              ...(outcome === "is declined"
+                ? [
+                    Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+                    Story.emit(Provider.turnCompleted(t1)),
+                  ]
+                : [
+                    Story.emit(Provider.turnCompleted(t1)),
+                    Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+                  ]),
             ]),
         Story.turnStarts(t1, /follow-up/),
         Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) =>
+          assert.deepEqual(
+            p.runs.flatMap((run) => (run.status === "queued" ? [run.queueHeld] : [])),
+            [true],
+          ),
+        ),
       );
     },
   );
