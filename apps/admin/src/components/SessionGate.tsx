@@ -15,10 +15,10 @@ interface User {
   readonly email: string;
 }
 
-function Loading() {
+export function Loading({ label = "Loading…" }: { readonly label?: string }) {
   return (
     <p role="status" className="grid min-h-dvh place-items-center text-muted-foreground">
-      Loading…
+      {label}
     </p>
   );
 }
@@ -72,13 +72,9 @@ export function AdminGate({
   );
 }
 
-function SignedIn({ user, children }: { readonly user: User; readonly children: ReactNode }) {
+function Queries({ children }: { readonly children: ReactNode }) {
   const [queryClient] = useState(makeQueryClient);
-  return (
-    <QueryClientProvider client={queryClient}>
-      <AdminGate user={user}>{children}</AdminGate>
-    </QueryClientProvider>
-  );
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
 interface SessionState {
@@ -103,9 +99,9 @@ export function SessionView({
     const { user } = session.data;
     // Keyed so that nothing one account loaded is ever shown to the next.
     return (
-      <SignedIn key={user.id} user={user}>
-        {children}
-      </SignedIn>
+      <Queries key={user.id}>
+        <AdminGate user={user}>{children}</AdminGate>
+      </Queries>
     );
   }
   if (session.isPending) return <Loading />;
@@ -116,5 +112,9 @@ export function SessionView({
       </CenteredPage>
     );
   }
-  return <SignIn />;
+  return (
+    <Queries key="signed-out">
+      <SignIn />
+    </Queries>
+  );
 }

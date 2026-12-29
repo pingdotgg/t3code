@@ -76,7 +76,7 @@ export const fakeCloud = (answers: Answers) => {
 };
 
 /** Renders, loads whatever the page asked for, and renders again until it asks for nothing new. */
-const settle = async (
+export const settle = async (
   queryClient: QueryClient,
   render: () => string,
   rounds = 5,

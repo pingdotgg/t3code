@@ -104,14 +104,16 @@ The email domains are required, so that a provider that serves many companies, s
 
 **Trust email addresses the provider does not mark as verified** is needed for Microsoft Entra ID. Turn it on only if your administrators alone decide which address each account has. Otherwise someone could sign in as another person.
 
-The dashboard itself always takes a password, so that you can still get in when the provider is down. Keep a password on at least one superadmin account.
+The provider also signs people in to the dashboard. It needs no second redirect URL, but `https://admin.example.com` has to be in `CABRICODE_WEB_ORIGINS`, which it is unless you changed that setting. The same sign-in signs you in to `https://cloud.example.com`, so on a shared computer sign out of both.
+
+The dashboard takes passwords as well, so that you can still get in when the provider is down. Keep a password on at least one superadmin account.
 
 ### Require single sign-on
 
 Turn on **Enforce SSO for these domains** in the provider's settings. People with an address in its domains can then no longer sign in or sign up with a password. Try the provider yourself first.
 
 - Superadmins can still use their password, so that a broken provider locks nobody out for good.
-- Organization owners and admins in these domains can no longer open the dashboard, because it takes only passwords.
+- Organization owners and admins in these domains open the dashboard with **Continue with** and the provider's name.
 - Whoever is signed in stays signed in. To end that, use **Revoke sessions** under **Users**.
 
 ### Give roles by group

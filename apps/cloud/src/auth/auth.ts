@@ -30,6 +30,7 @@ import { type CloudDatabase, utcNow } from "../db.ts";
 import * as authSchema from "../persistence/auth-schema.ts";
 import { orgSettings } from "../persistence/schema.ts";
 import { consumeRateLimit, hashSubject } from "../rateLimits.ts";
+import { adminSso } from "./adminSso.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from "./audit.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
@@ -384,6 +385,7 @@ export const makeAuth = (
       customRules: {
         "/sign-in/*": { window: 60, max: 10 },
         "/sign-up/*": { window: 60, max: 5 },
+        "/admin-sso/*": { window: 60, max: 10 },
         "/organization/invite-member": { window: 60, max: 20 },
         "/device/code": { window: 60, max: 10 },
         "/device/approve": { window: 60, max: 10 },
@@ -720,6 +722,7 @@ export const makeAuth = (
       ),
       linked(oauthDeviceAuthorization({ verificationUri: `${webApp}/device` })),
       sso(db, config),
+      adminSso(config),
       electron(),
       expo(),
     ],
