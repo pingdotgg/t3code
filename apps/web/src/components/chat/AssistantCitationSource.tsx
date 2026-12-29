@@ -49,7 +49,10 @@ export function observeAssistantCitationCommentSource({
     if (stopped) return;
     stopped = true;
     observer.disconnect();
-    source.style.removeProperty("anchor-name");
+    // Another citation of this message may have opened its comment box since.
+    if (source.style.getPropertyValue("anchor-name") === anchorName) {
+      source.style.removeProperty("anchor-name");
+    }
     if (!highlight || !range) return;
     highlight.delete(range);
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {

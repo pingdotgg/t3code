@@ -75,6 +75,8 @@ function PopoverPopup({
   // guards.
   const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
   const positionerRef = useRef<HTMLDivElement>(null);
+  // Base UI repositions after a scroll has painted. The CSS anchor adds how far scrollAnchor moved since
+  // the last measurement, which Base UI takes each time it calls sideOffset.
   const trackedSideOffset: typeof sideOffset = scrollAnchor
     ? (data) => {
         positionerRef.current?.style.setProperty(
