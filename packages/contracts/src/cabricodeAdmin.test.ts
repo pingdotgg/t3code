@@ -117,7 +117,8 @@ describe("CabriCodeAdminApi", () => {
             environmentQuery = query;
             return Effect.succeed({ environments: [] });
           })
-          .handle("unlink", () => Effect.void),
+          .handle("unlink", () => Effect.void)
+          .handle("updateOwnership", () => Effect.die("unused")),
       ),
       HttpApiBuilder.group(CabriCodeAdminApi, "auditLogs", (group) =>
         group

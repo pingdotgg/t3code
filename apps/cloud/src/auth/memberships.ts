@@ -2,7 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notExists, or, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import { type CloudDatabase, utcNow } from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
@@ -10,6 +11,7 @@ import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import { invitation, member, user } from "../persistence/auth-schema.ts";
 import {
   environmentGrants,
+  environmentLinks,
   scimGroupMembers,
   scimGroups,
   teamMembers,
@@ -175,6 +177,145 @@ export const changeRoles = async (
   return queued;
 };
 
+const orgMachinesOf = (userId: string, orgIds: ReadonlyArray<string>) =>
+  and(
+    eq(environmentLinks.ownerUserId, userId),
+    inArray(environmentLinks.orgId, [...orgIds]),
+    eq(environmentLinks.ownershipMode, "org"),
+    isNull(environmentLinks.revokedAt),
+  )!;
+
+/** One at a time for whatever gives an org's machines other owners. TRD.md, "Lock order". */
+export const lockCustody = async (tx: CloudDatabase, orgIds: ReadonlyArray<string>) => {
+  for (const orgId of [...new Set(orgIds)].sort()) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 8))`);
+  }
+};
+
+/** What `handOver` changes. Take it before the orgs and their members. */
+export const lockHandOver = async (
+  tx: CloudDatabase,
+  userId: string,
+  orgIds: ReadonlyArray<string>,
+) => {
+  await lockCustody(tx, orgIds);
+  const machines = await tx
+    .select({ id: environmentLinks.id, environmentId: environmentLinks.environmentId })
+    .from(environmentLinks)
+    .where(orgMachinesOf(userId, orgIds));
+  // The next owner must not link another machine under the same id meanwhile.
+  for (const id of machines.map(({ environmentId }) => environmentId).sort()) {
+    await EnvironmentLinks.lockLinking(tx, id);
+  }
+  await tx
+    .select({ id: environmentLinks.id })
+    .from(environmentLinks)
+    .where(orgMachinesOf(userId, orgIds))
+    .orderBy(asc(environmentLinks.id))
+    .for("update");
+};
+
+export const selectOrgIdsOf = async (tx: CloudDatabase, userId: string) =>
+  (
+    await tx
+      .select({ orgId: member.organizationId })
+      .from(member)
+      .where(eq(member.userId, userId))
+      .orderBy(asc(member.organizationId))
+  ).map(({ orgId }) => orgId);
+
+/**
+ * Gives the org-owned machines of someone who goes to another owner of the org, or else an admin.
+ * Everyone else's access stays. A machine that nobody can take stays theirs and ends like a personal
+ * one. Needs `lockHandOver` and the lock on the orgs' members. Pass the result to `auditHandOver`.
+ */
+export const handOver = async (
+  tx: CloudDatabase,
+  userId: string,
+  orgIds: ReadonlyArray<string>,
+) => {
+  const machines = await tx
+    .select({
+      id: environmentLinks.id,
+      orgId: environmentLinks.orgId,
+      environmentId: environmentLinks.environmentId,
+    })
+    .from(environmentLinks)
+    .where(orgMachinesOf(userId, orgIds))
+    .orderBy(asc(environmentLinks.id));
+  const handedOver = [];
+  const linked = alias(environmentLinks, "linked");
+  for (const machine of machines) {
+    const [next] = await tx
+      .select({ userId: member.userId })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(
+        and(
+          eq(member.organizationId, machine.orgId),
+          ne(member.userId, userId),
+          isActiveUser,
+          or(holdsRole(member.role, "owner"), holdsRole(member.role, "admin")),
+          // Nobody has two machines with one id.
+          notExists(
+            tx
+              .select({ id: linked.id })
+              .from(linked)
+              .where(
+                and(
+                  eq(linked.ownerUserId, member.userId),
+                  eq(linked.environmentId, machine.environmentId),
+                  isNull(linked.revokedAt),
+                ),
+              ),
+          ),
+        ),
+      )
+      .orderBy(sql`${holdsRole(member.role, "owner")} desc`, asc(member.createdAt), asc(member.id))
+      .limit(1);
+    if (!next) continue;
+    await EnvironmentLinks.changeOwner(tx, machine.id, next.userId);
+    handedOver.push({ ...machine, ownerUserId: next.userId });
+  }
+  if (handedOver.length > 0) {
+    // Those they were given for the time after they owned it.
+    await EnvironmentLinks.revokeGrants(
+      tx,
+      and(
+        grantsTo(userId),
+        or(
+          ...handedOver.map(({ orgId, environmentId }) =>
+            and(
+              eq(environmentGrants.orgId, orgId),
+              eq(environmentGrants.environmentId, environmentId),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return handedOver;
+};
+
+export const auditHandOver = async (
+  tx: CloudDatabase,
+  previousOwnerUserId: string,
+  handedOver: Awaited<ReturnType<typeof handOver>>,
+  { actorUserId, headers, metadata }: ChangedBy,
+) => {
+  for (const { orgId, environmentId, ownerUserId } of handedOver) {
+    await recordAudit(tx, {
+      action: "environment.ownership_reassigned",
+      orgId,
+      actorUserId,
+      targetType: "environment",
+      targetId: environmentId,
+      metadata: { previousOwnerUserId, ownerUserId, ...metadata },
+      headers,
+    });
+  }
+};
+
 /** Keeps someone out until the ban is lifted, and ends all they are signed in with. */
 export const banAccount = async (tx: CloudDatabase, userId: string, reason: string | null) => {
   await tx
@@ -189,7 +330,7 @@ export const banAccount = async (tx: CloudDatabase, userId: string, reason: stri
 
 /**
  * Takes a member `lockMembers` returned out of the org, with everything that was theirs there.
- * Pass the result to `EnvironmentSessions.deliver` once it committed.
+ * Needs `lockHandOver`. Pass the result to `EnvironmentSessions.deliver` once it committed.
  */
 export const endMembership = async (
   tx: CloudDatabase,
@@ -221,6 +362,7 @@ export const endMembership = async (
     );
   const ended = await cancelInvitationsFrom(tx, userId, eq(invitation.organizationId, orgId));
   await resetActiveOrg(tx, { orgId, userId });
+  const handedOver = await handOver(tx, userId, [orgId]);
   const owned = await EnvironmentLinks.selectOwnedIds(tx, { userId, orgId });
   await EnvironmentLinks.revokeGrants(
     tx,
@@ -237,5 +379,6 @@ export const endMembership = async (
     targetId: userId,
     metadata: { ...ended, ...by.metadata },
   });
+  await auditHandOver(tx, userId, handedOver, by);
   return EnvironmentSessions.queueDeparture(tx, { userId, orgId, reason: by.action });
 };

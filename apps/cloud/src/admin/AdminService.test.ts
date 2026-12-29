@@ -1004,7 +1004,7 @@ describe("environments", () => {
       ownerUserId: owner.id,
       ownerEmail: owner.email,
       providerKind: "cabricode_tunnel",
-      hostname,
+      tunnelHostname: hostname,
       online: true,
       activeGrantCount: 0,
       revokedAt: null,

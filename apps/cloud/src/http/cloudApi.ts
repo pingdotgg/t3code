@@ -2,6 +2,7 @@ import {
   CabriCodeAuthError,
   CabriCodeCloudApi,
   CabriCodeCloudAuth,
+  CabriCodeForbiddenError,
   type CabriCodeInvitationPreview,
   CabriCodeNotFoundError,
   CabriCodePrincipal,
@@ -370,6 +371,26 @@ const layerIssues = HttpApiBuilder.group(
   }),
 );
 
+const layerEnvironmentPosture = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "environmentPosture",
+  Effect.fnUntraced(function* (handlers) {
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    return handlers.handle(
+      "report",
+      Effect.fn("CloudApi.reportPosture")(function* ({ params, payload }) {
+        const { userId, environment } = yield* CabriCodePrincipal;
+        if (environment?.environmentId !== params.environmentId) {
+          return yield* new CabriCodeForbiddenError({
+            detail: "Only the machine itself can report its state.",
+          });
+        }
+        yield* CloudDb.dieOnDatabaseError(links.recordPosture({ userId, ...environment }, payload));
+      }),
+    );
+  }),
+);
+
 const layerSharedThreads = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "sharedThreads",
@@ -418,6 +439,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerSsoDiscovery,
     layerIssueScopes,
     layerIssues,
+    layerEnvironmentPosture,
     layerSharedThreads,
     layerSharedThreadReader,
   ]),

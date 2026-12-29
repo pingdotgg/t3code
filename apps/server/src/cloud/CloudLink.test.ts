@@ -443,7 +443,6 @@ it.effect("refuses to mint for claims that do not add up to an owner or a grante
   withService({}, ({ link, connectCredentialRequests }) =>
     Effect.gen(function* () {
       const refused = [
-        { actorUserId: "cloud-user-1", grantAccessLevel: "admin" },
         { actorUserId: "cloud-user-2" },
         { grantAccessLevel: "operate" },
         { actorUserId: "cloud-user-2", grantAccessLevel: "owner" },

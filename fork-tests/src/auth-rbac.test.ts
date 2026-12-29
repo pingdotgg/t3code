@@ -559,7 +559,11 @@ describe("an open instance", () => {
       });
       // These two answer everyone signed in, with what is theirs.
       const listings = ["GET /v1/orgs", "GET /v1/issue-scopes"];
-      expect(guarded.toSorted()).toEqual([...Object.keys(OPERATIONS), ...listings].toSorted());
+      // For a machine about itself, no org role counts: fleet-ownership.test.ts has its callers.
+      const machineOnly = ["POST /v1/environments/:environmentId/posture"];
+      expect(guarded.toSorted()).toEqual(
+        [...Object.keys(OPERATIONS), ...listings, ...machineOnly].toSorted(),
+      );
     });
 
     it.each(CALLERS)("$caller: allowed $allowed, else $refusal", async (row) => {

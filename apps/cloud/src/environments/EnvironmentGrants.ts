@@ -25,7 +25,7 @@ import { environmentGrants, environmentLinks, teamMembers, teams } from "../pers
 import { type ActiveLink, forOwner, selectActiveLinks } from "./EnvironmentLinks.ts";
 import * as EnvironmentSessions from "./EnvironmentSessions.ts";
 
-interface EnvironmentAccess {
+export interface EnvironmentAccess {
   readonly link: ActiveLink;
   readonly isOwner: boolean;
   /** Null for the owner, who needs no grant. */

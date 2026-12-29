@@ -430,18 +430,18 @@ const revokeActor = (claims: object) =>
   );
 
 describe("a request that names who connects", () => {
-  it("is one of three shapes, and refused in any other", async () => {
+  it("is one of four shapes, and refused in any other", async () => {
     const accepted = [
       {},
       { actorUserId: owner.id },
       { actorUserId: "someone", grantAccessLevel: "connect" },
+      // Linked the machine, which has another owner now.
+      { actorUserId: owner.id, grantAccessLevel: "connect" },
     ];
     const refused = [
       { actorUserId: "someone" },
       { grantAccessLevel: "connect" },
       { grantAccessLevel: "admin" },
-      { actorUserId: owner.id, grantAccessLevel: "connect" },
-      { actorUserId: owner.id, grantAccessLevel: "admin" },
       { actorUserId: "someone", grantAccessLevel: "owner" },
       { actorUserId: "", grantAccessLevel: "admin" },
       { actorUserId: " ", grantAccessLevel: "admin" },

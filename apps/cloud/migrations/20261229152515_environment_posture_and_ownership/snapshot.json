@@ -1,0 +1,280 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "13c97828-8095-4619-a9da-c31448ee952e",
+  "prevIds": ["77f78266-ca22-488e-aadc-d12471503ea5"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "ownership_mode"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.ownership_mode",
+        "n|col|public.cabricode_environment_links.ownership_mode",
+        "e|col|public.cabricode_environment_links.ownership_mode"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_environment_links",
+        "host_subject_user_id"
+      ],
+      "writes": [
+        "s|col|public.cabricode_environment_links.host_subject_user_id",
+        "n|col|public.cabricode_environment_links.host_subject_user_id",
+        "e|col|public.cabricode_environment_links.host_subject_user_id"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "server_version"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.server_version",
+        "n|col|public.cabricode_environment_links.server_version",
+        "e|col|public.cabricode_environment_links.server_version"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "os_platform"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.os_platform",
+        "n|col|public.cabricode_environment_links.os_platform",
+        "e|col|public.cabricode_environment_links.os_platform"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "hostname"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.hostname",
+        "n|col|public.cabricode_environment_links.hostname",
+        "e|col|public.cabricode_environment_links.hostname"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "policy_fingerprint"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.policy_fingerprint",
+        "n|col|public.cabricode_environment_links.policy_fingerprint",
+        "e|col|public.cabricode_environment_links.policy_fingerprint"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "policy_organization"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.policy_organization",
+        "n|col|public.cabricode_environment_links.policy_organization",
+        "e|col|public.cabricode_environment_links.policy_organization"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_environment_links",
+        "active_providers_json"
+      ],
+      "writes": [
+        "s|col|public.cabricode_environment_links.active_providers_json",
+        "n|col|public.cabricode_environment_links.active_providers_json",
+        "e|col|public.cabricode_environment_links.active_providers_json"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_links", "last_heartbeat_at"],
+      "writes": [
+        "s|col|public.cabricode_environment_links.last_heartbeat_at",
+        "n|col|public.cabricode_environment_links.last_heartbeat_at",
+        "e|col|public.cabricode_environment_links.last_heartbeat_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_environment_links"],
+      "writes": [
+        "s|ck|public.cabricode_environment_links.cabricode_environment_links_ownership_mode",
+        "n|ck|public.cabricode_environment_links.cabricode_environment_links_ownership_mode",
+        "e|ck|public.cabricode_environment_links.cabricode_environment_links_ownership_mode",
+        "n|con|public.cabricode_environment_links.cabricode_environment_links_ownership_mode"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_environment_links",
+        "n|sch|public",
+        "n|col|public.cabricode_environment_links.ownership_mode"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "ownership_mode",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'personal'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "host_subject_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "server_version",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "os_platform",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "hostname",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "policy_fingerprint",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "policy_organization",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "active_providers_json",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "last_heartbeat_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_links",
+        "name": "cabricode_environment_links_ownership_mode",
+        "value": "\"ownership_mode\" in ('personal', 'org')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

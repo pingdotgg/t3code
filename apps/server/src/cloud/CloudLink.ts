@@ -1989,10 +1989,15 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         return yield* new CloudLinkProofReplayedError({ request: "revoke" });
       }
 
-      const revoked = yield* environmentAuth.revokeCloudActor(
-        CabricodeActors.revocationTarget(proof),
+      const ended = yield* Effect.forEach(
+        CabricodeActors.revocationTargets(proof),
+        environmentAuth.revokeCloudActor,
       );
-      return { ok: true, ...revoked } satisfies CabriCodeRevokeActorResponse;
+      return {
+        ok: true,
+        revokedSessions: ended.reduce((total, { revokedSessions }) => total + revokedSessions, 0),
+        revokedLinks: ended.reduce((total, { revokedLinks }) => total + revokedLinks, 0),
+      } satisfies CabriCodeRevokeActorResponse;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("revoke-actor")),
   );

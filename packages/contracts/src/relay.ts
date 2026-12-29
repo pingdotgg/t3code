@@ -937,7 +937,7 @@ export const RelayCloudMintCredentialProofPayload = Schema.Struct({
   deviceId: Schema.optional(TrimmedNonEmptyString),
   nonce: TrimmedNonEmptyString,
   scope: Schema.Array(Schema.Literal("environment:connect")),
-  /** CabriCode: who connects when it is not the link's owner, whom `sub` always names. */
+  /** CabriCode: who connects. `sub` always names whoever linked the machine. */
   actorUserId: Schema.optional(TrimmedNonEmptyString),
   actorDisplayName: Schema.optional(TrimmedNonEmptyString),
   grantAccessLevel: Schema.optional(CabriCodeGrantAccessLevel),

@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   CabriCodeAdminTokenScope,
+  CabriCodeEnvironmentOwnershipMode,
   CabriCodeGrantSubject,
   CabriCodeOrgPolicyKeyStatus,
   CabriCodeOrgSettings,
@@ -80,6 +81,25 @@ export const environmentLinks = pgTable(
     httpBaseUrl: text("http_base_url").notNull(),
     wsBaseUrl: text("ws_base_url").notNull(),
     managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull(),
+    /** An org's machine gets another owner when its owner goes; a personal one ends with them. */
+    ownershipMode: text("ownership_mode")
+      .notNull()
+      .default("personal")
+      .$type<CabriCodeEnvironmentOwnershipMode>(),
+    /**
+     * Whom the machine itself knows as its owner, once that is no longer `ownerUserId`. It only
+     * names the `sub` that the machine accepts and opens nothing here. Not a foreign key: the
+     * machine keeps that id after the account is gone.
+     */
+    hostSubjectUserId: text("host_subject_user_id"),
+    // What the machine last said about itself. All null until it has.
+    serverVersion: text("server_version"),
+    osPlatform: text("os_platform"),
+    hostname: text("hostname"),
+    policyFingerprint: text("policy_fingerprint"),
+    policyOrganization: text("policy_organization"),
+    activeProviders: jsonb("active_providers_json").$type<ReadonlyArray<string>>(),
+    lastHeartbeatAt: instant("last_heartbeat_at"),
     revokedAt: instant("revoked_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -91,6 +111,10 @@ export const environmentLinks = pgTable(
     index("cabricode_environment_links_endpoint").on(table.endpointKey),
     index("cabricode_environment_links_environment").on(table.environmentId),
     index("cabricode_environment_links_org").on(table.orgId),
+    check(
+      "cabricode_environment_links_ownership_mode",
+      sql`${table.ownershipMode} in ('personal', 'org')`,
+    ),
   ],
 );
 

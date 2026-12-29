@@ -38,8 +38,8 @@ export const RelayCloudRevokeActorProofPayload = Schema.Struct({
   nonce: TrimmedNonEmptyString,
   scope: Schema.Tuple([Schema.Literal("environment:revoke-actor")]),
   /**
-   * Absent: end the access of every grantee, never the owner's. Naming the link's owner ends the
-   * sessions the cloud gave the owner.
+   * Absent: end the access of every grantee, never the owner's. Naming whoever linked the machine
+   * ends the sessions the cloud gave them, as its owner or since.
    */
   actorUserId: Schema.optionalKey(TrimmedNonEmptyString),
   /** Set when a machine reconnects, which is no reason to cancel devices awaiting approval. */

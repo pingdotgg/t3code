@@ -150,12 +150,21 @@ A policy limits what CabriCode may do on your organization's machines: permissio
 2. Under **Signing keys & MDM deploy**, download the bootstrap file in **one** form: `policy.json`, a macOS profile, or a Windows registry file. A machine with two doesn't start.
 3. Try it on one machine: install the file, restart CabriCode, and run `cabricode policy show`. It prints the same fingerprint as the dashboard.
 4. Install the file on the other machines. Later changes reach them the next time CabriCode starts.
+5. Check **Environments**. **Drift** means that a machine still runs an older policy, so restart CabriCode there. **Unmanaged** means that it has no policy file.
 
 A machine that can't download the policy applies the last one it saved. Without a saved one, it doesn't start.
 
 **To lift a policy**, publish one without any rules, or take the bootstrap file off the machines. Removing the policy in the dashboard, or suspending the organization, isn't enough: machines keep the last policy they saved, and new ones don't start.
 
 **To change the signing key**, choose **Rotate signing key**, install the new bootstrap file on every machine, and then revoke the old key. Until a machine has the new file, it stays on the policy it saved, and a new machine doesn't start with the old file.
+
+## Keep shared machines when people leave
+
+A machine belongs to whoever linked it, and stops working in the organization when they leave. For a build server or another shared machine, open **Environments** in the dashboard, choose **Ownership**, and set it to **Org-owned**. When its owner leaves, it then goes to another owner of the organization, or to an admin if there is none, and everyone else keeps their access.
+
+- You can also hand a machine to another owner or admin there. Nobody can take one for themselves.
+- To pair devices with the machine or change its link, its new owner has to link it again from their own account.
+- Update CabriCode on the machine first. Otherwise, whoever linked it can't connect with access that you give them later.
 
 ## Send audit events to your own tools
 

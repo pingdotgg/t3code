@@ -42,6 +42,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
+import * as CabriCodePosture from "./CabriCodePosture.ts";
 import { readRelayConnection, RELAY_ISSUER_SECRET } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
 import { isLoopbackEndpointOrigin, parseManagedEndpointLocalOrigin } from "./linkChecks.ts";
@@ -521,6 +522,7 @@ const make = Effect.gen(function* () {
   const httpServer = yield* HttpServer.HttpServer;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const posture = yield* CabriCodePosture.CabriCodePosture;
 
   // Only the address this server bound: never one from the cloud, the config or a caller.
   const loopbackOrigin = Effect.suspend(() => {
@@ -614,6 +616,7 @@ const make = Effect.gen(function* () {
         state = { ...state, connected: true, hostname: welcome.hostname };
         yield* Effect.logInfo("Tunnel connected", { tunnelId });
         yield* events.connected;
+        yield* Effect.forkScoped(posture.keepReporting);
         yield* Effect.gen(function* () {
           for (let silentIntervals = 0; silentIntervals < 2;) {
             yield* Effect.sleep(Duration.millis(welcome.heartbeatMs));

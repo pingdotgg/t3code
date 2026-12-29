@@ -703,6 +703,23 @@ export type CabriCodeOrgPolicyBootstrap = typeof CabriCodeOrgPolicyBootstrap.Typ
 
 // Environments and grants
 
+/** An org's machine gets another owner when its owner goes; a personal one ends with them. */
+export const CabriCodeEnvironmentOwnershipMode = Schema.Literals(["personal", "org"]);
+export type CabriCodeEnvironmentOwnershipMode = typeof CabriCodeEnvironmentOwnershipMode.Type;
+
+/**
+ * The policy a machine last said it had loaded, beside the one its org publishes. `unmanaged` has
+ * loaded none, `unknown` has not reported yet, and in `no_policy` the org publishes none.
+ */
+export const CabriCodePolicyCompliance = Schema.Literals([
+  "compliant",
+  "drift",
+  "unmanaged",
+  "unknown",
+  "no_policy",
+]);
+export type CabriCodePolicyCompliance = typeof CabriCodePolicyCompliance.Type;
+
 /** One link: an environment linked by two people, or linked again, has several. */
 export const CabriCodeAdminEnvironment = Schema.Struct({
   linkId: TrimmedNonEmptyString,
@@ -712,23 +729,46 @@ export const CabriCodeAdminEnvironment = Schema.Struct({
   orgName: Schema.String,
   ownerUserId: TrimmedNonEmptyString,
   ownerEmail: Schema.String,
+  ownershipMode: CabriCodeEnvironmentOwnershipMode,
   providerKind: RelayManagedEndpointProviderKind,
-  /** Null without a tunnel of ours. */
-  hostname: Schema.NullOr(Schema.String),
+  /** Its public name. Null without a tunnel of ours. */
+  tunnelHostname: Schema.NullOr(Schema.String),
   /** Its tunnel is connected right now. */
   online: Schema.Boolean,
   activeGrantCount: NonNegativeInt,
   linkedAt: IsoDateTime,
   lastConnectedAt: Schema.NullOr(IsoDateTime),
   revokedAt: Schema.NullOr(IsoDateTime),
+  policyCompliance: CabriCodePolicyCompliance,
+  /** Of the policy its org publishes now. */
+  expectedPolicyFingerprint: Schema.NullOr(Schema.String),
+  // What the machine says about itself, which nothing proves. Null until it reports.
+  serverVersion: Schema.NullOr(Schema.String),
+  osPlatform: Schema.NullOr(Schema.String),
+  /** What the machine calls itself. */
+  hostname: Schema.NullOr(Schema.String),
+  policyFingerprint: Schema.NullOr(Schema.String),
+  policyOrganization: Schema.NullOr(Schema.String),
+  /** The kinds of providers that are switched on. */
+  activeProviders: Schema.Array(Schema.String),
+  lastHeartbeatAt: Schema.NullOr(IsoDateTime),
 });
 export type CabriCodeAdminEnvironment = typeof CabriCodeAdminEnvironment.Type;
 
 export const CabriCodeAdminEnvironmentQuery = Schema.Struct({
   orgId: Schema.optional(CabriCodeOrgId),
   includeRevoked: Schema.optional(Schema.Boolean),
+  policyCompliance: Schema.optional(CabriCodePolicyCompliance),
+  ownershipMode: Schema.optional(CabriCodeEnvironmentOwnershipMode),
 });
 export type CabriCodeAdminEnvironmentQuery = typeof CabriCodeAdminEnvironmentQuery.Type;
+
+/** A field left out stays as it is. The new owner has to be an owner or admin of the org. */
+export const CabriCodeEnvironmentOwnershipInput = Schema.Struct({
+  ownershipMode: Schema.optional(CabriCodeEnvironmentOwnershipMode),
+  ownerUserId: Schema.optional(TrimmedNonEmptyString),
+});
+export type CabriCodeEnvironmentOwnershipInput = typeof CabriCodeEnvironmentOwnershipInput.Type;
 
 const UserSubject = { subjectType: Schema.Literal("user"), subjectId: TrimmedNonEmptyString };
 /** Everyone who holds exactly this role in the org. */
@@ -1179,6 +1219,16 @@ const EnvironmentsGroup = HttpApiGroup.make("environments")
       success: HttpApiSchema.NoContent,
       error: Errors,
     }),
+    HttpApiEndpoint.patch(
+      "updateOwnership",
+      "/v1/admin/orgs/:orgId/environments/:environmentId/ownership",
+      {
+        params: GrantsParams,
+        payload: CabriCodeEnvironmentOwnershipInput,
+        success: CabriCodeAdminEnvironment,
+        error: [...GuardedErrors, CabriCodeValidationError],
+      },
+    ),
   )
   .middleware(CabriCodeAdminAuth)
   .add(

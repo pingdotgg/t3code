@@ -730,7 +730,7 @@ const layerServer = HttpApiBuilder.group(
         // oxlint-disable-next-line t3code/require-error-cause -- the response must not say why the proof was rejected
         Effect.mapError(() => new HttpApiError.Unauthorized({})),
       );
-      const link = yield* links.getForUser({
+      const link = yield* links.getForHost({
         userId: cloudUserId,
         environmentId: input.environmentId,
       });

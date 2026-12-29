@@ -227,6 +227,7 @@ const ORG_ROUTES: Record<string, object | undefined> = {
     accessLevel: "admin",
   },
   "DELETE /v1/admin/orgs/:orgId/environments/:environmentId/grants/:grantId": undefined,
+  "PATCH /v1/admin/orgs/:orgId/environments/:environmentId/ownership": { ownershipMode: "org" },
   "DELETE /v1/admin/environments/:environmentId": undefined,
   "DELETE /v1/admin/shared-threads/:snapshotId": undefined,
   ...TEAM_ROUTES,
@@ -395,7 +396,7 @@ const stateOf = async ({ orgId, userId }: Target) => ({
     `select * from invitation where organization_id = '${orgId}' order by id`,
   ),
   links: await rows(
-    `select id, revoked_at from cabricode_environment_links where org_id = '${orgId}' order by id`,
+    `select id, revoked_at, owner_user_id, ownership_mode from cabricode_environment_links where org_id = '${orgId}' order by id`,
   ),
   grants: await rows(
     `select * from cabricode_environment_grants where org_id = '${orgId}' order by id`,
@@ -544,7 +545,7 @@ describe("the admin API", () => {
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
         /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId)/u.test(route),
       );
-      expect(byChildId).toHaveLength(22);
+      expect(byChildId).toHaveLength(23);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
       );

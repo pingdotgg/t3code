@@ -230,6 +230,7 @@ import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
+import * as CabriCodePosture from "./cloud/CabriCodePosture.ts";
 import * as CabriCodeTunnelClient from "./cloud/CabriCodeTunnelClient.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as TurnAttributionStore from "./cloud/TurnAttributionStore.ts";
@@ -665,6 +666,12 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   CloudManagedEndpointRuntime.layer.pipe(
     Layer.provide(
       CabriCodeTunnelClient.layer.pipe(
+        Layer.provide(
+          CabriCodePosture.layer.pipe(
+            Layer.provide(layerServerSettings),
+            Layer.provide(ServerSecretStore.layer),
+          ),
+        ),
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(layerServerEnvironment),
       ),

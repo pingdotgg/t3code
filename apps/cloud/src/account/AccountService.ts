@@ -22,7 +22,7 @@ import * as Redacted from "effect/Redacted";
 import { conflict, makeTransaction, notFound } from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { deleteCredentials, deleteSession, PASSWORD_PROVIDER } from "../auth/credentials.ts";
-import { endMembership, isLastOwner, lockMembers } from "../auth/memberships.ts";
+import { endMembership, isLastOwner, lockHandOver, lockMembers } from "../auth/memberships.ts";
 import { highestOrgRole } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
@@ -168,6 +168,7 @@ export const layer = Layer.effect(
         const { activeOrganizationId, ...departure } = yield* transaction(
           "account-leave-org",
           async (tx) => {
+            await lockHandOver(tx, caller.userId, [orgId]);
             const members = await lockMembers(tx, [orgId]);
             const own = members.find(({ userId }) => userId === caller.userId);
             if (!own) return notFound("Organization");

@@ -36,6 +36,9 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
       insert into member (id, organization_id, user_id, role, created_at) values ('m1', 'o1', 'u1', 'owner', now());
       insert into cabricode_environment_grants (org_id, environment_id, subject_type, subject_id, access_level)
         values ('o1', 'e1', 'user', 'u1', 'operate'), ('o1', 'e1', 'role', 'member', 'connect');
+      insert into cabricode_environment_links (org_id, owner_user_id, environment_id, environment_label,
+          environment_public_key, endpoint_key, http_base_url, ws_base_url, provider_kind, managed_tunnels_enabled)
+        values ('o1', 'u1', 'e1', 'Box', 'pem', 'key', 'https://key.test/', 'wss://key.test/ws', 'cabricode_tunnel', true);
     `);
     const grants = "select * from cabricode_environment_grants order by id";
     const before = await rows(grants);
@@ -44,6 +47,16 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
     // The server does this each time it starts.
     await used.upgrade();
     expect(await rows(grants)).toEqual(before);
+    expect(
+      await rows(
+        "select ownership_mode, host_subject_user_id, last_heartbeat_at from cabricode_environment_links",
+      ),
+    ).toEqual([
+      { ownership_mode: "personal", host_subject_user_id: null, last_heartbeat_at: null },
+    ]);
+    await expect(
+      used.db.execute("update cabricode_environment_links set ownership_mode = 'shared'"),
+    ).rejects.toThrow();
 
     const schemaOf = async (database: Database) => ({
       columns: await rowsOf(database)(
@@ -75,7 +88,7 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
     await Promise.all([fresh.drop(), used.drop()]);
   });
 
-  it("never deadlocks while teams, grants and memberships change at once", async () => {
+  it("never deadlocks while teams, grants, memberships and owners change at once", async () => {
     const database = await createDatabase(SERVER);
     await database.upgrade();
     const instance = await startInstance({}, database.db);
@@ -214,6 +227,43 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
         await cloud.link(who, machine).catch(() => undefined);
         return unlinked;
       },
+      changeOwnership: async () =>
+        pick(managers).api(
+          "PATCH",
+          `${org}/environments/${pick(lenders)[1].environmentId}/ownership`,
+          {
+            ownershipMode: pick(["org", "org", "personal"]),
+            ...(pick([true, false]) && { ownerUserId: pick([owner, ...admins]).id }),
+          },
+        ),
+      adminLeavesAndReturns: async () => {
+        const who = pick(admins);
+        const removed = await owner.api("DELETE", await membership(who));
+        await cloud.join(owner, who, "admin").catch(() => undefined);
+        return removed;
+      },
+      deleteCustodian: async () => {
+        const email = `custodian-${++guests}@example.com`;
+        const created = await root.api("POST", "/v1/admin/users", {
+          email,
+          name: "Custodian",
+          password: "correct horse battery",
+          orgId,
+        });
+        if (created.status !== 200) return created;
+        const { id } = created.json;
+        const [row] = await rows(
+          `select id from member where organization_id = '${orgId}' and user_id = '${id}'`,
+        );
+        await root.api("PATCH", `${org}/members/${row?.id}/role`, { role: "admin" });
+        await root.api("PATCH", `${org}/environments/${pick(lenders)[1].environmentId}/ownership`, {
+          ownershipMode: "org",
+          ownerUserId: id,
+        });
+        return pick([true, false])
+          ? root.api("DELETE", `/v1/admin/users/${id}`)
+          : root.api("POST", `/v1/admin/users/${id}/ban`, {});
+      },
       changeSettings: () =>
         pick(managers).api("PATCH", `${org}/settings`, {
           defaultGrantMaxHours: null,
@@ -262,6 +312,13 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
       await rows(
         `select g.id from cabricode_environment_grants g where g.subject_type = 'team' and g.revoked_at is null
          and not exists (select 1 from cabricode_teams t where t.id::text = g.subject_id)`,
+      ),
+    ).toEqual([]);
+    expect(
+      await rows(
+        `select l.id from cabricode_environment_links l join "user" u on u.id = l.owner_user_id
+         where l.revoked_at is null and l.ownership_mode = 'org'
+         and (u.banned or not exists (select 1 from member where user_id = u.id and organization_id = l.org_id))`,
       ),
     ).toEqual([]);
     await cloud.stop();
