@@ -64,7 +64,6 @@ import { EnvironmentHeader, toneColor } from "./EnvironmentHeader.tsx";
 import { EnvironmentIconPicker } from "./EnvironmentIconPicker.tsx";
 import { EnvironmentPageContext, useEnvironmentPage } from "./environmentPage.ts";
 import { showReason } from "./ProblemRow.tsx";
-import { SharedThreadsSection } from "./SharedThreadsSection.tsx";
 import { useEnvironmentUpdate } from "./useEnvironmentUpdate.ts";
 
 /** One saved environment: the machine on top, then only what belongs to it. */
@@ -99,7 +98,6 @@ const ADD_ROUTE: PageBlock = { key: "add-route", node: <AddRouteRow /> };
 const AFTER: ReadonlyArray<PageBlock> = [
   { key: "routes-footer", node: <RoutesFooter /> },
   { key: "about", node: <AboutBlock />, gap: 0 },
-  { key: "shared", node: <SharedBlock />, gap: 0 },
 ];
 
 function Environment({ presentation }: { readonly presentation: EnvironmentPresentation }) {
@@ -434,13 +432,6 @@ function AboutBlock() {
       </GroupedSection>
     </OptionalBlock>
   );
-}
-
-function SharedBlock() {
-  const { presentation, access } = useEnvironmentPage();
-  return access.connected ? (
-    <SharedThreadsSection environmentId={presentation.entry.target.environmentId} />
-  ) : null;
 }
 
 function SectionTitle(props: { readonly children: string }) {
