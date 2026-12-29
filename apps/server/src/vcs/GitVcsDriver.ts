@@ -1460,20 +1460,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       (file) => fileSystem.exists(path.join(topLevel, file)).pipe(Effect.orElseSucceed(() => true)),
       { concurrency: 32 },
     );
+    // A name that is not UTF-8 decodes to one that is not on disk.
+    if ([...folders].some((folder) => folder.includes("\uFFFD"))) return true;
     if (ruleFiles.length === 0) return false;
-    // More would not fit a Windows command line.
-    if (ruleFiles.length > 100) return true;
+    const pathspecs = ruleFiles.map((file) => `:(top,literal)${file}`);
+    // Windows allows 32,767 characters for the whole command line.
+    if (pathspecs.join(" ").length > 16_000) return true;
     const untracked = yield* execute({
       operation,
       cwd: topLevel,
-      args: [
-        ...longPaths,
-        "ls-files",
-        "--others",
-        "-z",
-        "--",
-        ...ruleFiles.map((file) => `:(top,literal)${file}`),
-      ],
+      args: [...longPaths, "ls-files", "--others", "-z", "--", ...pathspecs],
       maxOutputBytes: 1,
       outputMode: "truncate",
     });
