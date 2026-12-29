@@ -1,3 +1,4 @@
+import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import {
   createPullRequestEnvironmentAtoms,
   editHeldPullRequestListEntries,
@@ -13,7 +14,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { observePullRequestSummary } from "./pull-request-observations";
+import { environmentProjects } from "./projects";
+import { observeAcceptedDraft, observePullRequestSummary } from "./pull-request-observations";
 import {
   EMPTY_PULL_REQUEST_STATS_CACHE,
   pullRequestListHead,
@@ -90,6 +92,16 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
     }),
   acceptedEdit: (target, edit, registry) =>
     Effect.sync(() => {
+      const project = registry.get(
+        environmentProjects.projectAtom({
+          environmentId: target.environmentId,
+          projectId: target.input.projectId,
+        }),
+      );
+      const { url } = pullRequestReferenceHostTarget(target.input, project?.repositoryIdentity);
+      if (url !== null && edit.isDraft !== undefined) {
+        observeAcceptedDraft(registry, target.environmentId, url, edit.isDraft);
+      }
       for (const atom of registry.getNodes().keys()) {
         const listing =
           typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);

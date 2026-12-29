@@ -23,7 +23,6 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useMemo, useState } from "react";
 
-import { appAtomRegistry } from "./atom-registry";
 import { environmentShell } from "./shell";
 import { rememberBounded } from "./thread-pr-presentation";
 
@@ -43,7 +42,7 @@ const observationKey = (
 export function observePullRequestSummary(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  summary: PullRequestSummary,
+  summary: ObservedPullRequestStatus & Pick<PullRequestSummary, "url">,
 ): void {
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
@@ -112,6 +111,20 @@ function newestKnownPullRequestStatus(
   return comparePullRequestSummaries(saved, observed) >= 0 ? observed : saved;
 }
 
+/** Records a draft change the host accepted without sending the pull request back. */
+export function observeAcceptedDraft(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  url: string,
+  isDraft: boolean,
+): void {
+  const known = newestKnownPullRequestStatus((atom) => registry.get(atom), environmentId, url);
+  // Keeping the read time ties it with the saved link it changes, and any later read wins.
+  if (known !== undefined) {
+    observePullRequestSummary(registry, environmentId, { ...known, url, isDraft });
+  }
+}
+
 /** Held list rows with the draft flag of a newer saved link or host answer. */
 export function withKnownPullRequestDrafts<Entry extends PullRequestListEntry>(
   read: Read,
@@ -141,21 +154,33 @@ export function useNewerPullRequestDraft<
   detail: PullRequestDetail | null,
 ) {
   const url = (detail ?? seed)?.url;
-  // Read once per pull request: a subscription would follow every thread while the screen is open.
-  const known = useMemo(
-    () =>
-      url === undefined
-        ? undefined
-        : newestKnownPullRequestStatus((atom) => appAtomRegistry.get(atom), environmentId, url),
-    [environmentId, url],
+  const known = useAtomValue(
+    useMemo(
+      () =>
+        Atom.make(
+          (get) =>
+            url === undefined ? undefined : newestKnownPullRequestStatus(get, environmentId, url),
+          // Every changed link rebuilds the saved statuses, and most are for other pull requests.
+        ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b))),
+      [environmentId, url],
+    ),
   );
   const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const [changedUrl, setChangedUrl] = useState<string>();
-  // From the click on, what is shown carries the user's change, which `known` must not undo.
-  if (url !== undefined && changedUrl !== url && edits.some((edit) => edit.isDraft !== undefined)) {
-    setChangedUrl(url);
+  const pending = edits.findLast((edit) => edit.isDraft !== undefined)?.isDraft;
+  const [changed, setChanged] = useState<{ readonly url: string; readonly isDraft: boolean }>();
+  if (
+    url !== undefined &&
+    pending !== undefined &&
+    (changed?.url !== url || changed.isDraft !== pending)
+  ) {
+    setChanged({ url, isDraft: pending });
   }
-  const newest = changedUrl === url ? undefined : known;
+  // From the click on, `known` must not undo the user's change. A refused change is no longer shown.
+  const keepsChange =
+    changed !== undefined &&
+    changed.url === url &&
+    (pending !== undefined || (detail ?? seed)?.isDraft === changed.isDraft);
+  const newest = keepsChange ? undefined : known;
   return {
     seed: useMemo(() => seed && withNewerPullRequestDraft(seed, newest), [seed, newest]),
     detail: useMemo(() => detail && withNewerPullRequestDraft(detail, newest), [detail, newest]),
