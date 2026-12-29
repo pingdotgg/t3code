@@ -33,13 +33,19 @@ const TYPING_INTERACTIVE_SELECTOR = [
   ...INTERACTIVE_NON_BUTTON_SELECTORS,
 ].join(",");
 // Closed popups can stay mounted; match only open or closing layers.
-export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
+const OPEN_MODAL_DIALOG_SELECTOR = [
   '[role="dialog"][aria-modal="true"]',
   '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])',
+  '[data-slot="media-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
+].join(",");
+const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
+
+export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
+  OPEN_MODAL_DIALOG_SELECTOR,
+  OPEN_SHEET_SELECTOR,
   '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="select-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="popover-popup"]:is([data-open],[data-ending-style])',
@@ -47,6 +53,14 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
   '[data-context-menu="true"]',
 ].join(",");
+
+/** Whether a modal covers a chat's composer. The right panel's sheet can hold a side chat, so it covers only the main chat. */
+export function isComposerBehindModal(doc: Document, chat: { readonly embedded: boolean }) {
+  return (
+    doc.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null ||
+    (!chat.embedded && doc.querySelector(OPEN_SHEET_SELECTOR) !== null)
+  );
+}
 
 /** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
 export const threadFindTakesEscape = (context: {
@@ -104,7 +118,7 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
-  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const base = event.key === " " ? "Space" : (surfaceShortcutKey(event) ?? event.key).toUpperCase();
   const key = event.shiftKey ? `Shift+${base}` : base;
   return event
     .composedPath()
@@ -115,6 +129,18 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
+// Chromium targets a paste at the selection, and a click on empty space can leave that in a nearby
+// button that does not have focus.
+function isPasteIntoUnfocusedControl(event: Event): boolean {
+  if (event.type !== "paste" || !event.isTrusted) return false;
+  let focused = eventDocument(event).activeElement;
+  while (focused) {
+    if (focused.closest(TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+    focused = focused.shadowRoot?.activeElement ?? null;
+  }
+  return true;
+}
+
 export function shouldRedirectInputToComposer(
   event: Event,
   interactiveSelector = TYPE_TO_FOCUS_INTERACTIVE_SELECTOR,
@@ -123,8 +149,14 @@ export function shouldRedirectInputToComposer(
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
-  if (eventPathContainsSelector(event, interactiveSelector)) return false;
+  if (
+    eventPathContainsSelector(event, interactiveSelector) &&
+    !isPasteIntoUnfocusedControl(event)
+  ) {
+    return false;
+  }
   const doc = eventDocument(event);
+  if (doc.fullscreenElement) return false;
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
@@ -153,7 +185,9 @@ export function shouldTypeFromComposerHint(event: KeyboardEvent): boolean {
   if (!/^.$/u.test(event.key) || event.key === " ") return false;
   const target = event.target;
   if (!isElementOfAnyWindow(target)) return false;
-  const layers = eventDocument(event).querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR);
+  const doc = eventDocument(event);
+  if (doc.fullscreenElement && !doc.fullscreenElement.contains(target)) return false;
+  const layers = doc.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR);
   if ([...layers].some((layer) => !layer.contains(target))) return false;
   if (isSurfaceLauncherKey(event)) return false;
   return !isKeyClaimedInPath(event);

@@ -3,22 +3,22 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  isManagedSettingPath,
   isNullableProjectSettingsOverride,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  type EnvironmentId,
-  type ProjectId,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import * as Equal from "effect/Equal";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -54,6 +54,7 @@ export interface AutoSettleSyncTarget {
 const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleOnMerge",
   "sidebarAutoSettleAfterDays",
+  "sidebarAutoSettleKeepPullRequests",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
 ]);
@@ -211,7 +212,7 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   const reference = targets[0];
   if (!reference) return null;
   const value = reference.settings[key];
-  return targets.every((target) => target.settings[key] === value) ? value : null;
+  return targets.every((target) => Equal.equals(target.settings[key], value)) ? value : null;
 }
 
 export function planAutoSettleSettingsSync(

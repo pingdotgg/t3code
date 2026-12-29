@@ -16,6 +16,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -97,7 +98,12 @@ describe("server browser capture deadlines", () => {
           outcome = cause;
         });
       const evaluation = control.agent("agent", () =>
-        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
+        ServerBrowserPage.evaluate(
+          new NodeEvents.EventEmitter() as unknown as Page,
+          cdp,
+          { expression: "document.title" },
+          1_000,
+        ),
       );
 
       await vi.advanceTimersByTimeAsync(3_000);
@@ -251,6 +257,19 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
+  it("reports iframe element boxes where a click by coordinates reaches them", async () => {
+    await page.setContent(
+      `<body style="margin:0"><header style="height:48px"></header>
+      <iframe style="border:0" srcdoc="<body style='margin:0'><button onclick='top.hit=1'>Save</button>"></iframe>`,
+    );
+    await page.frameLocator("iframe").getByRole("button").waitFor();
+    const { accessibilityTree } = await takeSnapshot();
+    const box = /button "Save".*\[box=([^\]]+)\]/.exec(String(accessibilityTree))?.[1];
+    const [x, y, width, height] = box!.split(",").map(Number) as [number, number, number, number];
+    await ServerBrowserPage.click(page, { x: x + width / 2, y: y + height / 2 });
+    expect(await page.evaluate("window.hit")).toBe(1);
+  });
+
   it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
     await page.route("http://widget.example/**", (route) =>
       route.fulfill({
@@ -320,6 +339,16 @@ describe("server browser element refs", () => {
     expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
     await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
     expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
+  it.each([
+    { caret: "in another paragraph", focusFirst: true },
+    { caret: "outside the editor", focusFirst: false },
+  ])("types into the targeted paragraph when the caret starts $caret", async ({ focusFirst }) => {
+    await page.setContent("<div contenteditable><p id=a>first</p><p id=b>second</p></div>");
+    if (focusFirst) await page.locator("#a").click();
+    await ServerBrowserPage.type(page, { locator: "#b", text: "X" });
+    expect(await page.locator("p").allTextContents()).toEqual(["first", "secondX"]);
   });
 
   it("stops typing when clearing the target or typing a character moves focus", async () => {
@@ -474,9 +503,16 @@ describe("server browser element refs", () => {
     ).resolves.toEqual({ selected: ["b", "late"] });
   });
 
+  it("waits for text shown inside an iframe", async () => {
+    await page.setContent('<iframe srcdoc="<p>Hello</p>"></iframe>');
+    await page.frameLocator("iframe").getByText("Hello").waitFor();
+    await ServerBrowserPage.waitFor(page, { text: "Hello", timeoutMs: 1_000 });
+  });
+
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
@@ -486,6 +522,7 @@ describe("server browser element refs", () => {
 
   it("still awaits the promise an async function returns", async () => {
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
@@ -501,6 +538,7 @@ describe("server browser element refs", () => {
     });
     await page.goto("http://preview.test/");
     const evaluation = ServerBrowserPage.evaluate(
+      page,
       cdp,
       {
         expression:

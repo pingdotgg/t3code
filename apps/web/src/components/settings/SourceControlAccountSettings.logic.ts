@@ -1,12 +1,8 @@
-import type {
-  RepositoryIdentity,
-  SourceControlProviderAuth,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import {
+  type AccountRuleLabels,
   type HostCredentialSettings,
   hostAccountsFor,
-  sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 
 export type DiscoveredAccount = NonNullable<SourceControlProviderAuth["accounts"]>[number];
@@ -105,55 +101,45 @@ export function nextAccountRules(
   return account === null ? rest : { ...rest, [normalized]: account };
 }
 
-/** A project's `owner/name` on its forge host, for a project on that forge. */
-export function projectRepositoryOn(
-  kind: SourceControlProviderKind,
-  identity: RepositoryIdentity | null | undefined,
-): { readonly host: string; readonly repository: string } | null {
-  const owner = identity?.owner?.trim().toLowerCase();
-  const name = identity?.name?.trim().toLowerCase();
-  if (!identity || identity.provider !== kind || !owner || !name) return null;
-  return {
-    host: sourceControlClients.changeRequestHost(identity, kind),
-    repository: `${owner}/${name}`,
-  };
-}
-
 const sorted = (values: Iterable<string>) =>
   [...values].toSorted((left, right) => left.localeCompare(right));
 
-/** The owners and repositories of the projects on `host` that have no rule yet, sorted. */
+/** The owners and repositories of a host's projects that have no rule yet, sorted. */
 export function accountRuleCandidates(
-  kind: SourceControlProviderKind,
-  host: string,
-  identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
+  labels: AccountRuleLabels,
   choice: HostCredentialSettings["hosts"][string] | undefined,
 ): { readonly owners: ReadonlyArray<string>; readonly repositories: ReadonlyArray<string> } {
-  const owners = new Set<string>();
-  const repositories = new Set<string>();
-  for (const identity of identities) {
-    const project = projectRepositoryOn(kind, identity);
-    if (project?.host !== host) continue;
-    const owner = project.repository.split("/")[0]!;
-    if (!Object.hasOwn(choice?.owners ?? {}, owner)) owners.add(owner);
-    if (!Object.hasOwn(choice?.repositories ?? {}, project.repository)) {
-      repositories.add(project.repository);
-    }
-  }
-  return { owners: sorted(owners), repositories: sorted(repositories) };
+  const unruled = (names: ReadonlyMap<string, string>, rules: AccountRules | undefined) =>
+    sorted([...names].filter(([key]) => !Object.hasOwn(rules ?? {}, key)).map(([, name]) => name));
+  return {
+    owners: unruled(labels.owners, choice?.owners),
+    repositories: unruled(labels.repositories, choice?.repositories),
+  };
 }
 
 /** The saved rules on a host, owners first, each list sorted. */
 export function accountOverrides(
+  labels: AccountRuleLabels,
   choice: HostCredentialSettings["hosts"][string] | undefined,
 ): ReadonlyArray<{
   readonly kind: "owner" | "repository";
   readonly name: string;
   readonly account: string;
 }> {
-  const entries = (kind: "owner" | "repository", rules: AccountRules | undefined) =>
-    sorted(Object.keys(rules ?? {})).map((name) => ({ kind, name, account: rules![name]! }));
-  return [...entries("owner", choice?.owners), ...entries("repository", choice?.repositories)];
+  const entries = (
+    kind: "owner" | "repository",
+    names: ReadonlyMap<string, string>,
+    rules: AccountRules | undefined,
+  ) =>
+    sorted(Object.keys(rules ?? {})).map((key) => ({
+      kind,
+      name: names.get(key) ?? key,
+      account: rules![key]!,
+    }));
+  return [
+    ...entries("owner", labels.owners, choice?.owners),
+    ...entries("repository", labels.repositories, choice?.repositories),
+  ];
 }
 
 /** The login a new override starts on: the first one that differs from what it reads as now. */

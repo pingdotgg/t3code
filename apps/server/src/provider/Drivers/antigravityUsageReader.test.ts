@@ -12,7 +12,7 @@ import * as Scheduler from "effect/Scheduler";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 
-import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
+import { parseRateTable, priceUsageWithCacheSavings } from "../../usage/usagePricing.ts";
 
 import {
   decodeAntigravityUsageCache,
@@ -251,7 +251,7 @@ describe("readAntigravityUsage", () => {
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
       });
-      const priced = records(result).map((record) => priceUsage(table, record));
+      const priced = records(result).map((record) => priceUsageWithCacheSavings(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
         Array(5).fill("modelPriced"),
@@ -542,12 +542,17 @@ describe("readAntigravityUsage", () => {
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
 
-        // A database removed between the provisional and exact reads forces a fresh resolution.
+        // A database removed past retention between the provisional and exact reads forces a fresh resolution.
         const removedCache = reloadCache(reloadedCache);
         yield* readAntigravityUsageFromCache([dir, emptyRoot], 0, removedCache);
         yield* fs.remove(path.join(nestedDir, "nested.db"));
         const afterRemoval = yield* countResolutions(
-          readAntigravityUsage([dir, emptyRoot], 1780400000000, removedCache),
+          readAntigravityUsage(
+            [dir, emptyRoot],
+            1780400000000,
+            removedCache,
+            Number.MAX_SAFE_INTEGER,
+          ),
         );
         assert.strictEqual(afterRemoval.resolutions, 1);
         assert.deepStrictEqual(
@@ -664,6 +669,131 @@ describe("readAntigravityUsage", () => {
       cache.dirty = false;
       yield* readAntigravityUsage(dir, 0, cache);
       assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a deleted database's cached usage in later reads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* tempDir);
+      const file = path.join(dir, "deleted-session.db");
+      const stamp = protoNumber(1, 1780000000);
+      const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
+      const generation = protoBytes(1, [
+        ...protoBytes(4, usage),
+        ...protoText(19, "Gemini 3 Pro"),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+      yield* seedDatabase(file, (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, new Uint8Array(generation)]);
+        }),
+      );
+
+      const cache = makeAntigravityUsageCache();
+      const before = records(yield* readAntigravityUsage(dir, 0, cache));
+      assert.strictEqual(before.length, 1);
+
+      yield* fs.remove(file);
+      const after = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(after.errors, []);
+      assert.deepStrictEqual(records(after), before);
+      const reloaded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache(
+        JSON.parse(encodeAntigravityUsageCache(cache)),
+      )) {
+        reloaded.databases.set(canonical, entry);
+      }
+      assert.deepStrictEqual(
+        records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
+        before,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a deleted database's usage from an unfolded version 3 cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* tempDir);
+      const file = path.join(dir, "deleted-session.db");
+      const sharedKeys = ["antigravity:11:a", "antigravity:12:a", "antigravity:7:a"];
+      const splitKeys = ["antigravity:11:b"];
+      const load = (document: unknown) => {
+        const cache = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          cache.databases.set(canonical, entry);
+        }
+        return cache;
+      };
+      const cache = load({
+        version: 3,
+        strings: ["gemini-3-pro", "deleted-session", ""],
+        databases: {
+          [file]: {
+            f: "deleted",
+            m: [[9002, 0]],
+            c: [
+              [5000, 0, 1, 100, 0, 0, 40, 0, sharedKeys[0], 0, 4, 2, sharedKeys],
+              [1000, 2, 1, 120, 0, 0, 30, 0, sharedKeys[0], 0, 0, 2, sharedKeys],
+              // Only the second model id is known, so folding these rows would lose the model.
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9001, 0, 2, splitKeys],
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9002, 0, 2, splitKeys],
+            ],
+          },
+        },
+      });
+      assert.strictEqual(cache.databases.get(file)?.data?.candidates.length, 3);
+
+      const read = records(yield* readAntigravityUsageFromCache([dir], 0, cache));
+      assert.deepStrictEqual(
+        read.map(({ dedupeKey, model, timestampMs, totals }) => [
+          dedupeKey,
+          model,
+          timestampMs,
+          totals.uncachedInputTokens,
+          totals.outputTokens,
+        ]),
+        [
+          ["antigravity:11:a", "gemini-3-pro", 1000, 120, 40],
+          ["antigravity:11:b", "gemini-3-pro", 3000, 50, 0],
+        ],
+      );
+
+      const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
+      assert.strictEqual(encoded.version, 4);
+      assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
+      const reloaded = load(encoded);
+      assert.deepStrictEqual(reloaded.databases, cache.databases);
+
+      // A folded row reports its earlier time, but its later raw time still keeps the deleted
+      // database, whose model names price the live one.
+      yield* seedDatabase(path.join(dir, "live-session.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(9, [
+                ...protoNumber(1, 9002),
+                ...protoNumber(2, 10),
+                ...protoText(11, "live"),
+              ]),
+            ),
+          ]);
+        }),
+      );
+      const liveModel = (cutoffMs: number) =>
+        readAntigravityUsage(dir, 0, reloaded, cutoffMs).pipe(
+          Effect.map(
+            (result) =>
+              records(result).find(({ dedupeKey }) => dedupeKey === "antigravity:11:live")?.model,
+          ),
+        );
+      assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
+      assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

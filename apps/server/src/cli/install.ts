@@ -7,7 +7,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Prompt } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
+import * as Command from "effect/cli/Command";
+import * as Prompt from "effect/cli/Prompt";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -196,18 +198,31 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const firstOther = Effect.gen(function* () {
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
-      if ((windows || absolute) && same(entry)) return null;
-      const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
-      if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
-      for (const name of windows ? ["t3.cmd", "t3.exe"] : ["t3"]) {
-        const candidate = path.join(dir, name);
-        if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
-        if (windows) return candidate;
-        const resolved = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate));
-        if (normalize(resolved) !== normalize(recorded)) return candidate;
-        if (absolute) return null;
-        cwd = undefined; // Ours already won in cwd; later relative entries lose.
+      const isBinDir = (windows || absolute) && same(entry);
+      const dir =
+        absolute || isBinDir
+          ? path.resolve(entry)
+          : windows || !cwd
+            ? undefined
+            : path.resolve(cwd, entry);
+      if (dir !== undefined && (isBinDir || detectCliRunner(`${dir}/`) === null)) {
+        const candidate = yield* resolveCommandPath(path.join(dir, "t3"), { env: environment });
+        if (candidate !== null) {
+          const resolved = yield* fs
+            .realPath(candidate)
+            .pipe(Effect.orElseSucceed(() => candidate));
+          if (
+            normalize(resolved) !== normalize(recorded) &&
+            normalize(candidate) !== normalize(link)
+          ) {
+            return candidate;
+          }
+          if (absolute || isBinDir) return null;
+          cwd = undefined; // Ours already won in cwd; later relative entries lose.
+          continue;
+        }
       }
+      if (isBinDir) return null;
     }
     return undefined;
   });
@@ -269,7 +284,17 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
 
 export const installCommand = Command.make("install").pipe(
   Command.withDescription("Install this version as the `t3` command."),
-  Command.withHandler(() => installCli().pipe(Effect.flatMap(reportInstalled))),
+  Command.withHandler(() =>
+    installCli().pipe(
+      Effect.flatMap(reportInstalled),
+      // Without a cause, the message is the whole story: print it, not a stack.
+      Effect.catchIf(
+        (error) => error.cause === undefined,
+        (error) =>
+          Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
+      ),
+    ),
+  ),
 );
 
 /** Saying no lasts until the next minor release: `0.2` covers `0.2.5` and `0.2.6-nightly.…`. */

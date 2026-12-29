@@ -1,8 +1,9 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { lazyPanel } from "~/lib/lazyPanel";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { useMessages, msg, T, useGT } from "gt-react";
-import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffectEvent, useEffect, useRef, useState } from "react";
 
 import {
   FileSurfaceFailure,
@@ -18,9 +19,11 @@ import {
 import { readBoundedDocument } from "./readBoundedDocument";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
-const WordDocument = lazy(() => import("./office/WordDocument"));
-const Spreadsheet = lazy(() => import("./office/Spreadsheet"));
-const Presentation = lazy(() => import("./office/Presentation"));
+
+const WordDocument = lazyPanel(() => import("./office/WordDocument"), <FileSurfaceLoading />);
+const Spreadsheet = lazyPanel(() => import("./office/Spreadsheet"), <FileSurfaceLoading />);
+const Presentation = lazyPanel(() => import("./office/Presentation"), <FileSurfaceLoading />);
+
 export default function OfficeViewer(
   props: OfficeFileSource & {
     readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
@@ -28,6 +31,7 @@ export default function OfficeViewer(
 ) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const gt = useGT();
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +79,7 @@ export default function OfficeViewer(
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       clearTimeout(timer);
+      if (event.data.type !== "error") handleLoad();
       if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
       else if (event.data.type === "error")
         failure(new Error(previewFailureText(event.data, readMessages())));
@@ -156,18 +161,16 @@ export default function OfficeViewer(
           <T>Preview limited. Save it or open it in another app to read the full document.</T>
         </FileSurfaceNotice>
       ) : null}
-      <Suspense fallback={<FileSurfaceLoading />}>
-        {prepared.view ? (
-          <Spreadsheet
-            bytes={prepared.bytes}
-            view={prepared.view}
-            onDetails={setDetails}
-            onError={fail}
-          />
-        ) : (
-          <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
-        )}
-      </Suspense>
+      {prepared.view ? (
+        <Spreadsheet
+          bytes={prepared.bytes}
+          view={prepared.view}
+          onDetails={setDetails}
+          onError={fail}
+        />
+      ) : (
+        <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
+      )}
     </div>
   );
 }

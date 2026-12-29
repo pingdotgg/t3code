@@ -9,10 +9,10 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-import { forgejoHeadBranch } from "./forgejoPullRequests.ts";
+import { forgejoHeadBranch, isForgejoWipTitle } from "./forgejoPullRequests.ts";
 
 export const ForgejoUser = Schema.Struct({
   login: Schema.String,
@@ -68,7 +68,8 @@ export const ForgejoPullRequest = Schema.Struct({
   changed_files: Schema.optional(Schema.NullOr(Schema.Int)),
   comments: Schema.optional(Schema.Int),
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
-  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
+  // Forgejo emits null entries in requested_reviewers when a reviewer account cannot be resolved.
+  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(ForgejoUser)))),
 });
 export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
 
@@ -109,6 +110,8 @@ export const ForgejoReviewComment = Schema.Struct({
   path: Schema.String,
   position: Schema.Int,
   original_position: Schema.Int,
+  /** Lines after the first one in a range. Gitea has no ranges. */
+  extra_lines_count: Schema.optional(Schema.Int),
   commit_id: Schema.String,
   original_commit_id: Schema.String,
   resolver: Schema.NullOr(ForgejoUser),
@@ -159,7 +162,7 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     baseBranch: pr.base.ref,
     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
     state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",
-    isDraft: pr.draft ?? /^(?:\[WIP\]|WIP:)/i.test(pr.title),
+    isDraft: pr.draft ?? isForgejoWipTitle(pr.title),
     // A false value also covers drafts and unfinished or failed conflict checks.
     mergeability: pr.mergeable === true ? "mergeable" : "unknown",
     additions: pr.additions ?? 0,
@@ -168,7 +171,9 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     updatedAt: toIsoUtc(pr.updated_at),
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
-    reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
+    reviewRequestLogins: (pr.requested_reviewers ?? []).flatMap((user) =>
+      user === null ? [] : [user.login],
+    ),
     labels: (pr.labels ?? []).map((label) => ({
       name: label.name,
       color: label.color ?? null,

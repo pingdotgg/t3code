@@ -8,15 +8,14 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
-import {
-  ProjectId,
-  type EnvironmentId,
-  type PullRequestDiffStat,
-  type PullRequestListEntry,
-  type PullRequestListInput,
-  type PullRequestListResult,
-  type PullRequestListStatsInput,
-} from "@t3tools/contracts";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDiffStat,
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+  PullRequestListStatsInput,
+} from "@t3tools/contracts/pullRequest";
 
 export { pullRequestListKey };
 
@@ -45,8 +44,8 @@ export const readPullRequestStat = <Stat>(
   stats.get(prefix + pullRequestStatKey({ ...row, host: undefined }));
 
 /**
- * Diff stats an environment has answered, the stats query that answered each, and each row's
- * `updatedAt` as its list last answered it.
+ * Diff stats an environment has answered, the stats query that last covered each row (even when
+ * its answer left the row out), and each row's `updatedAt` as its list last answered it.
  */
 export interface PullRequestStatsCache {
   readonly stats: ReadonlyMap<string, PullRequestDiffStat>;
@@ -100,14 +99,16 @@ export function withAnsweredPullRequestStats(
   input: PullRequestListStatsInput,
   answered: ReadonlyArray<PullRequestDiffStat>,
 ): PullRequestStatsCache {
-  if (answered.length === 0) return cache;
+  if (
+    answered.length === 0 &&
+    input.refs.every((ref) => cache.answeredBy.get(pullRequestStatKey(ref)) === input)
+  ) {
+    return cache;
+  }
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
-  for (const row of answered) {
-    const key = pullRequestStatKey(row);
-    stats.set(key, row);
-    answeredBy.set(key, input);
-  }
+  for (const row of answered) stats.set(pullRequestStatKey(row), row);
+  for (const ref of input.refs) answeredBy.set(pullRequestStatKey(ref), input);
   return { ...cache, stats, answeredBy };
 }
 
