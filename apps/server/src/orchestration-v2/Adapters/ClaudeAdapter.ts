@@ -1043,6 +1043,7 @@ const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapter
 const isProviderAdapterRollbackThreadError = Schema.is(
   ProviderAdapter.ProviderAdapterRollbackThreadError,
 );
+const isProviderAdapterForkThreadError = Schema.is(ProviderAdapter.ProviderAdapterForkThreadError);
 
 function queryRunnerError(cause: unknown, method: string): ClaudeAgentSdkQueryRunnerError {
   return isClaudeAgentSdkQueryRunnerError(cause)
@@ -20293,6 +20294,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
 
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
+              // Best effort: it only names a failure the SDK reports as a missing session.
+              const sourceTooLarge = yield* locateClaudeTranscript(sourceNativeThreadId).pipe(
+                Effect.flatMap((sourcePath) =>
+                  sourcePath === undefined
+                    ? Effect.succeed(false)
+                    : fileSystem
+                        .stat(sourcePath)
+                        .pipe(Effect.map(({ size }) => size > CLAUDE_FORK_MAX_TRANSCRIPT_BYTES)),
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+              if (sourceTooLarge) {
+                return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
+                  driver: CLAUDE_PROVIDER,
+                  providerThreadId: forkInput.sourceProviderThread.id,
+                  cause: "The Claude session file is 2 GiB or more, too large to fork",
+                });
+              }
               yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
               const recordedCursor = yield* resolveClaudeForkUpToMessageId(forkInput);
               const upToMessageId =
@@ -20349,13 +20368,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             },
             (effect, forkInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterForkThreadError({
-                      driver: CLAUDE_PROVIDER,
-                      providerThreadId: forkInput.sourceProviderThread.id,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isProviderAdapterForkThreadError(cause)
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterForkThreadError({
+                        driver: CLAUDE_PROVIDER,
+                        providerThreadId: forkInput.sourceProviderThread.id,
+                        cause,
+                      }),
                 ),
               ),
           ),

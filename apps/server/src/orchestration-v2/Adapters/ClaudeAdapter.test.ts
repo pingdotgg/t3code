@@ -4432,6 +4432,51 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("says why it cannot fork a session file of 2 GiB or more", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-fork-2gib-",
+      });
+      const sourceSessionId = "66666666-6666-4666-8666-666666666666";
+      const projectDir = NodePath.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
+      yield* fileSystem.writeFileString(sourcePath, "");
+      // A sparse hole, so the file costs no disk.
+      yield* fileSystem.truncate(sourcePath, 2 ** 31);
+      let forks = 0;
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        query: {
+          sessionId: sourceSessionId,
+          onForkSession: () =>
+            Effect.sync(() => {
+              forks += 1;
+              return { sessionId: "forked-native-session" };
+            }),
+        },
+      });
+      yield* h.startTurn("Run the step");
+      yield* h.claude.emitTo(
+        0,
+        F.result({
+          uuid: "ffffffff-0000-4000-8000-000000000001",
+          sessionId: sourceSessionId,
+          result: "done",
+        }),
+      );
+      yield* h.awaitTerminal(1);
+
+      const error = yield* h.runtime
+        .forkThread({ sourceProviderThread: h.providerThread, targetThreadId: h.threadId })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "ProviderAdapterForkThreadError");
+      assert.include(String(error.cause), "2 GiB or more");
+      assert.equal(forks, 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("removes a failed copy that only answered an inherited task notification", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
