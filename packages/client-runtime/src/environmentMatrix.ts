@@ -20,13 +20,14 @@ export interface MatrixEnvironment {
 export type MatrixState =
   /** `text` replaces the usual word for it. */
   | { readonly kind: "on" | "off" | "none"; readonly text?: string | Msg }
-  | { readonly kind: "offline" | "sign-in" }
+  | { readonly kind: "offline" }
+  | { readonly kind: "sign-in"; readonly text?: string | Msg }
   /** When a client last connected; `now` while it is. */
   | { readonly kind: "time"; readonly text: string | Msg; readonly now: boolean }
   /** Asks for access there. */
   | { readonly kind: "waiting" }
   /** Not read yet, or the read failed. Never shown as "Not added". */
-  | { readonly kind: "unknown"; readonly failed: boolean }
+  | { readonly kind: "unknown"; readonly failed: boolean; readonly text?: string | Msg }
   /** `text` says what failed, when more is known than that it failed to start. */
   | { readonly kind: "failed"; readonly text?: string | Msg }
   /** Only in these agents' own configs. */
@@ -158,9 +159,9 @@ export function matrixStateLabel(state: MatrixState): string | Msg {
     case "offline":
       return msg({ context: "state of an environment" })`Offline`;
     case "sign-in":
-      return msg({ context: "state on one environment" })`Needs sign-in`;
+      return state.text ?? msg({ context: "state on one environment" })`Needs sign-in`;
     case "unknown":
-      return state.failed ? msg("Couldn't check") : msg("Checking…");
+      return state.text ?? (state.failed ? msg("Couldn't check") : msg("Checking…"));
     case "failed":
       return state.text ?? msg("Failed to start");
     case "found":
@@ -218,6 +219,23 @@ export function matrixColumnLabels(
   );
 }
 
+/** A table row for something each environment reports on, whose plain row says it in a sentence. */
+export const reportedMatrixRow = (
+  key: string,
+  name: string,
+  cells: ReadonlyArray<{ readonly environment: MatrixEnvironment; readonly state: MatrixState }>,
+): MatrixRow => ({
+  key,
+  name,
+  count: null,
+  states: new Map(cells.map(({ environment, state }) => [environment.environmentId, state])),
+  added: new Set(
+    cells.flatMap(({ environment, state }) =>
+      state.kind === "on" ? [environment.environmentId] : [],
+    ),
+  ),
+});
+
 /** A plain row's trailing text: how many environments have it, or which one. */
 export function matrixCount(
   row: MatrixRow,
@@ -258,8 +276,22 @@ export function matrixSignInNote(
       : msg`Needs sign-in on ${{ count: waiting.length }} environments`;
 }
 
+/** The one environment that differs from the rest; between two, the one that isn't `good`. */
+export function oddCellOut<Cell extends { readonly state: string }>(
+  cells: ReadonlyArray<Cell>,
+  good: Cell["state"],
+): Cell | undefined {
+  const byState = new Map<string, Cell[]>();
+  for (const cell of cells) byState.set(cell.state, [...(byState.get(cell.state) ?? []), cell]);
+  if (byState.size !== 2) return undefined;
+  const odd = [...byState.values()].filter((group) => group.length === 1).map(([cell]) => cell!);
+  return odd.find(({ state }) => state !== good) ?? odd[0];
+}
+
+export type WrittenEnvironment = Pick<MatrixEnvironment, "environmentId" | "label">;
+
 /** What a write to several environments left behind. */
-export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> {
+export interface EnvironmentWriteOutcome<Environment extends WrittenEnvironment> {
   readonly saved: ReadonlyArray<Environment>;
   readonly failed: ReadonlyArray<{
     readonly environment: Environment;
@@ -277,7 +309,7 @@ export interface RefusedWrite {
 }
 
 /** One write per environment, all at once; one that fails doesn't stop the others. */
-export async function writeToEnvironments<Environment extends MatrixEnvironment>(
+export async function writeToEnvironments<Environment extends WrittenEnvironment>(
   environments: ReadonlyArray<Environment>,
   write: (environment: Environment) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>,
 ): Promise<EnvironmentWriteOutcome<Environment>> {
@@ -315,7 +347,7 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
 
 /** Which environments took a write and which didn't, or null when all of them did. */
 export function environmentWriteFailure(
-  { saved, failed }: EnvironmentWriteOutcome<MatrixEnvironment>,
+  { saved, failed }: EnvironmentWriteOutcome<WrittenEnvironment>,
   resolve: M,
 ): { readonly title: string; readonly message: string } | null {
   if (failed.length === 0) return null;
