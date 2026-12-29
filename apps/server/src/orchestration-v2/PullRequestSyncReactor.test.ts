@@ -1149,6 +1149,12 @@ describe("PullRequestSyncReactor", () => {
       linked: [],
     },
     {
+      name: "a GitHub create followed by echoing a Forgejo list command",
+      input: "gh pr create --fill; echo gt pr list",
+      output: "https://github.com/owner/repository/pull/124\ngt pr list\n",
+      linked: [124],
+    },
+    {
       name: "a create that unsets a token for the command",
       input: "env -u GITHUB_TOKEN gh pr create --fill",
       output: "https://github.com/owner/repository/pull/124",
