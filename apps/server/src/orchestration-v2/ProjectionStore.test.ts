@@ -1995,7 +1995,16 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
       });
     }
     const taskIds = [NodeId.make("node:delegated-child-runs:task:2")];
-    const bounded = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 3 });
+    const { statements, tracer } = traceSqlStatements();
+    const bounded = yield* store
+      .getDelegatedChildControls(threadId, { taskIds, windowSize: 3 })
+      .pipe(Effect.withTracer(tracer));
+    const latest = statements.find((statement) =>
+      statement.includes("provider_instance_id = instance.value"),
+    );
+    const plan = (yield* queryPlan(latest)).join("\n");
+    assert.include(plan, "thread_id=? AND provider_instance_id=?");
+    assert.notInclude(plan, "TEMP B-TREE");
     assert.equal(bounded.runsFloor?.id, id(11));
     assert.deepEqual(
       bounded.runs.map((run) => run.id),

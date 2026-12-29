@@ -10241,7 +10241,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT run.payload_json FROM json_each(${encodeIdList([...missingInstances])}) AS instance
                   CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
                     SELECT run_id FROM orchestration_v2_projection_runs
-                      INDEXED BY orchestration_v2_projection_runs_thread_instance_idx
+                      INDEXED BY orchestration_v2_projection_runs_last_instance_execution_idx
                     WHERE thread_id = ${threadId} AND provider_instance_id = instance.value
                       AND status <> 'queued'
                       AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
