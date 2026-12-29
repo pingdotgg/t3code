@@ -51,6 +51,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   type AtomCommand,
+  type DeferIntervalRefresh,
   awaitAtomResult,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -1519,7 +1520,7 @@ export function pullRequestDetailToVcsStatus(
 
 export function createPullRequestEnvironmentAtoms<R, E>(
   runtime: PullRequestRefreshRuntime<PullRequestDiffLoader.PullRequestDiffLoader | R, E>,
-  onAnswer: PullRequestAnswerHandlers = {},
+  onAnswer: PullRequestAnswerHandlers & { readonly deferDetailPoll?: DeferIntervalRefresh } = {},
 ) {
   const refreshes = createPullRequestRefreshAtomFamily(runtime);
   const refRefreshTrigger = refRefreshTriggerFor(refreshes);
@@ -1611,6 +1612,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         // request's title and description stay editable. Longer than the server's 60 s detail
         // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
         refreshIntervalMs: 65_000,
+        deferIntervalRefresh: onAnswer.deferDetailPoll,
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {
