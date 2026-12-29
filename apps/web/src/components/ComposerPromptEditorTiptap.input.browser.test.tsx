@@ -1496,17 +1496,22 @@ describe.each([true, false])("Broadcast mode (CSS highlights: %s)", (highlights)
 
     expect(mutations).toBeLessThan(50);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(text);
+    const { dom } = editor.view;
     if (highlights) {
       const ranges = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
         range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
       );
       expect(ranges).toEqual([masked]);
-      return;
+    } else {
+      expect(getComputedStyle(dom).opacity).toBe("0");
+      const box = dom.getBoundingClientRect();
+      const pressed = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      expect(dom.contains(pressed)).toBe(true);
     }
-    const { dom } = editor.view;
-    expect(getComputedStyle(dom).opacity).toBe("0");
-    const box = dom.getBoundingClientRect();
-    const pressed = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    expect(dom.contains(pressed)).toBe(true);
+
+    const marker = highlights ? "data-broadcast-highlight" : "data-broadcast-mask";
+    expect(dom.hasAttribute(marker)).toBe(true);
+    await act(() => editor.commands.setContent("Public"));
+    await vi.waitFor(() => expect(dom.hasAttribute(marker)).toBe(false));
   });
 });
