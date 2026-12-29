@@ -1,3 +1,4 @@
+import { resolveBrowserAddressEdit } from "@t3tools/client-runtime/browser-address-edit";
 import { isDarkThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
@@ -191,19 +192,6 @@ export function browserInk(surface: string) {
     ink: dark ? "#ffffff" : "#000000",
     scheme: dark ? ("dark" as const) : ("light" as const),
   };
-}
-
-function resolveBrowserAddressEdit(edit: {
-  readonly text: string;
-  readonly proposedText: string;
-}): { readonly nextText: string; readonly submit: string | null } {
-  if (!/[\r\n]/.test(edit.proposedText)) {
-    return { nextText: edit.proposedText, submit: null };
-  }
-  const next = edit.proposedText.replace(/[\r\n]+/g, "");
-  return next === edit.text || next === ""
-    ? { nextText: edit.text, submit: edit.text }
-    : { nextText: next, submit: null };
 }
 
 function hostOf(value: string): string {
