@@ -9298,6 +9298,72 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["assistant", "compact_boundary"] as const)(
+    "clears pinned rollback head mid-turn on %s before the turn ends",
+    (via) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const pinnedHead = "00000000-0000-4000-8000-000000025511";
+        const pinnedThread: OrchestrationV2ProviderThread = {
+          ...h.providerThread,
+          nativeConversationHeadRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: pinnedHead,
+            strength: "weak",
+          },
+        };
+        yield* h.startTurn("Continue the work.", {
+          providerThread: pinnedThread,
+          providerTurnOrdinal: 2,
+          nativeThreadHasTurns: true,
+        });
+        assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
+
+        if (via === "assistant") {
+          yield* h.claude.emitAll([
+            F.assistantText("Working on it."),
+            F.assistantText("Still working."),
+          ]);
+          yield* h.harness.awaitEventOf(
+            "message.updated",
+            (event) => event.message.text === "Still working.",
+          );
+        } else {
+          yield* h.claude.emitAndWait(
+            F.compactBoundary({ trigger: "auto", pre_tokens: 1500, post_tokens: 400 }),
+          );
+          yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "compaction" && event.turnItem.status === "completed",
+          );
+        }
+        const midTurnThread = h.lastProviderThread();
+        assert.isNull(midTurnThread.nativeConversationHeadRef);
+        assert.equal(midTurnThread.status, "active");
+
+        // Even if the turn is interrupted without completing (or the server restarts mid-turn
+        // after persisting the update above), the next turn resumes at the live head instead of
+        // the stale pre-turn / pre-compaction rollback pin.
+        const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
+        yield* h.runtime.interruptTurn({
+          providerThread: midTurnThread,
+          providerTurnId: activeTurn.providerTurn.id,
+        });
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        const afterInterrupt = h.lastProviderThread();
+        assert.isNull(afterInterrupt.nativeConversationHeadRef);
+
+        yield* h.startTurn("Resume.", {
+          providerThread: afterInterrupt,
+          providerTurnOrdinal: 3,
+          nativeThreadHasTurns: true,
+        });
+        assert.equal(h.claude.processCount(), 2);
+        assert.isUndefined(h.claude.latestOptions()?.resumeSessionAt);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { when: "before any reply", resumes: true },
     { when: "while a prompt hook runs", resumes: false },
