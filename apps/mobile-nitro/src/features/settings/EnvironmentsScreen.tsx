@@ -59,7 +59,7 @@ export function EnvironmentsScreen() {
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const [refreshing, setRefreshing] = useState(false);
-  const { pinned, others } = groupEnvironments(presentations);
+  const { pinned, others } = groupEnvironments(presentations, ({ entry }) => entry.pinned === true);
   const open = (environmentId: EnvironmentId) => navigation.push("Environment", { environmentId });
   const row = (presentation: EnvironmentPresentation) => (
     <EnvironmentRow

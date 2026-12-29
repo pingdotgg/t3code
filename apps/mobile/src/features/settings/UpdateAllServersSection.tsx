@@ -6,18 +6,26 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  findServerUpdates,
+  type ServerUpdatePlanEntry,
+  serverUpdatesText,
   updatableMachine,
   updateServers,
   type UpdateServersResult,
   updateServersResultText,
 } from "@t3tools/client-runtime/update-servers";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { getLocale, part, plural, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
@@ -29,6 +37,18 @@ import { SettingsSection } from "./components/SettingsSection";
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
 const RELEASE_LOOKUP_TIMEOUT_MS = 20_000;
+
+/** The versions of the servers that answer now: what a look for updates depends on. */
+const connectedVersionsAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom).values()]
+    .flatMap(({ entry, connection, serverConfig }) =>
+      entry.enabled && connection.phase === "connected" && serverConfig !== null
+        ? [`${entry.target.environmentId}@${serverConfig.environment.serverVersion}`]
+        : [],
+    )
+    .sort()
+    .join("\n"),
+).pipe(Atom.withLabel("mobile:connected-server-versions"));
 
 /** Whether any server is updating, also when this page didn't start it. */
 const serverUpdatingAtom = Atom.make((get) =>
@@ -47,14 +67,29 @@ function readMachines() {
   );
 }
 
-/** Finds and installs the newest T3 Code release on every connected server, after asking once. */
-export function UpdateAllServersSection(props: { readonly connected: boolean }) {
+const findUpdate = (version: string) =>
+  findEnvironmentUpdate(version, AbortSignal.timeout(RELEASE_LOOKUP_TIMEOUT_MS));
+
+const NO_UPDATES: { readonly plan: ReadonlyArray<ServerUpdatePlanEntry> } = { plan: [] };
+
+/** Looks for updates while a page shows them, and again once a server connects or was updated. */
+const serverUpdatesAtom = Atom.make((get) => {
+  get(connectedVersionsAtom);
+  return Effect.promise(() =>
+    // A failed look says nothing here: the list only speaks up when a server is behind.
+    findServerUpdates(readMachines(), { findUpdate, errorText: () => "" }),
+  );
+}).pipe(Atom.withLabel("mobile:server-updates"));
+
+/** Says that servers are behind, and updates them all after asking once. Otherwise nothing. */
+export function UpdateAllServersSection() {
   const gt = useGT();
   const m = useMessages();
   const showReason = useReasonAlert();
   const updateServer = useAtomCommand(serverEnvironment.updateServer, { reportFailure: false });
   const updating = useAtomValue(serverUpdatingAtom);
-  const [checking, setChecking] = useState(false);
+  const { plan } = AsyncResult.getOrElse(useAtomValue(serverUpdatesAtom), () => NO_UPDATES);
+  const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
   const [result, setResult] = useState<UpdateServersResult | null>(null);
 
@@ -63,13 +98,12 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
   const run = async () => {
     if (runningRef.current) return;
     runningRef.current = true;
-    setChecking(true);
+    setRunning(true);
     setResult(null);
     const next = await updateServers(
       readMachines(),
       {
-        findUpdate: (version) =>
-          findEnvironmentUpdate(version, AbortSignal.timeout(RELEASE_LOOKUP_TIMEOUT_MS)),
+        findUpdate,
         confirm: (servers) =>
           new Promise((resolve) => {
             const names = formatConjunctionList(
@@ -108,32 +142,43 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
       m,
     );
     runningRef.current = false;
-    setChecking(false);
+    setRunning(false);
     setResult(next);
   };
 
   const text = result === null ? null : updateServersResultText(result, m);
   const problem = text?.problem ?? null;
+  const offer = serverUpdatesText(plan, m);
+  const busy = running || updating;
+  if (offer === null && text === null && !busy) return null;
   return (
     <SettingsSection footer={text?.summary ?? undefined}>
-      <ListActionRow
-        icon="arrow.up.circle"
-        label={
-          updating
-            ? gt`Updating servers…`
-            : checking
-              ? gt`Checking for updates…`
-              : gt`Update all servers`
-        }
-        loading={checking || updating}
-        disabled={!props.connected && problem === null}
-        problem={problem ?? undefined}
-        oneLine
-        onPress={() => {
-          if (text === null || problem === null) void run();
-          else showReason(problem, text.details, props.connected ? () => void run() : undefined);
-        }}
-      />
+      {busy ? (
+        <ListActionRow
+          icon="arrow.up.circle"
+          label={gt`Updating servers…`}
+          loading
+          onPress={() => {}}
+        />
+      ) : problem !== null && text !== null ? (
+        <ListRow
+          icon="arrow.up.circle"
+          label={problem}
+          tone="danger"
+          oneLine
+          onPress={() => showReason(problem, text.details, () => void run())}
+        />
+      ) : offer === null ? null : (
+        <ListRowLayout
+          icon="arrow.up.circle"
+          label={offer.title}
+          description={offer.line ?? undefined}
+          oneLine
+          accessory={
+            <Button label={gt`Update all`} tone="text" size="compact" onPress={() => void run()} />
+          }
+        />
+      )}
     </SettingsSection>
   );
 }

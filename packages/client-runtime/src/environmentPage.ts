@@ -4,11 +4,7 @@ import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./connection/catalog.ts";
 import type { ConnectionTarget, SupervisorConnectionState } from "./connection/model.ts";
-import {
-  connectionListStatus,
-  connectionStatusTitle,
-  type EnvironmentPresentation,
-} from "./connection/presentation.ts";
+import { connectionListStatus, type EnvironmentPresentation } from "./connection/presentation.ts";
 import {
   connectionRouteId,
   type ConnectionRouteKind,
@@ -51,9 +47,16 @@ export function activeConnectionRoute(
   return connectionRoutes(entry).find((route) => connectionRouteId(route.target) === id) ?? null;
 }
 
+interface EnvironmentStatusInput {
+  readonly entry: Pick<ConnectionCatalogEntry, "enabled">;
+  readonly connection: Pick<EnvironmentPresentation["connection"], "phase" | "error"> & {
+    readonly awaitingApproval?: boolean | undefined;
+  };
+}
+
 /** An environment's one line in the list: how it is reached, or what is wrong. */
 export function environmentListLine(
-  { entry, connection }: Pick<EnvironmentPresentation, "entry" | "connection">,
+  { entry, connection }: EnvironmentStatusInput,
   route: ConnectionRoute | null,
   resolve: M = mSource,
 ): EnvironmentStatusLine {
@@ -69,7 +72,7 @@ export function environmentListLine(
 
 /** The line under an environment's name on its page. */
 export function environmentPageLine(
-  presentation: Pick<EnvironmentPresentation, "entry" | "connection">,
+  presentation: EnvironmentStatusInput,
   route: ConnectionRoute | null,
   /** Seconds until the next try, while it waits for one. */
   retryInSeconds: number | null,
@@ -80,7 +83,7 @@ export function environmentPageLine(
     return {
       text:
         route === null
-          ? connectionStatusTitle(connection, resolve)
+          ? connectionListStatus(connection, entry.enabled, resolve)
           : resolve(msg`Connected through ${{ route: connectionRouteLabelText(route, resolve) }}`),
       tone: "good",
     };
@@ -349,12 +352,13 @@ export function environmentUpdateView(
 }
 
 /** Pinned environments first, then the others, each in the saved order. */
-export function groupEnvironments<Item extends Pick<EnvironmentPresentation, "entry">>(
+export function groupEnvironments<Item>(
   items: Iterable<Item>,
+  isPinned: (item: Item) => boolean,
 ): { readonly pinned: ReadonlyArray<Item>; readonly others: ReadonlyArray<Item> } {
   const pinned: Item[] = [];
   const others: Item[] = [];
-  for (const item of items) (item.entry.pinned === true ? pinned : others).push(item);
+  for (const item of items) (isPinned(item) ? pinned : others).push(item);
   return { pinned, others };
 }
 

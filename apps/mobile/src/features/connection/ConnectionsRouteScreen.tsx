@@ -129,7 +129,11 @@ export function ConnectionsRouteScreen() {
               environmentLabel={environment.environmentLabel}
             />
           ))}
-        <PullRequestRoutingSettings />
+        {connectedEnvironments.length > 1 ? (
+          <View className="mt-6">
+            <PullRequestRoutingSettings title={gt`Pull request routing`} />
+          </View>
+        ) : null}
       </ScrollView>
     </View>
   );

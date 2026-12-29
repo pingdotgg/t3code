@@ -37,7 +37,7 @@ export function LinkedEnvironmentsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   /** Opens the link form, on a link to renew or empty. */
-  readonly onLink?: (draft: LinkDraft | null) => void;
+  readonly onLink: (draft: LinkDraft | null) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -124,11 +124,11 @@ export function LinkedEnvironmentsSection(props: {
       [`${accessLabel(link.access, m)} · ${status}`, ...link.urls].join("\n"),
       [
         { text: gt`Close`, style: "cancel" },
-        ...(canLink && props.onLink
+        ...(canLink
           ? [
               {
                 text: gt`Link again`,
-                onPress: () => props.onLink?.(renewLinkDraft(link, known.has(link.environmentId))),
+                onPress: () => props.onLink(renewLinkDraft(link, known.has(link.environmentId))),
               },
             ]
           : []),
@@ -146,7 +146,6 @@ export function LinkedEnvironmentsSection(props: {
 
   return (
     <SettingsSection
-      title={gt`Linked environments`}
       footer={gt`Agents on ${{ environment: props.environmentLabel }} can work with threads there.`}
     >
       {links.error ? (
@@ -171,8 +170,8 @@ export function LinkedEnvironmentsSection(props: {
           );
         })
       )}
-      {canLink && props.onLink ? (
-        <ListRow icon="plus" label={gt`Link an environment`} onPress={() => props.onLink?.(null)} />
+      {canLink ? (
+        <ListRow icon="plus" label={gt`Link an environment`} onPress={() => props.onLink(null)} />
       ) : null}
     </SettingsSection>
   );

@@ -30,6 +30,7 @@ import {
   providerRowVersion,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
+import { refreshProvidersOn } from "@t3tools/client-runtime/refresh-providers";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -74,7 +75,7 @@ import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.t
 import { EllipsisMenu, type EllipsisMenuItem } from "./EllipsisMenu.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { ProblemRow } from "./ProblemRow.tsx";
+import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import type { ProviderSignInKeyRow } from "./ProviderFields.tsx";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
@@ -92,6 +93,21 @@ export function ProvidersScreen() {
     newProviderEnvironments(online, projectSelected),
   );
   const readOnly = providersReadOnlyNote(online);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    const problem = await refreshProvidersOn(
+      online,
+      (target) =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, target, {
+          reportFailure: false,
+        }),
+      m,
+    );
+    setRefreshing(false);
+    if (problem !== null) void showReason(m(msg("Could not refresh providers")), problem);
+  };
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
     if (cell !== undefined && others.length === 0) {
@@ -117,7 +133,12 @@ export function ProvidersScreen() {
   return (
     <>
       <SettingsFilterBar title={m(msg("Providers"))} />
-      <SettingsPage lazy>
+      <SettingsPage
+        lazy
+        {...(online.length === 0
+          ? {}
+          : { refreshControl: { refreshing, onRefresh: () => void refresh() } })}
+      >
         {online.length === 0 || projectSelected ? null : (
           <UpdateAllProviders
             // A failure belongs to the environments it ran on.
