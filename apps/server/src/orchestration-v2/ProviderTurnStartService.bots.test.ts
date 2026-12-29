@@ -1032,7 +1032,7 @@ it.effect(
           const refusalItem = staleRecords.turnItems.find((item) => item.type === "error");
           assert.isDefined(refusalItem);
           if (refusalItem?.type === "error") {
-            assert.include(refusalItem.failure.message, "Settings → Messaging");
+            assert.include(refusalItem.failure.message, "Settings → Ping");
           }
 
           for (const failMode of ["mismatch", "signed-out", "blank-id"] as const) {

@@ -35,6 +35,9 @@ export function tandemVoiceModePatch(
     : { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false };
 }
 
+/** Choices for `desktopControlStreamFps`; 0 is off. */
+export const TANDEM_STREAM_FPS_OPTIONS = [0, 1, 2] as const;
+
 function modelChoiceId(instanceId: ProviderInstanceId, model: string): string {
   return `${instanceId}\0${model}`;
 }

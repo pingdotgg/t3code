@@ -49,7 +49,7 @@ export function BotsProactiveGateRows() {
             description={
               <T>
                 A self-hosted Kev server's address, such as <code>http://127.0.0.1:8009</code>. Left
-                empty, bots use TruSphere's decision engine once you next sign in to Messaging.
+                empty, bots use TruSphere's decision engine once you next sign in to Ping.
               </T>
             }
             control={

@@ -468,6 +468,7 @@ for noise in [".", ".."] {
     early == nil && realtime.tick(at: 5) == nil && realtime.flush(at: 6) == nil,
     "real-time endpointer drops \"\(noise)\"")
 }
+
 // Tandem window placement on an ultrawide left of and above the main display.
 func checkRect(_ actual: CGRect, _ expected: CGRect, _ name: String) {
   if actual == expected {
@@ -530,6 +531,80 @@ if !reusesAnswerCard(id: 2, display: 1, lastAnswered: 2, working: 3),
 } else {
   failures += 1
   print("FAIL - answer card reuse")
+}
+
+// The listening stream's tiles: layout, pixel sizes, and the 0...1000 answer back to global points.
+do {
+  func expectTiles(
+    _ display: CGRect, _ expected: [(String, CGRect, CGSize)], _ name: String
+  ) {
+    let tiles = frameTiles(width: display.width, height: display.height)
+    let scale = frameScale(tiles)
+    let actual = tiles.map { ($0.id, $0.rect, framePixelRect($0.rect, scale: scale).size) }
+    if actual.count == expected.count, zip(actual, expected).allSatisfy({ $0 == $1 }) {
+      print("ok - \(name)")
+    } else {
+      failures += 1
+      print("FAIL - \(name)\n  expected: \(expected)\n  actual:   \(actual)")
+    }
+  }
+
+  let superUltrawide = CGRect(x: 1728, y: -200, width: 5120, height: 1440)
+  let ultrawide = CGRect(x: -3440, y: -382, width: 3440, height: 1440)
+  let portrait = CGRect(x: -1440, y: 0, width: 1440, height: 2560)
+  let laptop = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+  expectTiles(
+    superUltrawide,
+    [
+      ("left", CGRect(x: 0, y: 0, width: 2680, height: 1440), CGSize(width: 1568, height: 843)),
+      ("right", CGRect(x: 2440, y: 0, width: 2680, height: 1440), CGSize(width: 1568, height: 843)),
+    ], "a display shrunk past 2.5x splits left and right")
+  expectTiles(
+    ultrawide,
+    [("full", CGRect(x: 0, y: 0, width: 3440, height: 1440), CGSize(width: 1568, height: 656))],
+    "a 3440-wide display is one tile, so a click's first look can use it")
+  expectTiles(
+    portrait,
+    [("full", CGRect(x: 0, y: 0, width: 1440, height: 2560), CGSize(width: 882, height: 1568))],
+    "a portrait display is one tile")
+  expectTiles(
+    laptop,
+    [("full", CGRect(x: 0, y: 0, width: 1728, height: 1117), CGSize(width: 1568, height: 1014))],
+    "a laptop display is one tile")
+
+  for (display, x, y, expected, name) in [
+    (superUltrawide, 500.0, 500.0, CGPoint(x: 5508, y: 520), "super-ultrawide right tile"),
+    (portrait, 1000.0, 1000.0, CGPoint(x: 0, y: 2560), "portrait tile"),
+    (laptop, 250.0, 500.0, CGPoint(x: 432, y: 558.5), "laptop tile"),
+  ] {
+    let tile = frameTiles(width: display.width, height: display.height).last!.rect
+    let point = frameGlobalPoint(display: display, tile: tile, x: x, y: y)
+    if point == expected {
+      print("ok - \(name) maps to global points")
+    } else {
+      failures += 1
+      print("FAIL - \(name) mapped to \(point), not \(expected)")
+    }
+  }
+
+  // An unchanged tile keeps its hash; a changed pixel changes only its tile's.
+  var pixels = [UInt32](repeating: 0, count: 64 * 16)
+  let halves = [CGRect(x: 0, y: 0, width: 32, height: 16), CGRect(x: 32, y: 0, width: 32, height: 16)]
+  func hashHalves() -> [UInt64] {
+    pixels.withUnsafeBytes { bytes in
+      halves.map { frameTileHash(base: bytes.baseAddress!, bytesPerRow: 64 * 4, rect: $0) }
+    }
+  }
+  let still = hashHalves()
+  let again = hashHalves()
+  pixels[4 * 64 + 35] = 1
+  let typed = hashHalves()
+  if still == again, typed[0] == still[0], typed[1] != still[1] {
+    print("ok - only the tile that changed gets a new hash")
+  } else {
+    failures += 1
+    print("FAIL - tile hashes did not follow the change")
+  }
 }
 if failures > 0 {
   print("\(failures) failed")

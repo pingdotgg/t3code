@@ -133,10 +133,11 @@ export function SplitViewButton(props: {
   }
 
   const normalizedQuery = query.trim().toLowerCase();
-  const matches = (title: string, subtitle: string) =>
+  const matches = (title: string, subtitle: string, ...aliases: ReadonlyArray<string>) =>
     normalizedQuery.length === 0 ||
     title.toLowerCase().includes(normalizedQuery) ||
-    subtitle.toLowerCase().includes(normalizedQuery);
+    subtitle.toLowerCase().includes(normalizedQuery) ||
+    aliases.some((alias) => alias.toLowerCase().includes(normalizedQuery));
 
   const items: UniversalSplitPickerItem[] = [];
   if (open) {
@@ -161,8 +162,8 @@ export function SplitViewButton(props: {
       };
       const key = paneTargetKey(target);
       if (shownTargetKeys.has(key)) continue;
-      const subtitle = projectTitleOf(thread) || gt`Code`;
-      if (!matches(thread.title, subtitle)) continue;
+      const subtitle = projectTitleOf(thread) || gt`Threads`;
+      if (!matches(thread.title, subtitle, "code")) continue;
       items.push({ key, target, title: thread.title, subtitle, group: gt`Threads` });
       if (items.length >= 30) break;
     }
@@ -183,9 +184,9 @@ export function SplitViewButton(props: {
         const key = paneTargetKey(target);
         if (shownTargetKeys.has(key)) continue;
         const title = channelTitle(channel, data);
-        const subtitle = gt`Messaging`;
-        if (!matches(title, subtitle)) continue;
-        items.push({ key, target, title, subtitle, group: gt`Messaging` });
+        const subtitle = gt`Ping`;
+        if (!matches(title, subtitle, "messaging", "messages")) continue;
+        items.push({ key, target, title, subtitle, group: gt`Ping` });
       }
       for (const tab of ["people", "org", "compliance"] as const) {
         if (!commsTabs.includes(tab)) continue;

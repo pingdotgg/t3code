@@ -28,6 +28,7 @@ if (hostPlatform !== "darwin") {
     "StopSignal.swift",
     "PointerEngine.swift",
     "CaptureEngine.swift",
+    "FrameTiling.swift",
     "CursorEngine.swift",
     "CursorStyle.swift",
     "CursorSprites.swift",

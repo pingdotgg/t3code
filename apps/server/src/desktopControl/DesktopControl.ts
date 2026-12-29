@@ -125,6 +125,22 @@ const HelperUtterance = Schema.Struct({
 const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
 const HelperOpened = Schema.Struct({ event: Schema.Literal("opened") });
 const HelperHeard = Schema.Struct({ event: Schema.Literal("heard") });
+const HelperFrame = Schema.Struct({
+  event: Schema.Literal("frame"),
+  displayId: Schema.Number,
+  tileId: Schema.String,
+  frameId: Schema.String,
+  rect: Schema.Struct({ x: Schema.Number, y: Schema.Number, w: Schema.Number, h: Schema.Number }),
+  width: Schema.Number,
+  height: Schema.Number,
+  capturedAt: Schema.Number,
+  jpeg: Schema.String,
+});
+const HelperStreamStopped = Schema.Struct({ event: Schema.Literal("stream-stopped") });
+/** The listening stream: a changed tile, or its end when the mic goes off. */
+export type StreamEvent =
+  | { readonly kind: "frame"; readonly frame: ClickFinder.StreamFrame }
+  | { readonly kind: "stopped" };
 export type UtteranceAckOutcome = "dispatched" | "duplicate" | "superseded" | "dropped";
 export interface UtteranceRevision {
   readonly id: string;
@@ -331,6 +347,10 @@ export class MacHelper extends Context.Service<
     readonly prompts: Stream.Stream<PillEvent>;
     /** The helper ended without being asked to, as on a crash. */
     readonly exits: Stream.Stream<void>;
+    /** What the helper sends the click finder while the mic is on. */
+    readonly frames: Stream.Stream<StreamEvent>;
+    /** Frames a second to stream while listening; 0 streams none. */
+    readonly stream: (fps: number) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Opens the pill's composer. */
     readonly openLauncher: Effect.Effect<void, DesktopControlUnavailableError>;
     /** The agent's turn, for the pill: working, or over with a last word. */
@@ -499,6 +519,10 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // may have lost them, never with every utterance or turn: copies grow the conversation.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then call tandem_speak_reply: its text fills that card.`;
 
+// Phones have their own tools already; the pill's agent only needs to be told to use them.
+const ROUTINES_RULES =
+  " Connected Android and iOS phones are driven with device_list, device_open, device_screenshot and device_close; DEVICE_IN_USE means another thread holds that phone, so wait or pick another. For a named routine use tandem_list_routines and tandem_run_routine, and tandem_capture_media for a screenshot or clip file.";
+
 /** The longest reply tandem_speak_reply takes; the callout or bubble shows all of it. */
 const SPOKEN_REPLY_MAX_LENGTH = 600;
 
@@ -512,6 +536,7 @@ const pillRules = (
   answerOnScreen: boolean,
   realtime = false,
   ledger?: { readonly summary: string | undefined },
+  routines = false,
 ) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     realtime
@@ -525,7 +550,7 @@ const pillRules = (
       : " Each message is marked [Tandem · quick] or [Tandem · research]; for research the one or two sentence limit is off: answer in full, as it goes in a long-form card on screen, not a short pill bubble."
   } Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
     ledger === undefined ? "" : LEDGER_RULES
-  }]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
+  }${routines ? ROUTINES_RULES : ""}]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
 const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(request)}]`;
 
@@ -751,6 +776,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         current?.tandemTaskLedgerEnabled === true
           ? { summary: yield* ledger.summaryForPrompt }
           : undefined,
+        current?.tandemRoutinesEnabled === true,
       );
       const messageId =
         utterance === undefined
@@ -840,6 +866,15 @@ export interface Caller {
   readonly threadId?: ThreadId | undefined;
 }
 
+export interface DesktopSnapshot {
+  /** Index into the displays, 0 being the main one. */
+  readonly display: number;
+  /** A JPEG, base64. */
+  readonly data: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export class DesktopControl extends Context.Service<
   DesktopControl,
   {
@@ -847,6 +882,11 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined },
       caller: Caller,
     ) => Effect.Effect<DesktopObserveResult, DesktopControlError>;
+    /** One display's frame for a file, under `observe`'s rules but without its turn notes. */
+    readonly snapshot: (
+      input: { readonly display?: number | undefined },
+      caller: Caller,
+    ) => Effect.Effect<DesktopSnapshot, DesktopControlError>;
     readonly act: (
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
@@ -1046,7 +1086,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const keep = Effect.gen(function* () {
     if (!(yield* wanted)) {
       yield* resetGenerations;
-      return yield* helper.stop;
+      yield* helper.stop;
+      return yield* finder.endStream;
     }
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     yield* helper
@@ -1055,6 +1096,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current?.desktopControlRealtimeVoice === true,
       )
       .pipe(Effect.ignore);
+    const streamFps = (yield* finder.configured) ? (current?.desktopControlStreamFps ?? 0) : 0;
+    yield* helper.stream(streamFps).pipe(Effect.ignore);
+    if (streamFps === 0) yield* finder.endStream;
     yield* helper
       .cursor(
         current?.tandemCursorStyle ?? "named",
@@ -1069,6 +1113,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current.enableDesktopControl,
         current.desktopControlCarefulVoice,
         current.desktopControlRealtimeVoice,
+        current.desktopControlClickFinderUrl,
+        current.desktopControlStreamFps,
         current.tandemCursorStyle,
         current.tandemCursorColor,
       ].join(":"),
@@ -1079,7 +1125,24 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   yield* helper.exits.pipe(
     Stream.runForEach(() =>
-      resetGenerations.pipe(Effect.andThen(Effect.sleep(HELPER_RESTART)), Effect.andThen(keep)),
+      resetGenerations.pipe(
+        Effect.andThen(finder.endStream),
+        Effect.andThen(Effect.sleep(HELPER_RESTART)),
+        Effect.andThen(keep),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+
+  // Forked so a slow upload holds back neither later tiles nor the wipe when the mic goes off;
+  // started at once so they reach the click finder's bookkeeping in order.
+  yield* helper.frames.pipe(
+    Stream.runForEach((event) =>
+      Effect.forkIn(
+        event.kind === "frame" ? finder.upload(event.frame) : finder.endStream,
+        layerScope,
+        { startImmediately: true },
+      ),
     ),
     Effect.forkScoped,
   );
@@ -1110,6 +1173,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       current?.tandemAnswerOnScreen === true,
       current?.desktopControlRealtimeVoice === true,
       current?.tandemTaskLedgerEnabled === true ? { summary } : undefined,
+      current?.tandemRoutinesEnabled === true,
     );
   });
   const joinPill = Effect.fn("DesktopControl.joinPill")(function* (
@@ -1595,6 +1659,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const streaming = yield* Ref.make(false);
   const pillOpen = yield* Ref.make(false);
 
+  const lastPrefetched = yield* Ref.make<string | undefined>(undefined);
+
+  /** Tiles the click finder holds of the display, unless something has acted on the screen since. */
+  const freshTiles = Effect.fn("DesktopControl.freshTiles")(function* (display: HelperDisplay) {
+    const acted = yield* Ref.get(lastAction);
+    return (yield* finder.tiles(display.id)).filter((tile) => tile.takenAt > acted);
+  });
+  const coversDisplay =
+    (display: HelperDisplay) =>
+    ({ rect }: ClickFinder.CachedTile) =>
+      rect.w >= display.width && rect.h >= display.height;
+
   const shoot = Effect.fn("DesktopControl.shoot")(function* (
     display: HelperDisplay,
     quiet: boolean,
@@ -1609,8 +1685,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       displayId: display.id,
       takenAt: yield* Clock.currentTimeMillis,
     };
-    const previous = yield* Ref.getAndSet(latest, shot);
-    if (previous?.data !== data) yield* Effect.forkIn(finder.prefetch(shot), layerScope);
+    yield* Ref.set(latest, shot);
+    // Read ahead whichever image a click would ask about, so that one is in the prefix cache.
+    const source = (yield* freshTiles(display)).find(coversDisplay(display)) ?? shot;
+    const key = "data" in source ? source.data : source.frameId;
+    if ((yield* Ref.getAndSet(lastPrefetched, key)) !== key) {
+      yield* Effect.forkIn(finder.prefetch(source), layerScope);
+    }
     return shot;
   });
 
@@ -1714,29 +1795,67 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     description: string,
     threadId: ThreadId | undefined,
   ) {
-    const shot = yield* frameOf(display);
-    if (threadId !== undefined && shot.capturedAt !== undefined) {
-      yield* voiceTiming.observed(threadId, shot.capturedAt);
+    // Tiles the click finder already holds save a capture and an upload.
+    const tiles = yield* freshTiles(display);
+    const observed = (capturedAt: number | undefined) =>
+      threadId !== undefined && capturedAt !== undefined
+        ? voiceTiming.observed(threadId, capturedAt)
+        : Effect.void;
+    const onTile = Effect.fn("DesktopControl.locateOnTile")(function* (
+      tile: ClickFinder.CachedTile | undefined,
+    ) {
+      if (tile === undefined) return undefined;
+      const found = Option.getOrUndefined(yield* finder.locateCached(tile, description));
+      if (found === undefined) return undefined;
+      yield* observed(tile.capturedAt);
+      return {
+        point: ClickFinder.tileToGlobal(display, tile.rect, found),
+        width: tile.width,
+        frameKey: `tile:${tile.frameId}`,
+      };
+    });
+    const isWhole = coversDisplay(display);
+    let rough = yield* onTile(tiles.find(isWhole));
+    if (rough === undefined) {
+      const shot = yield* frameOf(display);
+      yield* observed(shot.capturedAt);
+      const found = yield* finder.locate(shot, description);
+      rough = {
+        point: {
+          x: display.x + (found.x / 1000) * display.width,
+          y: display.y + (found.y / 1000) * display.height,
+        },
+        width: shot.width,
+        frameKey: shot.data,
+      };
     }
-    const rough = yield* finder.locate(shot, description);
-    const x = display.x + (rough.x / 1000) * display.width;
-    const y = display.y + (rough.y / 1000) * display.height;
+    const { x, y } = rough.point;
     const normalizedDescription = description.trim().toLowerCase();
     const previous = yield* Ref.get(lastSinglePassLocate);
     const retryUnchanged =
       previous !== undefined &&
       previous.displayId === display.id &&
       previous.description === normalizedDescription &&
-      previous.data === shot.data;
-    if (display.width / shot.width < ZOOM_ABOVE_SHRINK && !retryUnchanged) {
+      previous.data === rough.frameKey;
+    if (display.width / rough.width < ZOOM_ABOVE_SHRINK && !retryUnchanged) {
       yield* Ref.set(lastSinglePassLocate, {
         displayId: display.id,
         description: normalizedDescription,
-        data: shot.data,
+        data: rough.frameKey,
       });
       return { x, y };
     }
     yield* Ref.set(lastSinglePassLocate, undefined);
+    // Prefer a fresh streamed sub-tile on heavily shrunk displays before capturing a crop.
+    if (!retryUnchanged) {
+      const closer = yield* onTile(
+        ClickFinder.tileAround(
+          tiles.filter((tile) => !isWhole(tile)),
+          { x: x - display.x, y: y - display.y },
+        ),
+      );
+      if (closer !== undefined) return closer.point;
+    }
     // Focus on an ~800x600 crop around the first-pass point rather than half the display.
     const width = Math.min(ZOOM_CROP_WIDTH, display.width);
     const height = Math.min(ZOOM_CROP_HEIGHT, display.height);
@@ -1746,9 +1865,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const { data, capturedAt } = yield* helper.capture(display.id, size, {
       rect: { x: left, y: top, width, height },
     });
-    if (threadId !== undefined && capturedAt !== undefined) {
-      yield* voiceTiming.observed(threadId, capturedAt);
-    }
+    yield* observed(capturedAt);
     const fine = yield* finder.locate({ data, ...size }, description);
     return {
       x: display.x + left + (fine.x / 1000) * width,
@@ -1756,7 +1873,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
 
-  const observe = Effect.fn("DesktopControl.observe")(function* (
+  const look = Effect.fn("DesktopControl.look")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
   ) {
@@ -1770,6 +1887,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
     }
+    return { info, displayIndex, display, size, shot };
+  });
+
+  const snapshot = Effect.fn("DesktopControl.snapshot")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { displayIndex, shot } = yield* look(input, caller);
+    return { display: displayIndex, data: shot.data, width: shot.width, height: shot.height };
+  });
+
+  const observe = Effect.fn("DesktopControl.observe")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { info, displayIndex, display, size, shot } = yield* look(input, caller);
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -2118,6 +2251,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   return DesktopControl.of({
     observe,
+    snapshot,
     act,
     extended,
     speakReply,
@@ -2143,6 +2277,8 @@ const isHelperUtterance = Schema.is(HelperUtterance);
 const isHelperClosed = Schema.is(HelperClosed);
 const isHelperOpened = Schema.is(HelperOpened);
 const isHelperHeard = Schema.is(HelperHeard);
+const isHelperFrame = Schema.is(HelperFrame);
+const isHelperStreamStopped = Schema.is(HelperStreamStopped);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -2166,6 +2302,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const frames = yield* PubSub.unbounded<StreamEvent>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -2264,7 +2401,11 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                   ? PubSub.publish(prompts, { kind: "opened" })
                   : isHelperHeard(value)
                     ? PubSub.publish(prompts, { kind: "heard" })
-                    : Queue.offer(replies, Option.some(value)),
+                    : isHelperFrame(value)
+                      ? PubSub.publish(frames, { kind: "frame", frame: value })
+                      : isHelperStreamStopped(value)
+                        ? PubSub.publish(frames, { kind: "stopped" })
+                        : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -2386,6 +2527,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ).pipe(Effect.flatMap(done));
   const voice = (careful: boolean, realtime: boolean) =>
     request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const stream = (fps: number) =>
+    request({ op: "stream", fps }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const cursor = (style: TandemCursorStyle, color: string) =>
     request({ op: "cursor", style, color }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const ack = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
@@ -2400,6 +2543,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     stops: Stream.fromPubSub(stops),
     prompts: Stream.fromPubSub(prompts),
     exits: Stream.fromPubSub(exits),
+    frames: Stream.fromPubSub(frames),
+    stream,
     openLauncher,
     status,
     reply,

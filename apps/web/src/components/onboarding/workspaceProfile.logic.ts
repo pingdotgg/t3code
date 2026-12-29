@@ -29,7 +29,7 @@ export const WORKSPACE_PROFILE_DESCRIPTIONS = {
   compliance_officer: msg`Legal holds, eDiscovery and the audit log first, after step-up.`,
 } as const satisfies Record<WorkspaceProfile, unknown>;
 
-type Landing = "/" | "/messaging/chat" | "/messaging/people" | "/messaging/compliance" | "/bots";
+type Landing = "/" | "/ping/chat" | "/ping/people" | "/ping/compliance" | "/bots";
 
 /**
  * What each focus opens on and suggests. A focus only orders things: every section the person
@@ -37,10 +37,10 @@ type Landing = "/" | "/messaging/chat" | "/messaging/people" | "/messaging/compl
  */
 export const WORKSPACE_PROFILE_PLANS = {
   engineer: { landing: "/", suggests: "agents" },
-  employee: { landing: "/messaging/chat", suggests: "org-bots" },
+  employee: { landing: "/ping/chat", suggests: "org-bots" },
   bot_builder: { landing: "/bots", suggests: "create-bot" },
-  org_admin: { landing: "/messaging/people", suggests: "bot-approvals" },
-  compliance_officer: { landing: "/messaging/compliance", suggests: "nothing" },
+  org_admin: { landing: "/ping/people", suggests: "bot-approvals" },
+  compliance_officer: { landing: "/ping/compliance", suggests: "nothing" },
 } as const satisfies Record<
   WorkspaceProfile,
   {
@@ -94,5 +94,5 @@ export function workspaceProfileLanding(
 ): Landing {
   return workspaceProfileAvailability(profile, status).available
     ? WORKSPACE_PROFILE_PLANS[profile].landing
-    : "/messaging/chat";
+    : "/ping/chat";
 }

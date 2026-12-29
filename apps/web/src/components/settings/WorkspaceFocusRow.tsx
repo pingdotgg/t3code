@@ -38,8 +38,8 @@ export function WorkspaceFocusRow() {
       {...setting("workspace-focus")}
       description={
         <T>
-          Picks where The Hub opens and what first run suggests. Code, Messaging and Bots stay in
-          the switcher whatever you pick.
+          Picks where The Hub opens and what first run suggests. Threads, Ping and Bots stay in the
+          switcher whatever you pick.
         </T>
       }
       control={

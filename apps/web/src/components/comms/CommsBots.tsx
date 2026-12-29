@@ -119,7 +119,7 @@ function DirectorySection({
     const groupId = result.value.groupId;
     if (groupId)
       void navigate({
-        to: "/messaging/chat",
+        to: "/ping/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
       });
   };

@@ -9,7 +9,7 @@
 > **The Hub is an unofficial fork based on the T3 Code source code. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc.**
 > T3 Code, T3 Connect and their logos are trademarks of T3 Tools, Inc. This repository uses its own names and marks; see [Trademarks](#trademarks).
 
-The Hub runs the coding agents on your machine (Claude Code, Codex, OpenCode and other [ACP](./docs/user/providers-acp.md) agents) behind one fast interface. It adds Truly Free's own features on top of the upstream source: Messaging with teammates, bots, and sign-in through TruSphere. Its phone companion is **TruHub**.
+The Hub runs the coding agents on your machine (Claude Code, Codex, OpenCode and other [ACP](./docs/user/providers-acp.md) agents) behind one fast interface. It adds Truly Free's own features on top of the upstream source: Ping for team chat, bots, and sign-in through TruSphere. Its phone companion is **TruHub**.
 
 ## Install (Truly Free staff)
 

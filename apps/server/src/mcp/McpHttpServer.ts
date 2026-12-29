@@ -122,7 +122,11 @@ import * as DesktopControl from "../desktopControl/DesktopControl.ts";
 import * as TandemCoreTools from "../desktopControl/TandemCoreTools.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
+import * as TandemRoutines from "../desktopControl/TandemRoutines.ts";
+import * as TandemRoutineHandlers from "./toolkits/desktop/routineHandlers.ts";
+import { TandemRoutinesToolkit } from "./toolkits/desktop/routineTools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -414,6 +418,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory: settings.tandemMemoryEnabled,
       tandemTaskLedger: settings.tandemTaskLedgerEnabled,
       tandemExtendedTools: settings.tandemExtendedToolsEnabled,
+      tandemRoutines: settings.tandemRoutinesEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
       designCatalog: settings.designCatalogEnabled,
@@ -426,6 +431,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory: false,
       tandemTaskLedger: false,
       tandemExtendedTools: false,
+      tandemRoutines: false,
       tandemActor: false,
       studio: false,
       designCatalog: false,
@@ -582,6 +588,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemMemory,
       tandemTaskLedger,
       tandemExtendedTools,
+      tandemRoutines,
       tandemActor,
       studio,
       designCatalog,
@@ -606,7 +613,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       bots,
       tandemMemory,
       tandemTaskLedger,
-      tandemExtendedTools: tandemExtendedTools,
+      tandemExtendedTools,
+      tandemRoutines,
       tandemActor,
       studio,
       designCatalog,
@@ -2039,6 +2047,7 @@ const layerDesktopToolkit = Layer.unwrap(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
+          toolkitRegistration(TandemRoutinesToolkit, TandemRoutineHandlers.layer),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
           servedToolkitRegistration(TandemListToolkit, TandemHandlers.layerList),
           servedToolkitRegistration(TandemWriteToolkit, TandemHandlers.layerWrite),
@@ -2046,11 +2055,16 @@ const layerDesktopToolkit = Layer.unwrap(
         ).pipe(
           Layer.provide(TandemCoreTools.layer),
           Layer.provide(
-            Layer.mergeAll(
-              DesktopControl.layer,
-              TandemMemory.layer,
-              TandemTaskLedger.layer,
-              DesktopActor.layer,
+            TandemRoutines.layer.pipe(
+              Layer.provide(ProcessRunner.layer),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  DesktopControl.layer,
+                  TandemMemory.layer,
+                  TandemTaskLedger.layer,
+                  DesktopActor.layer,
+                ),
+              ),
             ),
           ),
         )

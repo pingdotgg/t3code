@@ -19,7 +19,7 @@ import { createExtensionHost } from "./extensionHost";
 import { useWebExtension, type WebExtension } from "./webExtension";
 
 /** The control that connects this server to the remote its signed client calls. */
-export const SIGN_IN_PATH = "/settings/messaging#trusphere-connection";
+export const SIGN_IN_PATH = "/settings/ping#trusphere-connection";
 
 const hosts = new Map<string, ExtensionHost>();
 

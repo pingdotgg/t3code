@@ -41,7 +41,7 @@ export type SettingsPath =
   | "/settings/connections"
   | "/settings/access"
   | "/settings/secrets"
-  | "/settings/messaging"
+  | "/settings/ping"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -130,7 +130,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
-  "/settings/messaging": msg("Messaging"),
+  "/settings/ping": msg("Ping"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -160,7 +160,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     headingHidden: true,
     paths: [
       "/settings/general",
-      "/settings/messaging",
+      "/settings/ping",
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
@@ -855,6 +855,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem extended tools read screen windows tabs browser elements")],
   },
   {
+    id: "tandem-routines",
+    title: msg("Routines and screen capture"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem routines record replay macro screenshot screen clip capture file")],
+  },
+  {
     id: "tandem-actor-model",
     title: msg("Actor model"),
     to: "/settings/tandem",
@@ -887,6 +895,14 @@ const SETTINGS_ROWS = [
     scope: "environment",
     tandemEnabledOnly: true,
     searchTerms: [msg("tandem click finder api key bearer token secret")],
+  },
+  {
+    id: "tandem-stream-fps",
+    title: msg("Listening screen stream"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem listening screen stream frames fps mic click finder")],
   },
   {
     id: "delete-old-tool-calls",
@@ -1113,9 +1129,11 @@ const SETTINGS_ROWS = [
   },
   {
     id: "messaging-notifications",
-    title: msg("Messaging notifications"),
+    title: msg("Ping notifications"),
     to: "/settings/general",
-    searchTerms: [msg("notification messaging chat dm direct message mention channel team relay")],
+    searchTerms: [
+      msg("notification ping messaging messages chat dm direct message mention channel team relay"),
+    ],
   },
   {
     id: "notifications-only-when-needed",
@@ -2041,29 +2059,39 @@ const SETTINGS_ROWS = [
   },
   {
     id: "messaging",
-    title: msg("Messaging connection"),
-    to: "/settings/messaging",
-    searchTerms: [msg("team relay nostr url key org sign in trusphere status google client id")],
+    title: msg("Ping connection"),
+    to: "/settings/ping",
+    searchTerms: [
+      msg(
+        "ping messaging messages team relay nostr url key org sign in trusphere status google client id",
+      ),
+    ],
   },
   {
     id: "trusphere-connection",
     title: msg("TruSphere connection"),
-    to: "/settings/messaging",
-    searchTerms: [msg("trusphere connect binding kev work sign in not connected expired")],
+    to: "/settings/ping",
+    searchTerms: [
+      msg("trusphere connect binding kev work sign in not connected expired ping messaging"),
+    ],
   },
   {
     id: "messaging-presence",
-    title: msg("Messaging presence and read receipts"),
-    to: "/settings/messaging",
-    searchTerms: [msg("do not disturb dnd busy status online away seen read receipts typing")],
+    title: msg("Ping presence and read receipts"),
+    to: "/settings/ping",
+    searchTerms: [
+      msg(
+        "ping messaging messages do not disturb dnd busy status online away seen read receipts typing",
+      ),
+    ],
   },
   {
     id: "messaging-comms",
-    title: msg("Messaging: people, bots and org admin"),
-    to: "/settings/messaging",
+    title: msg("Ping: people, bots and org admin"),
+    to: "/settings/ping",
     searchTerms: [
       msg(
-        "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention",
+        "ping messaging messages people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention",
       ),
     ],
   },
@@ -2095,13 +2123,17 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Tools"),
     rows: ["tandem-extended-tools"],
   },
+  "tandem-routines": {
+    title: msg("Routines and capture"),
+    rows: ["tandem-routines"],
+  },
   "tandem-models": {
     title: msg("Models"),
     rows: ["tandem-actor-model", "tandem-planner-model"],
   },
   "tandem-click-finder": {
     title: msg("Click finder"),
-    rows: ["tandem-click-finder-url", "tandem-click-finder-key"],
+    rows: ["tandem-click-finder-url", "tandem-click-finder-key", "tandem-stream-fps"],
   },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {
@@ -2357,7 +2389,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/connections": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,
-  "/settings/messaging": null,
+  "/settings/ping": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
@@ -2370,6 +2402,7 @@ const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
   ["/settings/integrations", "/settings/browser"],
   ["/settings/storage", "/settings/maintenance"],
   ["/settings/beta", "/settings/labs"],
+  ["/settings/messaging", "/settings/ping"],
 ]);
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",

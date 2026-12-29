@@ -145,7 +145,7 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
       .toBeVisible();
 
     // Switch sidebar to Messaging (without changing main workspace) and Alt+Click #engineering
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     const engRow = screen.getByRole("link", { name: /engineering/ });
     await userEvent.click(engRow, { modifiers: ["Alt"] });
 
@@ -236,7 +236,7 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     await expect
       .element(screen.getByTestId(`pane-body-messaging-chat:${TEST_ENV_ID}:g:engineering`))
       .toBeVisible();
-    await expect.poll(() => router.state.location.pathname).toBe("/messaging/chat");
+    await expect.poll(() => router.state.location.pathname).toBe("/ping/chat");
 
     // Navigate Pane 2 to #general (pushing onto Pane 2's history only)
     const pane1Id = useSplitViewStore.getState().columns[0]!.panes[0]!.id;

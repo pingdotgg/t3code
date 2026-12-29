@@ -28,6 +28,7 @@ const setup = (options: {
 }) => {
   const acted: Array<string> = [];
   const desktop = Layer.succeed(DesktopControl.DesktopControl, {
+    snapshot: () => Effect.die("unused"),
     observe: () =>
       Effect.succeed({
         display: 0,

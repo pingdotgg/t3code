@@ -76,7 +76,7 @@ export function MessagingConversationRouteScreen({
   }
   if (overview.data === null) {
     return overview.error === null ? null : (
-      <EmptyState variant="plain" title={gt`Messaging is unavailable`} detail={overview.error} />
+      <EmptyState variant="plain" title={gt`Ping is unavailable`} detail={overview.error} />
     );
   }
   return (
