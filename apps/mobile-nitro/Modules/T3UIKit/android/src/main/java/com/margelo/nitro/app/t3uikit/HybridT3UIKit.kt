@@ -81,6 +81,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -638,28 +639,62 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
       val file = File(dir, safeName)
       withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(false)
-            return@post
-          }
-          val ok = runCatching {
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            val intent = Intent(Intent.ACTION_SEND).apply {
-              type = mime
-              putExtra(Intent.EXTRA_STREAM, uri)
-              putExtra(Intent.EXTRA_SUBJECT, safeName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            activity.startActivity(Intent.createChooser(intent, safeName))
-            true
-          }.getOrDefault(false)
-          if (cont.isActive) cont.resume(ok)
+      presentShareChooser(file)
+    }
+
+  override fun shareRecording(path: String): Promise<Boolean> =
+    Promise.async {
+      presentShareChooser(withContext(Dispatchers.IO) { writeRecordingWav(File(path)) })
+    }
+
+  /** Streams the recorder's 16 kHz mono PCM16, since a long recording does not fit the app heap. */
+  private fun writeRecordingWav(pcm: File): File {
+    val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
+    // Named after the recording, so sharing it again reuses the copy.
+    val wav = File(dir, "recording-${pcm.lastModified()}.wav")
+    val pcmBytes = pcm.length().toInt()
+    if (pcmBytes > 0 && wav.length() == 44L + pcmBytes) return wav
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+      .put("RIFF".toByteArray()).putInt(36 + pcmBytes)
+      .put("WAVEfmt ".toByteArray()).putInt(16)
+      .putShort(1).putShort(1).putInt(16_000).putInt(32_000).putShort(2).putShort(16)
+      .put("data".toByteArray()).putInt(pcmBytes)
+    try {
+      pcm.inputStream().use { input ->
+        wav.outputStream().use { output ->
+          output.write(header.array())
+          input.copyTo(output)
         }
+      }
+    } catch (error: Throwable) {
+      wav.delete()
+      throw error
+    }
+    return wav
+  }
+
+  private suspend fun presentShareChooser(file: File): Boolean =
+    suspendCancellableCoroutine { cont ->
+      mainHandler.post {
+        val activity = runCatching { AndroidHost.activity }.getOrNull()
+        if (activity == null) {
+          if (cont.isActive) cont.resume(false)
+          return@post
+        }
+        val ok = runCatching {
+          val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+          val ext = file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+          val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          activity.startActivity(Intent.createChooser(intent, file.name))
+          true
+        }.getOrDefault(false)
+        if (cont.isActive) cont.resume(ok)
       }
     }
 

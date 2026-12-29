@@ -13,7 +13,6 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -33,7 +32,7 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
-import { shareFile, showAlert } from "../../ui/uikit.ts";
+import { shareRecording, showAlert } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
@@ -288,12 +287,7 @@ class GlobalVoiceSession {
     if (!path || this.sharing) return;
     this.sharing = true;
     try {
-      const bytes = new Uint8Array(await getNativeVoice().readRecording(path));
-      const pcm = path.endsWith(".pcm");
-      const shared = await shareFile(
-        pcm ? encodeSpeechWav({ s16le: bytes }) : bytes,
-        `recording-${Date.now()}.${pcm ? "wav" : "m4a"}`,
-      );
+      const shared = await shareRecording(path);
       // iOS also reports a sheet the user closed as not shared.
       if (!shared && Platform.OS === "android") throw new Error("The share sheet did not open.");
     } catch {

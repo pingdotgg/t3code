@@ -182,6 +182,12 @@ export declare class T3UIKit extends HybridObject {
   shareFile(base64: string, fileName: string): Promise<boolean>;
 
   /**
+   * The share sheet for a T3Voice recording by path, so its length never has to fit in memory.
+   * Android's raw PCM goes out as a WAV.
+   */
+  shareRecording(path: string): Promise<boolean>;
+
+  /**
    * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
    * Pictures/T3 Code or Movies/T3 Code on Android 10+. Shows `toastMessage` on Android when non-empty.
    */

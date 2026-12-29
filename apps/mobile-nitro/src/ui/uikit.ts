@@ -371,6 +371,12 @@ export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean>
   return shareBase64File(Base64.encode(bytes), fileName);
 }
 
+/** See T3UIKit.shareRecording. */
+export function shareRecording(path: string): Promise<boolean> {
+  native ??= new T3UIKit();
+  return native.shareRecording(path);
+}
+
 /** {@link shareFile} for bytes that already arrive as base64, such as a page's data URL. */
 export function shareBase64File(base64: string, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
