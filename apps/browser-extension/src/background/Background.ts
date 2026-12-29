@@ -124,11 +124,12 @@ const layerPopup = PopupRpcs.toLayer(
     const removedMeanwhile = new Set<string>();
     const pair = Effect.fn("Background.pair")(function* (link: string) {
       removedMeanwhile.clear();
+      const { environments: known } = yield* state.get;
       const paired = yield* Pairing.pair({
         link,
         clientLabel: browser.label,
         os: browser.os,
-        known: (yield* state.get).environments,
+        known,
       }).pipe(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -138,11 +139,23 @@ const layerPopup = PopupRpcs.toLayer(
         return yield* refuse(`You removed "${paired.label}" while it was being paired.`);
       }
       const origin = new URL(paired.httpBaseUrl).origin;
+      const find = (environments: ReadonlyArray<WorkerState.PairedEnvironment>) =>
+        environments.find(({ environmentId }) => environmentId === paired.environmentId);
+      // What the user changed while the server answered stays as they left it.
+      const withCurrentChoices = ({ environments }: WorkerState.State) => {
+        const now = find(environments);
+        if (now === undefined) return paired;
+        const { localNetwork, allowedOrigins, enabled } = now;
+        const switched = find(known)?.enabled !== enabled;
+        return { ...paired, localNetwork, allowedOrigins, ...(switched ? { enabled } : {}) };
+      };
       yield* state.update((current) => ({
         ...current,
         environments: [
-          ...current.environments.filter((known) => known.environmentId !== paired.environmentId),
-          paired,
+          ...current.environments.filter(
+            ({ environmentId }) => environmentId !== paired.environmentId,
+          ),
+          withCurrentChoices(current),
         ],
         removedEnvironments: current.removedEnvironments.filter(
           (removed) => removed !== paired.environmentId,
