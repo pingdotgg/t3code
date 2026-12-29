@@ -1338,6 +1338,17 @@ describe("Backspace at the start of a nested item", () => {
   });
 });
 
+it.each(["hello world", "- hello world", "- [ ] hello world"])(
+  "extends the selection to the start of the first line with Shift+Up in %j",
+  async (value) => {
+    await using screen = await mountEditor(value);
+    const { editor } = screen;
+    await focusAt(editor, "end");
+    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+    await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("hello world"));
+  },
+);
+
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
