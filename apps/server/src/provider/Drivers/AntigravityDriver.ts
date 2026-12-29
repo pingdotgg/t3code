@@ -72,7 +72,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
-  linkAntigravityMcpOAuthTokens,
+  inspectAntigravityMcpOAuthLink,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -799,6 +799,14 @@ export const AntigravityDriver: ProviderDriver<
         const identity = observeVersion
           ? yield* externalExecutableIdentity(executable.executablePath)
           : undefined;
+        const mcpOAuthLink = yield* inspectAntigravityMcpOAuthLink({
+          profileDirectory,
+          userHome,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.forkChild,
+        );
         const version = (yield* runtime.initialize()).agentInfo?.version;
         const refused = yield* runtimeIncompatibility(executable, version);
         // An unversioned or late handshake cannot supersede a known version.
@@ -811,14 +819,7 @@ export const AntigravityDriver: ProviderDriver<
         }
         // agy reads its MCP sign-ins after `initialize`. Only the handshake knows the version behind a
         // custom path or launcher.
-        yield* linkAntigravityMcpOAuthTokens({
-          profileDirectory,
-          userHome,
-          enabled: antigravityLocksMcpOAuthRefresh(version),
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
+        yield* (yield* Fiber.join(mcpOAuthLink))(antigravityLocksMcpOAuthRefresh(version));
         return yield* runtime.start();
       });
       return {

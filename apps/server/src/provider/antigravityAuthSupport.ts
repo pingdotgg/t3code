@@ -571,40 +571,40 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 });
 
 /**
- * Shares the agy CLI's MCP sign-ins with the profile. A link, never a copy: refresh tokens rotate, so
- * two copies would sign each other out.
+ * Shares the agy CLI's MCP sign-ins with the profile. Only a symlink works: refresh tokens rotate and
+ * agy replaces the file on each refresh, so a copy or a hard link would leave one side signed out.
+ *
+ * Returns the step that adds or retires the link, which waits for the disk only when that changes.
  */
-export const linkAntigravityMcpOAuthTokens = Effect.fn("linkAntigravityMcpOAuthTokens")(
-  function* (input: {
-    readonly profileDirectory: string;
-    readonly userHome: string;
-    readonly enabled: boolean;
-  }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+export const inspectAntigravityMcpOAuthLink = Effect.fn("inspectAntigravityMcpOAuthLink")(
+  function* (input: { readonly profileDirectory: string; readonly userHome: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const fileName = "mcp_oauth_tokens.json";
     const target = path.join(input.userHome, ".gemini", "antigravity-cli", fileName);
     const parentDir = path.join(input.profileDirectory, "antigravity-acp");
     const link = path.join(parentDir, fileName);
-    yield* Effect.gen(function* () {
-      if (yield* isSymlink(fs, parentDir)) return;
-      const wanted = input.enabled && (yield* fs.exists(target));
+    const warn = (error: PlatformError.PlatformError) =>
+      Effect.logWarning("Antigravity MCP sign-ins are not linked into the profile.", {
+        link,
+        target,
+        error,
+      });
+    const state = yield* Effect.gen(function* () {
+      if (yield* isSymlink(fs, parentDir)) return "unmanaged" as const;
       const existing = yield* fs.readLink(link).pipe(Effect.option);
       if (Option.isSome(existing)) {
-        if (existing.value === target && !wanted) yield* fs.remove(link);
-        return;
+        return existing.value === target ? ("linked" as const) : ("unmanaged" as const);
       }
-      if (!wanted || (yield* fs.exists(link))) return;
-      yield* fs.symlink(target, link);
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Antigravity MCP sign-ins are not linked into the profile.", {
-          link,
-          target,
-          error,
-        }),
-      ),
-    );
+      if (yield* fs.exists(link)) return "unmanaged" as const;
+      return (yield* fs.exists(target)) ? ("linkable" as const) : ("unmanaged" as const);
+    }).pipe(Effect.catch((error) => warn(error).pipe(Effect.as("unmanaged" as const))));
+
+    return (enabled: boolean): Effect.Effect<void> => {
+      if (state === "linked" && !enabled) return fs.remove(link).pipe(Effect.catch(warn));
+      if (state === "linkable" && enabled) return fs.symlink(target, link).pipe(Effect.catch(warn));
+      return Effect.void;
+    };
   },
 );
 
