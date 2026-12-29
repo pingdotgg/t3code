@@ -2,7 +2,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
-import type { MarkdownExtensions } from "~/markdown/wordsHast";
 
 import { render } from "../../../test/render";
 import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMarkdown";
@@ -22,21 +21,11 @@ function setup() {
 
 async function renderBody(
   host: string,
-  options: {
-    extensions?: MarkdownExtensions;
-    lineBreaks?: boolean;
-    repository?: string;
-    text?: string;
-  } = {},
+  options: { lineBreaks?: boolean; repository?: string; text?: string } = {},
 ) {
-  const {
-    extensions = {},
-    repository = null,
-    text = "first line\nsecond line",
-    ...props
-  } = options;
+  const { repository = null, text = "first line\nsecond line", ...props } = options;
   const context = {
-    extensions,
+    extensions: {},
     lineBreaks: sourceControlClients.get(host).hardLineBreaks ?? false,
     threadRef: null,
     repository,
@@ -119,19 +108,4 @@ it("decodes a media link label's character references as the host does", async (
     text: "[Fix &amp; demo](https://example.com/shot.png)",
   });
   await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
-});
-
-it("resolves forge-relative video tags against the page in context", async () => {
-  setup();
-  const upload = `/uploads/${"0".repeat(32)}/clip.mp4`;
-  const project = "https://gitlab.example.com/group/app";
-  await using _screen = await renderBody("gitlab", {
-    extensions: { mediaPage: { provider: "gitlab", url: `${project}/-/issues/3` } },
-    text: `<video src="${upload}"></video>`,
-  });
-  await vi.waitFor(() =>
-    expect(requested).toEqual(
-      expect.arrayContaining([expect.objectContaining({ cwd: "/repo", url: project + upload })]),
-    ),
-  );
 });

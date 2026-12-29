@@ -256,14 +256,14 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
 
 function attachmentFromLine(
   line: string,
-  resolveUrl: ((url: string) => string) | undefined,
+  options: SplitPullRequestBodyOptions | undefined,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
-  const isImage = resolveUrl !== undefined && trimmed.startsWith("![");
+  const isImage = options?.liftImageVideos === true && trimmed.startsWith("![");
   const link = standaloneMarkdownLink(isImage ? trimmed.slice(1) : trimmed);
   const source = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
   if (source === undefined) return null;
-  const url = resolveUrl?.(source) ?? source;
+  const url = options?.resolveUrl?.(source) ?? source;
   // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
   const path = webUrl(url)?.pathname;
   if (path === undefined) return null;
@@ -312,7 +312,7 @@ type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
 function tableRows(
   html: string,
   htmlOffset: number,
-  resolveUrl: ((url: string) => string) | undefined,
+  options: SplitPullRequestBodyOptions | undefined,
 ): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
@@ -331,7 +331,7 @@ function tableRows(
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, options),
       });
       cell = null;
     } else {
@@ -366,7 +366,7 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
-  resolveUrl: ((url: string) => string) | undefined,
+  options: SplitPullRequestBodyOptions | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
@@ -380,7 +380,7 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
+  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, options);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -437,16 +437,18 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
   return count;
 }
 
-/**
- * `resolveUrl` resolves the forge's root-relative links. With it, a video written as an image, as
- * GitLab writes its uploads, is lifted too: a native image view cannot play one.
- */
+export type SplitPullRequestBodyOptions = {
+  readonly resolveUrl?: ((url: string) => string) | undefined;
+  /** Lifts a video written as a Markdown image, for clients whose image view cannot play one. */
+  readonly liftImageVideos?: boolean | undefined;
+};
+
 export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
-  resolveUrl?: (url: string) => string,
+  options?: SplitPullRequestBodyOptions,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0, resolveUrl);
+  const segments = splitBodyAt(body, 0, options);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
@@ -472,7 +474,7 @@ export function splitPullRequestBody(
 function splitBodyAt(
   body: string,
   baseOffset: number,
-  resolveUrl: ((url: string) => string) | undefined,
+  options: SplitPullRequestBodyOptions | undefined,
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
@@ -622,7 +624,7 @@ function splitBodyAt(
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
+      const table = mediaTableAt(lines, index, lineStart, options);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -632,7 +634,7 @@ function splitBodyAt(
       }
     }
 
-    const bareAttachment = attachmentFromLine(line, resolveUrl);
+    const bareAttachment = attachmentFromLine(line, options);
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
     // settles it; past its budget the line is lifted as before.
@@ -672,7 +674,7 @@ function splitBodyAt(
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
       ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
       : undefined;
-    const url = source === undefined ? undefined : (resolveUrl?.(source) ?? source);
+    const url = source === undefined ? undefined : (options?.resolveUrl?.(source) ?? source);
     if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
       segments.push({

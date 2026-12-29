@@ -577,20 +577,20 @@ describe("change request media urls", () => {
     expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
   });
 
-  it("lifts a video GitLab writes as an image, for clients whose image view cannot play it", () => {
+  it("lifts a video GitLab writes as an image only when liftImageVideos is enabled", () => {
     const upload = (name: string) => `/uploads/${"0".repeat(32)}/${name}`;
     const project = "https://gitlab.example.com/group/app";
     const changeRequest = { provider: "gitlab", url: `${project}/-/merge_requests/7` };
+    const resolveUrl = (url: string) => resolveChangeRequestMediaUrl(url, changeRequest);
     const body = `![clip](${upload("clip.mp4")})\n\n![shot](${upload("shot.png")})`;
     expect(
-      splitPullRequestBody(
-        body,
-        () => [],
-        (url) => resolveChangeRequestMediaUrl(url, changeRequest),
-      ),
+      splitPullRequestBody(body, () => [], { resolveUrl, liftImageVideos: true }),
     ).toMatchObject([
       { kind: "attachment", media: "video", label: "clip", url: project + upload("clip.mp4") },
       { kind: "markdown", text: `![shot](${upload("shot.png")})` },
+    ]);
+    expect(splitPullRequestBody(body, () => [], { resolveUrl })).toMatchObject([
+      { kind: "markdown", text: body },
     ]);
     expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });
@@ -605,7 +605,7 @@ describe("change request media urls", () => {
       `<video controls>\n  <source src="${upload("clip.webm")}">\n</video>`,
       `<table>\n<tr><td>\n\n<video src="${upload("after.mp4")}"></video>\n\n</td></tr>\n</table>`,
     ].join("\n\n");
-    expect(splitPullRequestBody(body, () => [], resolveUrl)).toMatchObject([
+    expect(splitPullRequestBody(body, () => [], { resolveUrl })).toMatchObject([
       { kind: "attachment", media: "video", url: project + upload("clip.mp4") },
       { kind: "attachment", media: "video", url: project + upload("clip.webm") },
       {
@@ -624,7 +624,7 @@ describe("change request media urls", () => {
     ]);
     expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
     const unsafe = '<video src="javascript:alert(1)"></video>';
-    expect(splitPullRequestBody(unsafe, () => [], resolveUrl)).toMatchObject([
+    expect(splitPullRequestBody(unsafe, () => [], { resolveUrl })).toMatchObject([
       { kind: "markdown", text: unsafe },
     ]);
   });
