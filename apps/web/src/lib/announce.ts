@@ -10,112 +10,98 @@ const FOCUS_SETTLE_MS = 250;
 // Clearing doesn't cut off speech that already started.
 export const CLEAR_SPOKEN_AFTER_MS = 7_000;
 
-interface DocumentRegions {
-  regions: readonly [HTMLElement, HTMLElement];
-  spokenSources: (string | undefined)[];
-  clearTimer: ReturnType<typeof setTimeout> | undefined;
-  readonly abort: AbortController;
-}
-
-const targets = new Map<Document, DocumentRegions>();
-const closedDocuments = new WeakSet<Document>();
+const targets = new Map<Document, ReturnType<typeof createTarget>>();
+const closedDocs = new WeakSet<Document>();
 let pending: { message: string; source: string | undefined }[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+const isLive = (d: Document) => !closedDocs.has(d) && d.defaultView?.closed === false && !!d.body;
 
 function scheduleFlush() {
   clearTimeout(flushTimer);
   flushTimer = setTimeout(flush, FOCUS_SETTLE_MS);
 }
 
-function clearSpoken(target: DocumentRegions) {
-  clearTimeout(target.clearTimer);
-  target.spokenSources = [];
-  for (const region of target.regions) region.textContent = "";
-}
-
-function isLive(doc: Document) {
-  return !closedDocuments.has(doc) && !!doc.defaultView && !doc.defaultView.closed && !!doc.body;
+function clearPending() {
+  clearTimeout(flushTimer);
+  pending = [];
 }
 
 function resolveDocument() {
-  if (typeof document === "undefined") return null;
   const { popouts, workingKey } = useThreadPopoutStore.getState();
   const live = popouts.filter((p) => !p.window.closed && isLive(p.window.document));
-  return (
-    live.find((p) => p.window.document.hasFocus())?.window.document ??
-    live.find((p) => p.key === workingKey)?.window.document ??
-    (isLive(document) ? document : null)
-  );
+  const popout =
+    live.find((p) => p.window.document.hasFocus()) ?? live.find((p) => p.key === workingKey);
+  return popout?.window.document ?? (isLive(document) ? document : null);
 }
 
-function removeTarget(doc: Document) {
-  const target = targets.get(doc);
-  if (!target) return;
-  clearTimeout(target.clearTimer);
-  target.abort.abort();
-  for (const region of target.regions) region.remove();
-  targets.delete(doc);
+function createTarget(doc: Document) {
+  let regions: readonly [HTMLElement, HTMLElement] = [createRegion(doc), createRegion(doc)];
+  let spokenSources: (string | undefined)[] = [];
+  let clearTimer: ReturnType<typeof setTimeout> | undefined;
+  const abort = new AbortController();
+  const opts = { signal: abort.signal };
+  function clearSpoken() {
+    clearTimeout(clearTimer);
+    spokenSources = [];
+    for (const region of regions) region.textContent = "";
+  }
+
+  function speak() {
+    clearSpoken();
+    // Alternating between two regions lets the same message be spoken twice in a row.
+    const [target, other] = regions;
+    regions = [other, target];
+    target.textContent = pending.map((entry) => entry.message).join(". ");
+    spokenSources = pending.map((entry) => entry.source);
+    pending = [];
+    clearTimer = setTimeout(clearSpoken, CLEAR_SPOKEN_AFTER_MS);
+  }
+  function remove(): void {
+    if (!targets.delete(doc)) return;
+    clearTimeout(clearTimer);
+    abort.abort();
+    for (const region of regions) region.remove();
+  }
+  doc.addEventListener("focusin", () => pending.length > 0 && scheduleFlush(), opts);
+  if (doc !== document) {
+    const onClose = (event: Event) => {
+      if (!("persisted" in event && event.persisted)) closedDocs.add(doc);
+      remove();
+      const fallback = pending.length > 0 ? resolveDocument() : null;
+      if (!fallback) return clearPending();
+      ensureTarget(fallback);
+      scheduleFlush();
+    };
+    for (const ev of ["pagehide", "unload"]) doc.defaultView?.addEventListener(ev, onClose, opts);
+  }
+  const hasSource = (s: string | undefined) => s !== undefined && spokenSources.includes(s);
+  return { regions, hasSource, clearSpoken, speak, remove };
 }
 
 function ensureTarget(doc: Document) {
   const existing = targets.get(doc);
-  if (existing && existing.regions[0].isConnected && existing.regions[1].isConnected) {
-    return { target: existing, created: false };
-  }
-  removeTarget(doc);
-  const abort = new AbortController();
-  const target: DocumentRegions = {
-    regions: [createRegion(doc), createRegion(doc)],
-    spokenSources: [],
-    clearTimer: undefined,
-    abort,
-  };
-  const opts = { signal: abort.signal };
-  doc.addEventListener("focusin", () => pending.length > 0 && scheduleFlush(), opts);
-  const onClose = (event: Event) => {
-    if (doc !== document && !("persisted" in event && event.persisted)) closedDocuments.add(doc);
-    removeTarget(doc);
-    if (pending.length === 0) return;
-    const fallback = doc === document ? null : resolveDocument();
-    if (!fallback) {
-      clearTimeout(flushTimer);
-      pending = [];
-      return;
-    }
-    ensureTarget(fallback);
-    scheduleFlush();
-  };
-  doc.defaultView?.addEventListener("pagehide", onClose, opts);
-  doc.defaultView?.addEventListener("unload", onClose, opts);
+  if (existing?.regions.every((r) => r.isConnected)) return existing;
+  existing?.remove();
+  const target = createTarget(doc);
   targets.set(doc, target);
-  return { target, created: true };
+  return target;
+}
+
+function pruneAndClear(sources: readonly (string | undefined)[]) {
+  for (const [doc, target] of targets) {
+    if (!isLive(doc)) target.remove();
+    else if (sources.some(target.hasSource)) target.clearSpoken();
+  }
 }
 
 function flush() {
-  for (const doc of targets.keys()) if (!isLive(doc)) removeTarget(doc);
-  if (pending.length === 0) return;
-  const targetDoc = resolveDocument();
-  if (!targetDoc) {
-    pending = [];
-    return;
-  }
-  const { target, created } = ensureTarget(targetDoc);
-  if (created) return scheduleFlush();
-  for (const [doc, other] of targets) {
-    if (
-      doc === targetDoc ||
-      pending.some((e) => e.source !== undefined && other.spokenSources.includes(e.source))
-    ) {
-      clearSpoken(other);
-    }
-  }
-  // Alternating between two regions lets the same message be spoken twice in a row.
-  const [active, other] = target.regions;
-  target.regions = [other, active];
-  active.textContent = pending.map((entry) => entry.message).join(". ");
-  target.spokenSources = pending.map((entry) => entry.source);
-  pending = [];
-  target.clearTimer = setTimeout(() => clearSpoken(target), CLEAR_SPOKEN_AFTER_MS);
+  const doc = pending.length > 0 ? resolveDocument() : null;
+  if (!doc) return clearPending();
+  const existing = targets.get(doc);
+  if (ensureTarget(doc) !== existing || !existing) return scheduleFlush();
+  pruneAndClear(pending.map((entry) => entry.source));
+  existing.speak();
 }
 
 function createRegion(doc: Document) {
@@ -133,6 +119,7 @@ function createRegion(doc: Document) {
  */
 export function announce(message: string, source?: string) {
   // Stores announce without a mounted owner, so they also run where no DOM exists (unit tests).
+  if (typeof document === "undefined") return;
   const targetDoc = resolveDocument();
   if (!targetDoc) return;
   ensureTarget(targetDoc);
@@ -147,8 +134,5 @@ export function announce(message: string, source?: string) {
 export function cancelAnnouncement(source: string) {
   pending = pending.filter((entry) => entry.source !== source);
   if (pending.length === 0) clearTimeout(flushTimer);
-  for (const [doc, target] of targets) {
-    if (!isLive(doc)) removeTarget(doc);
-    else if (target.spokenSources.includes(source)) clearSpoken(target);
-  }
+  pruneAndClear([source]);
 }
