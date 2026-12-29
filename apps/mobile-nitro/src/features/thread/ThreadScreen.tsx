@@ -45,7 +45,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
-  isThreadDeletionConfirmed,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -126,7 +125,11 @@ import {
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
-import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import {
+  type PendingThreadMessage,
+  threadPendingMessageAtom,
+  useThreadDeleted,
+} from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
   environmentProjects,
@@ -506,17 +509,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const [wasLoaded, setWasLoaded] = useState(thread !== null);
-  if (thread !== null && !wasLoaded) setWasLoaded(true);
-  const threadDeleted = isThreadDeletionConfirmed({
-    status: useAtomValue(environmentThreadDetails.statusAtom(threadRef)),
-    wasLoaded,
-    firstMessagePending: useAtomValue(
-      threadPendingMessageAtom(scopedThreadKey(threadRef)),
-      (message) => message !== null,
-    ),
-    shellExists: shell !== null,
-  });
+  const threadDeleted = useThreadDeleted(threadRef);
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
@@ -1941,6 +1934,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
 
+    // The first message or its worktree setup can outlive the thread. The list stays mounted, since
+    // KeyboardInset's scroll-to-end button follows it.
+    if (threadDeleted) listed.length = 0;
+
     const lastUserMessage = listed.findLast((item) => item.type === "user-message");
     // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
     if (openAnchorKey === undefined && presented.length > 0) {
@@ -2147,6 +2144,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setupTurnStarted,
     syncingMessages,
     theme,
+    threadDeleted,
     threadId,
     threadKey,
     threadRef,
@@ -2251,21 +2249,16 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     !historyLoading &&
     !hasMoreHistory;
 
-  // In place of the list, which can still hold the first message or its worktree setup.
-  if (threadDeleted) {
-    return (
-      <ThreadPlaceholder
-        title={m(msg("This thread was deleted."))}
-        left={contentSidesLeft}
-        right={contentSidesRight}
-      />
-    );
-  }
-
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
-      {loadError !== null && pendingEntry === null ? (
+      {threadDeleted ? (
+        <ThreadPlaceholder
+          title={m(msg("This thread was deleted."))}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
+      ) : loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
           detail={loadError}

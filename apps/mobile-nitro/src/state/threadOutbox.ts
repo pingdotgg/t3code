@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -11,6 +12,7 @@ import {
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
+import { isThreadDeletionConfirmed } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -21,6 +23,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -31,6 +34,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { OutboxPairings } from "../connection/storage.ts";
@@ -45,6 +49,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
 import {
+  environmentThreadDetails,
   environmentThreadShells,
   releaseSavedModelPick,
   threadEnvironment,
@@ -305,6 +310,26 @@ export const threadPendingMessageAtom = Atom.family((key: string) =>
     return get(deliveredChatsAtom).find(matches) ?? null;
   }),
 );
+
+/** Whether the thread is really gone, not just missing because the server has yet to create it. */
+export function useThreadDeleted(threadRef: ScopedThreadRef): boolean {
+  const loaded = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread !== null,
+  );
+  const [wasLoaded, setWasLoaded] = useState(loaded);
+  if (loaded && !wasLoaded) setWasLoaded(true);
+  const status = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
+  const firstMessagePending = useAtomValue(
+    threadPendingMessageAtom(scopedThreadKey(threadRef)),
+    (message) => message !== null,
+  );
+  const shellExists = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(threadRef),
+    (shell) => shell !== null,
+  );
+  return isThreadDeletionConfirmed({ status, wasLoaded, firstMessagePending, shellExists });
+}
 
 let stopPruningDelivered: (() => void) | null = null;
 
