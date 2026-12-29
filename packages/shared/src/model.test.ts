@@ -7,6 +7,8 @@ import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  DEFAULT_VARIANT_CHOICE_ID,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   readCustomModelEntries,
   modelSelectionsEqual,
@@ -35,6 +37,28 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
+  it("matches OpenCode's reported default to the picker without hiding a named variant", () => {
+    const selection = createModelSelection(ProviderInstanceId.make("opencode"), "example/flash");
+    const reported = { ...selection, options: [{ id: "variant", value: "default" }] };
+    const descriptor = {
+      id: "variant",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" },
+        { id: "high", label: "High", isDefault: true },
+      ],
+    } as const;
+
+    expect(getProviderOptionCurrentValue(descriptor, selection, reported)).toBe(
+      DEFAULT_VARIANT_CHOICE_ID,
+    );
+    const options = [...descriptor.options, { id: "default", label: "Provider default" }];
+    expect(getProviderOptionCurrentValue({ ...descriptor, options }, selection, reported)).toBe(
+      "default",
+    );
+  });
+
   it("builds dispatch options only from explicit selections", () => {
     const descriptors = getProviderOptionDescriptors({
       caps: codexCaps,
