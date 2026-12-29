@@ -20,6 +20,7 @@
     "@t3tools/shared": "workspace:*",
     "@t3tools/ssh": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
+    "bonjour-service": "1.4.4",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
     "electron": "44.13.3",
@@ -30,6 +31,7 @@
     "gt-i18n": "12.0.0",
     "koffi": "3.3.6",
     "playwright-core": "1.64.1",
+    "protobufjs": "7.6.6",
     "react-grab": "^0.1.32",
     "tldts": "catalog:"
   },

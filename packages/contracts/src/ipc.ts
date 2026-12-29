@@ -1115,7 +1115,37 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const CAST_CHUNK_BYTES = 1024 * 1024;
+const CastTime = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
+export const DesktopVideoCastCommand = Schema.Struct({
+  session: Schema.String.check(Schema.isMaxLength(64)),
+  command: Schema.Union([
+    Schema.Struct({ type: Schema.Literals(["search", "play", "pause", "stop"]) }),
+    Schema.Struct({ type: Schema.Literal("seek"), time: CastTime }),
+    Schema.Struct({
+      type: Schema.Literal("start"),
+      device: Schema.String.check(Schema.isMaxLength(64)),
+      size: Schema.Int.check(Schema.isGreaterThan(0)),
+      mime: Schema.String.check(Schema.isMaxLength(80)),
+      time: CastTime,
+    }),
+    Schema.Struct({ type: Schema.Literal("chunk"), id: Schema.Int, bytes: Schema.Uint8Array }),
+  ]),
+});
+export type VideoCastCommand = typeof DesktopVideoCastCommand.Type.command;
+export type VideoCastEvent =
+  | { type: "receiver"; id: string; name: string }
+  | { type: "scanned" | "ended" }
+  | { type: "read"; id: number; offset: number; length: number }
+  | { type: "status"; state: "PLAYING" | "PAUSED" | "BUFFERING"; time: number; duration: number }
+  | { type: "error"; code: "discovery" | "connection" | "network" | "format" | "busy" | "source" };
+export interface DesktopVideoCast {
+  send(session: string, command: VideoCastCommand): Promise<boolean>;
+  listen(session: string, receive: (event: VideoCastEvent) => void): () => void;
+}
+
 export interface DesktopBridge {
+  readonly videoCast?: DesktopVideoCast;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

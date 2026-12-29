@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
@@ -1014,11 +1014,53 @@ describe("DesktopWindow", () => {
           assert.isTrue(webPreferences.contextIsolation);
           assert.equal(webPreferences.zoomMode, "isolated");
           assert.equal(
-            webPreferences.preload,
+            webPreferences.preload?.replaceAll("\\", "/"),
             "/repo/apps/desktop/dist-electron/preview-pick-preload.cjs",
           );
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("observes video only inside live, direct document frames", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fake.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+      yield* Effect.gen(function* () {
+        const window = yield* DesktopWindow.DesktopWindow;
+        yield* window.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const created = fake.webContentsListeners.get("frame-created");
+        if (!created) return yield* Effect.die("No frame observer");
+        const run = vi.fn(async () => {});
+        const ready = vi.fn<(event: string, handler: () => void) => void>();
+        const frame = {
+          name: "t3-document-test",
+          parent: fake.window.webContents.mainFrame,
+          isDestroyed: () => false,
+          detached: false,
+          executeJavaScript: run,
+          on: ready,
+        };
+        created({}, { frame: { ...frame, parent: {} } });
+        expect(ready).not.toHaveBeenCalled();
+        created({}, { frame });
+        expect(ready).toHaveBeenCalledWith("dom-ready", expect.any(Function));
+        const loaded = ready.mock.calls[0]?.[1];
+        if (!loaded) return yield* Effect.die("No document listener");
+        frame.detached = true;
+        loaded();
+        frame.detached = false;
+        frame.name = "unrelated-frame";
+        loaded();
+        expect(run).not.toHaveBeenCalled();
+        frame.name = "t3-document-film";
+        loaded();
+        expect(run).toHaveBeenCalledOnce();
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("opens safe off-origin renderer navigations in the system browser", () =>

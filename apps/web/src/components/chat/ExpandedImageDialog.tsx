@@ -126,6 +126,7 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
     <MediaVideoPlayer
       src={src}
       label={item.name}
+      castSource={item.actionsSource}
       sourceFailed={assetUrl._tag === "Failure"}
       originalUrl={item.originalUrl}
       preload="metadata"

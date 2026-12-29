@@ -144,6 +144,7 @@ export function useMediaActions(source: MediaActionSource) {
       name: mediaFileName(source),
     }));
   return {
+    actionUrl,
     save,
     copyImage,
     canCopyFile,
