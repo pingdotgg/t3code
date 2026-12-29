@@ -11,6 +11,7 @@ export function createSpeechAudio(config: {
   const prefill = Math.ceil((450 * rate) / 1000 / frame);
   // Clients record 450 ms past Stop; the rest is the pause before someone presses it.
   const ending = Math.ceil((600 * rate) / 1000 / frame);
+  const finalWindow = (ending + prefill) * frame;
   const onset = Math.ceil((60 * rate) / 1000 / frame);
   const tail = Math.ceil(((config.nativeStreaming ? 1650 : 450) * rate) / 1000 / frame);
   const eligible = !config.nativeStreaming && !config.longForm;
@@ -162,11 +163,14 @@ export function createSpeechAudio(config: {
         let lastKept = streamAt;
         for (let i = Math.floor(streamAt / frame); i < probs.length; i++)
           if (!config.filterSilence || keep[i]) lastKept = Math.min(samples, (i + 1) * frame);
-        streamAt = Math.max(lastKept, samples - (ending + prefill) * frame);
+        streamAt = Math.max(lastKept, samples - finalWindow);
         return output.length ? [output] : [];
       }
       const chunks: Float32Array[] = [];
-      const lookahead = Math.max(minimum, (prefill + onset) * frame);
+      const lookahead = Math.max(
+        minimum,
+        config.filterSilence ? finalWindow : (prefill + onset) * frame,
+      );
       if (eligible && samples - start > maximum + (final ? 0 : lookahead)) {
         const candidates = pauses(samples, final);
         while (samples - start > maximum + (final ? 0 : lookahead)) {
