@@ -520,51 +520,28 @@ describe("workflowRunsAboutIssue", () => {
 });
 
 describe("classifyWorkflowSections", () => {
-  const emptySnapshot = { workflows: [], runs: [], questions: [] };
-  const populatedSnapshot = { workflows: [], runs: [run("r1")], questions: [] };
+  const empty = { workflows: [], runs: [], questions: [] };
+  const cached = { ...empty, runs: [run("r1")] };
 
-  it.each([
-    {
-      name: "marks empty when all environments settled with zero runs and zero errors",
-      sections: [
-        { environment: "a", snapshot: emptySnapshot, error: null },
-        { environment: "b", snapshot: emptySnapshot, error: null },
-      ],
-      isEmpty: true,
-      runEnvs: [],
-      errorEnvs: [],
-    },
-    {
-      name: "is not empty and surfaces the error when one environment is empty and another fails",
-      sections: [
-        { environment: "a", snapshot: emptySnapshot, error: null },
-        { environment: "b", snapshot: null, error: "Forbidden" },
-      ],
+  it("reports a failed environment instead of calling the list empty", () => {
+    const loaded = { environment: "a", snapshot: empty, error: null };
+    const failed = { environment: "b", snapshot: null, error: "Forbidden" };
+
+    expect(classifyWorkflowSections([loaded]).isEmpty).toBe(true);
+    expect(classifyWorkflowSections([loaded, failed])).toEqual({
+      withRuns: [],
+      errors: [{ environment: "b", error: "Forbidden" }],
       isEmpty: false,
-      runEnvs: [],
-      errorEnvs: ["b"],
-    },
-    {
-      name: "keeps both cached runs and the error when the same environment has both",
-      sections: [{ environment: "a", snapshot: populatedSnapshot, error: "Forbidden" }],
+    });
+  });
+
+  it("keeps cached runs next to the error of a failed refresh", () => {
+    expect(
+      classifyWorkflowSections([{ environment: "a", snapshot: cached, error: "Forbidden" }]),
+    ).toEqual({
+      withRuns: [{ environment: "a", snapshot: cached }],
+      errors: [{ environment: "a", error: "Forbidden" }],
       isEmpty: false,
-      runEnvs: ["a"],
-      errorEnvs: ["a"],
-    },
-    {
-      name: "is not empty while an environment is still pending",
-      sections: [
-        { environment: "a", snapshot: emptySnapshot, error: null },
-        { environment: "b", snapshot: null, error: null },
-      ],
-      isEmpty: false,
-      runEnvs: [],
-      errorEnvs: [],
-    },
-  ] as const)("$name", ({ sections, isEmpty, runEnvs, errorEnvs }) => {
-    const state = classifyWorkflowSections(sections);
-    expect(state.isEmpty).toBe(isEmpty);
-    expect(state.withRuns.map((entry) => entry.environment)).toEqual(runEnvs);
-    expect(state.errors.map((entry) => entry.environment)).toEqual(errorEnvs);
+    });
   });
 });

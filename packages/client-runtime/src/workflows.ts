@@ -379,46 +379,25 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
   return groups.workflows.some((section) => section.active.length > 0) ? "running" : "all";
 }
 
-export interface WorkflowEnvironmentSection<TEnvironment = unknown> {
-  readonly environment: TEnvironment;
-  readonly snapshot: WorkflowRunsSnapshot | null;
-  readonly error: string | null;
-}
-
-export interface WorkflowSectionsState<TEnvironment> {
-  readonly withRuns: ReadonlyArray<{
-    readonly environment: TEnvironment;
-    readonly snapshot: WorkflowRunsSnapshot;
-  }>;
-  readonly errors: ReadonlyArray<{
-    readonly environment: TEnvironment;
-    readonly error: string;
-  }>;
-  readonly isEmpty: boolean;
-}
-
-/**
- * Classifies multi-environment workflow sections so load failures never disappear behind, or
- * render alongside, an empty-list message.
- */
+/** Splits the environments' run lists so the empty state never stands in for a failed load. */
 export function classifyWorkflowSections<TEnvironment>(
-  sections: ReadonlyArray<WorkflowEnvironmentSection<TEnvironment>>,
-): WorkflowSectionsState<TEnvironment> {
-  const withRuns: Array<{
+  sections: ReadonlyArray<{
     readonly environment: TEnvironment;
-    readonly snapshot: WorkflowRunsSnapshot;
-  }> = [];
-  const errors: Array<{ readonly environment: TEnvironment; readonly error: string }> = [];
-  let settled = sections.length > 0;
-  for (const { environment, snapshot, error } of sections) {
-    if (snapshot !== null && snapshot.runs.length > 0) withRuns.push({ environment, snapshot });
-    if (error !== null) errors.push({ environment, error });
-    if (snapshot === null && error === null) settled = false;
-  }
+    readonly snapshot: WorkflowRunsSnapshot | null;
+    readonly error: string | null;
+  }>,
+) {
   return {
-    withRuns,
-    errors,
-    isEmpty: settled && withRuns.length === 0 && errors.length === 0,
+    withRuns: sections.flatMap(({ environment, snapshot }) =>
+      snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
+    ),
+    // A failed refresh is reported next to the runs it left cached.
+    errors: sections.flatMap(({ environment, error }) =>
+      error === null ? [] : [{ environment, error }],
+    ),
+    isEmpty:
+      sections.length > 0 &&
+      sections.every(({ snapshot, error }) => error === null && snapshot?.runs.length === 0),
   };
 }
 
