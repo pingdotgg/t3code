@@ -79,6 +79,27 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
   });
+  it("uses a gateway's custom models when its built-in text model is hidden", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const providerInstances = {
+      [claude]: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        config: { customModels: ["custom-a", "custom-b"] },
+      },
+    };
+    const withoutCodex = (unusable: ReadonlyArray<string>, hiddenModels: ReadonlyArray<string>) =>
+      fallbackTextGenerationModelSelection(
+        providerInstances,
+        (instanceId, _driver, model) => instanceId !== "codex" && !unusable.includes(model),
+        { providerModelPreferences: { [claude]: { hiddenModels, modelOrder: [] } } },
+      );
+    const hidden = ["claude-haiku-5-5"];
+    expect(withoutCodex([], hidden)).toEqual({ instanceId: claude, model: "custom-a" });
+    expect(withoutCodex(["custom-a"], hidden)).toEqual({ instanceId: claude, model: "custom-b" });
+    // The hidden model is never sent to the gateway, so the next provider serves.
+    expect(withoutCodex(["custom-a", "custom-b"], hidden)?.instanceId).toBe("cursor");
+    expect(withoutCodex([], [])).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
+  });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
   it("uses Composer 2.5 when only Cursor is enabled", () => {
     expect(

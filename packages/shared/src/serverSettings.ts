@@ -74,21 +74,41 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
-  options?: { readonly defaultModelSelection?: ModelSelection | null },
+  options?: {
+    readonly defaultModelSelection?: ModelSelection | null;
+    readonly providerModelPreferences?: ServerSettings["providerModelPreferences"];
+  },
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
-  const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
+  const selectionsFor = (
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind,
+  ): ReadonlyArray<ModelSelection> => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
     const config = instance?.config as { customModels?: unknown } | undefined;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
-    return threadDefault?.instanceId === instanceId &&
-      readCustomModelEntries(config?.customModels).some(
-        (entry) => entry.slug === threadDefault.model,
-      )
-      ? [threadDefault, driverDefault]
-      : [driverDefault];
+    const defaultHidden =
+      options?.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(
+        driverDefault.model,
+      ) === true;
+    if (threadDefault?.instanceId !== instanceId && !defaultHidden) return [driverDefault];
+    const customModels = readCustomModelEntries(config?.customModels).map((entry) => entry.slug);
+    const preferred =
+      threadDefault?.instanceId === instanceId && customModels.includes(threadDefault.model)
+        ? [threadDefault]
+        : [];
+    // A hidden built-in default is how a gateway that does not serve it is set up: its own models stand in.
+    if (!defaultHidden || customModels.length === 0 || customModels.includes(driverDefault.model)) {
+      return [...preferred, driverDefault];
+    }
+    return [
+      ...preferred,
+      ...customModels
+        .filter((model) => model !== preferred[0]?.model)
+        .map((model) => ({ instanceId, model })),
+    ];
   };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
