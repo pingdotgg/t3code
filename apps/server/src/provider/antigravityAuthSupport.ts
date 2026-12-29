@@ -929,8 +929,7 @@ export function makeAntigravityStdoutTransform(
             while (offset < chunk.byteLength) {
               const newline = chunk.indexOf(10, offset);
               const end = newline === -1 ? chunk.byteLength : newline + 1;
-              const part =
-                offset === 0 && end === chunk.byteLength ? chunk : chunk.subarray(offset, end);
+              const part = chunk.subarray(offset, end);
               if (pendingBytes + part.byteLength > maxStdoutLineBytes) {
                 return yield* authSupportError(
                   "Antigravity sent a protocol line that is too large.",
