@@ -16,6 +16,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -26,6 +27,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { SETTINGS_SECTION_GAP } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
@@ -87,7 +89,7 @@ export function SourceControlHostSections(props: {
   const row = rows.find((entry) => entry.kind === kind);
   const opens = hasSourceControlHostSettings(kind);
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection>
         <OfferSwitch kind={kind} environments={environments} />
       </GroupedSection>
@@ -125,7 +127,7 @@ export function SourceControlHostSections(props: {
           })}
         </GroupedSection>
       )}
-    </>
+    </View>
   );
 }
 

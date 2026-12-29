@@ -5,22 +5,22 @@ import {
   issueTrackerBindings,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  sourceControlClients,
-  sourceControlProviderSummary,
-} from "@t3tools/client-runtime/source-control-clients";
-import { hasSourceControlHostSettings } from "@t3tools/client-runtime/source-control-hosts";
+  hasSourceControlHostSettings,
+  sourceControlItemStatus,
+} from "@t3tools/client-runtime/source-control-hosts";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
@@ -28,19 +28,20 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
+import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { IssueTrackerAccounts, IssueTrackerOverview } from "./components/IssueTrackerList";
 import {
   IssueTrackerCredentialForm,
   IssueTrackerProjectRows,
 } from "./components/IssueTrackerSection";
 import { SourceControlAccountSections } from "./components/SourceControlAccounts";
+import {
+  SourceControlCredentialSheet,
+  SourceControlCredentialsSection,
+} from "./components/SourceControlCredentials";
 import { SourceControlHostSections } from "./components/SourceControlProviderList";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  SourceControlHostFieldsForm,
-  SourceControlTokenForm,
-} from "./components/SourceControlProvidersSection";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
@@ -103,16 +104,48 @@ function SourceControlProviderSettings(props: {
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
   const policy = environment?.serverConfig.managedPolicy;
-  if (!environment || !definition) return <Unavailable />;
+  const status =
+    item && environment
+      ? sourceControlItemStatus(item, environment.serverConfig.settings, messages)
+      : undefined;
+  // Keeps the environment it opened with, so a dropped connection keeps what was typed.
+  const [form, setForm] = useState<{
+    readonly credentialId: string | null;
+    readonly environment: SettingsTarget;
+  } | null>(null);
+  const sheet =
+    form === null || !definition ? null : (
+      <SourceControlCredentialSheet
+        key={`credential:${form.credentialId ?? "add"}`}
+        environment={environment ?? form.environment}
+        definition={definition}
+        credentialId={form.credentialId}
+        onSaved={discovery.refresh}
+        onClose={() => setForm(null)}
+      />
+    );
+  if (!environment || !definition) {
+    return (
+      <>
+        <Unavailable key="unavailable" />
+        {sheet}
+      </>
+    );
+  }
   return (
     <>
-      {item ? (
-        <Text selectable className="px-2 text-sm text-foreground-muted">
-          {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
-            .filter(Boolean)
-            .join(" · ")}
-        </Text>
-      ) : null}
+      {status === undefined ? null : status.details === null ? (
+        <Text className="px-2 text-sm text-foreground-muted">{status.line}</Text>
+      ) : (
+        <SettingsSection>
+          <MatrixListRow
+            oneLine
+            title={status.line}
+            chevron
+            onPress={() => Dialog.alert(definition.label, status.details ?? "")}
+          />
+        </SettingsSection>
+      )}
       {appSignIn ? (
         <SettingsSection
           title={gt({ context: "settings section title" })`Sign in`}
@@ -127,33 +160,20 @@ function SourceControlProviderSettings(props: {
           />
         </SettingsSection>
       ) : null}
-      {!credentials && definition.settings ? (
-        <SettingsSection title={gt`Credentials`}>
-          <SourceControlHostFieldsForm
-            environment={environment}
-            definition={definition}
-            settings={definition.settings}
-            disabled={disabled}
-            onSaved={discovery.refresh}
-          />
-        </SettingsSection>
-      ) : null}
-      {credentials ? (
-        <SettingsSection
+      {credentials || definition.settings ? (
+        <SourceControlCredentialsSection
+          environment={environment}
+          definition={definition}
           title={
-            appSignIn
-              ? gt`Or use your own credentials`
-              : gt({ context: "access token field" })`Token`
+            !credentials
+              ? gt`Credentials`
+              : appSignIn
+                ? gt`Or use your own credentials`
+                : gt`Tokens`
           }
-        >
-          <SourceControlTokenForm
-            environment={environment}
-            definition={definition}
-            credentials={credentials}
-            disabled={disabled}
-            onSaved={discovery.refresh}
-          />
-        </SettingsSection>
+          disabled={disabled}
+          onOpen={(credentialId) => setForm({ credentialId, environment })}
+        />
       ) : null}
       {credentials && item?.status === "available" ? (
         <SourceControlAccountSections
@@ -171,6 +191,7 @@ function SourceControlProviderSettings(props: {
           onScan={discovery.refresh}
         />
       ) : null}
+      {sheet}
     </>
   );
 }

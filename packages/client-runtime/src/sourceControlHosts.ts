@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
   SourceControlDiscoveryResult,
   SourceControlProviderDiscoveryItem,
@@ -18,7 +19,8 @@ import {
 } from "./environmentMatrix.ts";
 import { isSourceControlProviderOffered } from "./operations/projects.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
-import { sourceControlClients } from "./sourceControlClients.ts";
+import { sourceControlClients, sourceControlProviderSummary } from "./sourceControlClients.ts";
+import { isCredentialSet, sourceControlCredentials } from "./sourceControlCredentials.ts";
 
 export interface SourceControlEnvironment extends MatrixEnvironment {
   readonly serverConfig: EnvironmentServerConfig;
@@ -43,6 +45,25 @@ export interface SourceControlHostRow {
   readonly cells: ReadonlyArray<SourceControlHostCell>;
 }
 
+function hostState({
+  status,
+  auth,
+}: SourceControlProviderDiscoveryItem): Pick<SourceControlHostCell, "state" | "account"> {
+  return {
+    state:
+      status !== "available"
+        ? "missing"
+        : auth.status === "authenticated"
+          ? "ready"
+          : auth.status === "unknown"
+            ? "unverified"
+            : auth.accounts?.some(({ authenticated }) => authenticated)
+              ? "off"
+              : "signed-out",
+    account: auth.status === "authenticated" ? Option.getOrNull(auth.account) : null,
+  };
+}
+
 function hostCell(
   environment: SourceControlEnvironment,
   item: SourceControlProviderDiscoveryItem | undefined,
@@ -57,22 +78,7 @@ function hostCell(
       item,
     };
   }
-  const { auth } = item;
-  return {
-    environment,
-    state:
-      item.status !== "available"
-        ? "missing"
-        : auth.status === "authenticated"
-          ? "ready"
-          : auth.status === "unknown"
-            ? "unverified"
-            : auth.accounts?.some(({ authenticated }) => authenticated)
-              ? "off"
-              : "signed-out",
-    account: auth.status === "authenticated" ? Option.getOrNull(auth.account) : null,
-    item,
-  };
+  return { environment, ...hostState(item), item };
 }
 
 /** Every forge the environments know, once each. */
@@ -113,10 +119,36 @@ const STATE_TEXT: Record<HostState, string | Msg> = {
 
 /** How a forge is doing on one environment, in a few words. */
 export const sourceControlHostState = (
-  { state, account }: SourceControlHostCell,
+  { state, account }: Pick<SourceControlHostCell, "state" | "account">,
   resolve: M,
 ): string =>
   account === null ? resolve(STATE_TEXT[state]) : resolve(msg`Signed in as ${{ account }}`);
+
+/** How a forge is doing, for its own page; `details` is null where the line says it all. */
+export function sourceControlItemStatus(
+  item: SourceControlProviderDiscoveryItem,
+  settings: Pick<ServerSettings, "sourceControlHosts">,
+  resolve: M,
+): { readonly line: string; readonly details: string | null } {
+  const cell = hostState(item);
+  const definition = sourceControlClients.find(item.kind);
+  const detail = Option.getOrNull(item.auth.detail);
+  const details =
+    cell.state === "signed-out" && definition?.settings !== undefined
+      ? // Before anything is saved, the server only says to fill in the fields on this same page.
+        sourceControlCredentials(settings, definition, resolve).some(isCredentialSet)
+        ? detail
+        : null
+      : cell.state === "ready" && detail === null
+        ? null
+        : sourceControlProviderSummary(item, resolve);
+  return {
+    line: [Option.getOrNull(item.version), sourceControlHostState(cell, resolve)]
+      .filter(Boolean)
+      .join(" · "),
+    details,
+  };
+}
 
 /** A forge as a table row. A missing sign-in is only marked where another environment has one. */
 export function sourceControlHostMatrixRow({ kind, label, cells }: SourceControlHostRow) {

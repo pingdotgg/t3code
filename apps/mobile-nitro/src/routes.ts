@@ -411,6 +411,12 @@ export type SettingsRoutes = {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;
   };
+  /** One of a forge's tokens or fields, over its page. Null adds a token. */
+  SourceControlCredential: {
+    readonly environmentId: EnvironmentId;
+    readonly kind: SourceControlProviderKind;
+    readonly credentialId: string | null;
+  };
   /** One tracker for every environment the Settings filter selects. */
   IssueTrackerOverview: { readonly tracker: string; readonly name: string };
   IssueTracker: {

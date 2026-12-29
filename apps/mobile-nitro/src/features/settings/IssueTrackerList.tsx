@@ -18,6 +18,7 @@ import type { IssueTrackerConnection } from "@t3tools/contracts/issue";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -28,6 +29,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { SETTINGS_SECTION_GAP } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { IssueTrackerCredentialForm, Mark } from "./SourceControlScreens.tsx";
@@ -151,7 +153,7 @@ export function IssueTrackerOverview(props: {
     return failure && (() => void showFailures([failure]));
   };
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection title={m(msg("Environments"))} separated>
         {row.cells.map((cell) => {
           const { environment } = cell;
@@ -186,7 +188,7 @@ export function IssueTrackerOverview(props: {
           disabled={false}
         />
       ) : null}
-    </>
+    </View>
   );
 }
 

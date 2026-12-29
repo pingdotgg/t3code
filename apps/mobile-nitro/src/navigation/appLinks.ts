@@ -137,6 +137,7 @@ export type SettingsLinkScreen =
         | "SourceControlProvider"
         | "SourceControlHost"
         | "IssueTrackerOverview"
+        | "SourceControlCredential"
         | "WritingInstructions"
         | "VoiceModels"
         | "CloudVoice"

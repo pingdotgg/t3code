@@ -77,6 +77,7 @@ import {
   SourceControlHostScreen,
   SourceControlProviderScreen,
 } from "./SourceControlScreens.tsx";
+import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
@@ -411,6 +412,11 @@ export function SettingsTab() {
             sourceControlClients.find(route.params.kind)?.label ??
             m(msg({ context: "settings page of one source control provider" })`Provider`),
         })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlCredential"
+        component={SourceControlCredentialScreen}
+        options={{ title: m(msg("Credentials")) }}
       />
       <SettingsStack.Screen
         name="IssueTrackerOverview"
