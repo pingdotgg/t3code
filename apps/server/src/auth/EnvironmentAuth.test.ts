@@ -441,12 +441,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const key = makeDpopKey();
         const other = makeDpopKey();
         const pairing = yield* serverAuth.issuePairingCredential({}, key.thumbprint);
-        const redeem = (thumbprint?: string) =>
+        const redeem = (
+          thumbprint?: string,
+          consumeProof: Effect.Effect<
+            void,
+            EnvironmentAuth.ServerAuthInvalidCredentialError
+          > = Effect.die("A refused code cannot consume a proof."),
+        ) =>
           serverAuth.exchangeBootstrapCredentialForAccessToken(
             pairing.credential,
             undefined,
             requestMetadata,
-            thumbprint ? { proofKeyThumbprint: thumbprint } : undefined,
+            thumbprint ? { proofKeyThumbprint: thumbprint, consumeProof } : undefined,
           );
 
         // A code read off the network is useless without the device's key.
@@ -454,7 +460,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           "ServerAuthInvalidCredentialError",
         );
         expect((yield* Effect.flip(redeem()))._tag).toBe("ServerAuthInvalidCredentialError");
-        const paired = yield* redeem(key.thumbprint);
+        // A proof that cannot be recorded leaves the code for the device's next try.
+        const replay = new EnvironmentAuth.ServerAuthInvalidCredentialError({
+          dpopFailureReason: "replay",
+        });
+        expect(yield* Effect.flip(redeem(key.thumbprint, Effect.fail(replay)))).toBe(replay);
+        const paired = yield* redeem(key.thumbprint, Effect.void);
+        expect((yield* Effect.flip(redeem(key.thumbprint)))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
         const { sessionId } = yield* sessions.verify(paired.access_token);
         expect(
           (yield* serverAuth.listClientSessions(admin.sessionId)).some(

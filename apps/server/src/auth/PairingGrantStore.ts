@@ -244,6 +244,18 @@ export type BootstrapCredentialChange =
       readonly type: "connectDevicesChanged";
     };
 
+export interface ConsumeBootstrapCredentialInput<E = never> {
+  readonly proofKeyThumbprint?: string;
+  readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
+  /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
+  readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
+  readonly allowedSubject?: string;
+  /** Runs only for a pairing link that can be spent. If it fails, the link stays unspent. */
+  readonly beforeSpendingLink?: (
+    link: Pick<BootstrapGrant, "method" | "subject">,
+  ) => Effect.Effect<void, E>;
+}
+
 export class PairingGrantStore extends Context.Service<
   PairingGrantStore,
   {
@@ -295,16 +307,10 @@ export class PairingGrantStore extends Context.Service<
     >;
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
-    readonly consume: (
+    readonly consume: <E = never>(
       credential: string,
-      input?: {
-        readonly proofKeyThumbprint?: string;
-        readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
-        /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
-        readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
-        readonly allowedSubject?: string;
-      },
-    ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError>;
+      input?: ConsumeBootstrapCredentialInput<E>,
+    ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError | E>;
   }
 >()("t3/auth/PairingGrantStore") {}
 
@@ -350,6 +356,41 @@ const PAIRING_TOKEN_PATTERN = new RegExp(
   `^[${PAIRING_CODE_ALPHABET}]{${PAIRING_CODE_LENGTH}}$`,
   "i",
 );
+
+/** Why a stored link cannot be spent, or undefined when nothing here rules it out. */
+const pairingLinkRefusal = (
+  link: Option.Option<AuthPairingLinks.AuthPairingLinkRecord>,
+  input:
+    | Pick<
+        ConsumeBootstrapCredentialInput,
+        "proofKeyThumbprint" | "requestedScopes" | "requiredScopes"
+      >
+    | undefined,
+  now: DateTime.Utc,
+) => {
+  if (Option.isNone(link)) return new UnknownBootstrapCredentialError({});
+  const { value } = link;
+  if (value.revokedAt !== null) return new UnavailableBootstrapCredentialError({});
+  if (value.consumedAt !== null) return new UnknownBootstrapCredentialError({});
+  if (DateTime.isGreaterThanOrEqualTo(now, value.expiresAt)) {
+    return new ExpiredBootstrapCredentialError({});
+  }
+  if (value.proofKeyThumbprint !== null && value.proofKeyThumbprint !== input?.proofKeyThumbprint) {
+    return new BootstrapCredentialProofKeyMismatchError({});
+  }
+  if (
+    (input?.requestedScopes !== undefined &&
+      !input.requestedScopes.some((scope) => value.scopes.includes(scope))) ||
+    (input?.requiredScopes !== undefined &&
+      !input.requiredScopes.every((scope) => value.scopes.includes(scope)))
+  ) {
+    return new BootstrapCredentialScopeNotGrantedError({});
+  }
+  if (value.requiresConnectApproval === 1 && value.connectApproved === 0) {
+    return new BootstrapCredentialConnectApprovalPendingError({ pairingLinkId: value.id });
+  }
+  return undefined;
+};
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
@@ -531,7 +572,7 @@ const make = Effect.gen(function* () {
   });
 
   const consume: PairingGrantStore["Service"]["consume"] = Effect.fn("PairingGrantStore.consume")(
-    function* (credential, input) {
+    function* <E = never>(credential: string, input?: ConsumeBootstrapCredentialInput<E>) {
       const now = yield* DateTime.now;
       if (yield* consumeRotatingDesktopToken(credential, now.epochMilliseconds)) {
         return {
@@ -643,6 +684,17 @@ const make = Effect.gen(function* () {
         ? compactCredential.toUpperCase()
         : (parseMcpApprovalCode(credential)?.code ?? credential);
 
+      const findLink = pairingLinks
+        .getByCredential({ credential: pairingCredential })
+        .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
+
+      if (input?.beforeSpendingLink) {
+        const link = yield* findLink;
+        const refusal = pairingLinkRefusal(link, input, now);
+        if (refusal) return yield* refusal;
+        if (Option.isSome(link)) yield* input.beforeSpendingLink(link.value);
+      }
+
       // Check scopes in the UPDATE so rejected requests cannot spend one-time links.
       const consumed = yield* pairingLinks
         .consumeAvailable({
@@ -674,48 +726,8 @@ const make = Effect.gen(function* () {
         } satisfies BootstrapGrant;
       }
 
-      const matching = yield* pairingLinks
-        .getByCredential({ credential: pairingCredential })
-        .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
-      if (Option.isNone(matching)) {
-        return yield* new UnknownBootstrapCredentialError({});
-      }
-
-      if (matching.value.revokedAt !== null) {
-        return yield* new UnavailableBootstrapCredentialError({});
-      }
-
-      if (matching.value.consumedAt !== null) {
-        return yield* new UnknownBootstrapCredentialError({});
-      }
-
-      if (DateTime.isGreaterThanOrEqualTo(now, matching.value.expiresAt)) {
-        return yield* new ExpiredBootstrapCredentialError({});
-      }
-
-      if (
-        matching.value.proofKeyThumbprint !== null &&
-        matching.value.proofKeyThumbprint !== input?.proofKeyThumbprint
-      ) {
-        return yield* new BootstrapCredentialProofKeyMismatchError({});
-      }
-
-      if (
-        (input?.requestedScopes !== undefined &&
-          !input.requestedScopes.some((scope) => matching.value.scopes.includes(scope))) ||
-        (input?.requiredScopes !== undefined &&
-          !input.requiredScopes.every((scope) => matching.value.scopes.includes(scope)))
-      ) {
-        return yield* new BootstrapCredentialScopeNotGrantedError({});
-      }
-
-      if (matching.value.requiresConnectApproval === 1 && matching.value.connectApproved === 0) {
-        return yield* new BootstrapCredentialConnectApprovalPendingError({
-          pairingLinkId: matching.value.id,
-        });
-      }
-
-      return yield* new UnavailableBootstrapCredentialError({});
+      const refusal = pairingLinkRefusal(yield* findLink, input, now);
+      return yield* refusal ?? new UnavailableBootstrapCredentialError({});
     },
   );
 

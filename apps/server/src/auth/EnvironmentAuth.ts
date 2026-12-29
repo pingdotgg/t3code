@@ -1112,11 +1112,9 @@ export const make = Effect.gen(function* () {
   };
   const resolveBootstrapGrant = (
     credential: string,
-    input?: {
-      readonly proofKeyThumbprint?: string;
-      readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
-      readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
-      readonly allowedSubject?: string;
+    input?: PairingGrantStore.ConsumeBootstrapCredentialInput<
+      ServerAuthInvalidCredentialError | ServerAuthInternalError
+    > & {
       /** Shown to approvers when the credential waits on T3 Connect device approval. */
       readonly requestMetadata?: AuthClientMetadata;
     },
@@ -1139,7 +1137,8 @@ export const make = Effect.gen(function* () {
           cause._tag === "BootstrapCredentialScopeNotGrantedError"
             ? new ServerAuthScopeNotGrantedError({})
             : cause._tag === "ServerAuthConnectApprovalPendingError" ||
-                cause._tag === "ServerAuthConnectDevicesError"
+                isServerAuthCredentialError(cause) ||
+                isServerAuthInternalError(cause)
               ? cause
               : toBootstrapExchangeError(cause),
         ),
@@ -1203,9 +1202,21 @@ export const make = Effect.gen(function* () {
 
   const exchangeBootstrapCredentialForAccessToken: EnvironmentAuth["Service"]["exchangeBootstrapCredentialForAccessToken"] =
     (credential, requestedScopes, requestMetadata, input) => {
+      const { proofKeyThumbprint, consumeProof } = input ?? {};
+      // Only plain pairing links renew. T3 Connect, CLI, desktop and peer sessions keep
+      // their own lifetimes, so unlinking Connect or rotating a credential still cuts off.
+      const isRenewable = (grant: Pick<ResolvedBootstrapGrant, "method" | "subject">) =>
+        proofKeyThumbprint !== undefined &&
+        grant.method === "one-time-token" &&
+        grant.subject === PAIRING_LINK_SUBJECT;
       const exchangeSince = (revocationsAtStart: number) =>
         resolveBootstrapGrant(credential, {
-          ...input,
+          ...(proofKeyThumbprint !== undefined ? { proofKeyThumbprint } : {}),
+          ...(consumeProof !== undefined
+            ? {
+                beforeSpendingLink: (link) => (isRenewable(link) ? consumeProof : Effect.void),
+              }
+            : {}),
           requestMetadata,
           ...(requestedScopes !== undefined ? { requestedScopes } : {}),
         }).pipe(
@@ -1227,15 +1238,7 @@ export const make = Effect.gen(function* () {
               if (grantedScopes.length === 0) {
                 return yield* new ServerAuthScopeNotGrantedError({});
               }
-              // Only plain pairing links renew. T3 Connect, CLI, desktop and peer sessions keep
-              // their own lifetimes, so unlinking Connect or rotating a credential still cuts off.
-              const renewable =
-                input?.proofKeyThumbprint !== undefined &&
-                grant.method === "one-time-token" &&
-                grant.subject === PAIRING_LINK_SUBJECT;
-              if (renewable && input?.consumeProof !== undefined) {
-                yield* input.consumeProof;
-              }
+              const renewable = isRenewable(grant);
               const issue = sessions
                 .issue({
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
