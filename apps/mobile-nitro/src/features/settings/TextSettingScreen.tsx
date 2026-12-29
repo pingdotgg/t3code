@@ -95,9 +95,8 @@ export function TextSettingScreen() {
       setSaving(true);
       setTried(true);
       setProblem(null);
-      const failure = await saveSettingsWrites(
-        shown,
-        planServerSettingsWrites(shown, projectSelected, { [setting]: text.trim() }),
+      const failure = await saveSettingsWrites(shown, (current) =>
+        planServerSettingsWrites(current, projectSelected, { [setting]: text.trim() }),
       );
       setSaving(false);
       if (failure !== null) {
