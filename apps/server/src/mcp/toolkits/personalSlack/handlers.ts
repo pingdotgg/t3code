@@ -97,6 +97,10 @@ const TRUSPHERE_ERROR_MESSAGES = new Map<string, string>([
     "The owner's linked Slack account changed in TruSphere. Ask them to reconnect in Settings → Integrations → Slack.",
   ],
   [
+    "SLACK_SCOPES_MISMATCH",
+    "The owner's Slack connection has outdated permissions. Ask them to reconnect in Settings → Integrations → Slack.",
+  ],
+  [
     "SLACK_SCOPE_INSUFFICIENT",
     "This Slack connection does not have permission for that operation. Ask the owner to reconnect Slack in Settings → Integrations → Slack.",
   ],

@@ -30,6 +30,7 @@ const FAILURE_DETAIL_BY_CODE = new Map<string, string>([
   ["SLACK_IDENTITY_UNLINKED", "Link your Slack account in TruSphere before connecting."],
   ["SLACK_IDENTITY_MISMATCH", "Your linked Slack account changed in TruSphere; connect again."],
   ["SLACK_TOKEN_REVOKED", "Slack ended this connection; connect again."],
+  ["SLACK_SCOPES_MISMATCH", "This Slack connection has outdated permissions; connect again."],
   ["RATE_LIMITED", "Too many Slack requests; try again in a minute."],
   ["AUDIT_UNAVAILABLE", "TruSphere could not audit this Slack request; try again."],
 ]);
