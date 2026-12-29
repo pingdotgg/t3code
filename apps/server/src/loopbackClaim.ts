@@ -38,7 +38,8 @@ export const claimLoopback = Effect.fn("loopbackClaim.claimLoopback")(function* 
       const claim = NodeNet.createServer({ noDelay: true }, (socket) =>
         server.emit("connection", socket),
       );
-      claim.once("error", (cause) => resume(Effect.fail(new LoopbackClaimError({ port, cause }))));
+      // A failed accept, such as EMFILE, also lands here and leaves the listener working.
+      claim.on("error", (cause) => resume(Effect.fail(new LoopbackClaimError({ port, cause }))));
       claim.listen(port, "127.0.0.1", () => resume(Effect.succeed(claim)));
     }).pipe(
       // macOS also refuses this while a client is just connecting to `server`.
