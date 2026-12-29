@@ -308,8 +308,7 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
-it.each(["new", "saved"])("blocks a %s draft after its project is removed", async (source) => {
-  using screen = setup();
+function mockServerWithModel() {
   mocks.serverConfig.mockReturnValue({
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
@@ -324,6 +323,11 @@ it.each(["new", "saved"])("blocks a %s draft after its project is removed", asyn
       },
     ],
   });
+}
+
+it.each(["new", "saved"])("blocks a %s draft after its project is removed", async (source) => {
+  using screen = setup();
+  mockServerWithModel();
   const originalProject = screen.projects[0]!;
   const project = screen.projects[1]!;
   const routeDraftId =
@@ -529,6 +533,7 @@ it("saves the effort chosen in the picker over the previously remembered effort"
 
 it("starts tracked repositories from origin when the project folder is not a repo", async () => {
   using screen = setup();
+  mockServerWithModel();
   screen.checkout("", false);
   mocks.repositoryChoices.mockReturnValue({
     choices: [{ repositoryPath: "/repo", name: "repo" }],
@@ -537,7 +542,15 @@ it("starts tracked repositories from origin when the project folder is not a rep
   });
   await screen.render(true);
   act(() => screen.current.setWorkspaceMode("worktree"));
-  expect(screen.current.startFromOrigin).toBe(true);
+  act(() => screen.current.setPrompt("Check the branch"));
+  const creation = () =>
+    screen.current.buildPendingTaskMessage({
+      commandId: "command-1",
+      messageId: "message-1",
+      threadId: "thread-1",
+      createdAt: "2026-10-26T00:00:00Z",
+    })?.creation;
+  expect(creation()).toMatchObject({ startsFromRepositoryDefaults: true, startFromOrigin: true });
   act(() => screen.current.setStartFromOrigin(false));
-  expect(screen.current.startFromOrigin).toBe(false);
+  expect(creation()?.startFromOrigin).toBe(false);
 });
