@@ -17,9 +17,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
@@ -113,10 +113,44 @@ interface FakeTab {
   active: boolean;
 }
 
+/** What happened so far, and a wait for the first of it that matches, past or to come. */
+const makeLog = <A>() => {
+  const seen: Array<A> = [];
+  const waits = new Set<{
+    readonly matches: (entry: A) => boolean;
+    readonly found: Deferred.Deferred<A>;
+  }>();
+  return {
+    add: (entry: A) => {
+      seen.push(entry);
+      for (const wait of Array.from(waits)) {
+        if (!wait.matches(entry)) continue;
+        waits.delete(wait);
+        // Not within the call that is being logged, which has yet to return.
+        queueMicrotask(() => Deferred.doneUnsafe(wait.found, Effect.succeed(entry)));
+      }
+    },
+    first: (matches: (entry: A) => boolean) =>
+      Effect.suspend(() => {
+        const known = seen.findIndex(matches);
+        if (known !== -1) return Effect.succeed(seen[known]!);
+        const found = Deferred.makeUnsafe<A>();
+        waits.add({ matches, found });
+        return Deferred.await(found);
+      }),
+  };
+};
+
 const makeEvent = <Args extends ReadonlyArray<unknown>>() => {
   const listeners = new Set<(...args: Args) => void>();
+  const counts = makeLog<number>();
   return {
-    addListener: (listener: (...args: Args) => void) => void listeners.add(listener),
+    addListener: (listener: (...args: Args) => void) => {
+      listeners.add(listener);
+      counts.add(listeners.size);
+    },
+    /** Waits until this many listen: the worker starts listening from fibers of its own. */
+    listening: (count: number) => counts.first((size) => size >= count),
     removeListener: (listener: (...args: Args) => void) => void listeners.delete(listener),
     hasListener: (listener: (...args: Args) => void) => listeners.has(listener),
     fire: (...args: Args) => {
@@ -319,13 +353,59 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, slow: SlowExc
     }
   });
 
+/** One of the extension's storage areas, and what was written to it. */
+const makeStorageArea = () => {
+  const items: Record<string, unknown> = {};
+  const writes = makeLog<{ readonly key: string; readonly value: string }>();
+  const area: Storage.StorageArea = {
+    get: (key) => Promise.resolve(key === null ? { ...items } : { [key]: items[key] }),
+    set: (added) => {
+      Object.assign(items, added);
+      for (const [key, value] of Object.entries(added)) writes.add({ key, value: String(value) });
+      return Promise.resolve();
+    },
+    remove: (keys) => {
+      for (const key of [keys].flat()) delete items[key];
+      return Promise.resolve();
+    },
+    clear: () => {
+      for (const key of Object.keys(items)) delete items[key];
+      return Promise.resolve();
+    },
+  };
+  return { area, written: writes.first };
+};
+
 /** What the extension stored, which a worker started later reads back. */
-const makeStorage = Effect.map(
-  Layer.build(
-    Layer.mergeAll(KeyValueStore.layerMemory, Storage.layerSessionMemory, DpopKeyStore.layerMemory),
-  ),
-  Layer.succeedContext,
-);
+const makeStorage = Effect.gen(function* () {
+  const local = makeStorageArea();
+  const session = makeStorageArea();
+  const context = yield* Layer.build(
+    Layer.mergeAll(
+      Storage.layer(local.area),
+      Storage.layerSession(session.area),
+      DpopKeyStore.layerMemory,
+    ),
+  );
+  return { layer: Layer.succeedContext(context), local, session };
+});
+
+/** The worker's own spans, each logged with its attributes once it ends. */
+const makeSpanLog = () => {
+  const ended = makeLog<Tracer.NativeSpan>();
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      const end = span.end.bind(span);
+      span.end = (endTime, exit) => {
+        end(endTime, exit);
+        ended.add(span);
+      };
+      return span;
+    },
+  });
+  return { tracer, ended: ended.first };
+};
 
 const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeof makeStorage>) {
   const browser = makeFakeBrowser();
@@ -334,6 +414,7 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
     asked: yield* Deferred.make<void>(),
     answer: yield* Deferred.make<void>(),
   };
+  const spans = makeSpanLog();
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
   // Every socket's frames land here; a test only reads them while one socket is open.
   const sent = yield* Queue.unbounded<ClientMessage>();
@@ -350,7 +431,8 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
-          storage,
+          storage.layer,
+          Layer.succeed(Tracer.Tracer)(spans.tracer),
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, slow)),
           webSocketConstructor,
         ),
@@ -358,7 +440,9 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
     ),
   );
   const popup = yield* RpcTest.makeClient(PopupRpcs).pipe(Effect.provideContext(context));
-  return { browser, requests, slow, sockets, dials, popup };
+  // One listener for the agents' tabs, one for pages that pair.
+  yield* browser.api.tabs.onUpdated.listening(2);
+  return { browser, requests, slow, spans, sockets, dials, popup };
 });
 
 const startWorker = Effect.flatMap(makeStorage, startWorkerOn);
@@ -631,7 +715,6 @@ it.effect("a tab the user takes back while a request waits is left alone", () =>
     worker.browser.api.tabs.get = answerNow;
     letAnswer();
     assert.include((yield* responseTo(socket, looking)).error?.message, "took this tab back");
-    yield* settle;
     assert.deepStrictEqual((yield* now(worker)).environments[0]?.pendingApprovals, []);
 
     // A new tab is taken back before its first page is asked for.
@@ -752,8 +835,17 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
         `Page.javascriptDialog${event}`,
         params,
       );
+    // With a dialog open the worker keeps the debugger attached, so it asks for that once it
+    // has taken the dialog in.
+    const taken = yield* Deferred.make<void>();
+    const { debugger: debuggerApi } = worker.browser.api;
+    const attach = debuggerApi.attach;
+    debuggerApi.attach = () => {
+      Deferred.doneUnsafe(taken, Effect.void);
+      return attach();
+    };
     pageDialog("Opening", { type: "prompt", message: "Your code?", defaultPrompt: "123456" });
-    yield* settle;
+    yield* Deferred.await(taken);
     const status = request(socket, { threadId: "thread-a", tabId, operation: "status", input: {} });
     assert.deepInclude((yield* responseTo(socket, status)).result, {
       url: null,
@@ -761,7 +853,6 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
       dialog: null,
     });
     pageDialog("Closed", {});
-    yield* settle;
 
     // The request answers before it would time out, and the tab stays the user's.
     yield* TestClock.adjust("12 seconds");
@@ -1096,9 +1187,13 @@ it.effect(
       const onEvent = makeEvent<[unknown, string, unknown]>();
       const tabId = 100;
       const [app, login] = ["https://app.example", "https://login.example"];
+      const attached = makeLog<number | undefined>();
       const services = yield* Layer.build(
         PageEngineCdp.layer(api, {
-          attach: () => Promise.resolve(),
+          attach: (target) => {
+            attached.add(target.tabId);
+            return Promise.resolve();
+          },
           detach: () => Promise.resolve(),
           sendCommand: () => Promise.resolve({ frameTree: { frame: { url: `${app}/` } } }),
           onEvent,
@@ -1108,8 +1203,9 @@ it.effect(
       const engine = Context.get(services, PageEngine);
       yield* TestClock.adjust("1 minute");
       yield* engine.adopt(tabId);
-      yield* settle;
+      yield* onEvent.listening(1);
 
+      let atMs = 90_000;
       let id = 0;
       const fire = (method: string, params: object) => onEvent.fire({ tabId }, method, params);
       /** A request of the document at `document`, through each address in turn. */
@@ -1121,7 +1217,7 @@ it.effect(
             requestId,
             documentURL: own,
             request: { url, method: "GET" },
-            wallTime: 90,
+            wallTime: atMs / 1000,
             timestamp: 1,
             ...(hop === 0 ? {} : { redirectResponse: { status: 302 } }),
           });
@@ -1129,18 +1225,25 @@ it.effect(
         fire("Network.responseReceived", { requestId, response: { status: 200 }, timestamp: 2 });
         return requestId;
       };
+      // Events are taken in their order, and a dialog in a tab gets the debugger attached there.
+      let lastTab = tabId;
+      const taken = Effect.suspend(() => {
+        const next = ++lastTab;
+        onEvent.fire({ tabId: next }, "Page.javascriptDialogOpening", {});
+        return attached.first((known) => known === next);
+      });
       const context = (contextId: number, origin: string) =>
         fire("Runtime.executionContextCreated", { context: { id: contextId, origin } });
       const print = (executionContextId: number | undefined, value: string) =>
         fire("Runtime.consoleAPICalled", {
           type: "log",
           args: [{ value }],
-          timestamp: 90_000,
+          timestamp: atMs,
           ...(executionContextId === undefined ? {} : { executionContextId }),
         });
       const read = (origin: string) =>
         Effect.gen(function* () {
-          yield* settle;
+          yield* taken;
           const { consoleEntries, networkEntries } = yield* engine.diagnostics({ tabId, origin });
           return [consoleEntries.map(({ text }) => text), networkEntries.map(({ url }) => url)];
         });
@@ -1164,10 +1267,13 @@ it.effect(
       yield* engine.prepare(tabId, true);
       load("", `${app}/callback?code=4`);
       print(1, "typed by the user");
-      yield* settle;
+      yield* taken;
       yield* TestClock.adjust("1 minute");
       yield* engine.prepare(tabId, false);
       // What the browser says late, or again on attaching, is of the user's time all the same.
+      yield* engine.adopt(tabId);
+      context(1, app);
+      atMs = 115_000;
       print(1, "typed by the user");
       load("", `${app}/callback?code=5`);
       assert.deepStrictEqual(yield* read(app), kept);
@@ -1277,37 +1383,15 @@ it("an agent tab's dialogs never block it: each gets the answer the agent set, o
   }
 });
 
-// Lets the worker finish with a page, signatures included. No event marks a page it leaves alone.
-const settle = Effect.gen(function* () {
-  for (let turn = 0; turn < 50; turn++) {
-    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- zero-delay macrotask boundaries, where WebCrypto's answers land, not a wait for time
-    yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
-  }
-});
-
-/** Opens a page in a tab of the user's own and lets the worker act on it. */
+/** Opens a page in a tab of the user's own, and waits until the worker is done with it. */
 const visit = (worker: Worker, url: string) =>
   Effect.gen(function* () {
-    // The worker listens for loads from a fiber of its own.
-    yield* settle;
-    const tab = yield* Effect.promise(() => worker.browser.api.tabs.create({ url }));
-    yield* settle;
-    return tab.id;
-  });
-
-/** Opens a page that pairs, and waits for the worker to write the outcome into its address. */
-const visitToPair = (worker: Worker, url: string) =>
-  Effect.gen(function* () {
-    const outcome = yield* Deferred.make<number>();
-    const listener = (tabId: number, change: { readonly url?: string }) => {
-      if (/#(?:paired|error=)/.test(change.url ?? ""))
-        Deferred.doneUnsafe(outcome, Effect.succeed(tabId));
-    };
-    worker.browser.api.tabs.onUpdated.addListener(listener);
-    yield* visit(worker, url);
-    const tabId = yield* Deferred.await(outcome);
-    worker.browser.api.tabs.onUpdated.removeListener(listener);
-    return tabId;
+    const { id } = yield* Effect.promise(() => worker.browser.api.tabs.create({ url }));
+    // Its span ends whatever the worker makes of the page, also when it leaves it alone.
+    yield* worker.spans.ended(
+      (span) => span.name === "Background.autoPair" && span.attributes.get("tabId") === id,
+    );
+    return id;
   });
 
 const now = (worker: Worker) => snapshotWhere(worker, () => true);
@@ -1325,7 +1409,7 @@ it.effect("a local page adds another environment, and keeps this computer's sock
   Effect.gen(function* () {
     const worker = yield* startWorker;
     const { socket } = yield* pairAndConnect(worker);
-    yield* visitToPair(worker, withRemote("fresh"));
+    yield* visit(worker, withRemote("fresh"));
     assert.deepStrictEqual(yield* pairedIds(worker), ["env-work", "env-remote"]);
     assert.strictEqual(socket.readyState, 1);
     assert.lengthOf(
@@ -1339,7 +1423,7 @@ it.effect("a local page whose own token is refused pairs none of the links it li
   Effect.gen(function* () {
     const worker = yield* startWorker;
     yield* pairAndConnect(worker);
-    const tab = yield* visitToPair(worker, withRemote("junk"));
+    const tab = yield* visit(worker, withRemote("junk"));
     assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
     assert.include(urlOf(worker, tab), "#error=");
     // Nor does the page pair with a server its link names in its own place.
@@ -1361,13 +1445,16 @@ it.effect("a browser the user removed or disconnected waits to be paired by hand
     const queued = yield* first.popup
       .PairFromLink({ link: `${SERVER}/pair#token=queued` })
       .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-    yield* settle;
+    // The popup's calls are handled in order, so it is in the queue by the time this returns.
+    yield* first.popup.FocusAgentTab({ tabId: "ext:none" });
     yield* first.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
     yield* Deferred.succeed(first.slow.answer, undefined);
     yield* Fiber.join(again);
     yield* Fiber.join(queued);
-    yield* settle;
     assert.deepStrictEqual(yield* pairedIds(first), []);
+    yield* storage.local.written(({ value }) =>
+      value.includes('"removedEnvironments":["env-work"]'),
+    );
 
     // The browser stops the worker at will. The same T3 Code may also answer on another port.
     const second = yield* startWorkerOn(storage);
@@ -1377,11 +1464,11 @@ it.effect("a browser the user removed or disconnected waits to be paired by hand
     }
     assert.deepStrictEqual(yield* pairedIds(second), []);
 
-    yield* visitToPair(second, `${SERVER}/pair-browser#token=by-hand`);
+    yield* visit(second, `${SERVER}/pair-browser#token=by-hand`);
     assert.deepStrictEqual(yield* pairedIds(second), ["env-work"]);
     (yield* Queue.take(second.sockets)).serverClose(4401, "session revoked");
     yield* snapshotWhere(second, (snapshot) => connectionOf(snapshot) === "revoked");
-    yield* settle;
+    yield* storage.local.written(({ value }) => value.includes('"revoked":true'));
 
     const third = yield* startWorkerOn(storage);
     third.browser.apps.add(SERVER);
@@ -1401,7 +1488,7 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
     first.browser.apps.add(REMOTE);
     yield* visit(first, `${REMOTE}/`);
     yield* first.popup.DismissPairingOffer({ origin: REMOTE });
-    yield* settle;
+    yield* storage.session.written(({ value }) => value === JSON.stringify([REMOTE]));
 
     // "Not now" holds for the browser's run, which outlasts the worker.
     const worker = yield* startWorkerOn(storage);
@@ -1414,7 +1501,7 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
     yield* worker.popup.AcceptPairingOffer({ origin: REMOTE });
     assert.strictEqual(urlOf(worker, page), `${REMOTE}/pair-browser#paired`);
 
-    const again = yield* visitToPair(worker, `${REMOTE}/pair-browser#token=y`);
+    const again = yield* visit(worker, `${REMOTE}/pair-browser#token=y`);
     assert.strictEqual(urlOf(worker, again), `${REMOTE}/pair-browser#paired`);
 
     // One the user paused is not said to be paired, nor resumed, until they accept the offer.
@@ -1424,7 +1511,7 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
     const paused = yield* visit(worker, `${REMOTE}/pair-browser#token=z`);
     assert.strictEqual(urlOf(worker, paused), `${REMOTE}/pair-browser#token=z`);
     assert.isFalse(yield* isEnabled);
-    const local = yield* visitToPair(worker, withRemote("fresh"));
+    const local = yield* visit(worker, withRemote("fresh"));
     assert.include(urlOf(worker, local), "#error=");
     assert.isFalse(yield* isEnabled);
     yield* worker.popup.AcceptPairingOffer({ origin: REMOTE });
