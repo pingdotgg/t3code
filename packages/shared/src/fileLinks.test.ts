@@ -25,6 +25,30 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["/repo/b/src/index.ts", "b/src"],
       ],
     },
+    {
+      // regression: #68232 generated worktree folder IDs stay out of chip labels
+      paths: [
+        "/Users/dev/.t3/worktrees/demo/t3-64a534db-944e7316ff81eb9d/src/index.ts",
+        "/Users/dev/.t3/worktrees/demo/t3-64a534db-944e7316ff81eb9d/test/index.ts",
+      ],
+      suffixes: [
+        ["/Users/dev/.t3/worktrees/demo/t3-64a534db-944e7316ff81eb9d/src/index.ts", "src"],
+        ["/Users/dev/.t3/worktrees/demo/t3-64a534db-944e7316ff81eb9d/test/index.ts", "test"],
+      ],
+    },
+    {
+      paths: [
+        "/Users/dev/.t3/worktrees/demo/t3-64a534db-944e7316ff81eb9d/.agents/skills/computer/SKILL.md",
+        "/Users/dev/.agents/skills/computer/SKILL.md",
+      ],
+      suffixes: [
+        [
+          "/Users/dev/.t3/worktrees/demo/t3-64a534db-944e7316ff81eb9d/.agents/skills/computer/SKILL.md",
+          ".agents/skills/computer",
+        ],
+        ["/Users/dev/.agents/skills/computer/SKILL.md", "dev/.agents/skills/computer"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });

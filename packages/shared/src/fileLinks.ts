@@ -209,6 +209,10 @@ function fileLinkPathKey(path: string): string {
   return isPosixAbsolutePath(path) ? path : path.replaceAll("\\", "/");
 }
 
+// Managed worktree folders are named `t3-<branch>-<16 hex>`; the generated
+// ID is internal, so it never belongs in a chip label (the tooltip has it).
+const GENERATED_WORKTREE_SEGMENT_PATTERN = /^t3-.+-[0-9a-f]{16}$/i;
+
 function pathParentSegments(pathKey: string): string[] {
   const segments = pathKey.split("/").filter((segment) => segment.length > 0);
   return segments.slice(0, -1);
@@ -258,7 +262,11 @@ export function buildFileLinkParentSuffixByPath(
       }
       if (segments.length === 0) continue;
       const suffixDepth = Math.min(segments.length, Math.max(resolvedDepth, 2));
-      suffixByPath.set(filePath, segments.slice(-suffixDepth).join("/"));
+      const suffix = segments
+        .slice(-suffixDepth)
+        .filter((segment) => !GENERATED_WORKTREE_SEGMENT_PATTERN.test(segment))
+        .join("/");
+      if (suffix) suffixByPath.set(filePath, suffix);
     }
   }
 
