@@ -826,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..0e327ee49a287bd23fe0e2a2336782b8fe33ae0f 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -998,9 +998,11 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -123,23 +156,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -122,24 +155,30 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+       : frame.width - contentPadding.left - contentPadding.right
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
++    if crossAxisChanged, crossAxisSize > 0, !isHorizontal { notePlaceBeforeResize() }
      crossAxisSize = nextCrossAxisSize
 -    if flowLayout.sectionInset != contentPadding {
 -      flowLayout.sectionInset = contentPadding
@@ -1038,7 +1040,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,20 +213,451 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1057,8 +1059,9 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
 +    setNeedsLayout()
      layoutIfNeeded()
-   }
- 
++    if crossAxisChanged { placeBeforeResize?.left = heldPosition() }
++  }
++
 +  /// A chat-style list: it opens at its end, follows new content while resting there, and keeps
 +  /// the first visible row still otherwise, including when history is prepended above it.
 +  public var anchorsToEnd = false {
@@ -1128,6 +1131,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +      passes += 1
 +    }
 +    heldRow = refreshedHeldRow() ?? rowToHold()
++    // Back at that width and settled: from here the held row keeps the place, as at any fixed width.
++    if !isUpdating, passes < 3, placeBeforeResize?.width == crossAxisSize { placeBeforeResize = nil }
 +  }
 +
 +  // MARK: Position
@@ -1175,6 +1180,33 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  private struct HeldPosition {
 +    let itemId: String
 +    let offsetFromViewport: CGFloat
++  }
++
++  /// Where the list was before its width first changed, and where the last update left it. At another
++  /// width a different row can reach the hold line, or the offset can pass the end, so holding that row
++  /// on the way back lands somewhere else. iOS resizes the app for its snapshot each time it is left.
++  private var placeBeforeResize: (width: CGFloat, place: HeldPosition, left: HeldPosition?)?
++
++  private func notePlaceBeforeResize() {
++    let current = heldPosition()
++    // Anything but an update moving the list since then is the reader moving on.
++    if let saved = placeBeforeResize, let left = saved.left, let current, left.itemId == current.itemId,
++      abs(left.offsetFromViewport - current.offsetFromViewport) < 1 { return }
++    if let current, !isPinnedToEnd, anchorId == nil, !isReordering {
++      placeBeforeResize = (width: crossAxisSize, place: current, left: nil)
++    } else {
++      placeBeforeResize = nil
++    }
++    // A glide that carried on at the other width would leave no place to come back to.
++    if placeBeforeResize != nil, isDecelerating { setContentOffset(contentOffset, animated: false) }
++  }
++
++  /// The offset that puts the list back where it was, once its width is what it was.
++  private func positionBeforeResize() -> CGFloat? {
++    guard let saved = placeBeforeResize, saved.width == crossAxisSize,
++      let indexPath = diffableDataSource.indexPath(for: saved.place.itemId),
++      let frame = collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
++    return min(endOffset, max(restPosition, startEdge(frame) - saved.place.offsetFromViewport))
 +  }
 +
 +  private var position: CGFloat { isHorizontal ? contentOffset.x : contentOffset.y }
@@ -1235,6 +1267,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +    } else if isPinnedToEnd {
 +      guard !isScrolling, contentSize.height > 0 else { return false }
 +      target = endOffset
++    } else if !isScrolling, let returned = positionBeforeResize() {
++      target = returned
 +    } else if let start, isUpdating || !isScrolling {
 +      var held = position
 +      if let indexPath = diffableDataSource.indexPath(for: start.itemId),
@@ -1464,11 +1498,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +      width: measuredSizes[itemId]?.width ?? item?.width.map { CGFloat($0) } ?? estimatedItemSize,
 +      height: item?.height.map { CGFloat($0) } ?? crossAxisSize
 +    )
-+  }
-+
+   }
+ 
    func updateContentLayout(crossAxisChanged: Bool) {
-     if crossAxisChanged {
-       for visibleCell in visibleCells {
+@@ -196,28 +666,25 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          guard let cell = visibleCell as? NativeListCell, let itemId = cell.itemId else { continue }
          bind(cell, itemId: itemId)
        }
@@ -1477,9 +1510,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
 +    if isUpdating { setNeedsLayout() }
      layoutIfNeeded()
++    if crossAxisChanged { placeBeforeResize?.left = heldPosition() }
    }
  
-@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+   func contentSizeChanged(in cell: NativeListCell, from previousSize: CGSize, to size: CGSize) {
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1506,7 +1540,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
    }
  
-@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +694,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1520,7 +1554,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +738,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -2517,16 +2551,22 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -3,4 +3,6 @@
+@@ -1,7 +1,9 @@
+ package com.margelo.nitro.renderer
+ 
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
-@@ -32,3 +34,15 @@
+ import com.margelo.nitro.core.Callback
+@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
+   }
+ 
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2542,6 +2582,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.k
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
