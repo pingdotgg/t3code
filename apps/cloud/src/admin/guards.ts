@@ -4,11 +4,12 @@ import {
   CabriCodeNotFoundError,
   CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, inArray, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, count, eq, inArray, ne, sql, type SQLWrapper } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { AuditHeaders } from "../auth/audit.ts";
+import { holdsRole, isActiveUser } from "../auth/organizations.ts";
 import type * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import {
@@ -115,6 +116,15 @@ export const lockSuperadmin = (tx: CloudDb.CloudDatabase, caller: AdminCaller) =
  */
 export const lockSuperadmins = (tx: CloudDb.CloudDatabase) =>
   tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('superadmins', 4))`);
+
+/** Hold the lock of the superadmins, or another one could go at the same time. */
+export const isLastSuperadmin = async (tx: CloudDb.CloudDatabase, userId: string) => {
+  const [others] = await tx
+    .select({ total: count() })
+    .from(user)
+    .where(and(holdsRole(user.role, "superadmin"), ne(user.id, userId), isActiveUser));
+  return others!.total === 0;
+};
 
 /** Locks the caller's membership too, and those of `others`, in one order for everyone. */
 export const lockManager = async (

@@ -221,3 +221,146 @@ describe("a provider's configuration", () => {
     await refuse(person("victim", { email: "thief@example.com" }), "invitation_required");
   });
 });
+
+describe("a provider that is enforced", () => {
+  const REQUIRED = {
+    code: "SSO_REQUIRED",
+    message: "Sign in with single sign-on for this email domain.",
+  };
+  const signUp = (email: string, on = cloud) =>
+    on.client({ origin: "http://app.test" })("POST", "/api/auth/sign-up/email", {
+      email,
+      name: "New",
+      password: PASSWORD,
+    });
+
+  it("refuses passwords for its domains, known or not, but never a superadmin's", async () => {
+    await newUser("enid");
+    const outside = { email: "enid@elsewhere.test", name: "Enid", password: PASSWORD };
+    await done(root.api("POST", "/v1/admin/users", outside));
+    await done(instance.trySignIn("enid@example.com"));
+
+    await update({ enforceSso: true });
+    for (const email of ["enid@example.com", "Enid@Example.com", "nobody@example.com"]) {
+      const refused = await instance.trySignIn(email);
+      expect([refused.status, refused.json], email).toEqual([403, REQUIRED]);
+      expect(refused.headers["set-auth-token"]).toBeUndefined();
+    }
+    const signedUp = await signUp("fresh@example.com");
+    expect([signedUp.status, signedUp.json]).toEqual([403, REQUIRED]);
+    await done(instance.trySignIn("root@example.com"));
+    await done(instance.trySignIn(outside.email));
+    expect((await signIn(person("enid"))).error).toBeNull();
+
+    // One that is off cannot sign anyone in, so it takes nobody's password either.
+    await update({ enabled: false });
+    await done(instance.trySignIn("enid@example.com"));
+  });
+
+  it("closes a public sign-up for its domains alone", async () => {
+    const open = await startInstance({ allowPublicSignup: true });
+    try {
+      await done(
+        open.root.api("POST", PATH, {
+          providerId: "acme",
+          issuer: idp.issuer,
+          clientId: "cabricode",
+          clientSecret: SECRETS[0],
+          displayName: "Acme SSO",
+          domains: ["acme.test"],
+          enabled: true,
+          enforceSso: true,
+        }),
+      );
+      expect((await signUp("new@acme.test", open.cloud)).json).toEqual(REQUIRED);
+      await done(signUp("new@example.com", open.cloud));
+    } finally {
+      await open.cloud.stop();
+    }
+  });
+});
+
+describe("a provider's groups", () => {
+  const newOrg = async (name: string): Promise<string> =>
+    (await done(root.api("POST", "/v1/admin/orgs", { name }))).json.id;
+  const audited = async (action: string, userId: string) =>
+    (await instance.audit(action)).filter(({ targetId }) => targetId === userId);
+
+  it("give the highest role they are mapped to, in every org, at every sign-in", async () => {
+    const [web, ops, shut] = [await newOrg("Web"), await newOrg("Ops"), await newOrg("Shut")];
+    await update({
+      groupClaim: "roles",
+      groupMappings: [
+        { groupName: "everyone", orgId: web, role: "viewer" },
+        { groupName: "leads", orgId: web, role: "admin" },
+        { groupName: "leads", orgId: ops, role: "member" },
+        { groupName: "everyone", orgId: shut, role: "member" },
+      ],
+    });
+    await done(root.api("POST", `/v1/admin/orgs/${shut}/suspend`, {}));
+    const as = (roles: unknown) => signIn(person("gwen", { roles }));
+
+    // Nobody invited them, and no group of theirs leads anywhere.
+    await refuse(
+      person("gwen", { roles: ["strangers"], groups: ["leads"] }),
+      "invitation_required",
+    );
+    const { error, userId } = await as([" leads ", "everyone", 7, ""]);
+    expect(error).toBeNull();
+    const id = userId!;
+    const roles = async () => [
+      await roleIn(web, id),
+      await roleIn(ops, id),
+      await roleIn(shut, id),
+    ];
+    expect(await roles()).toEqual(["admin", "member", undefined]);
+    const source = { source: "sso_group_mapping", providerId };
+    expect(await audited("member.added", id)).toHaveLength(2);
+    expect((await audited("member.added", id)).map(({ metadata }) => metadata)).toEqual(
+      expect.arrayContaining([
+        { role: "admin", ...source },
+        { role: "member", ...source },
+      ]),
+    );
+
+    // One group can come as a text. What no group speaks of stays as it is.
+    await as("everyone");
+    expect(await roles()).toEqual(["viewer", "member", undefined]);
+    expect(await audited("member.role_changed", id)).toMatchObject([
+      { orgId: web, metadata: { from: "admin", to: "viewer", ...source } },
+    ]);
+    await as([]);
+    expect(await roles()).toEqual(["viewer", "member", undefined]);
+  });
+
+  it("never make or unmake an owner", async () => {
+    const orgId = await newOrg("Owned");
+    for (const role of ["owner", "superadmin"]) {
+      const mapping = { groupName: "bosses", orgId, role };
+      const refused = await root.api("PATCH", `${PATH}/${providerId}`, {
+        groupMappings: [mapping],
+      });
+      expect(refused.status).toBe(400);
+    }
+    await update({ groupMappings: [{ groupName: "interns", orgId, role: "viewer" }] });
+    const id = await newUser("olga");
+    await signIn(person("olga", { groups: ["interns"] }));
+    await cloud.db.execute(`update member set role = 'owner' where user_id = '${id}'`);
+    await signIn(person("olga", { groups: ["interns"] }));
+    expect(await roleIn(orgId, id)).toBe("owner");
+  });
+
+  it("are mapped to orgs that exist and are not suspended", async () => {
+    const orgId = await newOrg("Later shut");
+    const mapping = { groupName: "staff", orgId, role: "member" };
+    const map = (groupMappings: ReadonlyArray<object>) =>
+      root.api("PATCH", `${PATH}/${providerId}`, { groupMappings });
+    expect((await map([{ ...mapping, orgId: "nowhere" }])).status).toBe(404);
+    expect((await map([mapping, { ...mapping, role: "admin" }])).status).toBe(400);
+    await done(root.api("POST", `/v1/admin/orgs/${orgId}/suspend`, {}));
+    expect((await map([mapping])).status).toBe(409);
+    await done(root.api("POST", `/v1/admin/orgs/${orgId}/unsuspend`));
+    expect((await done(map([mapping]))).json.groupMappings).toEqual([mapping]);
+    expect((await done(map([]))).json.groupMappings).toEqual([]);
+  });
+});

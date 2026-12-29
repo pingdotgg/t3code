@@ -1,0 +1,1434 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c9617c2a-ba65-4724-ae49-8c0a7d4e9651",
+  "prevIds": ["e3510d69-6625-4a92-aa54-1633b446a110"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_scim_deactivations"],
+      "writes": [
+        "s|tbl|public.cabricode_scim_deactivations",
+        "n|tbl|public.cabricode_scim_deactivations",
+        "e|tbl|public.cabricode_scim_deactivations",
+        "n|rel|public.cabricode_scim_deactivations",
+        "n|type|public.cabricode_scim_deactivations",
+        "n|rel|public.cabricode_scim_deactivations_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_scim_group_members"],
+      "writes": [
+        "s|tbl|public.cabricode_scim_group_members",
+        "n|tbl|public.cabricode_scim_group_members",
+        "e|tbl|public.cabricode_scim_group_members",
+        "n|rel|public.cabricode_scim_group_members",
+        "n|type|public.cabricode_scim_group_members",
+        "n|rel|public.cabricode_scim_group_members_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_scim_groups"],
+      "writes": [
+        "s|tbl|public.cabricode_scim_groups",
+        "n|tbl|public.cabricode_scim_groups",
+        "e|tbl|public.cabricode_scim_groups",
+        "n|rel|public.cabricode_scim_groups",
+        "n|type|public.cabricode_scim_groups",
+        "n|rel|public.cabricode_scim_groups_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_scim_identities"],
+      "writes": [
+        "s|tbl|public.cabricode_scim_identities",
+        "n|tbl|public.cabricode_scim_identities",
+        "e|tbl|public.cabricode_scim_identities",
+        "n|rel|public.cabricode_scim_identities",
+        "n|type|public.cabricode_scim_identities",
+        "n|rel|public.cabricode_scim_identities_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_scim_tokens"],
+      "writes": [
+        "s|tbl|public.cabricode_scim_tokens",
+        "n|tbl|public.cabricode_scim_tokens",
+        "e|tbl|public.cabricode_scim_tokens",
+        "n|rel|public.cabricode_scim_tokens",
+        "n|type|public.cabricode_scim_tokens",
+        "n|rel|public.cabricode_scim_tokens_pkey",
+        "n|rel|public.cabricode_scim_tokens_token_hash_key"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_sso_group_mappings"],
+      "writes": [
+        "s|tbl|public.cabricode_sso_group_mappings",
+        "n|tbl|public.cabricode_sso_group_mappings",
+        "e|tbl|public.cabricode_sso_group_mappings",
+        "n|rel|public.cabricode_sso_group_mappings",
+        "n|type|public.cabricode_sso_group_mappings",
+        "n|rel|public.cabricode_sso_group_mappings_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_sso_providers", "enforce_sso"],
+      "writes": [
+        "s|col|public.cabricode_sso_providers.enforce_sso",
+        "n|col|public.cabricode_sso_providers.enforce_sso",
+        "e|col|public.cabricode_sso_providers.enforce_sso"
+      ],
+      "reads": ["n|tbl|public.cabricode_sso_providers", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_sso_providers", "group_claim"],
+      "writes": [
+        "s|col|public.cabricode_sso_providers.group_claim",
+        "n|col|public.cabricode_sso_providers.group_claim",
+        "e|col|public.cabricode_sso_providers.group_claim"
+      ],
+      "reads": ["n|tbl|public.cabricode_sso_providers", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_scim_deactivations",
+        "cabricode_scim_deactivations_user"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_scim_deactivations_user",
+        "n|idx|public.cabricode_scim_deactivations_user",
+        "e|idx|public.cabricode_scim_deactivations_user",
+        "n|rel|public.cabricode_scim_deactivations_user"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_deactivations",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_deactivations.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_scim_group_members",
+        "cabricode_scim_group_members_user"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_scim_group_members_user",
+        "n|idx|public.cabricode_scim_group_members_user",
+        "e|idx|public.cabricode_scim_group_members_user",
+        "n|rel|public.cabricode_scim_group_members_user"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_group_members",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_group_members.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "cabricode_scim_groups", "cabricode_scim_groups_name"],
+      "writes": [
+        "s|idx|public.cabricode_scim_groups_name",
+        "n|idx|public.cabricode_scim_groups_name",
+        "e|idx|public.cabricode_scim_groups_name",
+        "n|rel|public.cabricode_scim_groups_name"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_groups",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_groups.org_id",
+        "n|col|public.cabricode_scim_groups.display_name"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_scim_identities",
+        "cabricode_scim_identities_external"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_scim_identities_external",
+        "n|idx|public.cabricode_scim_identities_external",
+        "e|idx|public.cabricode_scim_identities_external",
+        "n|rel|public.cabricode_scim_identities_external"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_identities",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_identities.external_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "cabricode_scim_tokens", "cabricode_scim_tokens_org"],
+      "writes": [
+        "s|idx|public.cabricode_scim_tokens_org",
+        "n|idx|public.cabricode_scim_tokens_org",
+        "e|idx|public.cabricode_scim_tokens_org",
+        "n|rel|public.cabricode_scim_tokens_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_tokens",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_tokens.org_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_sso_group_mappings",
+        "cabricode_sso_group_mappings_once"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_sso_group_mappings_once",
+        "n|idx|public.cabricode_sso_group_mappings_once",
+        "e|idx|public.cabricode_sso_group_mappings_once",
+        "n|rel|public.cabricode_sso_group_mappings_once"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_sso_group_mappings",
+        "n|sch|public",
+        "n|col|public.cabricode_sso_group_mappings.provider_id",
+        "n|col|public.cabricode_sso_group_mappings.group_name",
+        "n|col|public.cabricode_sso_group_mappings.org_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_deactivations"],
+      "writes": [
+        "s|fk|public.cabricode_scim_deactivations.cabricode_scim_deactivations_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_scim_deactivations.cabricode_scim_deactivations_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_scim_deactivations.cabricode_scim_deactivations_org_id_organization_id_fkey",
+        "n|con|public.cabricode_scim_deactivations.cabricode_scim_deactivations_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_deactivations",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_deactivations.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_deactivations"],
+      "writes": [
+        "s|fk|public.cabricode_scim_deactivations.cabricode_scim_deactivations_user_id_user_id_fkey",
+        "n|fk|public.cabricode_scim_deactivations.cabricode_scim_deactivations_user_id_user_id_fkey",
+        "e|fk|public.cabricode_scim_deactivations.cabricode_scim_deactivations_user_id_user_id_fkey",
+        "n|con|public.cabricode_scim_deactivations.cabricode_scim_deactivations_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_deactivations",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_deactivations.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_group_members"],
+      "writes": [
+        "s|fk|public.cabricode_scim_group_members.cabricode_scim_group_members_pKuJwdmvQQeU_fkey",
+        "n|fk|public.cabricode_scim_group_members.cabricode_scim_group_members_pKuJwdmvQQeU_fkey",
+        "e|fk|public.cabricode_scim_group_members.cabricode_scim_group_members_pKuJwdmvQQeU_fkey",
+        "n|con|public.cabricode_scim_group_members.cabricode_scim_group_members_pKuJwdmvQQeU_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_group_members",
+        "n|sch|public",
+        "n|tbl|public.cabricode_scim_groups",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_group_members.group_id",
+        "n|col|public.cabricode_scim_groups.id",
+        "e|uniqueness|public.cabricode_scim_groups.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_group_members"],
+      "writes": [
+        "s|fk|public.cabricode_scim_group_members.cabricode_scim_group_members_user_id_user_id_fkey",
+        "n|fk|public.cabricode_scim_group_members.cabricode_scim_group_members_user_id_user_id_fkey",
+        "e|fk|public.cabricode_scim_group_members.cabricode_scim_group_members_user_id_user_id_fkey",
+        "n|con|public.cabricode_scim_group_members.cabricode_scim_group_members_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_group_members",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_group_members.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_groups"],
+      "writes": [
+        "s|fk|public.cabricode_scim_groups.cabricode_scim_groups_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_scim_groups.cabricode_scim_groups_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_scim_groups.cabricode_scim_groups_org_id_organization_id_fkey",
+        "n|con|public.cabricode_scim_groups.cabricode_scim_groups_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_groups",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_groups.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_identities"],
+      "writes": [
+        "s|fk|public.cabricode_scim_identities.cabricode_scim_identities_user_id_user_id_fkey",
+        "n|fk|public.cabricode_scim_identities.cabricode_scim_identities_user_id_user_id_fkey",
+        "e|fk|public.cabricode_scim_identities.cabricode_scim_identities_user_id_user_id_fkey",
+        "n|con|public.cabricode_scim_identities.cabricode_scim_identities_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_identities",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_identities.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_tokens"],
+      "writes": [
+        "s|fk|public.cabricode_scim_tokens.cabricode_scim_tokens_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_scim_tokens.cabricode_scim_tokens_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_scim_tokens.cabricode_scim_tokens_org_id_organization_id_fkey",
+        "n|con|public.cabricode_scim_tokens.cabricode_scim_tokens_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_tokens",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_tokens.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_scim_tokens"],
+      "writes": [
+        "s|fk|public.cabricode_scim_tokens.cabricode_scim_tokens_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_scim_tokens.cabricode_scim_tokens_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_scim_tokens.cabricode_scim_tokens_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_scim_tokens.cabricode_scim_tokens_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_scim_tokens",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_scim_tokens.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_sso_group_mappings"],
+      "writes": [
+        "s|fk|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_VShsxsLebhpC_fkey",
+        "n|fk|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_VShsxsLebhpC_fkey",
+        "e|fk|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_VShsxsLebhpC_fkey",
+        "n|con|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_VShsxsLebhpC_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_sso_group_mappings",
+        "n|sch|public",
+        "n|tbl|public.cabricode_sso_providers",
+        "n|sch|public",
+        "n|col|public.cabricode_sso_group_mappings.provider_id",
+        "n|col|public.cabricode_sso_providers.provider_id",
+        "e|uniqueness|public.cabricode_sso_providers.provider_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_sso_group_mappings"],
+      "writes": [
+        "s|fk|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_org_id_organization_id_fkey",
+        "n|con|public.cabricode_sso_group_mappings.cabricode_sso_group_mappings_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_sso_group_mappings",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_sso_group_mappings.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_scim_deactivations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_scim_group_members",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_scim_groups",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_scim_identities",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_scim_tokens",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_sso_group_mappings",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "group_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "external_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "display_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "mapped_role",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'member'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "external_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "token_prefix",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "token_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "last_used_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "revoked_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "provider_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "group_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "role",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "enforce_sso",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "group_claim",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'groups'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "cabricode_scim_deactivations_user",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "cabricode_scim_group_members_user",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "cabricode_scim_groups_name",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "display_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "cabricode_scim_identities_external",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "external_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "cabricode_scim_tokens_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "cabricode_sso_group_mappings_once",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "group_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "cabricode_scim_deactivations_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "cabricode_scim_deactivations_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "cabricode_scim_group_members_pKuJwdmvQQeU_fkey",
+        "nameExplicit": false,
+        "columns": ["group_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_scim_groups",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "cabricode_scim_group_members_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "cabricode_scim_groups_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "cabricode_scim_identities_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "cabricode_scim_tokens_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "cabricode_scim_tokens_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "cabricode_sso_group_mappings_VShsxsLebhpC_fkey",
+        "nameExplicit": false,
+        "columns": ["provider_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_sso_providers",
+        "columnsTo": ["provider_id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "cabricode_sso_group_mappings_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_deactivations",
+        "name": "cabricode_scim_deactivations_pkey",
+        "columns": ["org_id", "user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_group_members",
+        "name": "cabricode_scim_group_members_pkey",
+        "columns": ["group_id", "user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "cabricode_scim_groups_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_identities",
+        "name": "cabricode_scim_identities_pkey",
+        "columns": ["user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "cabricode_scim_tokens_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "cabricode_sso_group_mappings_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_tokens",
+        "name": "cabricode_scim_tokens_token_hash_key",
+        "nameExplicit": false,
+        "columns": ["token_hash"],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_scim_groups",
+        "name": "cabricode_scim_groups_role",
+        "value": "\"mapped_role\" in ('admin', 'member', 'viewer')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_group_mappings",
+        "name": "cabricode_sso_group_mappings_role",
+        "value": "\"role\" in ('admin', 'member', 'viewer')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

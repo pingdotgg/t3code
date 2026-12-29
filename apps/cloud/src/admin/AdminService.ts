@@ -53,7 +53,6 @@ import {
   ilike,
   inArray,
   isNull,
-  ne,
   or,
   type SQL,
   sql,
@@ -70,8 +69,10 @@ import * as Schema from "effect/Schema";
 import { invitationRef, recordAudit } from "../auth/audit.ts";
 import { deleteCredentials, PASSWORD_PROVIDER } from "../auth/credentials.ts";
 import {
+  banAccount,
   cancelInvitations,
   cancelInvitationsFrom,
+  changeRoles,
   endMembership,
   grantsTo,
   isLastOwner,
@@ -126,6 +127,7 @@ import {
   conflict,
   invalid,
   isForbidden,
+  isLastSuperadmin,
   isRefusal,
   lockActiveOrg,
   lockCaller,
@@ -510,14 +512,6 @@ const toGrant = (row: typeof environmentGrants.$inferSelect) =>
     // Rows are only written from the contract's own input, which pairs the subject's two fields.
   }) as CabriCodeEnvironmentGrant;
 
-const isLastSuperadmin = async (tx: CloudDb.CloudDatabase, userId: string) => {
-  const [others] = await tx
-    .select({ total: count() })
-    .from(user)
-    .where(and(holdsRole(user.role, "superadmin"), ne(user.id, userId), isActiveUser));
-  return others!.total === 0;
-};
-
 const findUser = async (tx: CloudDb.CloudDatabase, userId: string) => {
   const [found] = await tx
     .select({ id: user.id, role: user.role })
@@ -832,32 +826,9 @@ export const layer = Layer.effect(
         const queued = yield* transaction("admin-set-member-role", async (tx) => {
           const target = await lockMember(tx, caller, input, role);
           if (isRefusal(target)) return target;
-          await tx.update(member).set({ role }).where(eq(member.id, target.id));
-          const ended =
-            role === "owner"
-              ? {}
-              : await cancelInvitationsFrom(
-                  tx,
-                  target.userId,
-                  and(
-                    eq(invitation.organizationId, orgId),
-                    role === "admin" ? holdsRole(invitation.role, "owner") : undefined,
-                  ),
-                );
-          await recordAudit(tx, {
-            action: "member.role_changed",
-            orgId,
+          return changeRoles(tx, [{ member: target, role }], {
             actorUserId: caller.principal.userId,
-            targetType: "user",
-            targetId: target.userId,
-            metadata: { from: target.role, to: role, ...ended },
             headers: caller.headers,
-          });
-          // Grants to the role they had no longer hold for them.
-          return EnvironmentSessions.queueRevocationsEverywhere(tx, {
-            actorUserId: target.userId,
-            orgId,
-            reason: "member.role_changed",
           });
         });
         yield* sessions.deliver({ queued, ...by(caller) });
@@ -1270,14 +1241,7 @@ export const layer = Layer.effect(
           ) {
             return lastSuperadmin();
           }
-          await tx
-            .update(user)
-            .set({ banned: true, banReason: reason ?? null, banExpires: null })
-            .where(eq(user.id, userId));
-          const ended = {
-            ...(await cancelInvitationsFrom(tx, userId)),
-            ...(await deleteCredentials(tx, userId)),
-          };
+          const ended = await banAccount(tx, userId, reason ?? null);
           await recordAudit(tx, {
             action: "user.banned",
             actorUserId: caller.principal.userId,

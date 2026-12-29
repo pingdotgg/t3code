@@ -1,6 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Better Auth hooks run outside the Effect runtime.
-import * as NodeCrypto from "node:crypto";
-
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
@@ -9,12 +6,13 @@ import * as Schema from "effect/Schema";
 import { createRemoteJWKSet, decodeJwt } from "jose";
 
 import type * as CloudConfig from "../config.ts";
-import { type CloudDatabase, utcNow } from "../db.ts";
+import type { CloudDatabase } from "../db.ts";
 import { placeOf } from "../outboundAddress.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
-import { ssoProviders } from "../persistence/schema.ts";
-import { type AuditHeaders, recordAudit } from "./audit.ts";
-import { isActiveUser } from "./organizations.ts";
+import { ssoGroupMappings, ssoProviders } from "../persistence/schema.ts";
+import type { AuditHeaders } from "./audit.ts";
+import { addMember, changeRoles } from "./memberships.ts";
+import { highestOrgRole, holdsRole, isActiveUser } from "./organizations.ts";
 import { decryptClientSecret } from "./ssoCrypto.ts";
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -170,8 +168,57 @@ export const listEnabledProviders = (db: CloudDatabase) =>
     .where(eq(ssoProviders.enabled, true))
     .orderBy(asc(ssoProviders.displayName), asc(ssoProviders.providerId));
 
+/**
+ * Whether this address has to use a provider rather than a password. Superadmins keep theirs, or a
+ * broken provider would lock everyone out of the page that repairs it.
+ */
+export const requiresSso = async (
+  db: CloudDatabase,
+  email: string,
+  { exceptSuperadmins }: { readonly exceptSuperadmins: boolean },
+) => {
+  const address = email.trim().toLowerCase();
+  const domain = address.slice(address.lastIndexOf("@") + 1);
+  const enforcing = await db
+    .select({ domains: ssoProviders.domains })
+    .from(ssoProviders)
+    .where(and(eq(ssoProviders.enabled, true), eq(ssoProviders.enforceSso, true)));
+  if (!enforcing.some(({ domains }) => domains.includes(domain))) return false;
+  if (!exceptSuperadmins) return true;
+  const superadmins = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(eq(user.email, address), holdsRole(user.role, "superadmin")));
+  return superadmins.length === 0;
+};
+
+/** Where `getUserInfo` leaves the groups for `checkSsoUser`. */
+const GROUPS = "cabricodeGroups";
+/** Entra ID stops listing them at 200 as well. */
+const MAX_GROUPS = 200;
+
+/** The groups a claim lists, or the one it names. */
+const groupsIn = (claims: unknown, claim: string): ReadonlyArray<string> => {
+  if (typeof claims !== "object" || claims === null || !Object.hasOwn(claims, claim)) return [];
+  const names = [Reflect.get(claims, claim) as unknown].flat().flatMap((name) => {
+    const trimmed = typeof name === "string" ? name.trim() : "";
+    return trimmed === "" ? [] : [trimmed];
+  });
+  return [...new Set(names)].slice(0, MAX_GROUPS);
+};
+
+const isMapped = async (db: CloudDatabase, providerId: string) =>
+  (
+    await db
+      .select({ id: ssoGroupMappings.id })
+      .from(ssoGroupMappings)
+      .where(eq(ssoGroupMappings.providerId, providerId))
+      .limit(1)
+  ).length > 0;
+
 const buildProvider = async (
   row: ProviderRow,
+  hasMappings: boolean,
   config: Config,
   context: AuthContext,
 ): Promise<SocialProvider | undefined> => {
@@ -189,21 +236,30 @@ const buildProvider = async (
         getUserInfo: async ({ idToken, accessToken }) => {
           if (!idToken) return null;
           const claims = decodeJwt(idToken);
-          const profile: UserProfile | null =
-            claims.email || !discovery.userinfo_endpoint
-              ? claims
-              : await fetchDocument(discovery.userinfo_endpoint, globalThis.fetch, {
+          const url = discovery.userinfo_endpoint;
+          const lacksGroups = hasMappings && !Object.hasOwn(claims, row.groupClaim);
+          const answer: unknown =
+            url && (!claims.email || lacksGroups)
+              ? await fetchDocument(url, globalThis.fetch, {
                   authorization: `Bearer ${accessToken}`,
                 })
                   .then(readJson)
-                  .then(decodeUserProfile)
-                  .catch(() => null);
+                  .catch(() => null)
+              : undefined;
+          const answered = answer ? await decodeUserProfile(answer).catch(() => null) : null;
+          const profile: UserProfile | null = claims.email || !url ? claims : answered;
           if (!profile || profile.sub !== claims.sub) return null;
+          const groups = [
+            ...groupsIn(claims, row.groupClaim),
+            // Of someone else, for all we know, when it names another subject.
+            ...(answered?.sub === claims.sub ? groupsIn(answer, row.groupClaim) : []),
+          ];
           return {
             ...profile,
             id: claims.sub,
             image: profile.picture,
             emailVerified: profile.email_verified === true || profile.email_verified === "true",
+            [GROUPS]: [...new Set(groups)].slice(0, MAX_GROUPS),
           };
         },
         clientId: row.clientId,
@@ -257,7 +313,12 @@ export const sso = (db: CloudDatabase, config: Config) => {
     const updatedAt = row.updatedAt.getTime();
     const cached = built.get(providerId);
     if (cached?.updatedAt === updatedAt) return cached.provider;
-    const provider = await buildProvider(row, config, context).catch((error) => {
+    const provider = await buildProvider(
+      row,
+      await isMapped(db, providerId),
+      config,
+      context,
+    ).catch((error) => {
       context.logger.error(`Single sign-on provider "${providerId}" is not usable`, error);
       return undefined;
     });
@@ -290,16 +351,47 @@ export const sso = (db: CloudDatabase, config: Config) => {
 };
 
 /** What a new account gets from the provider it was created through. */
-export interface AutoProvision {
-  readonly providerId: string;
+interface AutoProvision {
   readonly orgId: string;
   readonly role: ProviderRow["defaultRole"];
+}
+/** A sign-in that a provider vouched for, until its session exists. */
+export interface SsoSignIn {
+  readonly providerId: string;
+  readonly groups: ReadonlyArray<string>;
+  readonly autoProvision?: AutoProvision;
 }
 
 type ValidateUserInfo = NonNullable<NonNullable<BetterAuthOptions["user"]>["validateUserInfo"]>;
 type UserInfo = Parameters<ValidateUserInfo>[0];
 
 const refuse = (error: string, errorDescription: string) => ({ error, errorDescription });
+
+/** The highest role that these groups give someone in each org that is not suspended. */
+const rolesFromGroups = async (
+  db: CloudDatabase,
+  { providerId, groups }: Pick<SsoSignIn, "providerId" | "groups">,
+) => {
+  if (groups.length === 0) return [];
+  const mappings = await db
+    .select({
+      groupName: ssoGroupMappings.groupName,
+      orgId: ssoGroupMappings.orgId,
+      role: ssoGroupMappings.role,
+    })
+    .from(ssoGroupMappings)
+    .innerJoin(organization, eq(organization.id, ssoGroupMappings.orgId))
+    .where(and(eq(ssoGroupMappings.providerId, providerId), isNull(organization.suspendedAt)));
+  // Compared here: a claim may hold characters that PostgreSQL refuses.
+  const held = Map.groupBy(
+    mappings.filter(({ groupName }) => groups.includes(groupName)),
+    ({ orgId }) => orgId,
+  );
+  return [...held].map(([orgId, matching]) => ({
+    orgId,
+    role: highestOrgRole(matching.map(({ role }) => role).join(","))!,
+  }));
+};
 
 /** Decides who may sign in through a provider. Everyone who does passes here, every time. */
 export const checkSsoUser = async (
@@ -308,10 +400,10 @@ export const checkSsoUser = async (
   { user: info, source }: UserInfo,
   {
     isInvitedByAdmin,
-    onAutoProvision,
+    onSignIn,
   }: {
     readonly isInvitedByAdmin: (email: string) => Promise<boolean>;
-    readonly onAutoProvision: (provision: AutoProvision) => void;
+    readonly onSignIn: (signIn: SsoSignIn) => void;
   },
 ) => {
   if (source.method !== "oauth") return undefined;
@@ -324,6 +416,8 @@ export const checkSsoUser = async (
   if (!row.domains.includes(email.slice(email.lastIndexOf("@") + 1))) {
     return refuse("email_domain_not_allowed", "Your email address may not use this provider.");
   }
+  const { providerId } = row;
+  const groups = groupsIn(source.oauth?.profile, GROUPS);
   if (source.action !== "create-user") {
     const [active] = await db
       .select({ emailVerified: user.emailVerified })
@@ -334,6 +428,7 @@ export const checkSsoUser = async (
     if (source.action === "link-account" && !active.emailVerified) {
       return refuse("account_not_linked", "This account's own email address is not verified.");
     }
+    onSignIn({ providerId, groups });
     return undefined;
   }
   const [target] =
@@ -345,41 +440,83 @@ export const checkSsoUser = async (
           .where(
             and(eq(organization.id, row.autoProvisionOrgId), isNull(organization.suspendedAt)),
           );
-  if (!target && !config.allowPublicSignup && !(await isInvitedByAdmin(email))) {
+  const mayJoin =
+    target !== undefined || (await rolesFromGroups(db, { providerId, groups })).length > 0;
+  if (!mayJoin && !config.allowPublicSignup && !(await isInvitedByAdmin(email))) {
     return refuse("invitation_required", "Ask an administrator of this server for an invitation.");
   }
-  if (target) onAutoProvision({ ...target, providerId: row.providerId, role: row.defaultRole });
+  onSignIn({
+    providerId,
+    groups,
+    ...(target && { autoProvision: { ...target, role: row.defaultRole } }),
+  });
   return undefined;
 };
+
+/** False once the org is suspended or gone. Otherwise it stays as it is until the end. */
+const holdActiveOrg = async (tx: CloudDatabase, orgId: string) =>
+  (
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(and(eq(organization.id, orgId), isNull(organization.suspendedAt)))
+      .for("share")
+  ).length > 0;
 
 /** Adds the account just created to the org its provider names, unless that was suspended since. */
 export const autoProvision = (
   db: CloudDatabase,
   userId: string,
-  { providerId, orgId, role }: AutoProvision,
+  { providerId, autoProvision: target }: SsoSignIn,
   headers: AuditHeaders,
 ) =>
   db.transaction(async (tx) => {
-    const [org] = await tx
-      .select({ id: organization.id })
-      .from(organization)
-      .where(and(eq(organization.id, orgId), isNull(organization.suspendedAt)))
-      .for("share");
-    if (!org) return;
-    await tx.insert(member).values({
-      id: NodeCrypto.randomUUID(),
-      organizationId: orgId,
-      userId,
-      role,
-      createdAt: utcNow,
-    });
-    await recordAudit(tx, {
-      action: "member.added",
-      orgId,
-      actorUserId: userId,
-      targetType: "user",
-      targetId: userId,
-      metadata: { role, ssoProviderId: providerId },
-      headers,
-    });
+    if (!target || !(await holdActiveOrg(tx, target.orgId))) return;
+    await addMember(
+      tx,
+      { ...target, userId },
+      { actorUserId: userId, headers, metadata: { ssoProviderId: providerId } },
+    );
   });
+
+/**
+ * Gives someone the roles that their groups at the provider stand for. It never touches an owner,
+ * and leaves alone the orgs that no group of theirs is mapped to. Machines hear of a lost role from
+ * what this queues, within a heartbeat of their tunnel.
+ */
+export const applyGroups = async (
+  db: CloudDatabase,
+  userId: string,
+  signIn: SsoSignIn,
+  headers: AuditHeaders,
+) => {
+  const by = {
+    actorUserId: userId,
+    headers,
+    metadata: { source: "sso_group_mapping", providerId: signIn.providerId },
+  };
+  for (const { orgId, role } of await rolesFromGroups(db, signIn)) {
+    // One transaction per org, so that none holds locks of one while it waits for another.
+    await db.transaction(async (tx) => {
+      if (!(await holdActiveOrg(tx, orgId))) return;
+      const [held] = await tx
+        .select({
+          id: member.id,
+          orgId: member.organizationId,
+          userId: member.userId,
+          role: member.role,
+        })
+        .from(member)
+        .where(and(eq(member.organizationId, orgId), eq(member.userId, userId)))
+        .orderBy(asc(member.id))
+        .for("update");
+      if (!held) {
+        await addMember(tx, { orgId, userId, role }, by);
+        return;
+      }
+      const current = highestOrgRole(held.role);
+      if (current === "owner" || current === role) return;
+      await changeRoles(tx, [{ member: held, role }], by);
+    });
+  }
+};

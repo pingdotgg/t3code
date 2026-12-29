@@ -64,7 +64,7 @@ describe("the command palette", () => {
     vi.stubEnv("VITE_CABRICODE_WEB_URL", "");
     const options = await optionsFor(asOrgAdmin);
     expect(options).toContain("Acme acme (current)");
-    for (const hidden of ["Users", "Single sign-on", "All organizations", "Open CabriCode"]) {
+    for (const hidden of ["Users", "All organizations", "Open CabriCode"]) {
       expect(options).not.toContain(hidden);
     }
   });

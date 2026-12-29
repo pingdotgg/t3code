@@ -10,6 +10,7 @@ import { auditLogsDownload } from "../admin/auditExport.ts";
 import type { AdminCaller } from "../admin/guards.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
 import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
+import * as ScimAdminService from "../admin/ScimAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
 import * as WebhookService from "../admin/WebhookService.ts";
 import { requestHeaders } from "../auth/audit.ts";
@@ -316,6 +317,18 @@ const layerAdminTokens = HttpApiBuilder.group(
   }),
 );
 
+const layerScimTokens = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "scimTokens",
+  Effect.fnUntraced(function* (handlers) {
+    const scim = yield* ScimAdminService.ScimAdminService;
+    return handlers
+      .handle("list", ({ query }) => asAdmin((caller) => scim.list(caller, query.orgId)))
+      .handle("create", ({ payload }) => asAdmin((caller) => scim.create(caller, payload)))
+      .handle("revoke", ({ params }) => asAdmin((caller) => scim.revoke(caller, params.tokenId)));
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -330,6 +343,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerOrgPolicy,
     layerWebhooks,
     layerAdminTokens,
+    layerScimTokens,
   ]),
   Layer.provide(AdminAuth.layer),
 );

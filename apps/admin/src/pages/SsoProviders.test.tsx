@@ -12,6 +12,7 @@ import { CabriCodeAdminSsoProvider } from "@t3tools/contracts/cabricodeAdmin";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { createScimToken, revokeScimToken } from "../components/sso/ScimTokens";
 import {
   createProvider,
   deleteProvider,
@@ -37,6 +38,9 @@ const provider = {
   autoProvisionOrgId: null,
   defaultRole: "member",
   enabled: true,
+  enforceSso: true,
+  groupClaim: "groups",
+  groupMappings: [{ groupName: "Engineering", orgId: "org_acme", role: "member" }],
   createdAt: AT,
   updatedAt: AT,
 };
@@ -47,6 +51,10 @@ const typed = {
   domains: "Acme.test, ,acme.example",
   autoProvisionOrgId: "org_acme",
   defaultRole: "admin",
+  groupClaim: " roles ",
+  mappedGroup: [" Engineering ", "Leads"],
+  mappedOrgId: ["org_acme", "org_globex"],
+  mappedRole: ["viewer", "admin"],
 };
 const settings = {
   displayName: "Acme Entra",
@@ -57,14 +65,34 @@ const settings = {
   autoProvisionOrgId: "org_acme",
   defaultRole: "admin",
   enabled: false,
+  enforceSso: false,
+  groupClaim: "roles",
+  groupMappings: [
+    { groupName: "Engineering", orgId: "org_acme", role: "viewer" },
+    { groupName: "Leads", orgId: "org_globex", role: "admin" },
+  ],
 };
+const TOKENS = "/v1/admin/scim-tokens";
+const scimBaseUrl = "https://cloud.example.test/v1/scim/v2";
+const token = {
+  id: "tok_1",
+  orgId: "org_acme",
+  name: "Okta",
+  tokenPrefix: "cabri_scim_abcd1234",
+  lastUsedAt: null,
+  revokedAt: null as string | null,
+  createdByUserId: "user_ada",
+  createdAt: AT,
+};
+const noTokens = { [`GET ${TOKENS}`]: () => Response.json({ tokens: [], scimBaseUrl }) };
 
 describe("single sign-on providers", () => {
   it("are kept from an org admin", async () => {
-    const cloud = fakeCloud(asOrgAdmin);
+    const cloud = fakeCloud({ ...asOrgAdmin, ...noTokens });
     const html = await (await openPage("/sso", SsoProvidersPage)).html();
-    expect(html).not.toContain('href="/sso"');
-    expect(html).toContain("Only a superadmin can manage sign-in providers.");
+    expect(html).toContain('href="/sso"');
+    expect(html).not.toContain("OIDC providers");
+    expect(html).toContain("Create SCIM token");
     expect(cloud.to(LIST)).toEqual([]);
   });
 
@@ -72,6 +100,7 @@ describe("single sign-on providers", () => {
     let providers: ReadonlyArray<unknown> = [];
     const cloud = fakeCloud({
       ...asSuperadmin,
+      ...noTokens,
       [LIST]: () => Response.json({ providers }),
       "POST /v1/admin/sso-providers": () => {
         providers = [provider];
@@ -101,6 +130,7 @@ describe("single sign-on providers", () => {
           clientSecret: "s3cret",
           trustEmailClaim: "on",
           enabled: "on",
+          enforceSso: "on",
         }),
       ),
     );
@@ -111,10 +141,13 @@ describe("single sign-on providers", () => {
       clientSecret: "s3cret",
       trustEmailClaim: true,
       enabled: true,
+      enforceSso: true,
     });
     const listed = await page.html();
     expect(listed).toContain("Secret set");
     expect(listed).toContain("Trusts unverified email");
+    expect(listed).toContain("SSO enforced");
+    expect(listed).toContain("1 group mapping");
     expect(buttonTag(listed, "Disable Acme Entra")).toBeDefined();
 
     await page.mutate(() => setProviderEnabled("acme-entra", false));
@@ -147,5 +180,40 @@ describe("single sign-on providers", () => {
     expect(input("clientSecret")).toContain('type="password"');
     expect(input("clientSecret")).not.toMatch(/ (value="[^"]|required=)/u);
     expect(html).toContain("leave blank to keep it");
+  });
+});
+
+describe("SCIM tokens", () => {
+  it("are listed for the chosen organization, with where to send them", async () => {
+    const cloud = fakeCloud({
+      ...asOrgAdmin,
+      [`GET ${TOKENS}`]: () =>
+        Response.json({
+          tokens: [token, { ...token, id: "tok_2", name: "Gone", revokedAt: AT }],
+          scimBaseUrl,
+        }),
+    });
+    const html = await (await openPage("/sso?org=org_acme", SsoProvidersPage)).html();
+    expect(cloud.to(`GET ${TOKENS}`)[0]?.query).toEqual({ orgId: "org_acme" });
+    for (const shown of [scimBaseUrl, "cabri_scim_abcd1234…", "Active", "Revoked", "Never"]) {
+      expect(html).toContain(shown);
+    }
+    expect(buttonTag(html, "Revoke Okta")).toBeDefined();
+    expect(buttonTag(html, "Revoke Gone")).toBeUndefined();
+  });
+
+  it("are created for an organization or the instance, and revoked", async () => {
+    const cloud = fakeCloud({
+      [`POST ${TOKENS}`]: () => Response.json({ token, secret: "cabri_scim_once", scimBaseUrl }),
+      [`DELETE ${TOKENS}/tok_1`]: () => Response.json({ ...token, revokedAt: AT }),
+    });
+    const created = await createScimToken(formOf({ name: " Okta ", orgId: "org_acme" }));
+    expect(created.secret).toBe("cabri_scim_once");
+    await createScimToken(formOf({ name: "Okta", orgId: "" }));
+    expect(cloud.to(`POST ${TOKENS}`).map(({ body }) => body)).toEqual([
+      { orgId: "org_acme", name: "Okta" },
+      { orgId: null, name: "Okta" },
+    ]);
+    expect((await revokeScimToken("tok_1")).revokedAt).toBe(AT);
   });
 });

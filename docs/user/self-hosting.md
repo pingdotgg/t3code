@@ -106,6 +106,42 @@ The email domains are required, so that a provider that serves many companies, s
 
 The dashboard itself always takes a password, so that you can still get in when the provider is down. Keep a password on at least one superadmin account.
 
+### Require single sign-on
+
+Turn on **Enforce SSO for these domains** in the provider's settings. People with an address in its domains can then no longer sign in or sign up with a password. Try the provider yourself first.
+
+- Superadmins can still use their password, so that a broken provider locks nobody out for good.
+- Organization owners and admins in these domains can no longer open the dashboard, because it takes only passwords.
+- Whoever is signed in stays signed in. To end that, use **Revoke sessions** under **Users**.
+
+### Give roles by group
+
+Under **Group mappings**, choose which group of your provider gives which role in which organization. CabriCode applies them each time someone signs in. If several groups match, the highest role counts.
+
+- Your provider has to send the groups in the ID token. If the claim isn't called `groups`, enter its name under **Group claim**. Microsoft Entra ID sends each group's object ID instead of its name, so enter that.
+- Someone who loses a group keeps the membership. Use SCIM, below, to remove people automatically.
+- Owners are never changed.
+
+## Add and remove people automatically
+
+With SCIM 2.0, your identity provider creates accounts, and whoever it deactivates loses access at once: sessions, API keys, and connections to machines.
+
+1. In the dashboard, open **Single sign-on**, then **SCIM provisioning**, and choose **Create SCIM token**. An organization's owners and admins can create one for their organization, and a superadmin also for the whole instance. Copy the token: it is shown only once.
+2. Enter the token and the SCIM base URL, `https://cloud.example.com/v1/scim/v2`, in your identity provider:
+   - **Okta**: add SCIM provisioning to your app integration. The unique identifier field is `userName`, and the authentication mode is **HTTP Header**. Turn on creating, updating, and deactivating users, and **Push Groups** if you want groups.
+   - **Microsoft Entra ID**: in your enterprise application, open **Provisioning** and choose **Automatic**. The base URL is the **Tenant URL**, and the token is the **Secret Token**. Map `userName` to the attribute that holds the person's email address.
+3. Assign one person, and check that they appear in the dashboard.
+
+What to expect:
+
+- People get an account without a password, so set up single sign-on as well.
+- If an address already has an account outside the organization, creating it fails. Invite that person instead.
+- An organization's token removes people from that organization. Their account is disabled too, unless they belong to another organization. For people who do, it changes only the membership, not their name or address.
+- Deactivating the last superadmin, or the last owner of an organization with other members, is refused. Make someone else owner first.
+- Someone whom a superadmin banned stays banned.
+- After an organization's token deletes someone, it can't bring them back: unban them under **Users** and invite them again. Someone who was only deactivated comes back when you activate them.
+- Members of a group get the role `member`. Your provider can set another one with the group attribute `urn:cabricode:params:scim:schemas:extension:role:1.0:Group:mappedRole`: `admin`, `member`, or `viewer`.
+
 ## Manage your machines with a policy
 
 A policy limits what CabriCode may do on your organization's machines: permission modes, providers, remote access, updates, and more. An organization's owners and admins set it in the dashboard under **Policies**.

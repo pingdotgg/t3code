@@ -199,3 +199,10 @@ export const adminTokensQuery = (orgId: CabriCodeOrgId | undefined) =>
       callAdmin((client) => client.adminTokens.list({ query: { orgId } }), signal),
     select: ({ tokens }) => tokens,
   });
+
+export const scimTokensQuery = (orgId: CabriCodeOrgId | undefined) =>
+  queryOptions({
+    queryKey: ["scim-tokens", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.scimTokens.list({ query: { orgId } }), signal),
+  });
