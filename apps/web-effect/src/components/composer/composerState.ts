@@ -581,6 +581,8 @@ export const ComposerModel = Schema.Struct({
   selection: Schema.optional(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
   /** Edits typed since the draft was last saved; each one restarts the autosave's wait. */
   unsavedEdits: Schema.Number,
+  /** The number of the last prompt editor report the composer took, applied or refused. */
+  promptEditSeq: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
   previews: Schema.Record(Schema.String, Schema.String),
   /** Draft voice notes whose URL could not be minted, which read Unavailable. */
@@ -992,6 +994,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
   EditedPrompt: {
+    /** The report's number; the editor numbers its reports in order. */
+    seq: Schema.Number,
     value: Schema.String,
     cursor: Schema.Number,
     textChanged: Schema.Boolean,

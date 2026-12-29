@@ -2118,6 +2118,7 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
   switch (event._tag) {
     case "Edited":
       return ComposerMessage.EditedPrompt({
+        seq: event.seq,
         value: event.value,
         cursor: event.cursor,
         textChanged: event.textChanged,
@@ -2999,6 +3000,7 @@ const promptEditorArgs = (
   draftKey: storageKeyOf(props),
   value: model.draft,
   cursor: model.cursor,
+  editSeq: model.promptEditSeq,
   disabled: false,
   richText: model.settings.richText,
   autoFocus: props.autoFocus === true,
@@ -5177,6 +5179,56 @@ const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
     continuedTrigger: null,
     historyIndex: null,
   });
+
+/** The prompt editor's edit or caret move, in the draft or an open question's answer. */
+const takePromptEdit = (
+  $: ComposerStep,
+  {
+    value,
+    cursor,
+    textChanged,
+    selectionEnd,
+  }: { value: string; cursor: number; textChanged: boolean; selectionEnd?: number | undefined },
+) => {
+  const selection = selectionEnd === undefined ? undefined : { start: cursor, end: selectionEnd };
+  const question = openQuestion($.model, $.props);
+  if (question !== null) {
+    if (!answerTyping(question, $.props)) return $.model;
+    // apps/web's trigger follows the answer, so its `@` menu searches as the prompt's does.
+    const continued = textChanged
+      ? continuedTriggerAfterEdit(
+          { ...$.model, draft: question.customAnswer, cursor: question.draft.cursor },
+          value,
+          cursor,
+        )
+      : $.model.continuedTrigger;
+    const { commands, fields } = triggerSearches($, value, cursor, continued);
+    return (
+      textChanged
+        ? withdrawRestoredAnswer($, question, value, cursor).evolve({
+            selection,
+            menuIndex: 0,
+            continuedTrigger: continued,
+            ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger, continued),
+          })
+        : $.evolve({ questionDraft: { ...question.draft, cursor }, selection })
+    )
+      .evolve(fields)
+      .run(...commands);
+  }
+  if (!textChanged) return moveCaret($, cursor).evolve({ selection });
+  // Typing in the prompt returns focus from any open panel.
+  return writeDraft($, value, cursor, { typed: true }).evolve({
+    selection,
+    panel: "none",
+    ...triggerStateAfterEdit(
+      value,
+      cursor,
+      $.model.dismissedTrigger,
+      continuedTriggerAfterEdit($.model, value, cursor),
+    ),
+  });
+};
 
 /** A caret move without an edit, which can close a suggestion menu but never opens one. */
 const moveCaret = ($: ComposerStep, cursor: number) => {
@@ -9528,6 +9580,7 @@ export const ComposerNoDeps = ComposerDef.make({
       draft: saved?.text ?? "",
       cursor: saved === null ? null : saved.text.length,
       unsavedEdits: 0,
+      promptEditSeq: 0,
       attachments: saved?.attachments ?? [],
       previews: saved?.previews ?? {},
       fullImages: {},
@@ -9930,47 +9983,12 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (returned === undefined ? $.model : takeReturnedQuestions($, returned)),
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
-    EditedPrompt: ($, { value, cursor, textChanged, selectionEnd }) => {
-      const selection =
-        selectionEnd === undefined ? undefined : { start: cursor, end: selectionEnd };
-      const question = openQuestion($.model, $.props);
-      if (question !== null) {
-        if (!answerTyping(question, $.props)) return $.model;
-        // apps/web's trigger follows the answer, so its `@` menu searches as the prompt's does.
-        const continued = textChanged
-          ? continuedTriggerAfterEdit(
-              { ...$.model, draft: question.customAnswer, cursor: question.draft.cursor },
-              value,
-              cursor,
-            )
-          : $.model.continuedTrigger;
-        const { commands, fields } = triggerSearches($, value, cursor, continued);
-        return (
-          textChanged
-            ? withdrawRestoredAnswer($, question, value, cursor).evolve({
-                selection,
-                menuIndex: 0,
-                continuedTrigger: continued,
-                ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger, continued),
-              })
-            : $.evolve({ questionDraft: { ...question.draft, cursor }, selection })
-        )
-          .evolve(fields)
-          .run(...commands);
-      }
-      if (!textChanged) return moveCaret($, cursor).evolve({ selection });
-      // Typing in the prompt returns focus from any open panel.
-      return writeDraft($, value, cursor, { typed: true }).evolve({
-        selection,
-        panel: "none",
-        ...triggerStateAfterEdit(
-          value,
-          cursor,
-          $.model.dismissedTrigger,
-          continuedTriggerAfterEdit($.model, value, cursor),
-        ),
-      });
-    },
+    EditedPrompt: ($, edit) =>
+      // Even a refused report is taken, so the editor then shows the draft it was refused for.
+      $.combine(
+        ($) => $.evolve({ promptEditSeq: edit.seq }),
+        ($) => takePromptEdit($, edit),
+      ),
     TypedAwayFromPrompt: ($, { key }) => {
       const question = openQuestion($.model, $.props);
       if (question !== null) {

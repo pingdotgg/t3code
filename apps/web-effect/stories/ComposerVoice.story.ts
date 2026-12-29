@@ -49,6 +49,7 @@ import {
   shownToast,
   sentMessages,
   speak,
+  nextEditReport,
   submitRequested,
   threadComposerProps,
 } from "../testkit/ComposerHost.ts";
@@ -286,6 +287,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("Fix the bug now"));
       yield* play.mounted(MountPromptEditor, {
         _tag: "Edited",
+        seq: nextEditReport(),
         value: "Fix the bug now",
         cursor: 4,
         selectionEnd: 11,
@@ -299,6 +301,7 @@ it.effect(
       // A select-all is usually left over from copying the draft, so the transcript follows it.
       yield* play.mounted(MountPromptEditor, {
         _tag: "Edited",
+        seq: nextEditReport(),
         value: "Fix hello world now",
         cursor: 0,
         selectionEnd: 19,

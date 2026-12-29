@@ -167,7 +167,14 @@ describe("Composer question", () => {
         for (const pending of s.current.pending) s.keepPending(pending.command);
       };
       settle();
-      s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+      s.send(
+        ComposerMessage.EditedPrompt({
+          seq: 1,
+          value: "Maybe this",
+          cursor: 10,
+          textChanged: true,
+        }),
+      );
       s.send(
         ComposerMessage.ChoseFiles({
           files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
@@ -206,7 +213,14 @@ describe("Composer question", () => {
       settle();
       assert.deepStrictEqual(s.current.model.attachments, [existing]);
 
-      s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+      s.send(
+        ComposerMessage.EditedPrompt({
+          seq: 1,
+          value: "Maybe this",
+          cursor: 10,
+          textChanged: true,
+        }),
+      );
       settle();
       assert.deepStrictEqual(s.current.model.attachments, [existing]);
       assert.deepStrictEqual(s.current.model.questionAttachments, []);
