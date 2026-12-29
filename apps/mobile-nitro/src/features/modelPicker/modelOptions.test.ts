@@ -101,15 +101,6 @@ describe("buildModelOptions", () => {
     const config = {
       providers: [
         {
-          instanceId: "claudeAgent",
-          driver: "claudeAgent",
-          displayName: "Claude",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          models: [{ slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false }],
-        },
-        {
           instanceId: "codex",
           driver: "codex",
           displayName: "Codex",
@@ -121,6 +112,15 @@ describe("buildModelOptions", () => {
             { slug: "gpt-6", name: "GPT-6", minVersion: "1.2.0" },
             { slug: "gpt-6-mini", name: "GPT-6 Mini", minVersion: "1.2.0" },
           ],
+        },
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          displayName: "Claude",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false }],
         },
         {
           instanceId: "cursor",
@@ -142,9 +142,37 @@ describe("buildModelOptions", () => {
 
     const options = buildModelOptions(config, null, null);
     const groups = groupByProvider(options, config, null);
-    expect(groups.map((g) => g.providerKey)).toEqual(["claudeAgent", "codex"]);
+    expect(groups.map((g) => g.providerKey)).toEqual(["codex", "claudeAgent"]);
 
-    // Favorited gated model on a later provider opens on Favorites and shows its update notice.
+    // With no selection or favorites, skip a leading update-only provider for one with models.
+    expect(
+      resolveModelPickerRail({
+        railChoice: null,
+        config,
+        projectId: null,
+        groups,
+        options,
+        favoriteKeys: new Set(),
+        current: null,
+        selection: null,
+      }),
+    ).toBe("claudeAgent");
+
+    // When no provider has selectable models, still fall back to the update-only provider.
+    expect(
+      resolveModelPickerRail({
+        railChoice: null,
+        config,
+        projectId: null,
+        groups: groups.slice(0, 1),
+        options: [],
+        favoriteKeys: new Set(),
+        current: null,
+        selection: null,
+      }),
+    ).toBe("codex");
+
+    // Favorited gated model opens on Favorites and shows its update notice.
     const gatedFavoriteKeys = new Set(["codex:gpt-6"]);
     const favoritedGatedRail = resolveModelPickerRail({
       railChoice: null,

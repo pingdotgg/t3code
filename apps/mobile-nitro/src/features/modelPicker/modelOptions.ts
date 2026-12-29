@@ -271,6 +271,7 @@ export function resolveModelPickerRail(params: {
   return (
     current?.providerKey ??
     groups.find((group) => group.providerKey === selection?.instanceId)?.providerKey ??
+    groups.find((group) => group.models.length > 0)?.providerKey ??
     groups[0]?.providerKey ??
     "favorites"
   );
