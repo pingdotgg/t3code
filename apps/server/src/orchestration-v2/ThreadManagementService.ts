@@ -1589,9 +1589,10 @@ const make = Effect.gen(function* () {
       let questionPending = false;
       let cuts: OrchestrationV2Run[] = [];
       let unansweredCut: OrchestrationV2Run | undefined;
+      let submitted: OrchestrationV2Run | undefined;
       follow: while (input.runId !== undefined) {
         if (latest.output !== undefined) {
-          if (input.untilOutput === true) break;
+          submitted = latest;
           cuts = [];
         }
         if (wasCutOwingOutput(latest)) {
@@ -1631,7 +1632,7 @@ const make = Effect.gen(function* () {
         break;
       }
       if (questionPending) watchRecoveredQuestion(latest);
-      if (input.runId !== undefined && owesOutput(latest)) {
+      if (input.runId !== undefined && submitted === undefined && owesOutput(latest)) {
         latest = (yield* rerunWithOutput(followed)) ?? latest;
         followed.add(latest.id);
       }
@@ -1639,10 +1640,15 @@ const make = Effect.gen(function* () {
       const continuationPending =
         terminal && follows(latest) && (yield* orchestrator.restartContinuationPending(latest));
       const pending = questionPending || continuationPending;
+      // The work has ended, so a result given before its last continuation answers the wait.
+      const answering =
+        input.untilOutput === true && terminal && !pending && latest.output === undefined
+          ? (submitted ?? latest)
+          : latest;
       const run =
         input.runId === undefined
           ? latest
-          : withOwnLostWork(latest, (runId) => followed.has(runId));
+          : withOwnLostWork(answering, (runId) => followed.has(runId));
       if (continuationPending) watchContinuation(run);
       // The turn can end before an unread steer is requeued. Check ownership last so
       // a requeue committed during the delivery check cannot pass for a read steer.

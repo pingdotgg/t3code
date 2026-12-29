@@ -1170,11 +1170,19 @@ it.effect("waitForThread holds a cut run with a result while its continuation st
         }),
       ],
     });
-    const waiter = yield* threads.waitForThread(wait).pipe(Effect.forkChild);
-    yield* TestClock.adjust(15_000);
-    expect(yield* Fiber.join(waiter)).toMatchObject({
-      timedOut: true,
-      run: { id: continuation.id },
+    const untilOutput = { ...wait, untilOutput: true };
+    for (const input of [wait, untilOutput]) {
+      const waiter = yield* threads.waitForThread(input).pipe(Effect.forkChild);
+      yield* TestClock.adjust(15_000);
+      expect(yield* Fiber.join(waiter)).toMatchObject({
+        timedOut: true,
+        run: { id: continuation.id },
+      });
+    }
+    yield* sink.write({ events: [runEvent("done", "run.updated", continuation)] });
+    expect(yield* threads.waitForThread(untilOutput)).toMatchObject({
+      timedOut: false,
+      run: { id: cut.id, output: { value: { color: "Teal" } } },
     });
   }).pipe(Effect.provide(makeLayer())),
 );
