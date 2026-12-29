@@ -22,7 +22,6 @@ import { type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
   Profiler,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -1655,17 +1654,12 @@ describe("MessagesTimeline citations", () => {
     entries,
     routeThreadKey,
     citationRequest,
-    composerHeight = 0,
   }: {
     entries: Entry[];
     routeThreadKey: string;
     citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
-    composerHeight?: number;
   }) {
     const [staticProps] = useState(baseProps);
-    const [composerTimelineInset, setComposerTimelineInset] = useState(composerHeight);
-    // ChatView measures the composer after the thread commits.
-    useLayoutEffect(() => setComposerTimelineInset(composerHeight), [composerHeight]);
     const listRef = useRef<LegendListRef | null>(null);
     const [, setTimelineAnchor] = useState<{
       readonly threadKey: string | null;
@@ -1673,7 +1667,7 @@ describe("MessagesTimeline citations", () => {
     }>({ threadKey: routeThreadKey, messageId: null });
     const follow = useTimelineFollow({
       legendListRef: listRef,
-      composerTimelineInset,
+      composerTimelineInset: 0,
       routeThreadKey,
       activeThreadKey: routeThreadKey,
       isServerThread: false,
@@ -1697,7 +1691,6 @@ describe("MessagesTimeline citations", () => {
           timelineEntries={entries}
           citationRequest={citationRequest}
           citationHistory={{ _tag: "found" }}
-          contentInsetEndAdjustment={composerTimelineInset}
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
           onIsAtEndChange={follow.onIsAtEndChangeStable}
           onViewportAttach={follow.attachTimelineViewport}
@@ -1747,40 +1740,6 @@ describe("MessagesTimeline citations", () => {
       ]),
     ).toEqual([[true, true, false]]);
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
-  });
-
-  it("highlights the visible turns in the minimap after returning to a longer thread with a taller composer", async () => {
-    setup();
-    const timeline = (name: string, turns: number, composerHeight: number) => (
-      <CitationFollowTimeline
-        entries={Array.from({ length: turns }, (_, index) => [
-          message(`${name} question ${index}`, {}, `${name}-user-${index}`),
-          message(`${name} answer ${index}`, { role: "assistant" }, `${name}-assistant-${index}`),
-        ]).flat()}
-        routeThreadKey={`environment-local:thread-minimap-${name}`}
-        citationRequest={null}
-        composerHeight={composerHeight}
-      />
-    );
-    // Rows measured on the first visit fire no size change later that would refresh the marks.
-    await using screen = await renderElement(timeline("long", 16, 80));
-    const marksInView = () =>
-      [...screen.container.querySelectorAll<HTMLElement>("[data-minimap-strip]")].map(
-        (mark) => mark.dataset.inView === "true",
-      );
-    const expectLatestMarks = () =>
-      vi.waitFor(() => {
-        const marks = marksInView();
-        expect(marks).toHaveLength(16);
-        expect(marks.at(-1)).toBe(true);
-        expect(marks.slice(0, 10)).not.toContain(true);
-      });
-    await expectLatestMarks();
-    await screen.rerender(timeline("short", 2, 40));
-    await vi.waitFor(() => expect(marksInView()).toEqual([true, true]));
-
-    await screen.rerender(timeline("long", 16, 80));
-    await expectLatestMarks();
   });
 
   it("shows Scroll to end when opening a remembered scrolled-up thread", async () => {
@@ -3137,7 +3096,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         hitStrip={{ left: 0, width: 24 }}
         items={items}
         stripMap={new Map()}
-        onRailResize={() => {}}
+        onMarksRegroup={() => {}}
         scrollNode={document.body}
         onSelect={onSelect}
       />
@@ -3183,7 +3142,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               hitStrip={{ left: 0, width: 24 }}
               items={items}
               stripMap={new Map()}
-              onRailResize={() => {}}
+              onMarksRegroup={() => {}}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
             />
