@@ -134,6 +134,22 @@ describe("renderTablePng", () => {
     expect(pixels.at(lineSvg.left + 12, lineSvg.top + 12)).toEqual([80, 220, 120]);
   });
 
+  it("keeps the rotation of an open disclosure arrow", async () => {
+    const style = document.createElement("style");
+    style.textContent = ".t-svg-open { rotate: 90deg; }";
+    document.head.append(style);
+    using _cleanup = { [Symbol.dispose]: () => style.remove() };
+    using mounted = mountTable(
+      `<tr><td><svg class="t-svg-open" width="20" height="20" viewBox="0 0 20 20" style="display: block"><rect width="20" height="10" fill="rgb(255, 0, 0)"/></svg></td></tr>`,
+    );
+    const { table } = mounted;
+    const pixels = await readPng(await renderTablePng(table), table);
+    const { left, top } = table.querySelector("svg")!.getBoundingClientRect();
+    // A quarter turn moves the top half to the right.
+    expect(pixels.at(left + 15, top + 15)).toEqual([255, 0, 0]);
+    expect(pixels.at(left + 5, top + 5)).toEqual([...BACKDROP]);
+  });
+
   it("preserves color-scheme and custom properties on external sprite icons", async () => {
     const style = document.createElement("style");
     style.textContent = [
