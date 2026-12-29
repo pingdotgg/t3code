@@ -363,6 +363,9 @@ export const make = Effect.gen(function* () {
     },
   });
 
+  // A command that disconnects while waiting must not switch frontends later.
+  const frontendRequests = new Map<string, AbortController>();
+
   // Handled here, not in the renderer, so a broken custom page can still be replaced.
   const handleFrontend = Effect.fn("DesktopAppActivation.handleFrontend")(
     function* ({ action, requestId }: DesktopFrontendRequest) {
@@ -426,11 +429,18 @@ export const make = Effect.gen(function* () {
             ...address,
             platform: desktopEnvironment.platform,
             userId,
-            handle: (request) =>
-              request.type === "frontend"
-                ? runPromise(handleFrontend(request))
-                : broker.request(request),
-            cancel: (requestId) => broker.cancel(requestId),
+            handle: (request) => {
+              if (request.type !== "frontend") return broker.request(request);
+              const controller = new AbortController();
+              frontendRequests.set(request.requestId, controller);
+              return runPromise(handleFrontend(request), { signal: controller.signal }).finally(
+                () => frontendRequests.delete(request.requestId),
+              );
+            },
+            cancel: (requestId) => {
+              frontendRequests.get(requestId)?.abort();
+              broker.cancel(requestId);
+            },
             onReclaimError: (cause) =>
               void runPromise(
                 logWarning("failed to restore the desktop app control socket", { cause }),
