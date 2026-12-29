@@ -6,7 +6,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Base64 from "effect/encoding/Base64";
 
 import { pageAgent, type PageCommand, type PageResult } from "./pageAgent.ts";
 import {
@@ -16,6 +18,10 @@ import {
   executionFailure,
   fromApiError,
   fromPageResult,
+  jpegSize,
+  LIVE_JPEG_QUALITY,
+  LIVE_MAX_WIDTH,
+  type LivePicture,
   movedFailure,
   NO_DIAGNOSTICS,
   OPAQUE_ORIGIN,
@@ -115,6 +121,34 @@ const originOf = (url: string | undefined) => {
   return new URL(url).origin;
 };
 
+// Each picture is a capture the worker asks for, so they are taken slowly.
+const CAPTURE_INTERVAL_MS = 500;
+
+/** The capture as a picture no wider than a viewer needs. */
+const toLivePicture = (dataUrl: string) =>
+  Effect.tryPromise({
+    try: async (): Promise<LivePicture | undefined> => {
+      const jpeg = Result.getOrUndefined(Base64.decode(dataUrl.slice(dataUrl.indexOf(",") + 1)));
+      const size = jpeg === undefined ? undefined : jpegSize(jpeg);
+      if (jpeg === undefined || size === undefined) return undefined;
+      if (size.width <= LIVE_MAX_WIDTH) return { ...size, jpeg };
+      const width = LIVE_MAX_WIDTH;
+      const height = Math.max(1, Math.round((size.height * width) / size.width));
+      const bitmap = await createImageBitmap(
+        new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" }),
+      );
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext("2d")?.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+      const scaled = await canvas.convertToBlob({
+        type: "image/jpeg",
+        quality: LIVE_JPEG_QUALITY / 100,
+      });
+      return { width, height, jpeg: new Uint8Array(await scaled.arrayBuffer()) };
+    },
+    catch: (cause) => executionFailure(`The capture could not be read: ${String(cause)}`),
+  });
+
 // What the page's world hands back is the page's to shape, so it is read as untrusted.
 const decodeDiagnostics = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -192,25 +226,18 @@ export const layer = (api: WebExtensionApi) => {
     );
 
   /**
-   * A PNG data URL of the tab. Without `captureTab` (Safari) the capture is of whatever its
-   * window shows, so it counts only when the tab was the one showing all along: any tab that
-   * was switched to, or moved between windows, meanwhile may be what it shows.
+   * A data URL of what the tab's window shows, or undefined unless that was this tab throughout:
+   * the capture names a window, so any switch or move under it may have caught another tab.
    */
-  const captureOne = Effect.fnUntraced(function* (tabId: number) {
-    const captureTab = api.tabs.captureTab?.bind(api.tabs);
-    if (captureTab !== undefined) {
-      return yield* call("tabs.captureTab", () => captureTab(tabId, { format: "png" })).pipe(
-        Effect.mapError(fromApiError),
-      );
-    }
+  const captureShown = Effect.fnUntraced(function* (
+    tabId: number,
+    options: { format: "png" } | { format: "jpeg"; quality: number },
+  ) {
     const captureVisible = api.tabs.captureVisibleTab?.bind(api.tabs);
     if (captureVisible === undefined) {
       return yield* executionFailure("This browser cannot capture a tab.");
     }
     const showing = call("tabs.get", () => api.tabs.get(tabId)).pipe(Effect.mapError(fromApiError));
-    const notShowing = executionFailure(
-      "This browser captures only the tab its window shows. Ask the user to switch to the agent's tab, then retry.",
-    );
     let changed = false;
     const onChange = () => {
       changed = true;
@@ -230,14 +257,34 @@ export const layer = (api: WebExtensionApi) => {
         }),
     );
     const before = yield* showing;
-    if (!before.active) return yield* notShowing;
+    if (!before.active) return undefined;
     const dataUrl = yield* call("tabs.captureVisibleTab", () =>
-      captureVisible(before.windowId, { format: "png" }),
+      captureVisible(before.windowId, options),
     ).pipe(Effect.mapError(fromApiError));
     const after = yield* showing;
-    if (changed || !after.active || after.windowId !== before.windowId) return yield* notShowing;
-    return dataUrl;
+    return changed || !after.active || after.windowId !== before.windowId ? undefined : dataUrl;
   }, Effect.scoped);
+
+  /**
+   * A PNG data URL of the tab. Without `captureTab` (Safari) the capture is of whatever its
+   * window shows, so it counts only when the tab was the one showing all along: any tab that
+   * was switched to, or moved between windows, meanwhile may be what it shows.
+   */
+  const captureOne = Effect.fnUntraced(function* (tabId: number) {
+    const captureTab = api.tabs.captureTab?.bind(api.tabs);
+    if (captureTab !== undefined) {
+      return yield* call("tabs.captureTab", () => captureTab(tabId, { format: "png" })).pipe(
+        Effect.mapError(fromApiError),
+      );
+    }
+    const dataUrl = yield* captureShown(tabId, { format: "png" });
+    if (dataUrl === undefined) {
+      return yield* executionFailure(
+        "This browser captures only the tab its window shows. Ask the user to switch to the agent's tab, then retry.",
+      );
+    }
+    return dataUrl;
+  });
 
   // Each frame gets its own, so no frame of an agent tab blocks on a dialog either.
   const install = (tabId: number, native: boolean) =>
@@ -341,6 +388,30 @@ export const layer = (api: WebExtensionApi) => {
           onNone: () => NO_DIAGNOSTICS,
           onSome: capped,
         });
+      }),
+      watch: Effect.fnUntraced(function* (tabId) {
+        if (api.tabs.captureVisibleTab === undefined) {
+          return yield* executionFailure("This browser cannot capture what a window shows.");
+        }
+        // A page that has not changed captures to the same bytes, and is not read again.
+        let last: { readonly dataUrl: string; readonly picture: LivePicture } | undefined;
+        return {
+          intervalMs: CAPTURE_INTERVAL_MS,
+          next: Effect.gen(function* () {
+            const dataUrl = yield* captureShown(tabId, {
+              format: "jpeg",
+              quality: LIVE_JPEG_QUALITY,
+            });
+            if (dataUrl === undefined) return "hidden" as const;
+            if (last?.dataUrl === dataUrl) return last.picture;
+            const picture = yield* toLivePicture(dataUrl);
+            if (picture === undefined) {
+              return yield* executionFailure("The browser returned no picture of the tab.");
+            }
+            last = { dataUrl, picture };
+            return picture;
+          }),
+        };
       }),
       // The tab stays open as the user's own, and their page is theirs again.
       release: Effect.fnUntraced(function* (tabId) {

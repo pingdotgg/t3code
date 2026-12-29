@@ -161,7 +161,7 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
 ) {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const connected = (yield* broker.listExternalHosts(scope.environmentId)).flatMap(
-    ({ canOpen, tabs, productName, ...host }) => {
+    ({ canOpen, screencast: _screencast, tabs, productName, ...host }) => {
       if (!canOpen) return [];
       // A tab another thread has is that thread's, and is not shown to this one.
       const offered = tabs.flatMap(({ tabId, threadId, handedOver, url, title }) =>

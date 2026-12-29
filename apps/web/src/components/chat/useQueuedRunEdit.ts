@@ -14,14 +14,14 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextRecord,
-  EnvironmentContextRecord,
-  ResponseContextRecord,
+  MachineMentionRecord,
   OrchestrationMessageContext,
+  ResponseContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -121,7 +121,7 @@ interface QueuedRunEditContent {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly environmentContexts: ReadonlyArray<MachineMentionRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 

@@ -1,15 +1,24 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
-import { BUILTIN_BROWSER_HOST_ID } from "@t3tools/contracts/externalBrowser";
+import {
+  BUILTIN_BROWSER_HOST_ID,
+  externalBrowserStreamId,
+  isExternalBrowserTabId,
+} from "@t3tools/contracts/externalBrowser";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import {
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   type PreviewAutomationOpenInput,
   PreviewAutomationRecordingArtifact,
+  type PreviewAutomationRecordingArtifact as RecordingArtifact,
+  type PreviewAutomationRecordingCheckpointResult,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
+  type PreviewAutomationRecordingStartInput,
   type PreviewAutomationRecordingStatus,
   PreviewAutomationRecordingTransferError,
   type PreviewAutomationResizeResult,
@@ -33,8 +42,10 @@ import {
   invoke,
   invokeTargeted,
   navigate,
+  websiteIcon,
 } from "../../../preview/PreviewActions.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -43,6 +54,7 @@ import {
   forExternalBrowser,
   isLoopbackNavigation,
   listExternalHostsFor,
+  type PreviewHost,
   resolvePreviewHost,
 } from "./browserHost.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
@@ -131,6 +143,135 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   );
   const { uploadedAttachmentId: _uploadedAttachmentId, ...recording } = artifact;
   return { ...recording, id: finalId, path: finalPath };
+});
+
+// The user's browsers have no encoder of their own: this server records the live view they send.
+const externalRecordingPrefix = (threadId: ThreadId) => `preview:${threadId}:`;
+
+const LOW_FRAME_RATE_NOTE =
+  "This browser sends about two frames a second, and Safari none while another tab is in front, so the video is choppy. Tell the user if that matters.";
+
+const recordingFailure = (error: SurfaceProofRecorder.SurfaceProofRecordingError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.code === "not_active" || error.code === "limit_reached"
+        ? "invalid_request"
+        : "orchestration_error",
+    message: error.message,
+  });
+
+const recordingNotActive = () =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: "No recording is active for this tab.",
+  });
+
+/** The thread's recording of a tab in one of the user's browsers, when there is one. */
+const findExternalRecording = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  tabId: PreviewTabId | undefined,
+) {
+  const recorder = yield* Effect.serviceOption(SurfaceProofRecorder.SurfaceProofRecorder);
+  if (Option.isNone(recorder) || (tabId !== undefined && !isExternalBrowserTabId(tabId))) {
+    return undefined;
+  }
+  const prefix = externalRecordingPrefix(threadId);
+  const key =
+    tabId === undefined ? yield* recorder.value.findKeyByPrefix(prefix) : `${prefix}${tabId}`;
+  if (key === null || !(yield* recorder.value.hasActive(key))) return undefined;
+  return {
+    recorder: recorder.value,
+    key,
+    tabId: PreviewTabId.make(key.slice(prefix.length)),
+  };
+});
+
+const startExternalRecording = Effect.fnUntraced(function* (
+  host: Extract<PreviewHost, { readonly kind: "external" }>,
+  input: PreviewAutomationRecordingStartInput,
+) {
+  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+  const recorder = yield* Effect.serviceOption(SurfaceProofRecorder.SurfaceProofRecorder);
+  if (Option.isNone(recorder)) return undefined;
+  const { result: status } = yield* invoke<PreviewAutomationStatus>(
+    "status",
+    {},
+    undefined,
+    input.tabId,
+    host,
+  );
+  if (status.tabId === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "Open a tab with preview_open before recording.",
+    });
+  }
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const browser = (yield* broker.listExternalHosts(scope.environmentId)).find(
+    (candidate) => candidate.clientId === host.clientId,
+  );
+  // Being a viewer of the tab's live view is what makes the browser send it.
+  const started = yield* recorder.value
+    .startMediaHub({
+      key: `${externalRecordingPrefix(scope.thread.threadId)}${status.tabId}`,
+      threadId: scope.thread.threadId,
+      surface: "browser",
+      streamId: externalBrowserStreamId(host.clientId, status.tabId),
+      endsWithStream: true,
+      ...(input.title === undefined ? {} : { title: input.title }),
+    })
+    .pipe(Effect.mapError(recordingFailure));
+  return {
+    tabId: status.tabId,
+    recording: true,
+    startedAt: started.startedAt,
+    maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    ...(browser?.screencast === false ? { note: LOW_FRAME_RATE_NOTE } : {}),
+    ...websiteIcon(status.url),
+  };
+});
+
+const stopRecording = Effect.fnUntraced(function* (input: {
+  readonly tabId?: PreviewTabId | undefined;
+  readonly title?: string | undefined;
+}) {
+  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+  const { threadId } = scope.thread;
+  const { tabId, ...operationInput } = input;
+  const external = yield* findExternalRecording(threadId, tabId);
+  if (external !== undefined) {
+    const stopped = yield* external.recorder
+      .stop({
+        key: external.key,
+        ...(input.title === undefined ? {} : { title: input.title }),
+      })
+      .pipe(Effect.mapError(recordingFailure));
+    const artifact: RecordingArtifact = {
+      id: stopped.id,
+      tabId: external.tabId,
+      path: stopped.path,
+      mimeType: stopped.mimeType,
+      sizeBytes: stopped.sizeBytes,
+      createdAt: stopped.createdAt,
+      ...(stopped.title === undefined ? {} : { title: stopped.title }),
+      durationMs: stopped.durationMs,
+      ...(stopped.width === undefined ? {} : { width: stopped.width }),
+      ...(stopped.height === undefined ? {} : { height: stopped.height }),
+      ...(stopped.checkpoints.length === 0 ? {} : { checkpoints: stopped.checkpoints }),
+    };
+    return { artifact, toolIcon: undefined };
+  }
+  const host = yield* resolvePreviewHost(scope, { tabId });
+  if (host.kind === "external") return yield* recordingNotActive();
+  const response = yield* invoke<unknown>(
+    "recordingStop",
+    { ...operationInput, transferToEnvironment: true },
+    PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+    tabId,
+    host,
+  );
+  const artifact: RecordingArtifact = yield* claimPreviewRecording(threadId, response.result);
+  return { artifact, toolIcon: response.toolIcon };
 });
 
 const handlers = {
@@ -249,22 +390,87 @@ const handlers = {
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),
   preview_recording_start: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
-      Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
-    ),
-  ),
-  preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const { tabId, ...operationInput } = input;
-      const response = yield* invoke<unknown>(
-        "recordingStop",
-        { ...operationInput, transferToEnvironment: true },
-        PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-        tabId,
+      const host = yield* resolvePreviewHost(scope, { tabId: input.tabId });
+      if (host.kind === "external") {
+        const started = yield* startExternalRecording(host, input);
+        if (started !== undefined) return started;
+      }
+      const status = yield* invokeTargeted<PreviewAutomationRecordingStatus>(
+        "recordingStart",
+        input,
+        undefined,
+        host,
       );
-      const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
-      return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
+      return { ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES };
+    }),
+  ),
+  preview_recording_checkpoint: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const external = yield* findExternalRecording(scope.thread.threadId, input.tabId);
+      if (external === undefined) {
+        const host = yield* resolvePreviewHost(scope, { tabId: input.tabId });
+        if (host.kind === "external") return yield* recordingNotActive();
+        return yield* invokeTargeted<PreviewAutomationRecordingCheckpointResult>(
+          "recordingCheckpoint",
+          input,
+          undefined,
+          host,
+        );
+      }
+      const marked = yield* external.recorder
+        .checkpoint({
+          key: external.key,
+          title: input.title,
+          ...(input.status === undefined ? {} : { status: input.status }),
+          ...(input.detail === undefined ? {} : { detail: input.detail }),
+        })
+        .pipe(Effect.mapError(recordingFailure));
+      return { tabId: external.tabId, ...marked };
+    }),
+  ),
+  preview_recording_stop: McpToolAccess.actsAsCaller(({ showInChat, ...input }) =>
+    Effect.gen(function* () {
+      const { artifact, toolIcon } = yield* stopRecording(input);
+      const {
+        title: proofTitle,
+        durationMs,
+        width,
+        height,
+        checkpoints: rawCheckpoints,
+        ...baseArtifact
+      } = artifact;
+      const checkpoints = rawCheckpoints ?? [];
+      const shouldShowInChat =
+        showInChat !== false &&
+        (showInChat === true || proofTitle !== undefined || checkpoints.length > 0);
+      if (!shouldShowInChat) {
+        return {
+          ...artifact,
+          ...(toolIcon ? { toolIcon } : {}),
+        };
+      }
+      // Keep proof metadata only inside `recordingProof` so tool output never duplicates checkpoints.
+      const recordingProof = {
+        attachmentId: artifact.id,
+        mimeType: artifact.mimeType,
+        surface: "browser" as const,
+        ...(proofTitle !== undefined ? { title: proofTitle } : {}),
+        sizeBytes: artifact.sizeBytes,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
+        checkpoints,
+      };
+      return {
+        ...baseArtifact,
+        recordingProof,
+        message:
+          "Proof recording shown inline above your reply. Don't repeat every checkpoint in prose; reply briefly with only what the recording doesn't already show.",
+        ...(toolIcon ? { toolIcon } : {}),
+      };
     }),
   ),
 } satisfies Omit<McpToolAccess.Handlers<typeof PreviewToolkit.tools>, "preview_act">;

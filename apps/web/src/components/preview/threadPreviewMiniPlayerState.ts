@@ -48,6 +48,12 @@ export const useHeldSourceSize = create<{
   readonly source: PreviewMiniPlayerSourceSize;
 } | null>(() => null);
 
+// Until the computer stream reports its size, the floating computer assumes a laptop window.
+export const COMPUTER_DEFAULT_SOURCE_SIZE: PreviewMiniPlayerSourceSize = {
+  width: 1280,
+  height: 800,
+};
+
 const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
   Atom.withLabel("device-stream-screen:none"),
 );
@@ -128,6 +134,13 @@ export function useThreadPreviewCanvasSource(
       ? state.source
       : null,
   );
+  const computerSize = useStreamedSourceSize((state) =>
+    threadRef &&
+    source?.kind === "computer" &&
+    state?.key === streamedSourceKey(threadRef, "computer")
+      ? state.viewport
+      : null,
+  );
   if (!miniPlayer || !source || sourceKey === null) return null;
   if (source.kind === "browser" && !browser.snapshot) return null;
   return {
@@ -138,6 +151,8 @@ export function useThreadPreviewCanvasSource(
       heldSource ??
       (source.kind === "browser"
         ? browser.sourceSize
-        : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
+        : source.kind === "device"
+          ? resolveDeviceMiniPlayerSourceSize(source.platform, screen)
+          : (computerSize ?? COMPUTER_DEFAULT_SOURCE_SIZE)),
   };
 }

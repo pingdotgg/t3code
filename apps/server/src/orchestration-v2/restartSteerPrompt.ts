@@ -13,6 +13,10 @@ import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/serve
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  mentionsNativeApp,
+  type NativeAppMentionMachines,
+} from "@t3tools/shared/nativeAppMentions";
 import * as Effect from "effect/Effect";
 
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -27,12 +31,14 @@ type PromptPart = Parameters<typeof withMessageSenderNote>[0] &
 const promptPartText = (
   part: PromptPart,
   previousCreatedBy: PromptPart["createdBy"] | undefined,
+  machines: NativeAppMentionMachines | undefined,
 ) => {
   const text = withMessageSenderNote(
     part,
     projectComposerContextForProvider({
       text: part.text,
       records: part.context?.records ?? [],
+      machines,
     }),
   );
   return part.createdBy === "user" && previousCreatedBy === "agent"
@@ -54,6 +60,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly appMentionMachines: Effect.Effect<NativeAppMentionMachines | undefined>;
   }) {
     const { run, session } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -74,6 +81,11 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
     );
+    const machines = [...messages.values()].some((message) =>
+      mentionsNativeApp(message.context?.records ?? []),
+    )
+      ? yield* input.appMentionMachines
+      : undefined;
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
@@ -93,6 +105,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       const text = promptPartText(
         withMessageReferences(message, session, false),
         previous.createdBy,
+        machines,
       );
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
@@ -117,6 +130,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly appMentionMachines: Effect.Effect<NativeAppMentionMachines | undefined>;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -152,8 +166,11 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
+    const machines = promptMessages.some((part) => mentionsNativeApp(part.context?.records ?? []))
+      ? yield* input.appMentionMachines
+      : undefined;
     const promptText = promptMessages
-      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
+      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy, machines))
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {

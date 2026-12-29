@@ -9,7 +9,11 @@ import {
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
   PreviewAutomationRecordingArtifact,
+  PreviewAutomationRecordingCheckpointInput,
+  PreviewAutomationRecordingCheckpointResult,
+  PreviewAutomationRecordingStartInput,
   PreviewAutomationRecordingStatus,
+  PreviewAutomationRecordingStopInput,
   PreviewAutomationResizeInput,
   PreviewAutomationResizeResult,
   PreviewAutomationActBatchResult,
@@ -31,6 +35,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { RecordingProofOutputSchema } from "../recordingProofSchema.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -249,11 +254,12 @@ const PreviewWaitForTool = readonlyBrowserTool(
 
 const PreviewRecordingStartTool = safeBrowserTool(
   Tool.make("preview_recording_start", {
-    description: "Start recording the chosen tab.",
-    parameters: PreviewAutomationTabTargetInput,
+    description: "Start tab video. A title enables inline playback.",
+    parameters: PreviewAutomationRecordingStartInput,
     success: Schema.Struct({
       ...PreviewAutomationRecordingStatus.fields,
       maxSizeBytes: Schema.Int,
+      note: Schema.optional(Schema.String),
       ...presentationFields,
     }),
     failure: PreviewToolFailure,
@@ -261,12 +267,29 @@ const PreviewRecordingStartTool = safeBrowserTool(
   }).annotate(Tool.Title, "Start browser recording"),
 );
 
+const PreviewRecordingCheckpointTool = safeBrowserTool(
+  Tool.make("preview_recording_checkpoint", {
+    description: "Mark a verified step (default passed). Keep detail to one short line.",
+    parameters: PreviewAutomationRecordingCheckpointInput,
+    success: Schema.Struct({
+      ...PreviewAutomationRecordingCheckpointResult.fields,
+      ...presentationFields,
+    }),
+    failure: PreviewToolFailure,
+    dependencies,
+  }).annotate(Tool.Title, "Mark recording checkpoint"),
+);
+
 const PreviewRecordingStopTool = safeBrowserTool(
   Tool.make("preview_recording_stop", {
-    description:
-      "Stop recording the chosen tab. Returns a local path to the recording file (max 50 MiB).",
-    parameters: PreviewAutomationTabTargetInput,
-    success: Schema.Struct({ ...PreviewAutomationRecordingArtifact.fields, ...presentationFields }),
+    description: "Stop tab video (50 MiB max). Inline by default with title or checkpoints.",
+    parameters: PreviewAutomationRecordingStopInput,
+    success: Schema.Struct({
+      ...PreviewAutomationRecordingArtifact.fields,
+      recordingProof: Schema.optional(RecordingProofOutputSchema),
+      message: Schema.optional(Schema.String),
+      ...presentationFields,
+    }),
     failure: PreviewToolFailure,
     dependencies: [...dependencies, FileSystem.FileSystem, ServerConfig.ServerConfig],
   }).annotate(Tool.Title, "Stop browser recording"),
@@ -284,6 +307,7 @@ export const PreviewToolkit = Toolkit.make(
   PreviewEvaluateTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
+  PreviewRecordingCheckpointTool,
   PreviewRecordingStopTool,
 );
 
@@ -298,6 +322,7 @@ export const PreviewStandardToolkit = Toolkit.make(
   PreviewEvaluateTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
+  PreviewRecordingCheckpointTool,
   PreviewRecordingStopTool,
 );
 

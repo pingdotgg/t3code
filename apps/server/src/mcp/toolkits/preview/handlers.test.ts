@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Installs a fake ffmpeg so the proof encodes without libx264.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,6 +9,7 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { externalBrowserStreamId } from "@t3tools/contracts/externalBrowser";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import {
@@ -29,13 +31,17 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeFS from "node:fs";
 
 import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as PreviewActions from "../../../preview/PreviewActions.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as SurfaceMediaHub from "../../../surface/SurfaceMediaHub.ts";
+import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { withFakeFfmpeg } from "../../../../testkit/fakeFfmpeg.ts";
 import { liveThreadsLayer, threadRunLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
@@ -382,6 +388,87 @@ it.effect(
       expect(unsupported.message).toContain('browserHostId="builtin"');
       expect(unsupported.message).not.toContain("reconnecting");
     }).pipe(withThreadRun({})),
+);
+
+const callRecordingTool = Effect.fn(function* (
+  name: "preview_recording_start" | "preview_recording_checkpoint" | "preview_recording_stop",
+  input: object,
+) {
+  const toolkit = yield* PreviewStandardToolkit.pipe(Effect.provide(layerHandlers));
+  const results = yield* toolkit
+    .handle(name, input as never)
+    .pipe(Stream.unwrap, Stream.runCollect);
+  return results.at(-1)?.result;
+});
+
+it.effect("a tab in the user's browser is recorded here from its live view", () =>
+  withFakeFfmpeg(
+    Effect.gen(function* () {
+      const hub = yield* SurfaceMediaHub.SurfaceMediaHub;
+      const firefox = yield* connectRecordingHost(
+        "firefox-mac",
+        externalBrowser("Firefox on Mac", "Firefox"),
+        Effect.void,
+        { "ext:firefox-mac": "thread-1" },
+        false,
+      );
+      yield* callTool("preview_open", {
+        url: "https://example.com",
+        browserHostId: "firefox-mac",
+      });
+      const streamId = externalBrowserStreamId("firefox-mac", "ext:firefox-mac");
+      // A picture the browser sent before the recording started, as the live view keeps one.
+      yield* hub.publishImageFrame(
+        streamId,
+        { version: 1, surface: "browser", streamId, codec: "jpeg", width: 640, height: 400 },
+        new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      );
+      const viewers: number[] = [];
+      const released = yield* Deferred.make<void>();
+      yield* hub.onSubscribers(streamId, (count) => {
+        viewers.push(count);
+        if (count === 0) Deferred.doneUnsafe(released, Exit.void);
+      });
+
+      const started = yield* callRecordingTool("preview_recording_start", { title: "Checkout" });
+      expect(started).toMatchObject({ tabId: "ext:firefox-mac", recording: true });
+      expect(started).toHaveProperty("note");
+      yield* TestClock.adjust("2 seconds");
+      yield* callRecordingTool("preview_recording_checkpoint", { title: "Cart shows one item" });
+      yield* TestClock.adjust("1 second");
+      // The tab closes: the recording keeps what it has and stops watching.
+      yield* hub.endStream(streamId);
+      yield* Deferred.await(released);
+      expect(viewers).toEqual([1, 0]);
+      yield* TestClock.adjust("10 seconds");
+
+      const stopped = yield* callRecordingTool("preview_recording_stop", {});
+      expect(stopped).toMatchObject({
+        tabId: "ext:firefox-mac",
+        mimeType: "video/mp4",
+        recordingProof: {
+          surface: "browser",
+          title: "Checkout",
+          width: 640,
+          height: 400,
+          durationMs: 3000,
+          checkpoints: [{ title: "Cart shows one item", status: "passed", offsetMs: 2000 }],
+        },
+      });
+      const frames = NodeFS.readFileSync((stopped as { readonly path: string }).path, "utf8");
+      expect(frames).toContain("f_00000.jpg");
+      // The browser was only asked which tab is current; the video is made here.
+      expect(operations(firefox)).toEqual(["open", "status"]);
+    }).pipe(
+      Effect.provide(
+        SurfaceProofRecorder.layer.pipe(
+          Layer.provideMerge(SurfaceMediaHub.layer),
+          Layer.provideMerge(layerPlatform),
+        ),
+      ),
+      withThreadRun({}),
+    ),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

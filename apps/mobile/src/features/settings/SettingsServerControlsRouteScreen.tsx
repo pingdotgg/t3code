@@ -547,6 +547,32 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection title={gt`Computer use`}>
+                    <SettingsSwitchRow
+                      icon="square.grid.2x2"
+                      label={gt`Enable Computer Use`}
+                      subtitle={managedSubtitle(
+                        "enableCua",
+                        gt`Let agents inspect and drive native apps on this machine.`,
+                      )}
+                      value={uniform("enableCua")}
+                      disabled={disabledFor("enableCua")}
+                      onValueChange={(value) => write({ enableCua: value })}
+                    />
+                    <SettingsSwitchRow
+                      icon="link"
+                      label={gt`Allow linked environments`}
+                      subtitle={managedSubtitle(
+                        "allowRemoteComputerControl",
+                        gt`Let agents on other linked machines control native apps here with approval.`,
+                      )}
+                      value={uniform("allowRemoteComputerControl")}
+                      disabled={disabledFor("allowRemoteComputerControl") || !uniform("enableCua")}
+                      onValueChange={(value) => write({ allowRemoteComputerControl: value })}
+                    />
+                  </SettingsSection>
+                )}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 <SettingsSection
                   separated

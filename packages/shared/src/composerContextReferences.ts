@@ -16,6 +16,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { type NativeAppMentionMachines, nativeAppProviderHint } from "./nativeAppMentions.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -438,7 +439,10 @@ function formatElementDetails(element: ElementContextDetails): string[] {
   return lines;
 }
 
-export function formatComposerContextProviderPayload(record: KnownComposerContextRecord): string {
+export function formatComposerContextProviderPayload(
+  record: KnownComposerContextRecord,
+  machines?: NativeAppMentionMachines,
+): string {
   switch (record.kind) {
     case "image":
     case "file":
@@ -521,6 +525,12 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
       );
       return lines.join("\n");
     }
+    case "app":
+      return [
+        `name: ${record.name}`,
+        ...(record.bundleId !== undefined ? [`bundleId: ${record.bundleId}`] : []),
+        nativeAppProviderHint(record, machines),
+      ].join("\n");
     case "environment":
       return [
         `label: ${record.label}`,
@@ -534,22 +544,25 @@ function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
   record: ComposerContextRecord | undefined,
+  machines: NativeAppMentionMachines | undefined,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
   if (!record) return `${open} unavailable="true"/>`;
   const body =
     "payload" in record
       ? JSON.stringify(record.payload)
-      : formatComposerContextProviderPayload(record);
+      : formatComposerContextProviderPayload(record, machines);
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
+  machines?: NativeAppMentionMachines | undefined;
 }): string {
-  const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
+  const { text } = input;
+  const occurrences = collectComposerContextReferences(text);
+  if (occurrences.length === 0) return expandAssistantCitationsForProvider(text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
@@ -559,7 +572,7 @@ export function projectComposerContextForProvider(input: {
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
+    replaceComposerContextReferences(text, (occurrence) =>
       isExample(occurrence)
         ? occurrence.source
         : formatComposerContextProviderMarker(
@@ -579,6 +592,7 @@ export function projectComposerContextForProvider(input: {
       record?.kind ?? occurrence.kind,
       occurrence.contextId,
       record,
+      input.machines,
     );
     entries.push(entry);
   }

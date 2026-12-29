@@ -39,6 +39,7 @@ import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ComputerControlService from "../computer/ComputerControlService.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -49,11 +50,13 @@ import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ExternalBrowserGateway from "../preview/ExternalBrowserGateway.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
@@ -1287,6 +1290,187 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
   );
 });
 
+it.effect(
+  "offers Computer Use to outside clients while it is on, and their approvals go to the person there",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registryContext = yield* Layer.build(layerSessionRegistry);
+        const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+        const issued = yield* registry.issue({
+          threadId: ThreadId.make("thread-provider"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["orchestration"]),
+        });
+        const threadToken = issued.config.authorizationHeader.slice("Bearer ".length);
+        const clientScope = (linked: boolean): McpInvocationContext.McpInvocationScope => ({
+          environmentId,
+          requestNamespace: "client",
+          thread: undefined,
+          client: { sessionId: `linked-${linked}`, label: "Claude", access: "full-access", linked },
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        });
+        const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+        const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+        const settle = ComputerControlService.makeClientApprovals();
+        let acts = 0;
+        let links = 0;
+        const computer = {
+          takeSnapshot: (_caller: unknown, { app = "Notes" }: { readonly app?: string }) =>
+            settle(
+              { decision: "ask", reason: "" },
+              {
+                clientSessionId: "s",
+                target: app,
+                targetLabel: app,
+                tier: "view",
+                actionSummary: "look",
+              },
+            ).pipe(
+              Effect.as({
+                target: app,
+                generation: 1,
+                width: 1,
+                height: 1,
+                scaleFactor: 1,
+                elements: [],
+                captureDiagnostic: "ok",
+                capturedAt: "",
+              }),
+            ),
+          act: () => Effect.sync(() => ({ ok: true, completedCount: ++acts, generation: 1 })),
+        } as unknown as ComputerControlService.ComputerControlService["Service"];
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.layerComputerToolkit,
+        ).pipe(
+          Layer.provide(Layer.succeedContext(settingsContext)),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(Layer.succeedContext(registryContext)),
+          Layer.provide(Layer.succeed(ComputerControlService.ComputerControlService, computer)),
+          Layer.provide(
+            Layer.succeed(
+              ExternalBrowserGateway.ExternalBrowserGateway,
+              {} as ExternalBrowserGateway.ExternalBrowserGateway["Service"],
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(PeerLinks.PeerLinks, {
+              names: Effect.sync(() => Array.from({ length: links }, () => ({}))),
+            } as unknown as PeerLinks.PeerLinks["Service"]),
+          ),
+          Layer.provide(
+            Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+              authenticate: (request) =>
+                Effect.succeed(
+                  request.headers.authorization === "Bearer outside"
+                    ? clientScope(false)
+                    : request.headers.authorization === "Bearer linked"
+                      ? clientScope(true)
+                      : undefined,
+                ),
+            }),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const rpc = (
+          token: string,
+          method: string,
+          params: { readonly name?: string; readonly [key: string]: unknown },
+          capabilities: object = { elicitation: { form: {} } },
+        ) =>
+          httpClient
+            .post("/mcp", {
+              headers: {
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${token}`,
+                "mcp-method": method,
+                ...(params.name === undefined ? {} : { "mcp-name": params.name }),
+                "mcp-protocol-version": "2026-07-28",
+              },
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method,
+                  params: {
+                    ...params,
+                    _meta: {
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": capabilities,
+                      "io.modelcontextprotocol/clientInfo": { name: "mcp-test", version: "1.0.0" },
+                    },
+                  },
+                }),
+                "application/json",
+              ),
+            })
+            .pipe(
+              Effect.flatMap((response) => response.json),
+              Effect.map(
+                (body) =>
+                  (body as { readonly result?: { readonly tools?: ReadonlyArray<McpSchema.Tool> } })
+                    .result,
+              ),
+            );
+        const listed = (token: string) =>
+          rpc(token, "tools/list", {}).pipe(
+            Effect.map((result) => result?.tools?.map(({ name }) => name).toSorted()),
+          );
+        const shared = [
+          "computer_act",
+          "computer_app",
+          "computer_handoff",
+          "computer_snapshot",
+          "computer_status",
+        ];
+        const local = [...shared, "computer_record"].toSorted();
+
+        expect(yield* listed("outside")).toEqual([]);
+        expect(yield* listed(threadToken)).toEqual([]);
+        expect(yield* listed("linked")).toEqual(shared);
+        links = 1;
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* listed("outside")).toEqual([]);
+        expect(yield* listed(threadToken)).toEqual(shared);
+        yield* settings.updateSettings({ enableCua: true });
+        expect(yield* listed("outside")).toEqual(local);
+        expect(yield* listed(threadToken)).toEqual(local);
+        expect(yield* listed("linked")).toEqual(shared);
+
+        const snapshot = { name: "computer_snapshot", arguments: { app: "Notes" } };
+        expect(yield* rpc("outside", "tools/call", snapshot, {})).toMatchObject({ isError: true });
+        const asked = yield* rpc("outside", "tools/call", snapshot);
+        expect(asked).toMatchObject({
+          resultType: "input_required",
+          requestState: "view notes",
+        });
+        const reply = (action: string) =>
+          rpc("outside", "tools/call", {
+            ...snapshot,
+            requestState: "view notes",
+            inputResponses: { "computer-approval": { action } },
+          });
+        expect(yield* reply("cancel")).toMatchObject({ isError: true });
+        expect(yield* reply("accept")).toMatchObject({ isError: false });
+
+        // Answering a request repeats the call, so the look after an action never makes one.
+        const act = yield* rpc("outside", "tools/call", {
+          name: "computer_act",
+          arguments: { app: "Mail", snapshot: true, actions: [{ kind: "wait", ms: 1 }] },
+        });
+        expect(act).toMatchObject({
+          isError: false,
+          structuredContent: { snapshotError: expect.stringContaining("computer_snapshot") },
+        });
+        expect(acts).toBe(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("gives outside clients an upload URL on the origin their request reached", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2089,6 +2273,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_close",
         "device_list",
         "device_open",
+        "device_record",
         "device_screenshot",
         "oversized_budget_tool",
         "preview_open",
@@ -2210,6 +2395,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_close",
         "device_list",
         "device_open",
+        "device_record",
         "device_screenshot",
         "oversized_budget_tool",
         "preview_open",

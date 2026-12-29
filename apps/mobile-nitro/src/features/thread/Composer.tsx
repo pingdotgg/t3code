@@ -1829,6 +1829,10 @@ export const Composer = memo(function Composer(props: {
       });
       return;
     }
+    if (record?.kind === "app") {
+      void showAlert(record.name, m(msg("Desktop app")));
+      return;
+    }
     const token = reference ? undefined : collectComposerInlineTokens(`${source} `)[0];
     const path =
       record?.kind === "mention" ? record.path : token?.type === "mention" ? token.value : null;
