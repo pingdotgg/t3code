@@ -38,6 +38,10 @@ export interface SharedThreads {
   readonly unread: ReadonlyArray<UnreadSharedThreads>;
 }
 
+/** By this client's clock, so environments compare. Older ones don't say, and go last. */
+const linkEndMs = ({ environmentId, expiresAt }: SharedThread) =>
+  expiresAt === undefined ? 0 : Date.parse(expiresAt) - toServerClock(environmentId, 0);
+
 /**
  * The shared threads of several environments as one list, the newest link first. Environments that
  * are off, offline, too old to list them or closed to this client are left out.
@@ -94,14 +98,7 @@ export function createSharedThreadsAtom(input: {
           });
         }
       }
-      // Each environment's own list has this order already; older ones don't say when links end.
-      threads.sort((left, right) =>
-        (right.expiresAt ?? "") < (left.expiresAt ?? "")
-          ? -1
-          : (right.expiresAt ?? "") > (left.expiresAt ?? "")
-            ? 1
-            : 0,
-      );
+      threads.sort((left, right) => linkEndMs(right) - linkEndMs(left));
       return { threads, unread };
     }).pipe(Atom.withLabel(`client:shared-threads:${ids}`)),
   );
