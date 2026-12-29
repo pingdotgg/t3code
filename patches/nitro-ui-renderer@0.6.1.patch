@@ -826,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d281feb1b 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -862,7 +862,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -18,34 +32,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -18,37 +32,58 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var onApplied: (any Callback<(), Void>)?
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
@@ -927,15 +927,25 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func setAnchorItemId(_ id: String?, alignment: CGFloat) {
-@@ -61,6 +95,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
++    if id != nil { readingPlace = nil }
+     anchorAlignment = alignment
+     anchorId = id
+     setNeedsLayout()
+@@ -60,10 +95,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+   }
  
    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++    readingPlace = nil
      anchorId = nil
 +    touchedRowId = nil
    }
  
    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-@@ -71,14 +106,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
++    readingPlace = nil
+     anchorId = nil
+     return true
+   }
+@@ -71,14 +109,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -954,7 +964,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,31 +124,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,31 +127,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -998,10 +1008,11 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -123,23 +156,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -122,24 +158,38 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+       : frame.width - contentPadding.left - contentPadding.right
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
-     crossAxisSize = nextCrossAxisSize
+-    crossAxisSize = nextCrossAxisSize
 -    if flowLayout.sectionInset != contentPadding {
 -      flowLayout.sectionInset = contentPadding
 -    }
@@ -1012,7 +1023,16 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 -        : CGSize(width: crossAxisSize, height: estimatedItemSize)
 -      if estimate != previousEstimate {
 -        flowLayout.estimatedItemSize = estimate
--      }
++    if crossAxisChanged, crossAxisSize > 0 {
++      if isDecelerating { setContentOffset(contentOffset, animated: false) }
++      if let place = readingPlace, let frame = rowFrame(of: place.itemId) {
++        if place.width == crossAxisSize, !restoresReadingPlace { readingPlace?.rowHeight = frame.height }
++      } else {
++        readingPlace = currentReadingPlace()
+       }
++      restoresReadingPlace = true
++    }
++    crossAxisSize = nextCrossAxisSize
 +    let estimateChanged = self.estimatedItemSize != estimatedItemSize
 +    self.estimatedItemSize = estimatedItemSize
 +    self.contentPadding = contentPadding
@@ -1038,7 +1058,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +224,475 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1127,6 +1147,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +      super.layoutSubviews()
 +      passes += 1
 +    }
++    if passes < 3, !isUpdating { restoresReadingPlace = false }
 +    heldRow = refreshedHeldRow() ?? rowToHold()
 +  }
 +
@@ -1144,8 +1165,14 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  /// must not move away from the finger. Never the first row, which can be the "load earlier" control.
 +  private var touchedRowId: String?
 +
++  override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
++    readingPlace = nil
++    return super.accessibilityScroll(direction)
++  }
++
 +  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
 +    let view = super.hitTest(point, with: event)
++    if view != nil, event?.type == .touches { readingPlace = nil }
 +    if view != nil, event?.type == .touches, anchorsToEnd, !isUpdating {
 +      let row = indexPathForItem(at: point).flatMap { $0.item > 0 ? $0 : nil }
 +      touchedRowId = row.flatMap { diffableDataSource.itemIdentifier(for: $0) }
@@ -1175,6 +1202,41 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  private struct HeldPosition {
 +    let itemId: String
 +    let offsetFromViewport: CGFloat
++  }
++
++  private struct ReadingPlace {
++    let itemId: String
++    let width: CGFloat
++    var rowHeight: CGFloat
++    let offsetInRow: CGFloat
++    let holdLineInRow: CGFloat
++  }
++
++  private var readingPlace: ReadingPlace?
++  private var restoresReadingPlace = false
++
++  private var composerInset: CGFloat { anchorsToEnd ? adjustedContentInset.bottom : 0 }
++
++  private func rowFrame(of itemId: String) -> CGRect? {
++    diffableDataSource.indexPath(for: itemId)
++      .flatMap { collectionViewLayout.layoutAttributesForItem(at: $0)?.frame }
++  }
++
++  private func currentReadingPlace() -> ReadingPlace? {
++    guard !isHorizontal, !isPinnedToEnd, !isTracking, !isReordering, anchorId == nil, let heldRow,
++      heldPosition() != nil else { return nil }
++    return ReadingPlace(
++      itemId: heldRow.itemId, width: crossAxisSize, rowHeight: heldRow.end - heldRow.start,
++      offsetInRow: position - heldRow.start - composerInset, holdLineInRow: holdLine - heldRow.start)
++  }
++
++  private func readingPosition() -> CGFloat? {
++    guard restoresReadingPlace, let place = readingPlace, place.rowHeight > 0,
++      let frame = rowFrame(of: place.itemId) else { return nil }
++    if place.width == crossAxisSize { return frame.minY + place.offsetInRow + composerInset }
++    let lineWithinRow = min(max(place.holdLineInRow, 0), place.rowHeight)
++    let line = lineWithinRow * frame.height / place.rowHeight + place.holdLineInRow - lineWithinRow
++    return frame.minY + line - (holdLine - position)
 +  }
 +
 +  private var position: CGFloat { isHorizontal ? contentOffset.x : contentOffset.y }
@@ -1235,6 +1297,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +    } else if isPinnedToEnd {
 +      guard !isScrolling, contentSize.height > 0 else { return false }
 +      target = endOffset
++    } else if !isScrolling, let reading = readingPosition() {
++      target = min(endOffset, max(restPosition, reading))
 +    } else if let start, isUpdating || !isScrolling {
 +      var held = position
 +      if let indexPath = diffableDataSource.indexPath(for: start.itemId),
@@ -1262,6 +1326,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +
 +  public func scrollToEnd(animated: Bool) {
 +    guard !isHorizontal else { return }
++    readingPlace = nil
 +    anchorId = nil
 +    pinnedToEnd = true
 +    setContentOffset(CGPoint(x: contentOffset.x, y: endOffset), animated: animated)
@@ -1479,7 +1544,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      layoutIfNeeded()
    }
  
-@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +700,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1506,7 +1571,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
    }
  
-@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +717,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1520,7 +1585,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +761,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -2517,16 +2582,22 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -3,4 +3,6 @@
+@@ -1,7 +1,9 @@
+ package com.margelo.nitro.renderer
+ 
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
-@@ -32,3 +34,15 @@
+ import com.margelo.nitro.core.Callback
+@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
+   }
+ 
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2542,6 +2613,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.k
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
