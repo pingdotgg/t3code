@@ -121,9 +121,28 @@ export function preserveReadingPosition(
     });
   });
   scroller.addEventListener("scroll", capture, { passive: true });
-  scroller.addEventListener("input", capture);
+  // Typing fires input, then selectionchange for the same caret. Measure it once.
+  let typedCaret: { node: Node | null; offset: number } | null = null;
+  const captureInput = () => {
+    capture();
+    const selection = scroller.isContentEditable ? document.getSelection() : null;
+    typedCaret = selection?.isCollapsed
+      ? { node: selection.anchorNode, offset: selection.anchorOffset }
+      : null;
+  };
+  scroller.addEventListener("input", captureInput);
   const captureSelection = () => {
-    if (document.activeElement === scroller) capture();
+    if (document.activeElement !== scroller) return;
+    const typed = typedCaret;
+    typedCaret = null;
+    const selection = typed && document.getSelection();
+    if (
+      selection?.isCollapsed &&
+      selection.anchorNode === typed?.node &&
+      selection.anchorOffset === typed.offset
+    )
+      return;
+    capture();
   };
   if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   const interrupt = () => {
@@ -142,7 +161,7 @@ export function preserveReadingPosition(
     stop();
     if (frame !== null) view.cancelAnimationFrame(frame);
     scroller.removeEventListener("scroll", capture);
-    scroller.removeEventListener("input", capture);
+    scroller.removeEventListener("input", captureInput);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
     scroller.removeEventListener("touchmove", interrupt);
