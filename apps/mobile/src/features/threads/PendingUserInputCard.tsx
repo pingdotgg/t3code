@@ -40,11 +40,12 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
+  deriveQuestionTextMaxHeight,
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
-import { deriveQuestionTextMaxHeight } from "./pendingUserInputLayout";
+import { QUESTION_CARD_SPACING } from "./pendingUserInputLayout";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -144,7 +145,7 @@ function QuestionLayout(props: {
   const answersHeight = useSharedValue(0);
   const textStyle = useAnimatedStyle(() => ({
     maxHeight: deriveQuestionTextMaxHeight({
-      cardMaxHeight: cardMaxHeight.value,
+      cardMaxHeight: cardMaxHeight.value - QUESTION_CARD_SPACING,
       footerHeight: footerHeight.value,
       answersHeight: answersHeight.value,
       hasNext,

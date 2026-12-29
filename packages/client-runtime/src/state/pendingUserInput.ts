@@ -191,3 +191,19 @@ export function buildPendingUserInputAnswers(
 
   return Object.fromEntries(entries);
 }
+
+const NEXT_QUESTION_PEEK = 40;
+
+/** Give answers their measured height while reserving 40% for a long question. */
+export function deriveQuestionTextMaxHeight(input: {
+  /** Inner card height after padding, borders and gaps. */
+  readonly cardMaxHeight: number;
+  readonly footerHeight: number;
+  readonly answersHeight: number;
+  readonly hasNext: boolean;
+}): number {
+  "worklet";
+  const available =
+    input.cardMaxHeight - input.footerHeight - (input.hasNext ? NEXT_QUESTION_PEEK : 0);
+  return Math.max(80, available * 0.4, available - input.answersHeight);
+}

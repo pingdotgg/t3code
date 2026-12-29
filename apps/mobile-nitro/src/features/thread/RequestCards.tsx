@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  deriveQuestionTextMaxHeight,
+  isPendingUserInputOptionSelected,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -632,12 +635,10 @@ const COMPOSER_RESERVE = 96;
 const MIN_CARD_HEIGHT = 200;
 // Card padding, border and the gaps around the question text and the footer.
 const QUESTION_CARD_SPACING = 56;
-const QUESTION_TEXT_MIN_HEIGHT = 80;
-const NEXT_QUESTION_PEEK = 40;
 
 const CardMaxHeightContext = createContext(0);
 
-/** A long question scrolls in the room its answers leave, so they stay in view. */
+/** Keep the question scrollable while its answers stay in view. */
 function QuestionLayout(props: {
   readonly text: React.ReactNode;
   readonly footer: React.RefObject<ViewRef | null>;
@@ -647,12 +648,14 @@ function QuestionLayout(props: {
   const { footer } = props;
   const cardMaxHeight = useContext(CardMaxHeightContext);
   const answers = useRef<ViewRef>(null);
-  const [reserved, setReserved] = useState(0);
+  const [answersHeight, setAnswersHeight] = useState(0);
+  const [footerHeight, setFooterHeight] = useState(0);
   // Nitro views report no layout events, so read the native frames after each commit.
   const measure = useCallback(() => {
     const frame = requestAnimationFrame(() => {
       if (answers.current === null || footer.current === null) return;
-      setReserved(answers.current.getFrame().height + footer.current.getFrame().height);
+      setAnswersHeight(answers.current.getFrame().height);
+      setFooterHeight(footer.current.getFrame().height);
     });
     return () => cancelAnimationFrame(frame);
   }, [footer]);
@@ -664,13 +667,12 @@ function QuestionLayout(props: {
         isNestedScrollingEnabled
         layout={{
           flex: undefined,
-          maxHeight: Math.max(
-            QUESTION_TEXT_MIN_HEIGHT,
-            cardMaxHeight -
-              reserved -
-              QUESTION_CARD_SPACING -
-              (props.hasNext ? NEXT_QUESTION_PEEK : 0),
-          ),
+          maxHeight: deriveQuestionTextMaxHeight({
+            cardMaxHeight: cardMaxHeight - QUESTION_CARD_SPACING,
+            footerHeight,
+            answersHeight,
+            hasNext: props.hasNext,
+          }),
         }}
       >
         <ScrollViewContent>{props.text}</ScrollViewContent>

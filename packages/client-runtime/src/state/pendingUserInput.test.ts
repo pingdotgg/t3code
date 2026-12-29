@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  deriveQuestionTextMaxHeight,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
@@ -158,5 +159,27 @@ describe("buildPendingUserInputAnswers", () => {
         scope,
       }),
     ).toBeNull();
+  });
+});
+
+describe("deriveQuestionTextMaxHeight", () => {
+  const card = { cardMaxHeight: 500, footerHeight: 60, hasNext: false };
+
+  it("keeps a long question readable alongside four tall answers", () => {
+    expect(deriveQuestionTextMaxHeight({ ...card, answersHeight: 400 })).toBe(176);
+  });
+
+  it("leaves all short answers visible and uses the rest for the question", () => {
+    expect(deriveQuestionTextMaxHeight({ ...card, answersHeight: 150 })).toBe(290);
+  });
+
+  it("excludes the next question preview before splitting the space", () => {
+    expect(deriveQuestionTextMaxHeight({ ...card, hasNext: true, answersHeight: 500 })).toBe(160);
+  });
+
+  it("keeps the existing minimum when the keyboard leaves little room", () => {
+    expect(deriveQuestionTextMaxHeight({ ...card, cardMaxHeight: 220, answersHeight: 400 })).toBe(
+      80,
+    );
   });
 });
