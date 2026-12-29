@@ -5,7 +5,10 @@ import {
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
-import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  createLinkedThreadTitleAtoms,
+  createPeerLinkEnvironmentAtoms,
+} from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -22,6 +25,10 @@ import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const linkedThreadTitleAtom = createLinkedThreadTitleAtoms({
+  peerLinks: peerLinkEnvironment,
+  presentations: environmentPresentations,
+});
 
 const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>

@@ -232,6 +232,7 @@ it.effect("reads a linked environment's thread only for a client that may read t
       WS_METHODS.peerLinksSubscribeThread,
       WS_METHODS.peerLinksThreadHistoryPage,
       WS_METHODS.peerLinksThreadItem,
+      WS_METHODS.peerLinksThreadTitle,
       WS_METHODS.peerLinksNames,
     ] as const;
     const group = WsRpcGroup.omit(
@@ -259,6 +260,7 @@ it.effect("reads a linked environment's thread only for a client that may read t
           read.push(threadId);
           return { item: null };
         }),
+      [WS_METHODS.peerLinksThreadTitle]: () => Effect.succeed({ title: "On the box" }),
       // A thread link resolves to the linked environment by its name.
       [WS_METHODS.peerLinksNames]: () =>
         Effect.succeed({ links: [{ environmentId: input.environmentId, label: "Box" }] }),
@@ -293,6 +295,9 @@ it.effect("reads a linked environment's thread only for a client that may read t
         Effect.flip,
       ),
     ).toMatchObject(refused);
+    expect(yield* outsider[WS_METHODS.peerLinksThreadTitle](input).pipe(Effect.flip)).toMatchObject(
+      refused,
+    );
     expect(read).toEqual([]);
     expect(yield* outsider[WS_METHODS.peerLinksNames]({}).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthOrchestrationReadScope,

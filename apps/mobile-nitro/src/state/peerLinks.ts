@@ -9,6 +9,7 @@ import {
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
 import {
+  createLinkedThreadTitleAtoms,
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/peerLinks";
@@ -33,6 +34,10 @@ import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const linkedThreadTitleAtom = createLinkedThreadTitleAtoms({
+  peerLinks: peerLinkEnvironment,
+  presentations: environmentPresentations,
+});
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);

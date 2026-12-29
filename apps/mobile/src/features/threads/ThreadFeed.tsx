@@ -3320,6 +3320,7 @@ function UserMessageContent(props: UserMessageContentProps) {
       hasThreadLinks(props.text) ? props.environmentId : null,
       linkedThreadEnvironmentIds(props.text, props.environmentId),
     ),
+    props.context?.records,
   );
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers, props.reply);

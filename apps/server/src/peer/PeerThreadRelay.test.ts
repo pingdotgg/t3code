@@ -64,7 +64,10 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { linkThreadStream: true });
+const box = descriptorOf("environment-box", "Box", {
+  linkThreadStream: true,
+  linkThreadTitle: true,
+});
 const boxThread = ThreadId.make("thread:box");
 const boxItem = TurnItemId.make("item:box");
 const input = { environmentId: box.environmentId, threadId: boxThread };
@@ -227,6 +230,7 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
         items: [],
       });
       expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
+      expect(yield* a.relay.title(input)).toEqual({ title: "On the box" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

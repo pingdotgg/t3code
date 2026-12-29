@@ -27,7 +27,15 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import type {
+  EnvironmentConnectionPhase,
+  EnvironmentServerConfig,
+} from "../connection/presentation.ts";
+import {
+  createLinkedThreadTitleAtoms,
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -170,6 +178,36 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   lastError: null,
   expiresAt: DateTime.makeUnsafe("2026-12-20T00:00:00.000Z"),
   ...overrides,
+});
+
+it("asks the link for a title only without a connection of the client's own", () => {
+  const via = EnvironmentId.make("via");
+  const ref = { environmentId: EnvironmentId.make("linked"), threadId: v2ThreadId };
+  const phase = Atom.make<EnvironmentConnectionPhase | undefined>("connected");
+  const configs = Atom.make<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>(new Map());
+  const serverWith = (capabilities: object) =>
+    new Map([[via, { environment: { capabilities } } as EnvironmentServerConfig]]);
+  let asked = 0;
+  const answer = Atom.make(() => {
+    asked += 1;
+    return AsyncResult.success({ title: "Release plan" });
+  });
+  const title = createLinkedThreadTitleAtoms({
+    peerLinks: { threadTitle: () => answer },
+    presentations: { connectionPhaseAtom: () => phase, serverConfigsAtom: configs },
+  })(via, ref);
+  const registry = AtomRegistry.make();
+  registry.mount(title);
+  registry.set(configs, serverWith({ peerLinks: true, linkThreadTitle: true }));
+  expect(registry.get(title)).toBeNull();
+  // A server from before the title read is not asked.
+  registry.set(configs, serverWith({ peerLinks: true }));
+  registry.set(phase, undefined);
+  expect(registry.get(title)).toBeNull();
+  expect(asked).toBe(0);
+  registry.set(configs, serverWith({ peerLinks: true, linkThreadTitle: true }));
+  expect(registry.get(title)).toBe("Release plan");
+  registry.dispose();
 });
 
 describe("linkThroughRoutes", () => {

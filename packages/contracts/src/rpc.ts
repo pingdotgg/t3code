@@ -38,8 +38,10 @@ import {
   PeerLinkSummary,
   PeerLinkThreadHistoryInput,
   PeerLinkSubscribeThreadInput,
+  PeerLinkThreadInput,
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
+  PeerLinkThreadTitle,
 } from "./peerLink.ts";
 import {
   ChatGptReconnectProfileInput,
@@ -678,6 +680,7 @@ export const WS_METHODS = {
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
   peerLinksThreadItem: "peerLinks.threadItem",
+  peerLinksThreadTitle: "peerLinks.threadTitle",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
@@ -1172,6 +1175,13 @@ const WsPeerLinksThreadHistoryPageRpc = Rpc.make(WS_METHODS.peerLinksThreadHisto
 const WsPeerLinksThreadItemRpc = Rpc.make(WS_METHODS.peerLinksThreadItem, {
   payload: PeerLinkThreadItemInput,
   success: OrchestrationV2RpcSchemas.getTurnItem.output,
+  error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
+});
+
+/** A linked environment's thread by name only, for a mention of it. */
+const WsPeerLinksThreadTitleRpc = Rpc.make(WS_METHODS.peerLinksThreadTitle, {
+  payload: PeerLinkThreadInput,
+  success: PeerLinkThreadTitle,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
 });
 
@@ -2874,6 +2884,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksSubscribeThreadRpc,
   WsPeerLinksThreadHistoryPageRpc,
   WsPeerLinksThreadItemRpc,
+  WsPeerLinksThreadTitleRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,

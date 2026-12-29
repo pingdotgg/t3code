@@ -21,7 +21,7 @@ import { readPreparedConnection } from "../../state/session";
 import { useEnvironmentConnected, useEnvironmentSaved } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
-import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
+import { useLinkedEnvironmentLabel, useLinkedThreadTitle } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
@@ -82,6 +82,7 @@ export function MarkdownThreadLink(props: {
       own: saved ? { connected } : undefined,
       linked: linkedLabel !== undefined,
     }) === "linked";
+  const linkedTitle = useLinkedThreadTitle(linked ? props.environmentId : null, writtenRef);
   const reachable = saved && !linked;
   const lookup = useEnvironmentQuery(
     written === null && reachable
@@ -111,7 +112,7 @@ export function MarkdownThreadLink(props: {
   const remote = useThreadLinkShellSummary(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
   if (linked && linkedLabel !== undefined) {
-    const knownTitle = props.label ?? written?.title ?? null;
+    const knownTitle = linkedTitle ?? props.label ?? written?.title ?? null;
     const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
     return (
       <SharedTooltipTrigger

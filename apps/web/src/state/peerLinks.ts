@@ -7,11 +7,13 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
 import {
+  createLinkedThreadTitleAtoms,
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent } from "react";
@@ -27,6 +29,23 @@ import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+const linkedThreadTitleAtom = createLinkedThreadTitleAtoms({
+  peerLinks: peerLinkEnvironment,
+  presentations: environmentPresentations,
+});
+const NO_LINKED_TITLE_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.withLabel("peer-links:linked-thread-title:none"),
+);
+
+/** The current title of a thread only `viaEnvironmentId`'s link reaches, or null. */
+export const useLinkedThreadTitle = (
+  viaEnvironmentId: EnvironmentId | null,
+  ref: ScopedThreadRef,
+): string | null =>
+  useAtomValue(
+    viaEnvironmentId === null ? NO_LINKED_TITLE_ATOM : linkedThreadTitleAtom(viaEnvironmentId, ref),
+  );
 
 /** Each environment's link list as the settings list loads it, in the order of the ids. */
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
