@@ -232,7 +232,7 @@ export function ThemeEditorSheet(props: {
       onCloseRequest={askToClose}
       confirm={{ label: gt`Save`, onPress: () => void save() }}
     >
-      <SheetFormScrollView ref={scroll}>
+      <SheetFormScrollView ref={scroll} saving={saving}>
         <ListSection
           separated
           problem={problem?.appearance === null ? m(problem.message) : undefined}

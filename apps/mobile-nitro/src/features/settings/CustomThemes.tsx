@@ -21,25 +21,31 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
-import { startThemeEditor } from "./themeEditor.ts";
 
 /**
  * Adds or replaces a theme, and with `select` uses it where it has a palette. Rejects when it could
- * not be stored; the list is then as it was.
+ * not be stored, and takes back only what it changed itself: other picks can be made meanwhile.
  */
 export async function saveCustomTheme(theme: ThemeDefinition, select: boolean): Promise<void> {
-  const { customThemes, lightThemeId, darkThemeId } = readPreferences();
-  const before = { customThemes, lightThemeId, darkThemeId };
+  const before = readPreferences();
+  const patch = customThemesPatch(
+    before,
+    withMobileTheme(before.customThemes, theme),
+    select ? theme : undefined,
+  );
   try {
-    await savePreferences(
-      customThemesPatch(
-        readPreferences(),
-        withMobileTheme(customThemes, theme),
-        select ? theme : undefined,
-      ),
-    );
+    await savePreferences(patch);
   } catch (cause) {
-    void savePreferences(before).catch(() => undefined);
+    const now = readPreferences();
+    const replaced = before.customThemes.find(({ id }) => id === theme.id);
+    const undo = {
+      customThemes: now.customThemes.flatMap((saved) =>
+        saved !== theme ? [saved] : replaced === undefined ? [] : [replaced],
+      ),
+      ...(now.lightThemeId === patch.lightThemeId ? { lightThemeId: before.lightThemeId } : {}),
+      ...(now.darkThemeId === patch.darkThemeId ? { darkThemeId: before.darkThemeId } : {}),
+    };
+    void savePreferences(undo).catch(() => undefined);
     throw cause;
   }
 }
@@ -84,8 +90,7 @@ export function CustomThemeMenu(props: { readonly theme: ThemeDefinition }) {
           void removeCustomTheme(props.theme);
           return;
         }
-        startThemeEditor(props.theme);
-        navigation.navigate("ThemeEditor");
+        navigation.navigate("ThemeEditor", { themeId: props.theme.id });
       }}
     />
   );
@@ -166,8 +171,7 @@ export function AddThemeCard() {
             void addThemeFrom(id === "file" ? "file" : "clipboard");
             return;
           }
-          startThemeEditor(null);
-          navigation.navigate("ThemeEditor");
+          navigation.navigate("ThemeEditor", { themeId: null });
         }}
       />
     </View>

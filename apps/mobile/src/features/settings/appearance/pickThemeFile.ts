@@ -2,7 +2,7 @@ import { MAX_THEME_FILE_BYTES } from "@t3tools/client-runtime/theme-editor";
 import { getMessages, msg } from "gt-react-native";
 
 import { beginForegroundHandoff } from "../../../lib/foreground-handoff";
-import { removeDocumentPickerCacheFiles } from "../../../lib/composerImages";
+import { removePickerCacheFiles } from "../../../lib/composerImages";
 
 /** The chosen file's text, or null when the picker was cancelled. */
 export async function pickThemeFile(): Promise<{
@@ -28,6 +28,6 @@ export async function pickThemeFile(): Promise<{
     const { File } = await import("expo-file-system");
     return { name: file.name, text: await new File(file.uri).text() };
   } finally {
-    await removeDocumentPickerCacheFiles([file.uri]);
+    await removePickerCacheFiles([file.uri]);
   }
 }

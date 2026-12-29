@@ -4,16 +4,16 @@ import {
   setThemeDraftAdvanced,
   setThemeDraftColor,
   type ThemeDraft,
+  themeDraft,
   themeDraftProblem,
   themeDraftSections,
   themeFromDraft,
 } from "@t3tools/client-runtime/theme-editor";
 import { customMobileThemeId, type MobileThemeAppearance } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
-import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -26,8 +26,8 @@ import { themeFor, useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import { saveCustomTheme } from "./CustomThemes.tsx";
-import { themeEditorAtom, updateThemeDraft } from "./themeEditor.ts";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
+import { useGuardedDraft } from "./useGuardedDraft.ts";
 
 function DraftPreview(props: {
   readonly draft: ThemeDraft;
@@ -52,19 +52,19 @@ function DraftPreview(props: {
 
 /** Creates a theme, or changes one: two colors that shape the rest, or every color. */
 export function ThemeEditorScreen() {
-  const editor = useAtomValue(themeEditorAtom);
-  return editor === null ? (
-    <SettingsPage>{null}</SettingsPage>
-  ) : (
-    <ThemeForm draft={editor.draft} changed={editor.draft !== editor.initial} />
-  );
-}
-
-function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolean }) {
-  const { draft, changed } = props;
+  const { themeId } = useRoute().params as SettingsRoutes["ThemeEditor"];
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  const [opened] = useState(() =>
+    themeDraft(customThemes.find((theme) => theme.id === themeId) ?? null),
+  );
+  const { draft, setDraft, leave } = useGuardedDraft({
+    key: `theme:${themeId ?? ""}`,
+    initial: opened,
+    changed: (current) => current !== opened,
+    reopen: () => navigation.push("ThemeEditor", { themeId }),
+  });
   const active = useTheme().appearance;
   const [appearance, setAppearance] = useState<MobileThemeAppearance>(() =>
     draft.appearances.includes(active) ? active : (draft.appearances[0] ?? "light"),
@@ -74,31 +74,6 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   // While it saves, the new theme is already in the list and would clash with its own draft.
   const problem = attempted && !saving ? themeDraftProblem(draft, customThemes) : null;
-
-  const leaving = useRef(false);
-  useLayoutEffect(() => {
-    if (!changed) return;
-    return navigation.addListener("beforeRemove", (event) => {
-      if (leaving.current) return;
-      const { action } = event.data;
-      // UIKit reports the swipe only once the sheet is gone, so Keep editing opens it again on the
-      // draft, which is still there.
-      const closed = Platform.OS === "ios" && action.type === "POP";
-      if (!closed) event.preventDefault();
-      void showAlert(m(msg("Discard changes?")), m(msg("Your unsaved changes will be lost.")), [
-        { title: m(msg("Keep editing")), style: "cancel" },
-        { title: m(msg("Discard changes")), style: "destructive" },
-      ]).then((choice) => {
-        if (choice === 1) {
-          if (closed) return;
-          leaving.current = true;
-          navigation.dispatch(action);
-        } else if (closed) {
-          navigation.navigate("ThemeEditor");
-        }
-      });
-    });
-  }, [changed, navigation, m]);
 
   const save = async () => {
     if (saving) return;
@@ -119,12 +94,12 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
       void showAlert(m(msg("Could not save the theme.")), errorDisplayMessage(cause, m) ?? "");
       return;
     }
-    leaving.current = true;
-    navigation.goBack();
+    leave();
   };
 
   return (
-    <View layout={{ flex: 1 }}>
+    // Saving takes a moment: no edit gets in that the closing form would lose, and nothing dims.
+    <View layout={{ flex: 1 }} isUserInteractionEnabled={!saving}>
       <NavigationBar
         itemStyle="standard"
         title={{
@@ -143,14 +118,12 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
             defaultValue={draft.name}
             verbatim
             placeholder={m(msg("e.g. Rosewood"))}
-            onChange={(name) => updateThemeDraft((current) => ({ ...current, name }))}
+            onChange={(name) => setDraft((current) => ({ ...current, name }))}
           />
           <ToggleRow
             title={m(msg("Edit every color"))}
             value={draft.advanced}
-            onChange={(advanced) =>
-              updateThemeDraft((current) => setThemeDraftAdvanced(current, advanced))
-            }
+            onChange={(advanced) => setDraft((current) => setThemeDraftAdvanced(current, advanced))}
           />
         </GroupedSection>
         <View key="preview" layout={{ gap: 16 }}>
@@ -169,7 +142,8 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
         {themeDraftSections(draft, appearance).map((section, index) => (
           <GroupedSection
             key={index === 0 ? "colors" : section.id}
-            {...(section.title === null ? {} : { title: m(section.title) })}
+            // Always titled, so the first rows stay in place as the other colors come and go.
+            title={m(section.title ?? msg("Colors"))}
             separated
             problem={
               index === 0 && problem?.appearance === appearance ? m(problem.message) : undefined
@@ -177,15 +151,13 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
           >
             {section.fields.map((field) => (
               <ColorRow
-                key={`${appearance}:${draft.advanced}:${field.role}`}
+                key={field.role}
                 label={m(field.label)}
                 value={field.value}
                 showsValue
                 onPick={(color) => {
                   if (color === undefined) return;
-                  updateThemeDraft((current) =>
-                    setThemeDraftColor(current, appearance, field.role, color),
-                  );
+                  setDraft((current) => setThemeDraftColor(current, appearance, field.role, color));
                 }}
               />
             ))}
