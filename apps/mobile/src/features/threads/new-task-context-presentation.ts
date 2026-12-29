@@ -2,9 +2,9 @@ import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
-import { msg, select, part } from "gt-react-native";
+import { mSource, msg, select, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerDraftWorkspaceSelection } from "../../state/use-composer-drafts";
 
 type WorkspaceMode = "local" | "worktree";
@@ -36,7 +36,7 @@ export function resolveNewTaskWorkspaceLabel(
     readonly workspaceMode: WorkspaceMode;
     readonly worktreePath: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.workspaceMode === "worktree") {
     return resolve(msg("New worktree"));
@@ -63,12 +63,10 @@ export function resolveNewTaskLocalWorkspaceSelection(input: {
   readonly branches: ReadonlyArray<{
     readonly name: string;
     readonly current: boolean;
-    readonly worktreePath?: string | null;
   }>;
-  readonly projectCwd: string;
 }): {
   readonly branch: string | null;
-  readonly worktreePath: string | null;
+  readonly worktreePath: null;
   readonly awaitsCurrentBranch: boolean;
 } {
   const currentBranch = input.branches.find((branch) => branch.current) ?? null;
@@ -80,13 +78,11 @@ export function resolveNewTaskLocalWorkspaceSelection(input: {
     };
   }
 
+  // The current branch is checked out in the project itself. Its path is the repository's root,
+  // which a project in a subfolder must not start in.
   return {
     branch: currentBranch.name,
-    worktreePath: resolveNewTaskBranchWorktreePath({
-      workspaceMode: "local",
-      projectCwd: input.projectCwd,
-      branchWorktreePath: currentBranch.worktreePath,
-    }),
+    worktreePath: null,
     awaitsCurrentBranch: false,
   };
 }
@@ -98,7 +94,7 @@ export function resolveNewTaskBranchLabel(
     readonly workspaceMode: WorkspaceMode;
     readonly pullRequestReference?: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.workspaceMode === "worktree" && input.pullRequestReference) {
     const parsed = sourceControlClients.parseChangeRequestUrl(input.pullRequestReference);
@@ -179,7 +175,6 @@ export function fillNewTaskWorkspaceBranch(input: {
   if (!selection.followsCurrentCheckout || input.projectCwd === null) return selection;
   const local = resolveNewTaskLocalWorkspaceSelection({
     branches: input.branches.filter((branch) => !branch.isRemote),
-    projectCwd: input.projectCwd,
   });
   return local.awaitsCurrentBranch
     ? selection

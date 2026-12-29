@@ -1,8 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import "~/index.css";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
@@ -148,3 +149,24 @@ it.each(["pointerup"])(
     ]);
   },
 );
+
+it("lets Tab and Shift+Tab leave the screen while input is unavailable", async () => {
+  using input = setup();
+  await using screen = await render(
+    <>
+      <button type="button">Before</button>
+      {input.view()}
+      <button type="button">After</button>
+    </>,
+    options,
+  );
+  await act(() => input.configure(true));
+  await expect.element(screen.getByText("Input disconnected", { exact: true })).toBeVisible();
+  const deviceScreen = screen.getByRole("application");
+  deviceScreen.element().focus();
+  await userEvent.tab();
+  await expect.element(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  deviceScreen.element().focus();
+  await userEvent.tab({ shift: true });
+  await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+});

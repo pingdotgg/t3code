@@ -27,15 +27,28 @@ describe("adf", () => {
     const document = markdownToAdf(MARKDOWN);
     expect(adfToMarkdown(document)).toBe(MARKDOWN);
     // https://github.com/pingdotgg/t3code/pull/38003#issuecomment-7101618257
-    expect(document.content?.find((node) => node.type === "taskList")?.content).toMatchObject([
+    const checklist = document.content?.find((node) => node.type === "taskList");
+    expect(checklist?.content).toMatchObject([
       { type: "taskItem", attrs: { state: "DONE" }, content: [{ text: "shipped" }] },
       { type: "taskItem", attrs: { state: "TODO" }, content: [{ text: "review" }] },
     ]);
+    const taskIds = [
+      checklist?.attrs?.["localId"],
+      ...(checklist?.content ?? []).map((item) => item.attrs?.["localId"]),
+    ];
+    expect(new Set(taskIds).size).toBe(taskIds.length);
   });
 
   it("reads what markdown cannot say as text and reports it as unwritable", () => {
     const text = (value: string) => ({ type: "text", text: value });
     const paragraph = (value: string) => ({ type: "paragraph", content: [text(value)] });
+    const table = (...rows: string[][]) => ({
+      type: "table",
+      content: rows.map((cells) => ({
+        type: "tableRow",
+        content: cells.map((type) => ({ type, content: [paragraph("value")] })),
+      })),
+    });
     const mention = { type: "mention", attrs: { id: "1", text: "@Theo" } };
     const card = { type: "inlineCard", attrs: { url: "https://acme.atlassian.net/browse/ENG-1" } };
     const status = { type: "status", attrs: { text: "In Progress", color: "blue" } };
@@ -96,6 +109,8 @@ describe("adf", () => {
       { ...text("2"), marks: [{ type: "subsup", attrs: { type: "sup" } }] },
       { ...paragraph("centred"), marks: [{ type: "alignment", attrs: { align: "center" } }] },
       mergedHeader,
+      table(["tableCell", "tableCell"]),
+      table(["tableHeader", "tableHeader"], ["tableHeader", "tableCell"]),
       { type: "tableCell", attrs: { rowspan: 2 }, content: [paragraph("tall")] },
     ];
     expect(lossy.filter((node) => !hasUnwritableContent({ type: "doc", content: [node] }))).toEqual(

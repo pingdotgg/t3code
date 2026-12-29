@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
@@ -104,6 +104,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   dialog: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
+        dialogId: Schema.optional(Schema.String),
         type: Schema.String,
         message: Schema.String,
         defaultValue: Schema.String,
@@ -148,6 +149,7 @@ export type PreviewAutomationStatus = typeof PreviewAutomationStatus.Type;
 
 export const PreviewAutomationDialogInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
+  dialogId: Schema.optional(Schema.String),
   accept: Schema.Boolean,
   promptText: Schema.optional(Schema.String),
   authChallengeId: Schema.optional(Schema.String),

@@ -246,6 +246,11 @@ export function hasUnwritableContent(document: unknown): boolean {
   return (
     UNWRITABLE.has(document.type) ||
     merged(document) ||
+    // Markdown tables always write the first row as headers and all later rows as data.
+    (document.type === "table" &&
+      children(document).some((row, index) =>
+        children(row).some((cell) => cell.type !== (index === 0 ? "tableHeader" : "tableCell")),
+      )) ||
     // A table cell is written back as one paragraph.
     ((document.type === "tableCell" || document.type === "tableHeader") &&
       (children(document).length > 1 ||
@@ -325,8 +330,9 @@ const paragraph = (node: Mdast, lead = ""): AdfNode => ({
   content: [...text(lead, []), ...(node.children ?? []).flatMap((child) => toInline(child, []))],
 });
 
-/** Where the node starts in the markdown: unique within the document, as Jira asks of task ids. */
-const localId = (node: Mdast) => `task-${node.position?.start.offset ?? 0}`;
+/** Jira asks for task ids unique within the document; a list and its first item start at the same offset. */
+const localId = (kind: "list" | "item", node: Mdast) =>
+  `task-${kind}-${node.position?.start.offset ?? 0}`;
 
 /** Every item a box with a single line of text: what a Jira task list holds. */
 function isChecklist(node: Mdast): boolean {
@@ -371,10 +377,10 @@ function toBlocks(node: Mdast, nested: boolean): AdfNode[] {
         return [
           {
             type: "taskList",
-            attrs: { localId: localId(node) },
+            attrs: { localId: localId("list", node) },
             content: (node.children ?? []).map((item): AdfNode => ({
               type: "taskItem",
-              attrs: { localId: localId(item), state: item.checked ? "DONE" : "TODO" },
+              attrs: { localId: localId("item", item), state: item.checked ? "DONE" : "TODO" },
               content: paragraph(item.children![0]!).content ?? [],
             })),
           },

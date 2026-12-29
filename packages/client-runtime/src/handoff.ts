@@ -1,12 +1,11 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
@@ -14,6 +13,7 @@ import {
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
+import { resolveModelShortName } from "./providerClients.ts";
 import type { ThreadStructure } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
@@ -59,14 +59,25 @@ export function resolvePendingHandoff(
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
-  const source = providers.find((provider) => provider.instanceId === from.instanceId);
-  const target = providers.find((provider) => provider.instanceId === selection.instanceId);
-  const needsHandoff =
-    from.instanceId !== selection.instanceId &&
-    (source?.continuation?.groupKey === undefined ||
-      source.driver !== target?.driver ||
-      source.continuation.groupKey !== target.continuation?.groupKey);
-  return needsHandoff ? { from: [from], to: selection } : null;
+  return canContinueConversation(from.instanceId, selection.instanceId, providers)
+    ? null
+    : { from: [from], to: selection };
+}
+
+/** Whether `to` resumes a conversation held by `from`, instead of starting its own. */
+export function canContinueConversation(
+  from: ProviderInstanceId,
+  to: ProviderInstanceId,
+  providers: ReadonlyArray<ServerProvider>,
+): boolean {
+  if (from === to) return true;
+  const source = providers.find((provider) => provider.instanceId === from);
+  const target = providers.find((provider) => provider.instanceId === to);
+  return (
+    source?.continuation?.groupKey !== undefined &&
+    source.driver === target?.driver &&
+    source.continuation.groupKey === target.continuation?.groupKey
+  );
 }
 
 export function resolveHandoffEndpoints(
@@ -135,6 +146,30 @@ export function resolveModelSwitchChange(
   return modelChanged || effort ? { modelChanged, effort } : null;
 }
 
+/**
+ * The note under the message that switched models, such as `GPT-5 → Mini` or `Medium → High`,
+ * or null when the switch changed nothing visible.
+ */
+export function resolveModelSwitchLabel(
+  modelSwitch: OrchestrationV2ModelSwitch,
+  providers: ReadonlyArray<ServerProvider>,
+  displayModelName: (model: ServerProviderModel, provider: ServerProvider | undefined) => string = (
+    model,
+    provider,
+  ) => resolveModelShortName(model, provider?.driver) ?? model.name,
+): string | null {
+  const change = resolveModelSwitchChange(modelSwitch, providers);
+  if (change === null) return null;
+  const nameOf = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return model ? displayModelName(model, provider) : selection.model;
+  };
+  const describe = (selection: ModelSelection, effort: string | undefined) =>
+    [change.modelChanged ? nameOf(selection) : null, effort].filter(Boolean).join(" ");
+  return `${describe(modelSwitch.from, change.effort?.from)} → ${describe(modelSwitch.to, change.effort?.to)}`;
+}
+
 /** The composer's reasoning control for the model; stated values only when the catalog lacks it. */
 function resolveEffort(
   selection: ModelSelection,
@@ -142,10 +177,9 @@ function resolveEffort(
 ): { readonly value: string; readonly label: string } | undefined {
   const model = models?.find((candidate) => candidate.slug === selection.model);
   if (model === undefined) {
-    // Pi states its effort as `thinking`; the catalog would otherwise mark it a reasoning control.
-    const value = [...REASONING_EFFORT_OPTION_IDS, "thinking"]
-      .map((id) => getModelSelectionStringOptionValue(selection, id))
-      .find((candidate) => candidate !== undefined);
+    const value = REASONING_EFFORT_OPTION_IDS.map((id) =>
+      getModelSelectionStringOptionValue(selection, id),
+    ).find((candidate) => candidate !== undefined);
     return value === undefined ? undefined : { value, label: statedEffortLabel(value) };
   }
   const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);

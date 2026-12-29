@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 
 import {
   createBrowseNavigationCoordinator,
@@ -157,6 +157,21 @@ describe("filesystem browse model", () => {
       name: "\u{1f1fa}\u{1f1f8} ",
       isComplete: false,
     });
+    // Accents fold like the visible list, but a name spelled as typed wins.
+    expect(getFilesystemBrowseTabCompletion([entry("Café")], "cafe")).toEqual({
+      name: "Café",
+      isComplete: true,
+    });
+    expect(
+      getFilesystemBrowseTabCompletion([entry("Café-a"), entry("Cafe\u0301-b")], "cafe"),
+    ).toEqual({
+      name: "Café-",
+      isComplete: false,
+    });
+    expect(getFilesystemBrowseTabCompletion([entry("cafe-old"), entry("Café")], "cafe")).toEqual({
+      name: "cafe-old",
+      isComplete: true,
+    });
   });
 });
 
@@ -198,5 +213,14 @@ describe("browse entry filtering", () => {
     expect(names("t3c")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("tcd")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("xyz")).toEqual([]);
+  });
+
+  it("matches across NFD and NFC spellings of a name", () => {
+    const decomposed = [{ name: "Cafe\u0301", fullPath: "~/Cafe\u0301" }];
+    const composed = [{ name: "Caf\u00e9", fullPath: "~/Caf\u00e9" }];
+    expect(filterFilesystemBrowseEntries(decomposed, "caf\u00e9").visibleEntries).toEqual(
+      decomposed,
+    );
+    expect(filterFilesystemBrowseEntries(composed, "cafe\u0301").visibleEntries).toEqual(composed);
   });
 });

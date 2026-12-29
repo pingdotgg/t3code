@@ -3,13 +3,14 @@ import { ChevronDownIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { useState, type ReactNode } from "react";
+import { textDirection } from "../../textDirection";
 import type {
   SourceControlDiscoveryResult,
   SourceControlProviderAuth,
   SourceControlProviderDiscoveryItem,
-  VcsDriverKind,
   VcsDiscoveryItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type { VcsDriverKind } from "@t3tools/contracts/vcs";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
@@ -31,8 +32,8 @@ import {
 } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
 import { IssueTrackerSettings } from "./IssueTrackerSettings";
@@ -52,7 +53,10 @@ import { useSearchableSetting, sourceControlHostSettingsSearchId } from "./setti
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderName,
+} from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -83,7 +87,7 @@ function isVcsNotReady(item: VcsDiscoveryItem | SourceControlProviderDiscoveryIt
 
 function authPresentation(
   auth: SourceControlProviderAuth,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly label: string;
   readonly badge: "secondary" | null;
@@ -167,12 +171,13 @@ function itemSummary({
   readonly authAccount: string | null;
   readonly resolve: MessageResolver;
 }) {
+  const name = sourceControlProviderName(item.kind, item.label);
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
   if (isVcsNotReady(item)) {
     return (
       <span>
         <T>
-          Support for <Var>{item.label}</Var> is coming soon.
+          Support for <Var>{name}</Var> is coming soon.
         </T>
       </span>
     );
@@ -227,7 +232,7 @@ function itemSummary({
         <span>
           {optionLabel(auth.detail) ?? (
             <T>
-              Every <Var>{item.label}</Var> host is turned off.
+              Every <Var>{name}</Var> host is turned off.
             </T>
           )}
         </span>
@@ -238,8 +243,8 @@ function itemSummary({
       return (
         <span>
           <T>
-            <Var>{item.label}</Var> is not authenticated on this server. Sign in or configure
-            credentials using the{" "}
+            <Var>{name}</Var> is not authenticated on this server. Sign in or configure credentials
+            using the{" "}
             <code className="rounded bg-muted px-1 py-px text-2xs">
               <Var>{item.executable}</Var>
             </code>{" "}
@@ -252,7 +257,7 @@ function itemSummary({
     return (
       <span>
         <T>
-          Could not verify <Var>{item.label}</Var>. <Var>{authDetail ?? installHint}</Var>
+          Could not verify <Var>{name}</Var>. <Var>{authDetail ?? installHint}</Var>
         </T>
       </span>
     );
@@ -281,6 +286,7 @@ function DiscoveryItemRow({
 }) {
   const messages = useMessages();
   const gt = useGT();
+  const name = sourceControlProviderName(item.kind, item.label);
   const version = optionLabel(item.version);
   const auth = isProviderDiscoveryItem(item) ? item.auth : null;
   const authStatus = auth ? authPresentation(auth, messages) : null;
@@ -307,7 +313,7 @@ function DiscoveryItemRow({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SourceControlItemMark item={item} />
-              <span className="truncate text-sm font-medium text-foreground">{item.label}</span>
+              <span className="truncate text-sm font-medium text-foreground">{name}</span>
               {version ? <code className="text-xs text-muted-foreground">{version}</code> : null}
               {isVcsNotReady(item) ? (
                 <Badge variant="warning" size="sm">
@@ -331,7 +337,7 @@ function DiscoveryItemRow({
                 variant="ghost-muted"
                 onClick={() => setIsExpanded((open) => !open)}
                 aria-expanded={isExpanded}
-                aria-label={gt`Toggle ${{ label: item.label }} details`}
+                aria-label={gt`Toggle ${{ label: name }} details`}
               >
                 <ChevronDownIcon
                   className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
@@ -345,7 +351,7 @@ function DiscoveryItemRow({
                     checked={offered.checked}
                     disabled={offered.disabled}
                     onCheckedChange={offered.onChange}
-                    aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
+                    aria-label={gt`Offer ${{ label: name }} when adding or publishing a project`}
                   />
                 }
                 label={
@@ -358,7 +364,7 @@ function DiscoveryItemRow({
               <Switch
                 checked={item.status === "available"}
                 disabled
-                aria-label={gt`${{ label: item.label }} availability`}
+                aria-label={gt`${{ label: name }} availability`}
               />
             ) : null}
           </div>
@@ -377,14 +383,16 @@ function DiscoveryItemRow({
 }
 
 function SourceControlSectionSkeleton({
+  id,
   title,
   headerAction,
 }: {
-  readonly title: string;
+  readonly id?: string | undefined;
+  readonly title: ReactNode;
   readonly headerAction?: ReactNode;
 }) {
   return (
-    <SettingsSection title={title} headerAction={headerAction}>
+    <SettingsSection id={id} title={title} headerAction={headerAction}>
       {SOURCE_CONTROL_SKELETON_ROWS.map((row) => (
         <div key={row} className="first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -457,12 +465,18 @@ function EmptySourceControlDiscovery({
 export function SourceControlSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
   const aggregate = scope.environmentIds.length !== 1 && connectedEnvironments.length > 1;
-  const environmentSuffix = aggregate && environment ? ` · ${environment.label}` : "";
+  const environmentSuffix =
+    aggregate && environment ? (
+      <>
+        {" · "}
+        <span dir={textDirection(environment.label)}>{environment.label}</span>
+      </>
+    ) : null;
   const discovery = useEnvironmentQuery(
     environmentId === null
       ? null
@@ -579,7 +593,7 @@ export function SourceControlSettingsPanel() {
   return (
     <SettingsPageContainer>
       <ProjectDefaultsSettings category="source-control" />
-      {environmentId === null ? (
+      {environmentId === null && !configPending ? (
         <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
@@ -587,11 +601,17 @@ export function SourceControlSettingsPanel() {
             </T>
           </p>
         </SettingsSection>
-      ) : isInitialScanPending ? (
+      ) : environmentId === null || isInitialScanPending ? (
         <>
           <SourceControlSectionSkeleton
-            title={`${gt`Version Control`}${environmentSuffix}`}
-            headerAction={scanButton}
+            id={environmentId === null ? searchableSetting("source-control").id : undefined}
+            title={
+              <>
+                {gt`Version Control`}
+                {environmentSuffix}
+              </>
+            }
+            headerAction={environmentId === null ? undefined : scanButton}
           />
           <SourceControlSectionSkeleton title={gt`Source control providers`} />
         </>
@@ -600,7 +620,12 @@ export function SourceControlSettingsPanel() {
           {hasVersionControlSystems ? (
             <SettingsSection
               id={searchableSetting("source-control").id}
-              title={`${gt`Version Control`}${environmentSuffix}`}
+              title={
+                <>
+                  {gt`Version Control`}
+                  {environmentSuffix}
+                </>
+              }
               headerAction={scanButton}
             >
               {result.versionControlSystems.map((item) => (
@@ -613,9 +638,14 @@ export function SourceControlSettingsPanel() {
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
-                hasVersionControlSystems
-                  ? gt`Source control providers`
-                  : `${gt`Source control providers`}${environmentSuffix}`
+                hasVersionControlSystems ? (
+                  gt`Source control providers`
+                ) : (
+                  <>
+                    {gt`Source control providers`}
+                    {environmentSuffix}
+                  </>
+                )
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
