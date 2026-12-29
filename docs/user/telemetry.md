@@ -23,13 +23,13 @@ Each event has its own ID and timestamp. Minimal omits custom model names. No le
 ### What Full adds
 
 - Custom model names, after filtering.
-- Provider sign-in type, the number of provider instances, and the provider drivers you enabled.
+- Provider sign-in type (such as a Claude plan, an API key or a custom endpoint), the number of provider instances, and the provider drivers you enabled.
 - Names of settings you changed from their default, never their values. This includes the Labs features you turned on.
 - How many tool calls of each kind a turn made: commands, file changes, file searches, web searches, subagents, and other tools. Never a command or a file path.
 - How many times a turn used each tool from a fixed list: the built-in tools of a provider, such as Read and Grep, and T3 Code's own tools. Every other tool is counted together as "other". Full never sends the name of an MCP server or of a custom tool.
 - The version of the provider CLI, when it is a plain version number.
 - Time to first output, how long the database took to open at startup, and event-loop stall signals with memory use.
-- A summary of slow operations, at most once every 6 hours: how many app requests and Git operations ran, their typical and slowest times, the 10 slowest of each by name, and the size of the database file. The names are the names of the operations in T3 Code's code. The summary has no arguments, paths, branch names or SQL.
+- A summary of slow operations, at most once every 6 hours: how many app requests and Git operations ran, their typical and slowest times, the 10 slowest of each by name, and the size of the database file. Live updates that stay open are not counted. The names are the names of the operations in T3 Code's code. The summary has no arguments, paths, branch names or SQL.
 - A count each time a provider process stops by itself during a turn, with the provider name.
 - A count when the desktop window's process dies or the server did not stop cleanly, with a reason from a fixed list. T3 Code sends at most one of these an hour for each.
 - The result of a server update: committed, rolled back or failed, with the two version numbers.

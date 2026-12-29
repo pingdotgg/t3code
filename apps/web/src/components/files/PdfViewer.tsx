@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -17,9 +16,9 @@ import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { resolveShortcutCommand } from "~/keybindings";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { observeResize } from "~/lib/observeResize";
 import {
   FileSurfaceAction,
@@ -272,6 +271,8 @@ export default function PdfViewer(props: {
   src: string;
   title: string;
   isLocalFile?: boolean | undefined;
+  /** Raised when the connection came back: a document that had not loaded by then loads again. */
+  reconnects?: number;
   positionKey?: string;
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
@@ -281,7 +282,7 @@ export default function PdfViewer(props: {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
   const gt = useGT();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const view = useOwnerWindow();
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
   );
@@ -305,6 +306,15 @@ export default function PdfViewer(props: {
     setDownloadTooLarge(null);
     setPdf(null);
   }
+  const [reconnects, setReconnects] = useState(props.reconnects);
+  if (reconnects !== props.reconnects) {
+    setReconnects(props.reconnects);
+    if (pdf === null && downloadTooLarge === null && incorrectPassword === null) {
+      setSrc(props.src);
+      setError(null);
+      setRevision(revision + 1);
+    }
+  }
   const [ratios, setRatios] = useState<readonly number[]>([]);
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
@@ -316,6 +326,7 @@ export default function PdfViewer(props: {
   const [finding, setFinding] = useState(false);
   const [findError, setFindError] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
   const findText = useRef<{
@@ -353,6 +364,40 @@ export default function PdfViewer(props: {
     setFindError(null);
     setFinding(false);
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers the find shortcut while a document is shown.
+  useEffect(() => {
+    if (!ready) return;
+    return registerCommands(
+      {
+        "preview.find": (event) => {
+          // Hidden panel tabs stay mounted.
+          if (!root.current?.getClientRects().length) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          setFindOpen(true);
+          find.current?.focus({ preventScroll: true });
+          find.current?.select();
+        },
+      },
+      {
+        view,
+        // Ahead of the chat, which takes the find shortcut while focus is in a dialog.
+        capture: true,
+        context: () => ({ previewFocus: true, previewOpen: true, rightPanelOpen: true }),
+        // A dialog opens with focus on its header, so focus anywhere in the dialog or panel counts,
+        // except in the file tree, which has its own search.
+        when: () => {
+          const focused = view.document.activeElement;
+          const host =
+            root.current?.closest('[role="dialog"], [data-preview-panel-mode]') ?? root.current;
+          return (
+            host?.contains(focused) === true &&
+            focused?.closest("[data-file-browser-panel]") == null
+          );
+        },
+      },
+    );
+  }, [ready, view]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the PDF fetch, load timeout, and pdf.js document task across source changes, retries, and unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -629,12 +674,11 @@ export default function PdfViewer(props: {
   }, [firstMatch]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
-    if (!pdf || !query.trim()) {
+    if (!pdf || !findOpen) {
       findText.current = null;
-      // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
-      setFinding(false);
       return;
     }
+    if (!query.trim()) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       setFinding(true);
@@ -653,18 +697,16 @@ export default function PdfViewer(props: {
           sizes.push(pageSize.height / pageSize.width);
           if (cancelled) return;
           let text = pages[index];
-          if (!text) {
-            const extracted = pdfPageText((await page.getTextContent()).items);
-            if (cancelled) return;
-            text = { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
-          }
-          size += text.extractedLength;
+          const extracted = text ? "" : pdfPageText((await page.getTextContent()).items);
+          if (cancelled) return;
+          size += text?.extractedLength ?? extracted.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               readMessages()(
                 msg("This PDF has too much text to search. Save it to search in another app."),
               ),
             );
+          text ??= { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
           pages[index] = text;
           if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
@@ -678,11 +720,13 @@ export default function PdfViewer(props: {
         setMatches(found);
       })()
         .catch((cause: unknown) => {
-          if (!cancelled)
+          if (!cancelled) {
+            setMatches([]);
             setFindError(
               thrownErrorMessage(cause, readMessages()) ??
                 readMessages()(msg("Could not search this PDF.")),
             );
+          }
         })
         .finally(() => {
           if (!cancelled) setFinding(false);
@@ -692,15 +736,17 @@ export default function PdfViewer(props: {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pdf, query]);
+  }, [pdf, findOpen, query]);
+  const hasQuery = query.trim().length > 0;
   const moveMatch = (direction: -1 | 1) => {
-    if (!matches.length) return;
+    if (finding || !matches.length) return;
     const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
   };
   return (
     <div
+      ref={root}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onKeyDown={(event) => {
         if (
@@ -715,19 +761,6 @@ export default function PdfViewer(props: {
           event.preventDefault();
           event.stopPropagation();
           closeFind();
-          return;
-        }
-        const command = resolveShortcutCommand(event, keybindings, {
-          context: { previewFocus: true, previewOpen: true, rightPanelOpen: true },
-        });
-        if (command !== "preview.find") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (findOpen) {
-          find.current?.focus({ preventScroll: true });
-          find.current?.select();
-        } else {
-          setFindOpen(true);
         }
       }}
     >
@@ -801,9 +834,11 @@ export default function PdfViewer(props: {
                 autoComplete="off"
                 value={query}
                 onChange={(event) => {
-                  setQuery(event.target.value);
+                  const next = event.target.value;
+                  setQuery(next);
                   setMatches([]);
                   setFindError(null);
+                  setFinding(next.trim().length > 0);
                 }}
                 onKeyDown={(event) => {
                   if (
@@ -818,19 +853,19 @@ export default function PdfViewer(props: {
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
-                {query && !findError ? (
+                {hasQuery && !findError ? (
                   <span role="status" className="pr-1 text-xs tabular-nums text-muted-foreground">
                     {finding
                       ? gt`Searching…`
                       : `${matches.length ? match + 1 : 0}/${matches.length}`}
                   </span>
                 ) : null}
-                {query ? (
+                {hasQuery ? (
                   <Button
                     size="icon-xs"
                     variant="ghost"
                     aria-label={gt`Next matching page`}
-                    disabled={!matches.length}
+                    disabled={finding || !matches.length}
                     onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
@@ -914,7 +949,7 @@ export default function PdfViewer(props: {
                     document={pdf}
                     index={index}
                     width={width}
-                    query={query}
+                    query={findError ? "" : query}
                     onSize={onSize}
                     onError={setError}
                     onPageLink={showPage}

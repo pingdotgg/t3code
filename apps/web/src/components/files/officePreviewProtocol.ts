@@ -14,6 +14,7 @@ export interface OfficeFileSource {
   readonly sizeBytes?: number;
   readonly allowLargeFile: boolean;
   readonly onLoadAnyway: () => void;
+  readonly onLoad?: () => void;
 }
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
@@ -36,6 +37,8 @@ export type OfficeWorkerRequest =
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
+  /** Data URLs of the pictures pasted into a Markdown cell, by attachment name. */
+  readonly images?: ReadonlyMap<string, string> | undefined;
   readonly outputs: {
     readonly kind: "text" | "image" | "html";
     readonly text: string;
@@ -101,6 +104,8 @@ export type OfficeWorkerResult =
         /** Zero-based sheet positions of the rows and columns shown, when some are hidden. */
         rowIndexes: number[] | undefined;
         columnIndexes: number[] | undefined;
+        /** Visible row and column offsets of signed numeric values. */
+        signedNumberColumns: Partial<Record<number, number[]>>;
       }[];
     }
   | {

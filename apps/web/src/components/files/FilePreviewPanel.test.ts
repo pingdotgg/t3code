@@ -4,9 +4,13 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { buildFileReviewComment } from "~/reviewCommentContext";
+import {
+  remapFileCommentAnnotations,
+  restoreFileCommentAnnotations,
+} from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
   resolveFilePreviewPath,
@@ -15,40 +19,107 @@ import {
 } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
-  it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
+  it("restores this file's comments under their last line, without quotes", () => {
+    const comment = (id: string, filePath: string, startLine: number, text: string) =>
+      buildFileReviewComment({ id, filePath, startLine, endLine: 3, text, contents: "a\nb\nc\n" });
+
     expect(
-      remapFileCommentAnnotations([
-        {
-          lineNumber: 20,
-          metadata: {
-            entries: [
-              {
-                id: "comment-1",
-                kind: "comment",
-                startLine: 7,
-                endLine: 16,
-                text: "Keep this guarded.",
-              },
-            ],
-          },
-        },
-      ]),
+      restoreFileCommentAnnotations(
+        [
+          comment("range", "a.ts", 1, "First"),
+          comment("quote", "a.ts", 3, ""),
+          comment("other-file", "b.ts", 3, "Elsewhere"),
+          { ...comment("diff", "a.ts", 3, "In a diff"), sectionId: "turn:1" },
+          comment("single", "a.ts", 3, "Second"),
+          { ...comment("changed", "a.ts", 3, "Code changed"), diff: "old" },
+        ],
+        "a.ts",
+        "a\nb\nc\n",
+      ),
     ).toEqual([
       {
-        lineNumber: 20,
+        lineNumber: 3,
         metadata: {
           entries: [
             {
-              id: "comment-1",
+              id: "range",
               kind: "comment",
-              startLine: 11,
-              endLine: 20,
-              text: "Keep this guarded.",
+              startLine: 1,
+              endLine: 3,
+              text: "First",
+            },
+            {
+              id: "single",
+              kind: "comment",
+              startLine: 3,
+              endLine: 3,
+              text: "Second",
             },
           ],
         },
       },
     ]);
+  });
+
+  const annotated = (startLine: number, endLine: number, lineNumber = endLine) => [
+    {
+      lineNumber,
+      metadata: {
+        entries: [{ id: "comment", kind: "comment" as const, startLine, endLine, text: "Check" }],
+      },
+    },
+  ];
+  // Every line of the file is "line N"; the comment covers lines 3 to 5.
+  const contents = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`).join("\n");
+
+  it.each([
+    ["a line inserted above", [[1, 0, 1, 0, "new\n"]], [4, 6]],
+    ["Enter at the start of the first line", [[2, 0, 2, 0, "\n"]], [4, 6]],
+    ["Enter inside the last line", [[4, 2, 4, 2, "\n"]], [3, 6]],
+    ["Enter after the last line", [[4, 6, 4, 6, "\n"]], [3, 5]],
+    ["a line deleted inside", [[3, 0, 4, 0, ""]], [3, 4]],
+    ["its first line deleted from the line above", [[1, 6, 2, 6, ""]], [3, 4]],
+    ["its last line deleted", [[4, 0, 5, 0, ""]], [3, 4]],
+    ["whole lines replaced by more", [[3, 0, 5, 0, "a\nb\nc\n"]], [3, 6]],
+    ["a replacement that ends inside the first line", [[0, 0, 2, 2, "a\nb\nc\n"]], [4, 6]],
+    ["the end deleted with the line below", [[4, 2, 5, 2, ""]], [3, 5]],
+    [
+      "edits above, inside and below",
+      [
+        [0, 0, 0, 0, "a\n"],
+        [3, 0, 3, 0, "b\n"],
+        [7, 0, 7, 0, "c\n"],
+      ],
+      [4, 7],
+    ],
+    ["the commented lines deleted from the line above", [[1, 6, 4, 6, ""]], null],
+    ["fewer lines pasted over it and the line above", [[1, 0, 5, 0, "merged\n"]], null],
+    ["more lines pasted over it and the line above", [[1, 0, 5, 0, "a\nb\nc\nd\ne\n"]], [3, 5]],
+    ["the commented lines deleted whole", [[2, 0, 5, 0, ""]], null],
+  ] as const)("maps a comment range through %s", (_label, edits, expected) => {
+    const current = annotated(3, 5);
+    // Lines are "line N" and a break, seven characters each.
+    const offsetAt = (line: number, character: number) => line * 7 + character;
+    const changes = edits.map(([startLine, startCharacter, endLine, endCharacter, text]) => ({
+      range: {
+        start: { line: startLine, character: startCharacter },
+        end: { line: endLine, character: endCharacter },
+      },
+      start: offsetAt(startLine, startCharacter),
+      end: offsetAt(endLine, endCharacter),
+      text,
+    }));
+    const edited = changes.reduceRight(
+      (text, change) => text.slice(0, change.start) + change.text + text.slice(change.end),
+      contents,
+    );
+    const editedText = {
+      charAt: (offset: number) => edited.charAt(offset),
+      positionAt: (offset: number) => ({ line: edited.slice(0, offset).split("\n").length - 1 }),
+    };
+    expect(remapFileCommentAnnotations(current, current, changes, editedText)).toEqual(
+      expected ? annotated(expected[0], expected[1]) : [],
+    );
   });
 });
 
@@ -108,7 +179,7 @@ describe("document preview contents", () => {
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
+        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
       ),
     );
     expect(result.type).toBe("document");
@@ -146,10 +217,10 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
-    // \pard and \intbl can follow the lines they format.
+    // \pard and \intbl can follow the lines they format, even past a hidden footnote.
     const lateTableProperties = openRtf(
       bytes(
-        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
+        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C{\v\footnote hidden}\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
       ),
     );
     if (lateTableProperties.type !== "document") throw new Error("Expected document");
@@ -166,6 +237,19 @@ describe("document preview contents", () => {
     expect(nestedTableState.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
     );
+    const textBoxParagraph = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\shptxt inner\par}\intbl\cell\row}`),
+    );
+    if (textBoxParagraph.type !== "document") throw new Error("Expected document");
+    expect(textBoxParagraph.pages[0]!.html).toBe("<p data-rtf-whitespace>A Binner<br>\t<br></p>");
+    const boxPage = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\shptxt C\page D\line E}F\line G\intbl\cell\row}`),
+    );
+    if (boxPage.type !== "document") throw new Error("Expected document");
+    expect(boxPage.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>A<br>BC</p>",
+      "<p data-rtf-whitespace>D<br>EF G\t<br></p>",
+    ]);
     const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
     if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
     expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
@@ -276,6 +360,31 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows ruby text saved as an RTF EQ field with an empty result", () => {
+    const eq = (code: string, result = "{}") =>
+      String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
+    const ruby = String.raw`\\* jc2 \\* "Font:Arial" \\* hps12 \\o\\ad(\\s\\up 10(\u12363\'3f\u12435\'3f),\u28450\'3f)`;
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset128 MS Mincho;}}A${eq(ruby)}B ` +
+          // Centred ruby has no \a switch, and other runs can split the field code.
+          String.raw`{\b ${eq(String.raw`\\* jc0 \\o(\\s\\up 11(}{\f1\fs12 \'82\'a9}{),}{\f1\b R&D}{)`)}} ` +
+          // A result is not doubled, and hidden ruby and other equations stay out.
+          String.raw`${eq(ruby, "shown")}{\v ${eq(ruby)}}${eq(String.raw`\\f(1,2)`)} ` +
+          // A code with a break in it is left out and the text around it stays.
+          String.raw`${eq(ruby.replace("),", String.raw`),\par `))}end` +
+          // Many formatting words stay quick to read.
+          eq(String.raw`\cs1\langfe1\insrsid1 `.repeat(60) + ruby, "shown") +
+          "}",
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<ruby>漢<rt>かん</rt></ruby>B " +
+        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shown endshown</p>",
+    );
+  });
+
   it("shows the text of LibreOffice placeholder fields saved as MACROBUTTON", () => {
     const result = openRtf(
       bytes(
@@ -288,7 +397,7 @@ describe("document preview contents", () => {
     );
   });
 
-  it("shows the chosen entry of an RTF drop-down form field that caches no result", () => {
+  it("shows the choice of an RTF drop-down or check box form field that caches no result", () => {
     const field = (form: string, result: string) =>
       String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2${form}}}}}{\fldrslt ${result}}}`;
     const html = (source: string) => {
@@ -308,6 +417,17 @@ describe("document preview contents", () => {
     ).toBe(
       "<p data-rtf-whitespace>Colour Grün, size Large, cached <strong>New</strong>, hidden end<br></p>",
     );
+    const box = (state: string) =>
+      String.raw`{\field{\*\fldinst FORMCHECKBOX {\*\formfield{\fftype1${state}}}}{\fldrslt }}`;
+    expect(
+      html(
+        [
+          `Paid ${box(String.raw`\ffres1\ffdefres0`)}`,
+          `sent ${box(String.raw`\ffres0\ffdefres1`)}`,
+          `default ${box(String.raw`\ffres25\ffdefres1`)}${box("")}`,
+        ].join(", "),
+      ),
+    ).toBe("<p data-rtf-whitespace>Paid ☒, sent ☐, default ☒☐<br></p>");
     // A damaged length in the cached result is reported, as it is outside a drop-down field.
     expect(() => html(field(String.raw`\ffres0{\*\ffl Red}`, String.raw`\bin-6 `))).toThrow(
       expect.objectContaining({ code: "rtf-binary-data" }),
@@ -374,6 +494,22 @@ describe("document preview contents", () => {
     }
   });
 
+  it("keeps text boxes saved by Word versions before 97 in RTF previews", () => {
+    // Before Word 97, a text box is a drawing object alone, without a \shp shape around it.
+    const box = String.raw`{\*\do\dobxcolumn\dobypara\dodhgt8192\dptxbx\dptxbxmar36{\dptxbxtext \pard\plain \f4 Output\par 8 \tab 1\par }\dpx0\dpy0\dpxsize3780\dpysize1440\dplinehollow}`;
+    const result = openRtf(bytes(String.raw`{\rtf1 Before\par ${box}After\par}`));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Before<br>Output<br>8 \t1<br>After<br></p>",
+    );
+    // Later versions repeat a shape as a drawing object for older readers; it still shows once.
+    const shape = openRtf(
+      bytes(String.raw`{\rtf1 {\shp{\*\shpinst{\shptxt Output\par}}{\shprslt${box}}}After\par}`),
+    );
+    if (shape.type !== "document") throw new Error("Expected document");
+    expect(shape.pages[0]!.html).toBe("<p data-rtf-whitespace>Output<br>After<br></p>");
+  });
+
   it("keeps a UTF-8 U+FEFF that starts a formatted run", () => {
     for (const source of [
       String.raw`{\rtf1\ansi\ansicpg65001 A{\b \'ef\'bb\'bfB}}`,
@@ -395,6 +531,7 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg1251 A;}{\f0\fcharset0 B;}}\f0 \'df}`, "ß"],
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
+      [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b}`, "日本"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
@@ -410,6 +547,15 @@ describe("document preview contents", () => {
           metadata: { language_info: { name: "python" } },
           cells: [
             { cell_type: "markdown", source: ["# Results"] },
+            {
+              cell_type: "markdown",
+              source: ["![plot](attachment:plot.png)"],
+              attachments: {
+                "plot.png": { "image/png": ["iVBORw0KGgoAAAAN\n", "SUhEUgAAAAIAAAAB"] },
+                "damaged.png": { "image/png": "not base64" },
+                "large.png": { "image/png": "a".repeat(4 * 1024 * 1024 + 4) },
+              },
+            },
             {
               cell_type: "code",
               source: ["print(42)"],
@@ -439,6 +585,18 @@ describe("document preview contents", () => {
                     "text/plain": "cut-off SVG label",
                   },
                 },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "cut-off PNG label",
+                  },
+                },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
                 {
@@ -459,6 +617,33 @@ describe("document preview contents", () => {
                     "text/markdown": "a".repeat(256_001),
                   },
                 },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Math object>",
+                    "text/latex": ["$\\displaystyle ", "x^2$"],
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Latex object>",
+                    "text/latex": "$y$",
+                  },
+                },
+                { data: { "text/plain": "x**2", "text/latex": "$x^{2}$" } },
+                { output_type: "display_data", data: { "text/latex": ["$$\\frac{a}", "{b}$$"] } },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.JSON object>",
+                    "application/json": { rows: ["a", "b"] },
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.JSON object>",
+                    "application/json": "a".repeat(256_001),
+                  },
+                },
+                { output_type: "display_data", data: { "application/json": ["a", "b"] } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
                   data: {
@@ -478,14 +663,6 @@ describe("document preview contents", () => {
                   data: { "text/plain": "\u001b]0;Analysis\u0007Finished\u001b]2;x\u001b\\" },
                 },
                 { output_type: "stream", name: "stdout", text: "\u001b]0;Run\u0007Streamed" },
-                {
-                  output_type: "display_data",
-                  data: { "text/plain": "\u009d0;C1\u009cEight-bit" },
-                },
-                {
-                  output_type: "display_data",
-                  data: { "text/plain": "\u001b]0;Analysis\u009cKept\u0007Done" },
-                },
               ],
             },
           ],
@@ -498,6 +675,12 @@ describe("document preview contents", () => {
       cells: [
         { kind: "markdown", source: "# Results", outputs: [] },
         {
+          kind: "markdown",
+          source: "![plot](attachment:plot.png)",
+          images: new Map([["plot.png", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB"]]),
+          outputs: [],
+        },
+        {
           kind: "code",
           source: "print(42)",
           outputs: [
@@ -505,7 +688,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
             { kind: "text", text: "42\n" },
-            { kind: "text", text: "100%|##########|\ndone\nX  ready\n" },
+            { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },
             {
               kind: "image",
@@ -513,11 +696,28 @@ describe("document preview contents", () => {
               fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "cut-off PNG label",
+            },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "",
+            },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },
             { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "<IPython.core.display.Markdown object>" },
+            { kind: "text", text: "$\\displaystyle x^2$" },
+            { kind: "text", text: "$y$" },
+            { kind: "text", text: "x**2" },
+            { kind: "text", text: "$$\\frac{a}{b}$$" },
+            { kind: "text", text: '{"rows":["a","b"]}' },
+            { kind: "text", text: "<IPython.core.display.JSON object>" },
+            { kind: "text", text: '["a","b"]' },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
@@ -527,8 +727,6 @@ describe("document preview contents", () => {
             { kind: "text", text: "Next" },
             { kind: "text", text: "Finished" },
             { kind: "text", text: "Streamed" },
-            { kind: "text", text: "Eight-bit" },
-            { kind: "text", text: "Kept\u0007Done" },
           ],
         },
       ],
@@ -749,6 +947,26 @@ describe("document preview contents", () => {
     expect(result.pages.map((page) => page.html)).toEqual(["<p>Visible slide text</p>"]);
   });
 
+  it("shows the words typed on an ODP picture", async () => {
+    // Impress saves them inside the picture, and an empty paragraph in a picture without any.
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const picture = (words: string) =>
+      `<draw:frame><draw:image xlink:href="Pictures/photo.png" draw:mime-type="image/png">${words}</draw:image></draw:frame>`;
+    const archive = new JSZip()
+      .file("Pictures/photo.png", png, { base64: true })
+      .file(
+        "content.xml",
+        `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:presentation><draw:page draw:name="page1">${picture("<text:p>North entrance</text:p><text:p>Opens in May</text:p>")}${picture("<text:p/>")}</draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    const image = `<img src="data:image/png;base64,${png}" alt="">`;
+    expect(result.pages.map((page) => page.html)).toEqual([
+      `${image}<p>North entrance</p><p>Opens in May</p>${image}`,
+    ]);
+  });
+
   it("shows each ODP slide's name for a slide name field", async () => {
     // Impress saves the field as the placeholder "<slide-name>" and an unnamed slide as "page2".
     const field = "<loext:page-name>&lt;slide-name&gt;</loext:page-name>";
@@ -801,20 +1019,18 @@ describe("document preview contents", () => {
     );
   });
 
-  it.each(["odt"] as const)("reads %s text and rejects unsupported XML", async (kind) => {
+  it("reads odt text and rejects unsupported XML", async () => {
     const archive = new JSZip().file(
       "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body>${kind === "odt" ? `<office:text><text:p>Field<text:s text:c="0"/> notes<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body>\n  <text:p>Sourced on site</text:p></text:note-body></text:note> today<text:note text:id="edn1" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:h>Appendix</text:h></text:note-body></text:note></text:p>${indexes.join("")}</office:text>` : '<draw:page draw:name="Overview"><text:h>Launch plan</text:h><presentation:notes><draw:frame><draw:text-box><text:p>Speaker only</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>'}</office:body></office:document-content>`,
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>Field<text:s text:c="0"/> notes<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body>\n  <text:p>Sourced on site</text:p></text:note-body></text:note> today<text:note text:id="edn1" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:h>Appendix</text:h></text:note-body></text:note></text:p>${indexes.join("")}</office:text></office:body></office:document-content>`,
     );
-    const result = await openDocument(archive, kind);
+    const result = await openDocument(archive, "odt");
     expect(result.type).toBe("document");
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toContain(kind === "odt" ? "Field notes" : "Launch plan");
-    expect(result.pages[0]!.html).not.toContain("Speaker only");
-    if (kind === "odt")
-      expect(result.pages[0]!.html).toBe(
-        `<p>Field notes<sup>1</sup> today<sup>i</sup></p>${"<p>Index</p><p>Field notes: 1</p>".repeat(indexes.length)}<hr><p><sup>1</sup>Sourced on site</p><p><sup>i</sup></p><h2>Appendix</h2>`,
-      );
+    expect(result.pages[0]!.html).toContain("Field notes");
+    expect(result.pages[0]!.html).toBe(
+      `<p>Field notes<sup>1</sup> today<sup>i</sup></p>${"<p>Index</p><p>Field notes: 1</p>".repeat(indexes.length)}<hr><p><sup>1</sup>Sourced on site</p><p><sup>i</sup></p><h2>Appendix</h2>`,
+    );
     for (const source of [
       '<!DOCTYPE x [<!ENTITY external SYSTEM "file:///etc/passwd">]><x>&external;</x>',
       '<html><body><p title="<!--">x</p><!DOCTYPE x [<!ENTITY e "boom">]><b title="-->">&e;</b></body></html>',
@@ -827,7 +1043,7 @@ describe("document preview contents", () => {
       '<html><body><p prototype="x">x</p></body></html>',
     ]) {
       archive.file("content.xml", source);
-      await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
+      await expect(openDocument(archive, "odt")).rejects.toMatchObject({ code: "xml-invalid" });
     }
   });
 
@@ -1080,6 +1296,36 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows the checkboxes of an ODT task list, also on nested and individually ticked items", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>
+        <text:list-style style:name="Tasks">
+          <text:list-level-style-bullet text:level="1" text:bullet-char="☐"/>
+          <text:list-level-style-bullet text:level="2" text:bullet-char="☒"/>
+        </text:list-style>
+        <text:list-style style:name="Done"><text:list-level-style-bullet text:level="1" text:bullet-char="☑"/></text:list-style>
+        <text:list-style style:name="Plain"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style>
+      </office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Tasks">
+          <text:list-item><text:p>Open</text:p>
+            <text:list><text:list-item><text:p>Dropped</text:p></text:list-item></text:list>
+          </text:list-item>
+          <text:list-item text:style-override="Done"><text:p>Ticked</text:p></text:list-item>
+          <text:list-item text:style-override="Plain"><text:p>Bullet</text:p></text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      '<ul><li data-odf-bullet="☐"><p>Open</p><ul><li data-odf-bullet="☒"><p>Dropped</p></li></ul></li>' +
+        '<li data-odf-bullet="☑"><p>Ticked</p></li><li><p>Bullet</p></li></ul>',
+    );
+  });
+
   it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
     const archive = new JSZip()
       .file(
@@ -1177,7 +1423,7 @@ describe("document preview contents", () => {
         "one.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}" xmlns:ops="${ops}"><body>
           <epub:switch>
-            <epub:case required-namespace="${math}"><math xmlns="${math}"><mi>x</mi></math></epub:case>
+            <epub:case required-namespace="${math}"><math xmlns="${math}"><mpadded voffset="6pt"><mi>x</mi></mpadded></math></epub:case>
             <epub:case required-namespace="${svg}">skip second match</epub:case>
             <epub:default>skip math fallback</epub:default>
           </epub:switch>
@@ -1192,7 +1438,9 @@ describe("document preview contents", () => {
         </body></html>`,
       );
     const page = await (await openEpub(archive)).page(0);
-    expect(page.html).toContain(`<math xmlns="${math}"><mi>x</mi></math>`);
+    expect(page.html).toContain(
+      `<math xmlns="${math}"><mpadded voffset="6pt"><mi>x</mi></mpadded></math>`,
+    );
     expect(page.html).toContain(
       `<svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg>`,
     );
@@ -1425,14 +1673,14 @@ describe("document preview contents", () => {
           '<mn>1</mn><mspace width="1em"/><mn>2</mn><mspace width="thinmathspace"/><mn>3</mn>' +
             '<mspace width="-0.167em"/><mn>4</mn><mspace width="0em"/><mn>5</mn><mspace/><mn>6</mn>' +
             '<mspace width="5e-1em"/><mn>7</mn>',
-        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')}</h1></body></html>`,
+        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')} ${math('<mi>𝑥</mi><mspace width="1em"/><mi>𝑦</mi>')}</h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
       { index: 0, title: "Lifting 5 kg and 10 000 stars" },
       { index: 1, title: "Case x=1 y=2" },
     ]);
-    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b");
+    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b 𝑥 𝑦");
   });
 
   it("keeps both MathML scripts of a number raised and lowered in EPUB chapter titles", async () => {
@@ -1465,10 +1713,16 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([{ index: 0, title: "Sulfate SO₄²⁻, x₁² and xi2" }]);
   });
 
-  it("keeps the two numbers of a MathML binomial apart in EPUB chapter titles", async () => {
+  it("keeps MathML binomials and matrix rows and cells apart in EPUB chapter titles", async () => {
     // Pandoc writes $\binom{6}{3}$ as a fraction without a bar between stretchy brackets.
     const binomial =
       '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mfrac linethickness="0"><mn>6</mn><mn>3</mn></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\\binom{6}{3}</annotation></semantics></math>';
+    // Pandoc writes $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ this way.
+    const matrix =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr><mtr><mtd><mn>4</mn></mtd><mtd><mn>5</mn></mtd></mtr></mtable><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math>';
+    // Its $\begin{aligned}a &= b\\ c &= d\end{aligned}$ closes the gap before each equals sign.
+    const aligned =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>a</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>b</mi></mtd></mtr><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>c</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>d</mi></mtd></mtr></mtable></math>';
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1484,7 +1738,7 @@ describe("document preview contents", () => {
       .file(
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
-          <li><a href="a.xhtml">Choosing ${binomial}</a></li>
+          <li><a href="a.xhtml">Choosing ${binomial} from ${matrix} when ${aligned}</a></li>
         </ol></nav></body></html>`,
       )
       .file(
@@ -1492,7 +1746,9 @@ describe("document preview contents", () => {
         '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
       );
     const book = await openEpub(archive);
-    expect(book.contents).toEqual([{ index: 0, title: "Choosing (6 3)" }]);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Choosing (6 3) from (1 23; 4 5) when a=b; c=d" },
+    ]);
   });
 
   it("ignores formatting whitespace inside MathML scripts in EPUB chapter titles", async () => {
@@ -1604,8 +1860,10 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the spaces Inkscape preserves on SVG text in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape, Cairo and Observable Plot text needs in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
+    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
+    // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1617,12 +1875,16 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g></svg></body></html>`,
       );
     const book = await openEpub(archive);
-    expect((await book.page(0)).html).toContain(
+    const { html } = await book.page(0);
+    expect(html).toContain(
       '<text x="0" y="15" xml:space="preserve"><tspan x="0" y="15">Total:    42</tspan></text>',
     );
+    expect(html).toContain('<symbol id="glyph0-1" overflow="visible">');
+    expect(html).toMatch(/<g [^>]*paint-order="stroke"/);
+    expect(html).toMatch(/<g [^>]*font-variant="tabular-nums"/);
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
@@ -1712,6 +1974,27 @@ describe("document preview contents", () => {
       .file("a.xhtml", "<html><body><p>First</p></body></html>");
     const book = await openEpub(archive);
     expect(book.contents).toEqual([{ index: 0, title: "Chapter One" }]);
+  });
+
+  it("keeps hidden text inside a hidden element that names an EPUB contents link", async () => {
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml" aria-labelledby="r">Map</a></li>
+        </ol></nav><span id="r" aria-hidden="true">Route <b aria-hidden="true">North</b></span></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Route North" }]);
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {
@@ -2175,7 +2458,7 @@ describe("document preview contents", () => {
       )
       .file(
         "Book/book.opf",
-        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" b " href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" b "/><itemref idref=" a "/></spine></package>',
       )
       .file(
         "Book/one.xhtml",
