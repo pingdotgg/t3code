@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..9faadeb67e223d5b4612bafd897d3a049014e7b5
+index 0000000000000000000000000000000000000000..7166e56d55190135f234c27df8bcc6ec994b2122
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,542 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -834,6 +834,7 @@ index 0000000000000000000000000000000000000000..9faadeb67e223d5b4612bafd897d3a04
 +import android.graphics.Typeface
 +import android.os.Handler
 +import android.os.Looper
++import android.os.SystemClock
 +import android.text.TextUtils
 +import android.util.TypedValue
 +import android.view.Gravity
@@ -1095,25 +1096,55 @@ index 0000000000000000000000000000000000000000..9faadeb67e223d5b4612bafd897d3a04
 +  }
 +
 +  /**
-+   * One flick down closes a sheet from any height, and a slow drag needs half of its height. Call it
-+   * once the sheet's height and state are set.
++   * One flick down closes a sheet from any height, on its header or its page. A slow drag needs 200 dp,
++   * or half of a shorter sheet. Call it once the sheet's height and state are set.
 +   */
 +  fun easeSheetDismissal(sheet: View, behavior: BottomSheetBehavior<*>) {
 +    behavior.isHideable = true
-+    behavior.hideFriction = 0.5f
 +    // An open sheet would stop at its lower height first, so that goes once it is open. Not with
 +    // skipCollapsed: that closes it on the slightest drag down the page at its top.
 +    behavior.skipCollapsed = false
 +    if (behavior.state == BottomSheetBehavior.STATE_EXPANDED) {
 +      sheet.doOnNextLayout { behavior.peekHeight = it.height }
 +    }
++    val slowDrag = 200 * sheet.resources.displayMetrics.density
 +    behavior.addBottomSheetCallback(
 +      object : BottomSheetBehavior.BottomSheetCallback() {
++        private var dragging = false
++        private var restingTop = 0
++        private var speed = 0f
++        private var lastTop = 0
++        private var lastTime = 0L
++
 +        override fun onStateChanged(bottomSheet: View, newState: Int) {
 +          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.peekHeight = bottomSheet.height
++          if (newState == BottomSheetBehavior.STATE_DRAGGING) {
++            restingTop = (bottomSheet.parent as View).height - minOf(behavior.peekHeight, bottomSheet.height)
++            if (bottomSheet.top < restingTop) restingTop = bottomSheet.top
++            speed = 0f
++            lastTop = bottomSheet.top
++            lastTime = SystemClock.uptimeMillis()
++          } else if (dragging && newState == BottomSheetBehavior.STATE_SETTLING) {
++            // Material forgets how fast the finger was once the page has taken the touch.
++            val pace = if (SystemClock.uptimeMillis() - lastTime < 60) speed else 0f
++            val travelled = bottomSheet.top - restingTop + pace * 200
++            if (travelled > minOf(slowDrag, bottomSheet.height / 2f)) {
++              // Not now: Material is still starting its own settling.
++              bottomSheet.post { behavior.state = BottomSheetBehavior.STATE_HIDDEN }
++            }
++          }
++          dragging = newState == BottomSheetBehavior.STATE_DRAGGING
 +        }
 +
-+        override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
++        override fun onSlide(bottomSheet: View, slideOffset: Float) {
++          if (!dragging) return
++          val now = SystemClock.uptimeMillis()
++          if (now == lastTime) return
++          // Pixels per millisecond, leaning on the latest move.
++          speed = speed * 0.4f + 0.6f * (bottomSheet.top - lastTop) / (now - lastTime)
++          lastTop = bottomSheet.top
++          lastTime = now
++        }
 +      },
 +    )
 +  }
