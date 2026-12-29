@@ -248,6 +248,9 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Startup already acted on the app link that launched it; passing it on replays it.
       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
       const args = yield* HostProcess.Arguments;
+      // Exit is intentional (even if a channel-switch shutdown timed out), so the exit handler
+      // must not kill the detached Linux relaunch helper child.
+      quit.phase = "allowed";
       yield* electronApp.relaunch({
         execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
         args: channelSwitch
