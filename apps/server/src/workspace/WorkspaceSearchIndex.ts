@@ -2220,15 +2220,16 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             .filter((range) => !input.wholeWord || isWholeWordRange(line, range));
       const fileMatches = matchesPerFile.get(relativePath) ?? 0;
       // Git's -w treats non-ASCII letters as separators. If rejected rows used up -m,
-      // the index must check for whole words later in the file. A phrase does not wait for it.
+      // the index must check for whole words later in the file. A phrase does not wait for
+      // it and reports the file as cut off.
       fileCandidates += 1;
       if (
         prefilterWholeWord &&
-        !input.query.includes(" ") &&
         fileCandidates === options.maxMatchesPerFile &&
         (ranges.length === 0 || fileMatches < CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
       ) {
-        return Option.none();
+        if (!input.query.includes(" ")) return Option.none();
+        fileCapped = true;
       }
       if (input.wholeWord && ranges.length === 0) continue;
       if (fileMatches >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {
