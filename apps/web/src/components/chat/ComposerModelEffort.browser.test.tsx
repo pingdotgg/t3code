@@ -3,6 +3,7 @@ import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -203,7 +204,7 @@ const second = createModelSelection(codexInstanceId, "second", [
 ]);
 const environmentId = EnvironmentId.make("environment");
 
-function MultipleModelsBar() {
+function MultipleModelsBar({ effortDisplay = "label" }: { effortDisplay?: EffortDisplay }) {
   const [selections, setSelections] = useState<ReadonlyArray<ModelSelection> | null>([
     first,
     second,
@@ -224,7 +225,7 @@ function MultipleModelsBar() {
       reportedModelSelection={null}
       promptUltrathink="none"
       onPromptEdit={() => {}}
-      effortDisplay="label"
+      effortDisplay={effortDisplay}
       permissionsShownInStrip
       compatibleRuntimeMode="full-access"
       defaultRuntimeMode="full-access"
@@ -301,4 +302,12 @@ it("changes one selected model's effort and leaves the others alone", async () =
   expect(rememberedModelOptions(codexInstanceId, "second")).toEqual([
     { id: "reasoningEffort", value: "low" },
   ]);
+});
+
+it("draws a selected model's effort as bars beside its name when the setting asks for bars", async () => {
+  await using screen = await render(<MultipleModelsBar effortDisplay="bars" />);
+  const trigger = screen.getByRole("button", { name: /First model High, Second model Ultra/ });
+  // Ultra is a named level, which stays a word in either setting.
+  await expect.element(trigger).toHaveTextContent("First model , Second model Ultra");
+  expect(trigger.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
 });

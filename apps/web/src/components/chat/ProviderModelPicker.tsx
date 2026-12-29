@@ -6,6 +6,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
   createContext,
+  Fragment,
   memo,
   startTransition,
   type ReactNode,
@@ -110,7 +111,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   /** Each selected model's effort, in the order of `selectedModels`; the trigger pairs them. */
-  selectedModelEfforts?: ReadonlyArray<{ level: string | null; detail: string | null }>;
+  selectedModelEfforts?: ReadonlyArray<{ level: ReactNode; detail: string | null }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
@@ -367,11 +368,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ...selection,
       entry,
       name,
-      label: effort?.level ? `${name} ${effort.level}` : name,
+      level: effort?.level,
       fullLabel,
       detail: effort?.detail ? `${fullLabel} ${effort.detail}` : null,
     };
   });
+  const shownNames = selectedEntries
+    ?.slice(0, 2)
+    .map(({ name }) => name)
+    .join(", ");
   const multipleLabel = selectedEntries
     ? selectedEntries.length === 0
       ? gt`Choose models`
@@ -379,21 +384,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         ? gt`${plural(
             { count: selectedEntries.length - 2 },
             {
-              one: part`${{
-                models: selectedEntries
-                  .slice(0, 2)
-                  .map((selection) => selection.label)
-                  .join(", "),
-              }}, ${{ count: selectedEntries.length - 2 }} more`,
-              other: part`${{
-                models: selectedEntries
-                  .slice(0, 2)
-                  .map((selection) => selection.label)
-                  .join(", "),
-              }}, ${{ count: selectedEntries.length - 2 }} more`,
+              one: part`${{ models: shownNames }}, ${{ count: selectedEntries.length - 2 }} more`,
+              other: part`${{ models: shownNames }}, ${{ count: selectedEntries.length - 2 }} more`,
             },
           )}`
-        : selectedEntries.map((selection) => selection.label).join(", ")
+        : shownNames
     : undefined;
   const allModelNames = selectedEntries
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
@@ -406,7 +401,35 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  // The translated label holds the names as one run of text; each gets its effort beside it.
+  const namesStart = shownNames && multipleLabel ? multipleLabel.indexOf(shownNames) : -1;
+  const multipleText =
+    selectedEntries && shownNames && multipleLabel && namesStart >= 0 ? (
+      <>
+        {multipleLabel.slice(0, namesStart)}
+        {selectedEntries.slice(0, 2).map(({ instanceId, model, name, level }, index) => (
+          <Fragment key={`${instanceId}:${model}`}>
+            {index > 0 ? ", " : null}
+            {name}
+            {level ? (
+              <>
+                {" "}
+                {typeof level === "string" ? (
+                  level
+                ) : (
+                  // The glyph draws its bars 2px above its box, so this rests them on the baseline.
+                  <span className="inline-flex align-[-2px]">{level}</span>
+                )}
+              </>
+            ) : null}
+          </Fragment>
+        ))}
+        {multipleLabel.slice(namesStart + shownNames.length)}
+      </>
+    ) : (
+      multipleLabel
+    );
+  const triggerText = props.triggerLabel ?? multipleText ?? triggerTitle;
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",

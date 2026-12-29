@@ -155,7 +155,6 @@ export function ComposerControlsBar(props: {
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
-  const rememberModelOptions = useComposerDraftStore((store) => store.rememberModelOptions);
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -172,7 +171,6 @@ export function ComposerControlsBar(props: {
     promptUltrathink,
     onPromptEdit,
   });
-  const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
   const multipleModels = multipleModelSelections?.map((selection) => {
     const { instanceId, model } = selection;
     const key = `${instanceId}:${model}`;
@@ -191,13 +189,14 @@ export function ComposerControlsBar(props: {
           promptUltrathink,
           onPromptEdit,
           onModelOptionsChange: (next) => {
+            const changed = createModelSelection(instanceId, model, next);
             // Deselecting the other models picks this one again with its remembered options.
-            rememberModelOptions(instanceId, model, next ?? []);
+            useComposerDraftStore.getState().rememberModelOptions(changed);
             onMultipleModelSelectionsChange(
               (current) =>
                 current?.map((candidate) =>
                   candidate.instanceId === instanceId && candidate.model === model
-                    ? createModelSelection(instanceId, model, next)
+                    ? changed
                     : candidate,
                 ) ?? null,
             );
@@ -206,9 +205,10 @@ export function ComposerControlsBar(props: {
       : null;
     return { key, traits };
   });
-  const multipleModelEfforts = multipleModels?.map(({ traits }) =>
-    describeComposerEffort(traits, props.effortDisplay, controlSize, m),
-  );
+  const describeEffort = (traits: typeof traitsInput) =>
+    describeComposerEffort(traits, props.effortDisplay, controlSize, m);
+  const effort = multipleModels ? null : describeEffort(traitsInput);
+  const multipleModelEfforts = multipleModels?.map(({ traits }) => describeEffort(traits));
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -263,8 +263,8 @@ export function ComposerControlsBar(props: {
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
-      triggerSuffix={effort.suffix}
-      triggerDetail={effort.detail}
+      triggerSuffix={effort?.suffix}
+      triggerDetail={effort?.detail ?? null}
       {...(multipleModelEfforts ? { selectedModelEfforts: multipleModelEfforts } : {})}
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"

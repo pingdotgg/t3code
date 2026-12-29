@@ -9,10 +9,17 @@ export const ModelOptionMemory = Schema.Record(
 );
 export type ModelOptionMemory = typeof ModelOptionMemory.Type;
 
-export function rememberModelOptions(
-  memory: ModelOptionMemory,
+/** Web's stored map may hold gaps where the mobile schema has none. */
+type SparseModelOptionMemory = {
+  readonly [instanceId: string]:
+    | { readonly [model: string]: ReadonlyArray<ProviderOptionSelection> | undefined }
+    | undefined;
+};
+
+export function rememberModelOptions<Memory extends SparseModelOptionMemory>(
+  memory: Memory,
   { instanceId, model, options }: ModelSelection,
-): ModelOptionMemory {
+): Memory {
   if (!options?.length) return memory;
   return { ...memory, [instanceId]: { ...memory[instanceId], [model]: options } };
 }

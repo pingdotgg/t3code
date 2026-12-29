@@ -60,6 +60,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
@@ -750,11 +751,7 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   /** Remembers a model's options for its next pick, leaving every draft and the default model alone. */
-  rememberModelOptions: (
-    instanceId: ProviderInstanceId,
-    model: string,
-    options: ReadonlyArray<ProviderOptionSelection>,
-  ) => void;
+  rememberModelOptions: (selection: ModelSelection) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
@@ -3534,15 +3531,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
         },
-        rememberModelOptions: (instanceId, model, options) => {
+        rememberModelOptions: (selection) => {
           set((state) => ({
-            stickyOptionsByModelByProvider: {
-              ...state.stickyOptionsByModelByProvider,
-              [instanceId]: {
-                ...state.stickyOptionsByModelByProvider[instanceId],
-                [model]: options,
-              },
-            },
+            stickyOptionsByModelByProvider: rememberModelOptions(
+              state.stickyOptionsByModelByProvider,
+              selection,
+            ),
           }));
         },
         applyStickyState: (threadRef) => {

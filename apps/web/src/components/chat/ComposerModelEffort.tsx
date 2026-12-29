@@ -98,8 +98,8 @@ export function describeComposerEffort(
 ): {
   suffix: ReactNode;
   detail: string | null;
-  /** The effort in words whatever the Appearance setting, for a label that names several models. */
-  level: string | null;
+  /** Only the effort, as a word or bars, for a label that names several models. */
+  level: ReactNode;
 } {
   if (!traits) return { suffix: null, detail: null, level: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
@@ -133,8 +133,9 @@ export function describeComposerEffort(
             : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
         )
       : null;
-  const level = glyph
-    ? (glyph.special ?? glyph.label)
+  // Workflow levels such as Ultracode always show their name; the setting names every level.
+  const word = glyph
+    ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
     : !reasoning
       ? null
       : reasoning.type === "boolean"
@@ -148,8 +149,8 @@ export function describeComposerEffort(
               modelSelection,
               traits.reportedModelSelection,
             ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
-  // Workflow levels such as Ultracode always show their name; the setting names every level.
-  const word = glyph && !glyph.special && effortDisplay !== "label" ? null : level;
+  const bars = glyph ? <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} /> : null;
+  const level = word ?? bars;
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
     visibility.contextWindowDescriptor &&
@@ -175,9 +176,9 @@ export function describeComposerEffort(
           <span data-composer-control-label className="max-w-24 truncate">
             {word}
           </span>
-        ) : glyph ? (
-          <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
-        ) : null}
+        ) : (
+          bars
+        )}
         {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? (
           <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
