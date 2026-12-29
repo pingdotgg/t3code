@@ -2164,7 +2164,9 @@ describe("pullCurrentBranch", () => {
         const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
         yield* git(cwd, ["fetch", "origin"]);
         const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["branch", "separate-work"]);
+        // Git allows a trailing nonbreaking space, so trimming it would name the wrong branch.
+        const otherBranch = `${initialBranch}\u00a0`;
+        yield* git(cwd, ["branch", otherBranch]);
         const moveStarted = yield* Deferred.make<void>();
         const releaseMove = yield* Deferred.make<void>();
         const spawner = ChildProcessSpawner.make((command) =>
@@ -2187,7 +2189,7 @@ describe("pullCurrentBranch", () => {
         const switchToSeparateWork = external.execute({
           operation: "GitVcsDriver.test.switch",
           cwd,
-          args: ["switch", "separate-work"],
+          args: ["switch", otherBranch],
           allowNonZeroExit: true,
           timeoutMs: 10_000,
         });
@@ -2203,7 +2205,7 @@ describe("pullCurrentBranch", () => {
         yield* Deferred.succeed(releaseMove, undefined);
         const refreshed = yield* Fiber.join(moving);
 
-        assert.equal(yield* git(cwd, ["rev-parse", "separate-work"]), originalHead);
+        assert.equal(yield* git(cwd, ["rev-parse", otherBranch]), originalHead);
         assert.equal(refreshed.moved, when === "during");
         assert.equal(
           yield* git(cwd, ["rev-parse", initialBranch]),
@@ -2576,6 +2578,7 @@ it.effect.each([
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
+    retryable: true,
   },
   {
     name: "missing remote",
@@ -2593,6 +2596,22 @@ it.effect.each([
     stderr: "Connection closed by 192.0.2.1 port 22",
     expected: "git fetch origin failed",
     attempts: 2,
+    retryable: true,
+  },
+  {
+    name: "stalled HTTPS transfer",
+    stderr: "error: RPC failed; curl 28 Operation too slow",
+    expected: "git fetch origin failed",
+    attempts: 2,
+    retryable: true,
+  },
+  {
+    name: "dropped HTTPS connection",
+    stderr:
+      "fatal: unable to access 'https://example.com/private/': Recv failure: Connection reset by peer",
+    expected: "git fetch origin failed",
+    attempts: 2,
+    retryable: true,
   },
   {
     name: "broken local ref",
@@ -2648,6 +2667,8 @@ it.effect.each([
     assert.notProperty(error, "stderr");
     assert.notProperty(error, "args");
     assert.equal(yield* Ref.get(attempts), "attempts" in scenario ? scenario.attempts : 1);
+    // Only a network failure is worth trying again later with nothing changed.
+    assert.equal(error.retryable === true, "retryable" in scenario);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(

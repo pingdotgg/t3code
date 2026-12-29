@@ -3096,6 +3096,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         hitStrip={{ left: 0, width: 24 }}
         items={items}
         stripMap={new Map()}
+        onMarksRegroup={() => {}}
         scrollNode={document.body}
         onSelect={onSelect}
       />
@@ -3141,6 +3142,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               hitStrip={{ left: 0, width: 24 }}
               items={items}
               stripMap={new Map()}
+              onMarksRegroup={() => {}}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
             />

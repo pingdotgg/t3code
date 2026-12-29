@@ -5,6 +5,7 @@ import {
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
@@ -29,6 +30,19 @@ export function formatInlineContextReference(reference: ComposerContextReference
     contextId: reference.contextId as ComposerContextId,
     label: reference.label,
   });
+}
+
+/** A later attachment's chip marks the insertion point even after the editor has remounted. */
+export function firstLaterAttachmentPosition(prompt: string, ids: ReadonlySet<string>) {
+  if (ids.size === 0) return undefined;
+  const contextIds = new Set(
+    [...ids].flatMap((id) => [
+      toKindScopedComposerContextId("file", id),
+      toKindScopedComposerContextId("image", id),
+    ]),
+  );
+  return collectComposerContextReferences(prompt).find(({ contextId }) => contextIds.has(contextId))
+    ?.start;
 }
 
 export function collectInlineContextIds(prompt: string): string[] {
@@ -161,13 +175,19 @@ export function removeInlineContextReference(
 export function ensureInlineContextReferences(
   prompt: string,
   references: ReadonlyArray<ComposerContextReference>,
+  laterAttachmentIds?: ReadonlySet<string>,
 ): string {
   const referenced = new Set(collectInlineContextIds(prompt));
+  let cursor = laterAttachmentIds
+    ? (firstLaterAttachmentPosition(prompt, laterAttachmentIds) ?? prompt.length)
+    : prompt.length;
   let result = prompt;
   for (const reference of references) {
     if (referenced.has(reference.contextId)) continue;
     referenced.add(reference.contextId);
-    result = appendInlineContextReference(result, reference);
+    const inserted = insertInlineContextReference(result, cursor, reference);
+    result = inserted.prompt;
+    cursor = inserted.cursor;
   }
   return result;
 }
