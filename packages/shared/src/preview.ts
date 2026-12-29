@@ -161,8 +161,21 @@ export function resolveAddressBarInput(
   searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES.duckduckgo,
 ): string {
   const trimmed = rawInput.trim();
-  if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)
-    return normalizePreviewUrl(trimmed);
+  if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0) {
+    try {
+      return normalizePreviewUrl(trimmed);
+    } catch (error) {
+      if (
+        isPreviewUrlNormalizationError(error) &&
+        error.reason === "parse" &&
+        (error.protocol === "http:" || error.protocol === "https:") &&
+        /\s/.test(trimmed)
+      ) {
+        return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+      }
+      throw error;
+    }
+  }
   const protocolRelative = PROTOCOL_RELATIVE_AUTHORITY_PATTERN.test(trimmed);
   const address = protocolRelative ? trimmed.slice(2) : trimmed;
   if (/\s/.test(address)) {
