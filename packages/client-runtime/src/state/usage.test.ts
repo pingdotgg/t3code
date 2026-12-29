@@ -9,11 +9,13 @@ import {
 } from "@t3tools/contracts/usage";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
 import { usageCoverage } from "./usageProgress.ts";
@@ -158,6 +160,28 @@ describe("limits refresh cooldown", () => {
   });
 });
 
+function presentation(
+  id: string,
+  phase: EnvironmentPresentation["connection"]["phase"],
+  { enabled = true, alwaysOn = true } = {},
+) {
+  return {
+    entry: {
+      target: new PrimaryConnectionTarget({
+        environmentId: EnvironmentId.make(id),
+        label: id,
+        httpBaseUrl: "http://127.0.0.1:3773",
+        wsBaseUrl: "ws://127.0.0.1:3773",
+      }),
+      profile: Option.none(),
+      enabled,
+    },
+    connection: { phase, error: null, traceId: null },
+    serverConfig: { environment: { alwaysOn } },
+    refusedRouteIds: [],
+  } as unknown as EnvironmentPresentation;
+}
+
 it("distinguishes zero usage from missing or incompatible reports without hiding partial totals", () => {
   const laptop = {
     environmentId: EnvironmentId.make("laptop"),
@@ -166,6 +190,7 @@ it("distinguishes zero usage from missing or incompatible reports without hiding
     isPending: false,
     error: null,
     summary,
+    presentation: presentation("laptop", "connected"),
   };
   const desktop = {
     ...laptop,
@@ -173,6 +198,7 @@ it("distinguishes zero usage from missing or incompatible reports without hiding
     label: "Desktop",
     isConnected: false,
     summary: null,
+    presentation: presentation("desktop", "reconnecting"),
   };
   const coverage = (
     environments: Parameters<typeof usageCoverage>[0],
@@ -191,12 +217,21 @@ it("distinguishes zero usage from missing or incompatible reports without hiding
   expect(coverage([laptop, { ...desktop, isPending: true }], empty).unavailable).toBe(
     "Connecting to Desktop…",
   );
-  const asleep = { ...desktop, isPending: true, isLeftOut: true };
-  expect(coverage([laptop, asleep], empty)).toEqual({ messages: [], unavailable: null });
-  expect(
-    coverage([laptop, asleep], empty, new Set([laptop.environmentId, asleep.environmentId]))
-      .unavailable,
-  ).toBe("Connecting to Desktop…");
+  const asleep = {
+    ...desktop,
+    isPending: true,
+    presentation: presentation("desktop", "reconnecting", { alwaysOn: false }),
+  };
+  const switchedOff = {
+    ...desktop,
+    error: "This environment is not connected.",
+    presentation: presentation("desktop", "available", { enabled: false }),
+  };
+  for (const quiet of [asleep, switchedOff]) {
+    expect(coverage([laptop, quiet], empty)).toEqual({ messages: [], unavailable: null });
+    const selected = new Set([laptop.environmentId, quiet.environmentId]);
+    expect(coverage([laptop, quiet], empty, selected).unavailable).toContain("Desktop");
+  }
   const denied = { ...desktop, error: "Access denied" };
   const other = { ...denied, environmentId: EnvironmentId.make("other") };
   expect(coverage([laptop, denied, other], empty).messages).toEqual(["Desktop: Access denied"]);

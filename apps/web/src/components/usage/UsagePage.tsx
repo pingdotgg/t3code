@@ -658,14 +658,25 @@ function UsageOverview({
     { selectedEnvironmentIds, hiddenProviders },
     m,
   );
+  const chatGptSharing = showChatGptSharing ? (
+    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span>
+        <T>ChatGPT shared usage</T>
+      </span>
+      <ChatGptUsageButton size="xs" />
+    </div>
+  ) : null;
   if (coverage.unavailable !== null) {
     return (
-      <p
-        dir={textDirection(coverage.unavailable)}
-        className="text-sm whitespace-pre-line text-muted-foreground"
-      >
-        {coverage.unavailable}
-      </p>
+      <div className="flex flex-col gap-5">
+        <p
+          dir={textDirection(coverage.unavailable)}
+          className="text-sm whitespace-pre-line text-muted-foreground"
+        >
+          {coverage.unavailable}
+        </p>
+        {chatGptSharing && <div className="lg:max-w-72">{chatGptSharing}</div>}
+      </div>
     );
   }
   const shownHourly = shownWindow.resolution === "hour";
@@ -755,14 +766,7 @@ function UsageOverview({
             </p>
           </div>
 
-          {showChatGptSharing ? (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                <T>ChatGPT shared usage</T>
-              </span>
-              <ChatGptUsageButton size="xs" />
-            </div>
-          ) : null}
+          {chatGptSharing}
 
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);

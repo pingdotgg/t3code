@@ -5,6 +5,10 @@ import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import { projectEnvironmentConnectionSummary } from "./presentation.ts";
+import { leftOutEnvironmentIds } from "./workspace.ts";
+
 interface UsageProgressEnvironment {
   readonly label: string;
   readonly isConnected: boolean;
@@ -36,7 +40,7 @@ export function usageEnvironmentProgress(
 export function usageCoverage(
   environments: readonly (UsageProgressEnvironment & {
     readonly environmentId: EnvironmentId;
-    readonly isLeftOut?: boolean;
+    readonly presentation: EnvironmentPresentation;
   })[],
   { records, contractMismatches }: Pick<MergedUsage, "records" | "contractMismatches">,
   {
@@ -50,15 +54,25 @@ export function usageCoverage(
   resolve: M = mSource,
 ) {
   const mismatches = new Map(contractMismatches.map((entry) => [entry.environmentId, entry]));
+  const leftOut =
+    selectedEnvironmentIds === null && environments.some(({ summary }) => summary === null)
+      ? leftOutEnvironmentIds(
+          environments.map(({ environmentId, presentation }) =>
+            projectEnvironmentConnectionSummary(environmentId, presentation),
+          ),
+        )
+      : null;
   const sources: UsageSource[] = [];
   const offline = new Set<string>();
   const missing: string[] = [];
   for (const environment of environments) {
-    const { environmentId, label, isConnected, isPending, error, summary } = environment;
+    const { environmentId, label, isConnected, isPending, error, summary, presentation } =
+      environment;
     const mismatch = mismatches.get(environmentId);
     if (mismatch) missing.push(formatUsageContractMismatch(label, mismatch, resolve));
     else if (summary !== null) sources.push(...summary.sources);
-    else if (environment.isLeftOut && selectedEnvironmentIds === null) continue;
+    else if (leftOut !== null && (!presentation.entry.enabled || leftOut.has(environmentId)))
+      continue;
     else if (error !== null) missing.push(resolve(msg`${{ environment: label }}: ${{ error }}`));
     else if (!isConnected && isPending)
       missing.push(resolve(msg`Connecting to ${{ target: label }}…`));

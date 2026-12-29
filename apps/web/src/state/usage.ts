@@ -7,7 +7,6 @@ import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
-import { leftOutPresentationIds } from "@t3tools/client-runtime/state/workspace";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, mSource, useLocale, useMessages } from "gt-react";
@@ -27,7 +26,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
-    const leftOut = leftOutPresentationIds(presentations);
 
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
@@ -47,7 +45,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           label: presentation.entry.target.label,
           pinned: presentation.entry.pinned === true,
           isConnected,
-          isLeftOut: leftOut.has(environmentId),
+          presentation,
           ...access,
           accessRequests: [],
           summary: null,
@@ -79,7 +77,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
         isConnected,
-        isLeftOut: leftOut.has(environmentId),
+        presentation,
         error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });
