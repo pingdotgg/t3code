@@ -39,6 +39,7 @@ import {
   workEntrySignalsSevereFailure,
   workLogEntryIsToolLike,
 } from "../../session-logic";
+import { useReasoningText } from "../../state/entities";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -273,6 +274,11 @@ function ReasoningTraceEntry({
 }) {
   const ctx = use(TimelineRowCtx);
   const projected = entry.projectedItem;
+  const streamingItemId =
+    isStreaming && projected?.item.type === "reasoning" && projected.item.streaming
+      ? projected.item.id
+      : undefined;
+  const liveReasoningText = useReasoningText(ctx.threadRef, streamingItemId);
   const fetches =
     projected !== undefined &&
     projected.item.type === "reasoning" &&
@@ -290,7 +296,8 @@ function ReasoningTraceEntry({
   );
   const fetchedItem = detail.data?.item;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
-  const text = fetchedReasoning !== null ? fetchedReasoning.text : (entry.detail ?? "");
+  const text =
+    fetchedReasoning !== null ? fetchedReasoning.text : (liveReasoningText ?? entry.detail ?? "");
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
@@ -448,7 +455,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     setExpanded(next);
     syncLayout();
   };
+  const item = workEntry.projectedItem?.item;
   const isReasoning = workEntry.itemType === "reasoning";
+  const liveReasoningText = useReasoningText(
+    threadRef,
+    isReasoning && item?.type === "reasoning" && item.streaming ? item.id : undefined,
+  );
+  const effectiveWorkEntry =
+    liveReasoningText !== null ? { ...workEntry, detail: liveReasoningText } : workEntry;
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -457,10 +471,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
         : gt`Thought`
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+      : questionHeading ||
+        (displayLabel ?? workEntryDisplayLabel(effectiveWorkEntry, workspaceRoot, m));
   const thoughtPreview =
-    isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
-  const item = workEntry.projectedItem?.item;
+    isReasoning && !expanded
+      ? sliceThoughtPreviewSource(effectiveWorkEntry.detail ?? previewText)
+      : null;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";

@@ -14,10 +14,10 @@ import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 /**
- * The timeline with the streamed text. ChatView reads the thread through its quiet
- * atoms, which hold through text deltas; this reads the live turn items, so a
- * reasoning delta re-renders the timeline without re-rendering ChatView. Streamed
- * assistant text reaches only its own row, through useAssistantMessageText.
+ * The timeline for a thread. ChatView reads the thread through its quiet atoms,
+ * and this reads isolated visible turn items so neither streamed assistant text
+ * nor streamed reasoning deltas re-render the whole timeline; live text reaches
+ * only its own leaf row through useAssistantMessageText and useReasoningText.
  */
 export function ThreadTimeline({
   threadDetailRef,

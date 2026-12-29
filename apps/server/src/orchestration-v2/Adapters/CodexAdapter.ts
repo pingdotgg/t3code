@@ -406,7 +406,7 @@ export function codexProviderTurnTokenUsage(
 }
 const CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS = 50;
 // Plan flushes store three copies; use the client's assistant-text cadence.
-const CODEX_PLAN_DELTA_FLUSH_INTERVAL_MS = 400;
+const CODEX_PLAN_DELTA_FLUSH_INTERVAL_MS = 200;
 const CodexBackgroundTerminalTerminateResponse = Schema.Struct({
   terminated: Schema.Boolean,
 });

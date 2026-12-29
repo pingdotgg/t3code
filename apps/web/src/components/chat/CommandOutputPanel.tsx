@@ -1,6 +1,11 @@
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  TERMINAL_PALETTES,
+  terminalOutputSpans,
+  type TerminalSpan,
+  type TerminalSpanStyle,
+} from "@t3tools/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { T, Var, useGT, useMessages } from "gt-react";
@@ -24,6 +29,36 @@ import type { TurnItemSource } from "./timelineRowContext";
 import { isPressMove } from "~/lib/pressPointer";
 
 const FOLLOW_SLACK_PX = 8;
+
+const escapeHtmlText = (value: string) =>
+  value.includes("&") || value.includes("<") || value.includes(">")
+    ? value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    : value;
+
+function terminalSpanStyleCss(style: TerminalSpanStyle): string {
+  let css = "";
+  if (style.color !== undefined) css += `color:${style.color};`;
+  if (style.backgroundColor !== undefined) css += `background-color:${style.backgroundColor};`;
+  if (style.fontWeight !== undefined) css += `font-weight:${style.fontWeight};`;
+  if (style.opacity !== undefined) css += `opacity:${style.opacity};`;
+  if (style.fontStyle !== undefined) css += `font-style:${style.fontStyle};`;
+  if (style.textDecorationLine !== undefined) {
+    css += `text-decoration-line:${style.textDecorationLine};`;
+  }
+  return css;
+}
+
+export function terminalSpansToHtml(spans: ReadonlyArray<TerminalSpan>): string {
+  let html = "";
+  for (const span of spans) {
+    const escaped = escapeHtmlText(span.text);
+    html +=
+      span.style === null
+        ? escaped
+        : `<span style="${terminalSpanStyleCss(span.style)}">${escaped}</span>`;
+  }
+  return html;
+}
 
 const commandOutputStreamingAtomFamily = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
@@ -92,7 +127,11 @@ export function CommandOutputPanel(props: {
     );
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+  // Plain output without ANSI escapes renders directly; styled output serializes to static HTML
+  // so React does not reconcile up to 2,000 span fibers on every 100ms streaming frame.
+  const styledHtml = text.includes("\u001b")
+    ? terminalSpansToHtml(terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]))
+    : null;
   return (
     <>
       <div
@@ -115,17 +154,7 @@ export function CommandOutputPanel(props: {
             <T>Earlier output not shown</T>
           </div>
         ) : null}
-        {spans.map((span, index) =>
-          span.style === null ? (
-            span.text
-          ) : (
-            // Spans never reorder and are rebuilt on each update.
-            // oxlint-disable-next-line react/no-array-index-key
-            <span key={index} style={span.style}>
-              {span.text}
-            </span>
-          ),
-        )}
+        {styledHtml === null ? text : <span dangerouslySetInnerHTML={{ __html: styledHtml }} />}
       </div>
       {data?.savedOutputPath !== undefined ? (
         <CommandOutputNotice path={data.savedOutputPath} />

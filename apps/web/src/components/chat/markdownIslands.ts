@@ -1,13 +1,23 @@
 import type { Element, ElementContent, Properties, Root, RootContent } from "hast";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
-import { createElement, Fragment as ReactFragment, type ReactNode } from "react";
+import {
+  createElement,
+  Fragment as ReactFragment,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 export interface MarkdownIslandOptions {
   readonly components: Partial<Components>;
   /** Elements that need their React component; everything else renders as static HTML. */
   readonly isIsland: (node: Element) => boolean;
+  /**
+   * Elements whose React component renders its children unchanged, so static subtrees inside
+   * them can still serialize as HTML instead of mounting React fibers for every descendant.
+   */
+  readonly isContainerIsland?: (node: Element) => boolean;
   /** What a static element's component would have added, or the node itself when nothing. */
   readonly staticElement: (node: Element) => Element;
   /** Separates static HTML that `staticElement` renders differently, such as a heading offset. */
@@ -19,6 +29,24 @@ export interface MarkdownIslandOptions {
 const VOID_ELEMENTS = new Set(
   "area base br col embed hr img input link meta source track wbr".split(" "),
 );
+// Mirrors hast-util-to-jsx-runtime: whitespace text nodes directly under table structure tags
+// trigger React DOM nesting warnings if passed as React children.
+const TABLE_STRUCTURE_ELEMENTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+
+function renderChildren(
+  node: Element,
+  options: MarkdownIslandOptions,
+  plan: Plan,
+): Array<ReactNode> {
+  const skipWhitespace = TABLE_STRUCTURE_ELEMENTS.has(node.tagName);
+  const rendered: Array<ReactNode> = [];
+  for (let index = 0; index < node.children.length; index++) {
+    const child = node.children[index]!;
+    if (skipWhitespace && child.type === "text" && child.value.trim() === "") continue;
+    rendered.push(renderContent(child, index, options, plan));
+  }
+  return rendered;
+}
 
 const jsxOptions = (components: Partial<Components>) =>
   ({
@@ -55,8 +83,10 @@ function transformStatic(
 function innerHtml(node: Element, options: MarkdownIslandOptions): string {
   const cached = innerHtmlCache.get(node);
   if (cached?.variant === options.variant) return cached.html;
+  const skipWhitespace = TABLE_STRUCTURE_ELEMENTS.has(node.tagName);
   let html = "";
   for (const child of node.children) {
+    if (skipWhitespace && child.type === "text" && child.value.trim() === "") continue;
     html += serialize(transformStatic(child, options.staticElement));
   }
   innerHtmlCache.set(node, { variant: options.variant, html });
@@ -120,7 +150,11 @@ function serialize(node: ElementContent, inSvg = false): string {
   }
   html += ">";
   if (VOID_ELEMENTS.has(node.tagName)) return html;
-  for (const child of node.children) html += serialize(child, svg);
+  const skipWhitespace = TABLE_STRUCTURE_ELEMENTS.has(node.tagName);
+  for (const child of node.children) {
+    if (skipWhitespace && child.type === "text" && child.value.trim() === "") continue;
+    html += serialize(child, svg);
+  }
   return `${html}</${node.tagName}>`;
 }
 
@@ -136,9 +170,13 @@ function shallowProps(node: Element, components: Partial<Components>): Record<st
 
 interface Plan {
   readonly islands: Set<Element>;
+  /** Container islands whose React component wraps pruned children. */
+  readonly containerIslands: Set<Element>;
   /** Elements with an island somewhere below them. */
   readonly ancestors: Set<Element>;
 }
+
+type IslandKind = "none" | "island" | "container";
 
 // A streamed reply's next tree shares the nodes that did not change, so their React elements and
 // island checks carry over instead of being rebuilt on each update.
@@ -148,21 +186,38 @@ const elementCache = new WeakMap<
     readonly key: number;
     readonly components: Partial<Components>;
     readonly variant: string;
+    readonly hasContainerIsland: boolean;
     readonly inputs: ReadonlyArray<unknown>;
     readonly node: ReactNode;
   }
 >();
 const islandCache = new WeakMap<
   Element,
-  { readonly inputs: ReadonlyArray<unknown>; readonly island: boolean }
+  {
+    readonly inputs: ReadonlyArray<unknown>;
+    readonly hasContainerIsland: boolean;
+    readonly kind: IslandKind;
+  }
 >();
 
-function isIsland(node: Element, options: MarkdownIslandOptions): boolean {
+function islandKind(node: Element, options: MarkdownIslandOptions): IslandKind {
+  const hasContainerIsland = options.isContainerIsland !== undefined;
   const cached = islandCache.get(node);
-  if (cached && sameInputs(cached.inputs, options.islandInputs)) return cached.island;
-  const island = options.isIsland(node);
-  islandCache.set(node, { inputs: options.islandInputs, island });
-  return island;
+  if (
+    cached &&
+    cached.hasContainerIsland === hasContainerIsland &&
+    sameInputs(cached.inputs, options.islandInputs)
+  ) {
+    return cached.kind;
+  }
+  const kind: IslandKind =
+    options.isContainerIsland?.(node) === true
+      ? "container"
+      : options.isIsland(node)
+        ? "island"
+        : "none";
+  islandCache.set(node, { inputs: options.islandInputs, hasContainerIsland, kind });
+  return kind;
 }
 
 function renderContent(
@@ -173,11 +228,13 @@ function renderContent(
 ): ReactNode {
   if (node.type === "text") return node.value;
   if (node.type !== "element") return null;
+  const hasContainerIsland = options.isContainerIsland !== undefined;
   const cached = elementCache.get(node);
   if (
     cached?.key === key &&
     cached.components === options.components &&
     cached.variant === options.variant &&
+    cached.hasContainerIsland === hasContainerIsland &&
     sameInputs(cached.inputs, options.islandInputs)
   ) {
     return cached.node;
@@ -187,6 +244,7 @@ function renderContent(
     key,
     components: options.components,
     variant: options.variant,
+    hasContainerIsland,
     inputs: options.islandInputs,
     node: rendered,
   });
@@ -199,6 +257,21 @@ function renderElement(
   options: MarkdownIslandOptions,
   plan: Plan,
 ): ReactNode {
+  if (plan.containerIslands.has(node)) {
+    const Component = (options.components as Record<string, unknown>)[node.tagName];
+    if (typeof Component === "function") {
+      const props: Record<string, unknown> = {
+        ...shallowProps(node, options.components),
+        node,
+        key,
+      };
+      return createElement(
+        Component as ComponentType<Record<string, unknown>>,
+        props,
+        ...renderChildren(node, options, plan),
+      );
+    }
+  }
   if (plan.islands.has(node)) {
     return createElement(
       ReactFragment,
@@ -209,11 +282,7 @@ function renderElement(
   const element = options.staticElement(node);
   const props: Record<string, unknown> = { ...shallowProps(element, options.components), key };
   if (plan.ancestors.has(node)) {
-    return createElement(
-      element.tagName,
-      props,
-      ...element.children.map((child, index) => renderContent(child, index, options, plan)),
-    );
+    return createElement(element.tagName, props, ...renderChildren(element, options, plan));
   }
   if (element.children.length > 0 && !VOID_ELEMENTS.has(element.tagName)) {
     props.dangerouslySetInnerHTML = { __html: innerHtml(node, options) };
@@ -226,24 +295,34 @@ function renderElement(
  * without one become static HTML, which the browser builds without React reconciling each node.
  */
 export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions): ReactNode {
+  const hasContainerIsland = options.isContainerIsland !== undefined;
   const cached = renderedTrees.get(tree);
   if (
     cached?.components === options.components &&
     cached.variant === options.variant &&
+    cached.hasContainerIsland === hasContainerIsland &&
     sameInputs(cached.islandInputs, options.islandInputs)
   ) {
     return cached.node;
   }
   // The same elements again let React skip the block; islands still follow their context.
   let signature = options.variant;
-  const plan: Plan = { islands: new Set(), ancestors: new Set() };
+  const plan: Plan = { islands: new Set(), containerIslands: new Set(), ancestors: new Set() };
   const visit = (node: Root | Element): boolean => {
     let below = false;
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const island = isIsland(child, options);
-      signature += island ? "1" : "0";
-      if (island) {
+      const kind = islandKind(child, options);
+      signature += kind === "container" ? "2" : kind === "island" ? "1" : "0";
+      if (kind === "container") {
+        plan.containerIslands.add(child);
+        if (visit(child)) {
+          plan.ancestors.add(child);
+        }
+        below = true;
+        continue;
+      }
+      if (kind === "island") {
         plan.islands.add(child);
         below = true;
         continue;
@@ -264,6 +343,7 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
     signature,
     components: options.components,
     variant: options.variant,
+    hasContainerIsland,
     islandInputs: options.islandInputs,
     node,
   });
@@ -280,6 +360,7 @@ const renderedTrees = new WeakMap<
     signature: string;
     components: Partial<Components>;
     variant: string;
+    hasContainerIsland: boolean;
     islandInputs: ReadonlyArray<unknown>;
     node: ReactNode;
   }

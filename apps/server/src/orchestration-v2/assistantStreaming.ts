@@ -12,9 +12,17 @@ const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
+// Matches GFM table delimiter rows (requiring a pipe so thematic breaks `---` never match).
+const TABLE_SEPARATOR_PATTERN =
+  /^ {0,3}(?:\|[ \t]*:?-{1,}:?[ \t]*\|?|\|?[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?)[ \t]*$/;
+const BLOCKQUOTE_LINE_PATTERN = /^ {0,3}>/;
+const BLOCKQUOTE_CONTENT_PATTERN = /^ {0,3}>[ \t]*\S/;
+const ALERT_HEADER_PATTERN = /^ {0,3}>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i;
 
 // Matches LIST_ITEM_START_PATTERN on the trimmed partial line without copying it.
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
+
+type TableScanState = "none" | "header" | "body";
 
 interface AssistantTextScan {
   readonly text: string;
@@ -28,6 +36,7 @@ interface AssistantTextScan {
   } | null;
   readonly boundary: number;
   readonly titleAwaitingContent: boolean;
+  readonly tableState: TableScanState;
 }
 
 const EMPTY_SCAN: AssistantTextScan = {
@@ -36,6 +45,7 @@ const EMPTY_SCAN: AssistantTextScan = {
   openFence: null,
   boundary: -1,
   titleAwaitingContent: false,
+  tableState: "none",
 };
 
 function trimLineEnd(text: string, start: number, end: number): string {
@@ -89,7 +99,9 @@ export function extendsPrefix(text: string, prefix: string): boolean {
 function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
   if (text === previous.text) return previous;
   const resumed = extendsPrefix(text, previous.text);
-  let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
+  let { openFence, boundary, lineStart, titleAwaitingContent, tableState } = resumed
+    ? previous
+    : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
     if (boundary === lineStart) boundary++;
@@ -121,6 +133,7 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
     const listFenceMatch = openFence === null && !fenceMatch ? matchListItemFence(line) : null;
     if (fenceMatch) {
+      tableState = "none";
       const prefix = fenceMatch[1]!;
       const indent = leadingIndent(prefix);
       const marker = fenceMatch[2]!;
@@ -136,6 +149,8 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
         // CommonMark: a closing fence carries no info string.
         openFence = null;
         boundary = newline + 1;
+      } else {
+        boundary = newline + 1;
       }
     } else if (listFenceMatch) {
       openFence = {
@@ -144,22 +159,45 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
         minIndent: listFenceMatch.indent,
       };
       titleAwaitingContent = false;
-    } else if (openFence === null && BLANK_LINE_PATTERN.test(line) && lineStart > 0) {
+      tableState = "none";
+    } else if (openFence !== null) {
+      // Complete lines inside an open fence stream cleanly without exposing partial tokens or partial closers.
+      boundary = newline + 1;
+    } else if (BLANK_LINE_PATTERN.test(line) && lineStart > 0) {
+      tableState = "none";
       if (!titleAwaitingContent) {
         boundary = newline + 1;
       }
-    } else if (openFence === null) {
+    } else {
       if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
         boundary = lineStart;
       }
-      titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
+      if (tableState === "body" && line.includes("|")) {
+        boundary = newline + 1;
+        titleAwaitingContent = false;
+      } else if (tableState === "header" && TABLE_SEPARATOR_PATTERN.test(line)) {
+        tableState = "body";
+        titleAwaitingContent = false;
+      } else {
+        tableState = line.includes("|") ? "header" : "none";
+        if (BLOCKQUOTE_LINE_PATTERN.test(line)) {
+          if (ALERT_HEADER_PATTERN.test(line)) {
+            titleAwaitingContent = true;
+          } else if (!titleAwaitingContent || BLOCKQUOTE_CONTENT_PATTERN.test(line)) {
+            boundary = newline + 1;
+            titleAwaitingContent = false;
+          }
+        } else {
+          titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
+        }
+      }
     }
     lineStart = newline + 1;
     searchFrom = lineStart;
     if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
     if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
   }
-  return { text, lineStart, openFence, boundary, titleAwaitingContent };
+  return { text, lineStart, openFence, boundary, titleAwaitingContent, tableState };
 }
 
 // The partial line may still change, so its list item start is checked here, not kept in the scan.
@@ -171,9 +209,11 @@ function readyBoundary(scan: AssistantTextScan): number {
   return scan.boundary;
 }
 
-// Long enough to ride out normal gaps between chunks; short enough that text written before a
-// long tool call or background wait does not look lost.
-const ASSISTANT_IDLE_FLUSH_MS = 800;
+// Caps boundary deliveries per second so persistence and renders stay smooth without token churn.
+const ASSISTANT_THROTTLE_MS = 200;
+// Short enough that long single-paragraph prose, reasoning, and partial lines stay responsive
+// without stalling; long enough to coalesce fast bursts and avoid per-token writes.
+const ASSISTANT_IDLE_FLUSH_MS = 400;
 
 type StreamedMessage = {
   readonly id: string;
@@ -231,13 +271,14 @@ function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
 }
 
 /**
- * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A snapshot
- * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
- * provider that pauses mid-turn still shows everything it wrote.
+ * Paragraph mode delivers streamed text at Markdown boundaries (paragraphs, list items, headings,
+ * completed fence lines, table rows, and blockquote lines) at most every `throttleMs`, flushing
+ * held snapshots whole once their first pending deadline (`idleFlushMs`) comes due.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
+  throttleMs = ASSISTANT_THROTTLE_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
@@ -279,18 +320,17 @@ export function makeAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
-        // pending deadline while replacing the snapshot it will deliver.
+        // Continuously growing text without a boundary (long prose, partial code lines,
+        // reasoning) may never pause. Keep the first pending deadline while replacing the
+        // snapshot it will deliver; a rewrite or truncation starts a fresh deadline.
         dueAt:
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "reasoning" &&
-          previous?.held
+          previous?.held && extendsPrefix(message.text, delivered)
             ? previous.dueAt
             : now + idleFlushMs,
         scan,
       },
     });
-    if (previous && now - previous.at < 400) return hold();
+    if (previous && now - previous.at < throttleMs) return hold();
     const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);

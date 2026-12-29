@@ -1864,6 +1864,35 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
   return ids;
 }
 
+export interface LiveAnswerPreviewSource {
+  readonly kind: "assistant" | "reasoning";
+  readonly itemId: string;
+}
+
+export function liveAnswerPreviewSource(
+  entries: ReadonlyArray<TimelineEntry>,
+): LiveAnswerPreviewSource | null {
+  const boundary = lastResponseBoundaryIndex(entries);
+  for (let index = entries.length - 1; index > boundary; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind === "message" && entry.message.role === "assistant") {
+      if (entry.message.streaming) {
+        return { kind: "assistant", itemId: entry.message.id };
+      }
+      if (entry.message.text && liveThoughtLine(entry.message.text) !== "") return null;
+      continue;
+    }
+    if (entry.kind === "work" && entry.entry.itemType === "reasoning") {
+      const item = entry.entry.projectedItem?.item;
+      if (item?.type === "reasoning" && item.streaming) {
+        return { kind: "reasoning", itemId: item.id };
+      }
+      if (entry.entry.detail && liveThoughtLine(entry.entry.detail) !== "") return null;
+    }
+  }
+  return null;
+}
+
 export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
   const boundary = lastResponseBoundaryIndex(entries);
   for (let index = entries.length - 1; index > boundary; index -= 1) {

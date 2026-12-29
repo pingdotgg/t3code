@@ -2526,16 +2526,23 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
       homeDirectory,
       onTaskListChange !== undefined,
     ],
+    isContainerIsland: (node) => {
+      switch (node.tagName) {
+        case "table":
+          return true;
+        case "blockquote":
+          return GITHUB_ALERT_PRESENTATIONS[String(node.properties.dataAlert ?? "")] !== undefined;
+        default:
+          return false;
+      }
+    },
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
         case "img":
         case "pre":
         case "details":
-        case "table":
           return true;
-        case "blockquote":
-          return GITHUB_ALERT_PRESENTATIONS[String(node.properties.dataAlert ?? "")] !== undefined;
         case "div":
           return artifactTemplateFromHastProperties(node.properties) !== null;
         case "input":
@@ -2549,6 +2556,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         }
         case "p":
         case "li":
+        case "th":
+        case "td":
           return hastTextHasChip(node, skills);
         default:
           return false;
