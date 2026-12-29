@@ -1477,6 +1477,20 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe("items[0]*_");
   });
 
+  it("copies an inline command alone when the selection runs slightly past it", async () => {
+    setup();
+    const command = "cd /srv/app && ./install.sh";
+    await using screen = await renderText(`Run \`${command}\` on the server`);
+    const code = screen.container.querySelector("p code")!;
+    const range = document.createRange();
+    range.setStart(code.previousSibling!, "Run".length);
+    range.setEnd(code.nextSibling!, " ".length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text.trim()).toBe(command);
+  });
+
   it("copies an image's literal character references as text", async () => {
     setup();
     await using screen = await renderText(
