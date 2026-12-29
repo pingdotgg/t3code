@@ -1,12 +1,18 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } = vi.hoisted(() => ({
+  saved: {
+    config: null as object | null,
+    preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
+  },
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
+  moveDraftAttachments: vi.fn(),
   restoreDraftAttachments: vi.fn(),
 }));
 
@@ -16,7 +22,7 @@ const photo = {
   name: "photo.png",
   mimeType: "image/png",
   sizeBytes: 10,
-  kind: "image",
+  kind: "image" as const,
   width: 1,
   height: 1,
   thumbnailPath: "",
@@ -25,7 +31,7 @@ const photo = {
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
   t3Platform: () => ({
-    readCacheFile: async () => {
+    readDocumentFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
       return JSON.stringify({
@@ -50,24 +56,29 @@ vi.mock("../platform/native.ts", () => ({
         },
       });
     },
-    writeCacheFile: async () => {},
+    writeDocumentFile: async () => {},
   }),
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
+  moveDraftAttachments,
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
+vi.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
 vi.mock("./preferences.ts", () => ({
-  readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
-  savePreferences: async () => {},
+  readPreferences: () => saved.preferences,
+  savePreferences: async (patch: object) => {
+    saved.preferences = { ...saved.preferences, ...patch };
+  },
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({
+  serverEnvironment: { configValueAtom: () => Atom.make(() => saved.config) },
+}));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -75,6 +86,7 @@ vi.mock("./threadOutbox.ts", () => ({
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
 vi.mock("./threads.ts", () => ({
+  projectHasThreadsAtom: () => () => projectHasThreads,
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
@@ -82,16 +94,21 @@ vi.mock("./threads.ts", () => ({
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
     threadId === "unsent"
       ? unsentSettings
-      : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+      : threadId === "unpicked"
+        ? Atom.make({})
+        : threadId === "picked"
+          ? Atom.make({ modelSelection: lastUsed })
+          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
-      Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
+      Atom.make({ id: "project", title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
   },
 }));
 
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -105,8 +122,14 @@ import {
 import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
+const lastUsed = {
+  instanceId: "claudeAgent",
+  model: "fable",
+  options: [{ id: "effort", value: "max" }],
+};
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
+const projectHasThreads = Atom.make(false).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
@@ -120,11 +143,11 @@ beforeEach(() => {
   });
 });
 
-const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
+const send = (overrides: { readonly isGitRepo?: boolean; readonly threadId?: string } = {}) => {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft === null) throw new Error("no draft");
   return startNewChat({
-    draft: { ...draft, threadId: ThreadId.make("thread") },
+    draft: { ...draft, threadId: ThreadId.make(overrides.threadId ?? "thread") },
     text: "hello",
     attachments: [],
     currentBranch: "main",
@@ -174,6 +197,33 @@ it("reopens only the unsent draft and leaves its content on its environment when
   expect(pending()).toEqual([]);
 });
 
+it("moves a removed checkout's unsent chat, files included, to one on another machine", async () => {
+  const from = { environmentId: EnvironmentId.make("env"), projectId: ProjectId.make("removed") };
+  const to = { environmentId: EnvironmentId.make("other"), projectId: ProjectId.make("kept") };
+  const chat = {
+    ...appAtomRegistry.get(newChatDraftAtom)!,
+    ...from,
+    threadId: ThreadId.make("unpicked"),
+    baseBranch: "release",
+  };
+  appAtomRegistry.set(newChatDraftAtom, chat);
+  drafts.setComposerDraftText("env:unpicked", "Fix the login");
+  drafts.setNewChatTarget(chat, { runtimeMode: "approval-required", attachments: [photo] });
+
+  await moveUnsentNewChats(from, to);
+
+  const moved = { ...chat, ...to, baseBranch: null };
+  expect(drafts.readComposerDraft("other:unpicked")).toEqual({
+    text: "Fix the login",
+    records: [],
+    newChat: moved,
+    newChatPicks: { runtimeMode: "approval-required", attachments: [photo] },
+  });
+  expect(moveDraftAttachments).toHaveBeenCalledWith("env:unpicked", "other:unpicked", "other");
+  expect(drafts.readComposerDraft("env:unpicked")).toEqual({ text: "", records: [] });
+  expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(moved);
+});
+
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {
   updateNewChat({ workspaceMode: "local" });
   await send();
@@ -195,6 +245,22 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("starts a new project's first thread in its folder and later ones in a worktree", async () => {
+  saved.config = {
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+    newProjectsRoot: "/projects",
+  };
+  updateNewChat({ workspaceMode: null });
+  await send();
+  appAtomRegistry.set(projectHasThreads, true);
+  await send();
+  expect(enqueueNewChat.mock.calls.map(([chat]) => chat.workspaceMode)).toEqual([
+    "local",
+    "worktree",
+  ]);
+  saved.config = null;
 });
 
 it("keeps the pull request chip for retry when the outbox could not be read", async () => {
@@ -235,4 +301,23 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("starts a new chat on the model and options the last one was sent with", async () => {
+  const provider = (instanceId: string, model: string) => ({
+    instanceId,
+    driver: instanceId,
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+  });
+  saved.config = {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
+  };
+  await send({ threadId: "picked" });
+  await send({ threadId: "unpicked" });
+  expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
+  expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
 });

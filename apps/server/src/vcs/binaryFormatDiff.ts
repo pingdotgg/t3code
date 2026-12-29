@@ -1,4 +1,4 @@
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts";
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
 import { filePreviewKind, type FilePreviewKind } from "@t3tools/shared/filePreview";
 
 const BINARY_FILE_KINDS: ReadonlySet<FilePreviewKind> = new Set([
@@ -43,8 +43,11 @@ export function collapseBinaryFormatPatches(output: string): string {
       skipping = false;
     } else if (skipping) {
       continue;
-    } else if (inHeader && /^(?:index .*|(?:new|deleted) file mode) 120000$/.test(line)) {
-      // A symlink's hunk is its target path, even when the link is named like an image.
+    } else if (
+      inHeader &&
+      /^(?:index .*|(?:new|deleted) file mode) (?:120000|160000)$/.test(line)
+    ) {
+      // A symlink's target path or a gitlink's commit ID is text even for image-like names.
       inHeader = false;
     } else if (line.startsWith("@@")) {
       inHeader = false;

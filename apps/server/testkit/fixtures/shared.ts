@@ -1,25 +1,24 @@
 import { assert } from "@effect/vitest";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ChatAttachment,
-  CommandId,
   isOrchestrationV2WorkActive,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type ModelSelection,
   type OrchestrationV2Command,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2RunStatus,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserMessageInputIntent,
-  ProviderInstanceId,
-  type ProviderInteractionMode,
-  type ProviderDriverKind,
   type ProviderReplayTranscript,
-  type ProviderUserInputAnswers,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+  RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -118,39 +117,6 @@ export const THREAD_ROLLBACK_FIRST_PROMPT =
 export const THREAD_ROLLBACK_SECOND_PROMPT =
   "Respond with exactly: rollback fixture second turn complete";
 export const THREAD_ROLLBACK_AFTER_PROMPT = "Repeat the conversation verbatim.";
-export const THREAD_FORK_NATIVE_SOURCE_PROMPT =
-  "Respond with the following text: source fork seed ok";
-export const THREAD_FORK_NATIVE_TARGET_PROMPT = "Respond with the following text: fork native ok";
-const THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER = "merge-sibling-source-3C7K";
-const THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER = "merge-sibling-first-6V2J";
-const THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER = "merge-sibling-second-9X5B";
-export const THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT = `Remember the opaque marker ${THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER} for later in this conversation. Respond with exactly: merge sibling source stored`;
-export const THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT = `Remember the fork-local marker ${THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER}. Respond with exactly: first merge sibling stored`;
-export const THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT = `Remember the fork-local marker ${THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER}. Respond with exactly: second merge sibling stored`;
-export const THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT = [
-  "Context handoff (merge_back / fork_delta_summary):",
-  "Merge-back context from first forked conversation.",
-  "",
-  "Fork delta:",
-  `- User introduced opaque marker ${THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER}.`,
-  "- Assistant confirmed: first merge sibling stored",
-  "",
-  "User message:",
-  "Retain the first transferred marker for later. Respond with exactly: first merge delta stored",
-].join("\n");
-export const THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT = [
-  "Context handoff (merge_back / fork_delta_summary):",
-  "Merge-back context from second forked conversation.",
-  "",
-  "Fork delta:",
-  `- User introduced opaque marker ${THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER}.`,
-  "- Assistant confirmed: second merge sibling stored",
-  "",
-  "User message:",
-  "Retain the second transferred marker for later. Respond with exactly: second merge delta stored",
-].join("\n");
-export const THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT =
-  "Return the source marker followed by both transferred fork markers in merge order, separated by single | characters. Respond with only the markers and separators.";
 export const THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT =
   "For this fork-boundary fixture, respond with exactly: fork boundary alpha";
 export const THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT =
@@ -1353,6 +1319,100 @@ export function assertAssistantTextIncludes(
     ),
     `expected assistant output to include ${JSON.stringify(expectedText)}`,
   );
+}
+
+/** The assistant texts in `items`, in order. */
+export function assistantTexts(items: ReadonlyArray<OrchestrationV2TurnItem>) {
+  return items.flatMap((item) => (item.type === "assistant_message" ? [item.text] : []));
+}
+
+export function runTexts(projection: OrchestrationV2ThreadProjection, runId: string | undefined) {
+  return assistantTexts(projection.turnItems.filter((item) => item.runId === runId));
+}
+
+/** Checks one completed run that answers `prompt` with `reply` and stores no error. */
+export function assertPromptReply(prompt: string, reply: string) {
+  return (result: OrchestratorV2ScenarioResult, transcript: ProviderReplayTranscript) => {
+    assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["completed"] });
+    const projection = projectionFor(result, transcript.scenario);
+    assertSemanticProjectionIntegrity(projection);
+    assertVisibleTurnItemsMirrorLocalTurnItems(projection);
+    assertUserMessagesInclude(projection, [prompt]);
+    assertAssistantTextIncludes(projection, reply);
+    assert.notInclude(
+      projection.turnItems.map((item) => item.type),
+      "error",
+    );
+    assert.deepEqual(
+      projection.providerTurns.map((turn) => turn.status),
+      ["completed"],
+    );
+  };
+}
+
+/** Native child threads are hidden, so a child's approval must show on the parent instead. */
+export function assertChildApprovalShowsOnParent(input: {
+  readonly result: OrchestratorV2ScenarioResult;
+  readonly projection: OrchestrationV2ThreadProjection;
+  /** The parent's own subagent that leads to the thread that asked. */
+  readonly subagent: OrchestrationV2Subagent;
+  readonly descendants: ReadonlyArray<OrchestrationV2ThreadProjection>;
+  readonly prompt: string;
+  readonly pendingShellKey: string;
+}) {
+  const { result, projection } = input;
+  const run = projection.runs[0]!;
+
+  assert.lengthOf(projection.runtimeRequests, 1);
+  const request = projection.runtimeRequests[0]!;
+  assert.deepInclude(request, { kind: "command", status: "resolved" });
+  assert.equal(
+    projection.providerTurns.find((turn) => turn.id === request.providerTurnId)?.runAttemptId,
+    run.activeAttemptId,
+    "the request belongs to the parent's root provider turn",
+  );
+  assert.deepInclude(
+    projection.nodes.find((node) => node.id === request.nodeId),
+    {
+      kind: "approval_request",
+      threadId: projection.thread.id,
+      runId: run.id,
+      parentNodeId: input.subagent.id,
+      status: "completed",
+    },
+    "the approval hangs off the parent's own subagent",
+  );
+
+  const approvals = projection.turnItems.filter((item) => item.type === "approval_request");
+  assert.lengthOf(approvals, 1);
+  const approval = approvals[0]!;
+  assert.deepInclude(approval, { runId: run.id, status: "completed", requestId: request.id });
+  assert.include(approval.prompt ?? "", input.prompt);
+  const waitingItemIndex = result.domainEvents.findIndex(
+    (event) =>
+      event.type === "turn-item.updated" &&
+      event.payload.id === approval.id &&
+      event.payload.status === "waiting",
+  );
+  const pendingRequestIndex = result.domainEvents.findIndex(
+    (event) =>
+      event.type === "runtime-request.updated" &&
+      event.payload.id === request.id &&
+      event.payload.status === "pending",
+  );
+  assert.isAtLeast(waitingItemIndex, 0);
+  assert.isAbove(pendingRequestIndex, waitingItemIndex);
+
+  const pendingThreads = result.capturedShellSnapshots.get(input.pendingShellKey)?.threads ?? [];
+  const parentShell = pendingThreads.find((thread) => thread.id === projection.thread.id);
+  assert.equal(parentShell?.pendingRuntimeRequest?.id, request.id);
+  for (const descendant of input.descendants) {
+    const shell = pendingThreads.find((thread) => thread.id === descendant.thread.id);
+    assert.isDefined(shell, `${descendant.thread.id} exists while the approval is pending`);
+    assert.isNull(shell.pendingRuntimeRequest);
+    assert.lengthOf(descendant.runtimeRequests, 0);
+    assert.isFalse(descendant.turnItems.some((item) => item.type === "approval_request"));
+  }
 }
 
 export function assertRuntimeRequestCounts(

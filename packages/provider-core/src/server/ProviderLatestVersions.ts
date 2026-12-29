@@ -57,21 +57,30 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
     const pending: Entry = { version: null, expiresAt: 0, inFlight };
     const settle = <E>(exit: Exit.Exit<string | null, E>) => {
       const version = Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none();
-      return Ref.update(state, (current) => {
-        if (current.entries.get(key) !== pending) return current;
-        const nextEntries = new Map(current.entries);
-        if (Option.isNone(version)) {
-          nextEntries.delete(key);
-          return { ...current, entries: nextEntries };
-        }
-        const ttl = version.value === null ? MISSING_TTL : FOUND_TTL;
-        nextEntries.set(key, { version: version.value, expiresAt: now + Duration.toMillis(ttl) });
-        const nextLastKnown =
-          version.value !== null
-            ? new Map(current.lastKnown).set(key, version.value)
-            : current.lastKnown;
-        return { entries: nextEntries, lastKnown: nextLastKnown };
-      }).pipe(Effect.andThen(Deferred.succeed(inFlight, version)), Effect.asVoid);
+      return DateTime.now.pipe(
+        Effect.flatMap((completedAt) =>
+          Ref.update(state, (current) => {
+            if (current.entries.get(key) !== pending) return current;
+            const nextEntries = new Map(current.entries);
+            if (Option.isNone(version)) {
+              nextEntries.delete(key);
+              return { ...current, entries: nextEntries };
+            }
+            const ttl = version.value === null ? MISSING_TTL : FOUND_TTL;
+            nextEntries.set(key, {
+              version: version.value,
+              expiresAt: DateTime.toEpochMillis(completedAt) + Duration.toMillis(ttl),
+            });
+            const nextLastKnown =
+              version.value !== null
+                ? new Map(current.lastKnown).set(key, version.value)
+                : current.lastKnown;
+            return { entries: nextEntries, lastKnown: nextLastKnown };
+          }),
+        ),
+        Effect.andThen(Deferred.succeed(inFlight, version)),
+        Effect.asVoid,
+      );
     };
     // Claiming the key and starting its lookup must be atomic with respect to interruption.
     const resolved = yield* Effect.uninterruptibleMask((restore) =>
