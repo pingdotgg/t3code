@@ -94,3 +94,97 @@ it("requires login for local installs and updates until the new version is loade
   expect((await setup.state()).status).toBe("disabled");
   setup.close();
 });
+
+it.each([
+  [
+    "missing metadata.json without GNOME record",
+    async () => {
+      await NodeFSP.mkdir(installedPath(), { recursive: true });
+    },
+    {},
+    "not-installed",
+    "restart-required",
+  ],
+  [
+    "corrupt metadata.json with GNOME record",
+    async () => {
+      await NodeFSP.mkdir(installedPath(), { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(installedPath(), "metadata.json"), "{broken");
+    },
+    { state: 3, version: 3 },
+    "update-required",
+    "error",
+  ],
+  [
+    "missing payload file with valid metadata and GNOME record",
+    async () => {
+      await installGnomeCaptureBundle({ bundle, dataHome });
+      await NodeFSP.rm(NodePath.join(installedPath(), "extension.js"));
+    },
+    { state: 1, version: 3 },
+    "update-required",
+    "enabled",
+  ],
+] as const)(
+  "recovers from damaged extension directory (%s)",
+  async (_label, prepare, options, statusBefore, statusAfter) => {
+    await prepare();
+    const { setup } = fixture(options);
+    expect((await setup.state()).status).toBe(statusBefore);
+    await setup.perform("install-extension");
+    expect((await NodeFSP.readdir(installedPath())).sort()).toEqual(
+      [...GNOME_CAPTURE_FILES].sort(),
+    );
+    expect((await setup.state()).status).toBe(statusAfter);
+    const backups = await NodeFSP.readdir(NodePath.join(dataHome, "t3code/extension-backups"));
+    expect(backups.length).toBeGreaterThanOrEqual(1);
+    setup.close();
+  },
+);
+
+it.each([
+  [
+    "regular file",
+    async () => {
+      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
+      await NodeFSP.writeFile(installedPath(), "not-a-dir");
+    },
+  ],
+  [
+    "symlink",
+    async () => {
+      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
+      await NodeFSP.symlink(bundle, installedPath());
+    },
+  ],
+] as const)("refuses non-directory extension targets (%s)", async (_label, prepare) => {
+  await prepare();
+  const { setup } = fixture({});
+  const state = await setup.state();
+  expect(state).toEqual({
+    status: "error",
+    message:
+      "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
+  });
+  await expect(setup.perform("install-extension")).rejects.toThrow(state.message);
+  await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(state.message);
+  setup.close();
+});
+
+it("keeps the downgrade guard when a newer extension version is installed", async () => {
+  await NodeFSP.mkdir(installedPath(), { recursive: true });
+  await NodeFSP.writeFile(
+    NodePath.join(installedPath(), "metadata.json"),
+    JSON.stringify({
+      uuid: GNOME_CAPTURE_UUID,
+      version: 4,
+      "shell-version": ["50"],
+    }),
+  );
+  const { setup } = fixture({ state: 1, version: 4 });
+  expect((await setup.state()).status).toBe("enabled");
+  await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
+    "A newer extension is installed. Update T3 Code instead of replacing it.",
+  );
+  setup.close();
+});

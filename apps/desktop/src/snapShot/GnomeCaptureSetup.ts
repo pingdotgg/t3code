@@ -32,29 +32,72 @@ const Metadata = Schema.Struct({
 });
 const decodeMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(Metadata));
 
+const NON_DIRECTORY_MESSAGE =
+  "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.";
+
 type SetupPaths = { readonly bundle: string; readonly dataHome: string };
+type GnomeExtensionMetadata = typeof Metadata.Type;
+type InstalledBundle =
+  | { readonly kind: "missing" }
+  | { readonly kind: "non-directory" }
+  | { readonly kind: "damaged"; readonly metadata?: GnomeExtensionMetadata }
+  | { readonly kind: "valid"; readonly metadata: GnomeExtensionMetadata };
+
+function ignoreEnoent(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== "ENOENT") throw error;
+  return undefined;
+}
+
+function gnomeCaptureTarget(dataHome: string) {
+  return NodePath.join(dataHome, "gnome-shell", "extensions", GNOME_CAPTURE_UUID);
+}
+
+async function inspectInstalledBundle(target: string): Promise<InstalledBundle> {
+  const existing = await NodeFSP.lstat(target).catch(ignoreEnoent);
+  if (!existing) return { kind: "missing" };
+  if (!existing.isDirectory() || existing.isSymbolicLink()) return { kind: "non-directory" };
+
+  const metadataPath = NodePath.join(target, "metadata.json");
+  const metadataStat = await NodeFSP.lstat(metadataPath).catch(ignoreEnoent);
+  if (!metadataStat?.isFile() || metadataStat.isSymbolicLink()) return { kind: "damaged" };
+
+  const rawMetadata = await NodeFSP.readFile(metadataPath, "utf8").catch(ignoreEnoent);
+  if (rawMetadata === undefined) return { kind: "damaged" };
+
+  let metadata: GnomeExtensionMetadata;
+  try {
+    metadata = decodeMetadata(rawMetadata);
+  } catch {
+    return { kind: "damaged" };
+  }
+
+  const payloadStats = await Promise.all(
+    GNOME_CAPTURE_FILES.filter((name) => name !== "metadata.json").map((name) =>
+      NodeFSP.lstat(NodePath.join(target, name)).catch(ignoreEnoent),
+    ),
+  );
+  if (payloadStats.some((stat) => !stat?.isFile() || stat.isSymbolicLink())) {
+    return { kind: "damaged", metadata };
+  }
+
+  return { kind: "valid", metadata };
+}
 
 export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths) {
   const metadata = decodeMetadata(
     await NodeFSP.readFile(NodePath.join(bundle, "metadata.json"), "utf8"),
   );
   const parent = NodePath.join(dataHome, "gnome-shell", "extensions");
-  const target = NodePath.join(parent, GNOME_CAPTURE_UUID);
+  const target = gnomeCaptureTarget(dataHome);
   await NodeFSP.mkdir(parent, { recursive: true });
-  const existing = await NodeFSP.lstat(target).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-    return undefined;
-  });
-  if (existing && (!existing.isDirectory() || existing.isSymbolicLink()))
-    throw new Error(
-      "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
-    );
-  if (existing) {
-    const installed = decodeMetadata(
-      await NodeFSP.readFile(NodePath.join(target, "metadata.json"), "utf8"),
-    );
-    if (installed.version > metadata.version)
-      throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
+  const existing = await inspectInstalledBundle(target);
+  if (existing.kind === "non-directory") throw new Error(NON_DIRECTORY_MESSAGE);
+  if (
+    (existing.kind === "valid" || existing.kind === "damaged") &&
+    existing.metadata &&
+    existing.metadata.version > metadata.version
+  ) {
+    throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
   }
   const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
   let backup: string | undefined;
@@ -64,14 +107,15 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
       await NodeFSP.chmod(NodePath.join(staged, name), 0o644);
     }
     await NodeFSP.chmod(staged, 0o755);
-    if (existing) {
+    if (existing.kind !== "missing") {
       const backupParent = NodePath.join(dataHome, "t3code", "extension-backups");
       await NodeFSP.mkdir(backupParent, { recursive: true });
-      backup = NodePath.join(
+      const backupTarget = NodePath.join(
         await NodeFSP.mkdtemp(NodePath.join(backupParent, "capture-")),
         GNOME_CAPTURE_UUID,
       );
-      await NodeFSP.rename(target, backup);
+      await NodeFSP.rename(target, backupTarget);
+      backup = backupTarget;
     }
     try {
       await NodeFSP.rename(staged, target);
@@ -149,21 +193,7 @@ export class GnomeCaptureSetup {
         NodeFSP.readFile(NodePath.join(this.paths.bundle, "metadata.json"), "utf8").then(
           decodeMetadata,
         ),
-        NodeFSP.readFile(
-          NodePath.join(
-            this.paths.dataHome,
-            "gnome-shell",
-            "extensions",
-            GNOME_CAPTURE_UUID,
-            "metadata.json",
-          ),
-          "utf8",
-        )
-          .then(decodeMetadata)
-          .catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT") throw error;
-            return undefined;
-          }),
+        inspectInstalledBundle(gnomeCaptureTarget(this.paths.dataHome)),
       ]);
       const major = properties.ShellVersion.value.split(".")[0]!;
       if (!bundled["shell-version"].includes(major))
@@ -171,19 +201,40 @@ export class GnomeCaptureSetup {
           status: "unsupported",
           message: `The bundled extension supports GNOME ${bundled["shell-version"].join(", ")}. This session runs GNOME ${major}.`,
         };
-      if (!info.state && !installed)
+      if (installed.kind === "non-directory")
+        return {
+          status: "error",
+          message: NON_DIRECTORY_MESSAGE,
+        };
+      const damaged =
+        installed.kind === "damaged" &&
+        (!installed.metadata || installed.metadata.version <= bundled.version);
+      const installedMetadata =
+        !damaged && (installed.kind === "valid" || installed.kind === "damaged")
+          ? installed.metadata
+          : undefined;
+      if (!info.state && !installedMetadata)
         return {
           status: "not-installed",
           message:
             "Install the bundled extension to capture the active window without a picker. No download or administrator password is needed.",
         };
-      if ((installed?.version ?? info.version?.value ?? 0) < bundled.version)
+      if (damaged)
+        return {
+          status: "update-required",
+          message:
+            "The installed extension files are incomplete or damaged. Reinstall the bundled extension, then sign out and back in.",
+        };
+      if ((installedMetadata?.version ?? info.version?.value ?? 0) < bundled.version)
         return {
           status: "update-required",
           message:
             "A newer extension is bundled with this app. Install it, then sign out and back in to load the update.",
         };
-      if (installed && (!info.state || (info.version && installed.version > info.version.value)))
+      if (
+        installedMetadata &&
+        (!info.state || (info.version && installedMetadata.version > info.version.value))
+      )
         return {
           status: "restart-required",
           message:
