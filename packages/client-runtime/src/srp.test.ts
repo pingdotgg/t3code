@@ -152,6 +152,27 @@ describe("buildSrpGeneratorThreadPrompt", () => {
     expect(prompt).toContain("Discovering is not authorizing");
   });
 
+  it("stages intent, design, plan, execution and verification behind approval gates", () => {
+    const prompt = buildSrpGeneratorThreadPrompt({
+      cwd: "/repos/demo",
+      proposalFilePaths: [],
+      unknowns: [],
+    });
+    expect(prompt).toContain("stop at each human approval gate");
+    expect(prompt).toContain("1. Intent:");
+    expect(prompt).toContain("2. Design:");
+    expect(prompt).toContain("wait for human approval before planning in detail");
+    expect(prompt).toContain("3. Plan: exact file paths");
+    expect(prompt).toContain("declared contracts each step affects");
+    expect(prompt).toContain("verification that will prove each step");
+    expect(prompt).toContain("4. Execution:");
+    expect(prompt).toContain("only after explicit human approval in T3 Code");
+    expect(prompt).toContain("5. Verification:");
+    expect(prompt).toContain("No completion claim without that fresh evidence");
+    expect(prompt).toContain("a claim, not evidence");
+    expect(prompt.indexOf("1. Intent:")).toBeLessThan(prompt.indexOf("5. Verification:"));
+  });
+
   it("is deterministic and honest when nothing is generated yet", () => {
     const input = { cwd: "/repos/demo", proposalFilePaths: [], unknowns: [] };
     expect(buildSrpGeneratorThreadPrompt(input)).toBe(buildSrpGeneratorThreadPrompt(input));

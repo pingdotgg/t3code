@@ -127,6 +127,13 @@ export function buildSrpGeneratorThreadPrompt({
     "Formal unknowns already recorded:",
     unknownLines,
     "",
+    "Work in stages, and stop at each human approval gate. A stage a human already approved in this thread is not re-asked; name the approval you rely on instead:",
+    "1. Intent: state what this declaration or change is for, and what it is not for.",
+    "2. Design: the proposed shape (components, contract candidates, formal unknowns, agent limits) with the evidence behind each part. Present it and wait for human approval before planning in detail.",
+    "3. Plan: exact file paths to create or change, the declared contracts each step affects, and the verification that will prove each step. Anything unproven is a formal unknown, never a silent assumption.",
+    "4. Execution: produce the proposed .srp/ contents under the approved plan. Applying happens only after explicit human approval in T3 Code.",
+    "5. Verification: report the evidence you actually ran and read, with what it covers and does not cover. No completion claim without that fresh evidence; a report from an agent or subagent is a claim, not evidence.",
+    "",
     "Principles, without exception:",
     "- Evidence only: declare only what repository files, manifests, schemas or tests prove. Cite the evidence for every contract you propose.",
     "- Compatibility is unknown unless evidence proves it. Never claim a contract is compatible, stable or safe to change on inference.",
@@ -134,6 +141,6 @@ export function buildSrpGeneratorThreadPrompt({
     "- Never write, edit or delete anything under .srp/ yourself, and never apply a proposal. Writing .srp/ requires explicit human approval in T3 Code; your output is a proposal a human reviews.",
     "- Discovering is not authorizing: finding a contract, a consumer or a System Change in the repository does not authorize changing any of them.",
     "",
-    "Reply with the proposed .srp/ file contents (or a diff against the proposal files above), the evidence behind each contract, and every formal unknown you had to record.",
+    "Reply with the current stage's output: intent and design first; after human approval, the plan; then the proposed .srp/ file contents (or a diff against the proposal files above), the evidence behind each contract, every formal unknown you had to record, and the verification evidence with its coverage.",
   ].join("\n");
 }
