@@ -142,10 +142,13 @@ export function TimelineMinimap({
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.
   const markCount = resolveTimelineMinimapMarkCount(items.length, railHeight);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- strip DOM nodes remap when rail height regroups marks, so the parent must re-apply data-in-view
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- strip DOM nodes remap when rail height regroups marks, so reset stale data-in-view and ask the parent to re-apply
   useLayoutEffect(() => {
+    for (const node of new Set(stripMap.values())) {
+      node.dataset.inView = "false";
+    }
     onMarksChange?.();
-  }, [markCount, onMarksChange]);
+  }, [markCount, onMarksChange, stripMap]);
   const marks: TimelineMinimapItem[][] = Array.from({ length: markCount }, () => []);
   for (const [index, item] of items.entries()) {
     marks[resolveTimelineMinimapMarkIndex(index, items.length, markCount)]?.push(item);
@@ -369,7 +372,6 @@ export function TimelineMinimap({
                   if (!node) return;
                   for (const item of markItems) stripMap.set(item.id, node);
                   return () => {
-                    node.dataset.inView = "false";
                     for (const item of markItems) {
                       if (stripMap.get(item.id) === node) stripMap.delete(item.id);
                     }
