@@ -29,6 +29,7 @@ import { systemSettingsDenyReason } from "./SystemSettingsPane.ts";
 import {
   encodeSurfaceMediaRecord,
   layer as SurfaceMediaHubLayer,
+  SurfaceMediaHub,
   make as makeSurfaceMediaHub,
 } from "../surface/SurfaceMediaHub.ts";
 import {
@@ -1003,6 +1004,7 @@ describe("ComputerControlService with a fake driver", () => {
     options: {
       readonly apps?: ReadonlyArray<CuaApplication>;
       readonly elements?: ReadonlyArray<Record<string, unknown>>;
+      readonly screenshot?: Record<string, unknown>;
       readonly reply?: (name: string, calls: ReadonlyArray<Call>) => object | undefined;
       readonly onCall?: (name: string) => unknown;
       readonly runtimeMode?: ComputerCallerContext["runtimeMode"];
@@ -1023,6 +1025,7 @@ describe("ComputerControlService with a fake driver", () => {
         images: [],
         screenshotWidth: 400,
         screenshotHeight: 300,
+        ...options.screenshot,
         elements: options.elements ?? [],
         treeMarkdown: (options.elements ?? []).map(({ value }) => String(value)).join("\n"),
       }),
@@ -1225,6 +1228,37 @@ describe("ComputerControlService with a fake driver", () => {
       expect(t.calls).toEqual([]);
       yield* t.service.takeSnapshot(t.caller, { app: "Notes" });
       expect((yield* act()).ok).toBe(true);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("takeover input reaches the point the viewer shows, in a scaled window", () =>
+    Effect.gen(function* () {
+      const hub = yield* SurfaceMediaHub;
+      const stream = "computer:local";
+      const png = makeFilteredRgbPng(8, 8, 0, () => [9, 200, 9]);
+      const t = yield* start([window("1", "Notes", 10, { focused: true })], {
+        screenshot: {
+          images: [{ dataBase64: Buffer.from(png).toString("base64"), mimeType: "image/png" }],
+          screenshotFrameValid: true,
+          screenshotWidth: 800,
+          screenshotHeight: 600,
+        },
+      });
+      yield* t.service.control({ action: "watch", windowId: "1" });
+      yield* hub.subscribe(stream).pipe(
+        Stream.filter((record) => record[4] === SURFACE_MEDIA_RECORD_TYPE.image),
+        Stream.runHead,
+      );
+      t.calls.length = 0;
+      yield* hub.dispatchInput(stream, { kind: "pointerDown", x: 200, y: 150 });
+      yield* hub.dispatchInput(stream, { kind: "pointerUp", x: 200, y: 150 });
+      yield* hub.dispatchInput(stream, { kind: "drag", fromX: 1, fromY: 2, toX: 3, toY: 4 });
+      yield* hub.dispatchInput(stream, { kind: "wheel", x: 5, y: 6, deltaX: 0, deltaY: 40 });
+      expect(t.calls).toMatchObject([
+        ["click", { x: 400, y: 300 }],
+        ["drag", { from_x: 2, from_y: 4, to_x: 6, to_y: 8 }],
+        ["scroll", { x: 10, y: 12 }],
+      ]);
     }).pipe(Effect.provide(layerDriver)),
   );
 

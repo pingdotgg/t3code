@@ -1482,6 +1482,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   const captureWakeup = yield* Queue.sliding<void>(1);
   let captureFiber: Fiber.Fiber<void, never> | null = null;
   let lastFrameBase64: string | null = null;
+  // The viewer sends takeover input in its frame's logical points; the driver reads frame pixels.
+  let viewerFrameScale = { x: 1, y: 1 };
   let lastAgentSafeFrameThreadId: ThreadId | null = null;
   let lastPublishedMediaStatusKey: string | null = null;
   let unchangedFrameStreak = 0;
@@ -2620,6 +2622,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     }
     lastAgentSafeFrameThreadId = frameSafeForAgent ? (controlState.activeThreadId ?? null) : null;
 
+    viewerFrameScale = {
+      x: width / (frame.logicalWidth ?? width),
+      y: height / (frame.logicalHeight ?? height),
+    };
     yield* mediaHub.publishImageFrame(
       COMPUTER_MEDIA_STREAM_ID,
       {
@@ -2756,6 +2762,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           ? { kind: "window", pid: targetWindow.pid, window_id: Number(targetWindow.windowId) }
           : { kind: "desktop", display_id: "primary" };
 
+      const { x: scaleX, y: scaleY } = viewerFrameScale;
       const toolResult = yield* withDriverClient(
         async (client) => {
           switch (event.kind) {
@@ -2769,8 +2776,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               pendingFallbackPress = null;
               return client.callTool("click", {
                 target: targetPayload,
-                x: event.x,
-                y: event.y,
+                x: event.x * scaleX,
+                y: event.y * scaleY,
                 button,
                 count: clicks,
                 delivery_mode: "foreground",
@@ -2783,17 +2790,17 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               if (Math.hypot(event.x - press.x, event.y - press.y) > 8) {
                 return client.callTool("drag", {
                   target: targetPayload,
-                  from_x: press.x,
-                  from_y: press.y,
-                  to_x: event.x,
-                  to_y: event.y,
+                  from_x: press.x * scaleX,
+                  from_y: press.y * scaleY,
+                  to_x: event.x * scaleX,
+                  to_y: event.y * scaleY,
                   delivery_mode: "foreground",
                 });
               }
               return client.callTool("click", {
                 target: targetPayload,
-                x: press.x,
-                y: press.y,
+                x: press.x * scaleX,
+                y: press.y * scaleY,
                 button: press.button,
                 count: press.clicks,
                 delivery_mode: "foreground",
@@ -2803,10 +2810,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               pendingFallbackPress = null;
               return client.callTool("drag", {
                 target: targetPayload,
-                from_x: event.fromX,
-                from_y: event.fromY,
-                to_x: event.toX,
-                to_y: event.toY,
+                from_x: event.fromX * scaleX,
+                from_y: event.fromY * scaleY,
+                to_x: event.toX * scaleX,
+                to_y: event.toY * scaleY,
                 delivery_mode: "foreground",
               });
             case "pointerMove":
@@ -2814,8 +2821,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             case "wheel":
               return client.callTool("scroll", {
                 target: targetPayload,
-                x: event.x,
-                y: event.y,
+                x: event.x * scaleX,
+                y: event.y * scaleY,
                 direction: event.deltaY >= 0 ? "down" : "up",
                 amount: Math.max(1, Math.min(20, Math.round(Math.abs(event.deltaY) / 40) || 1)),
                 delivery_mode: "foreground",
