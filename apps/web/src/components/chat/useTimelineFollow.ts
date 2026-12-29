@@ -288,7 +288,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineAnchorMessageId !== null && laidOutAnchor !== timelineAnchorMessageId;
   const viewportRef = useRef<TimelineViewport | null>(null);
   const releaseFollowForNavigation = () => {
-    const { before } = followStore.dispatch(visit, {
+    const { before, after } = followStore.dispatch(visit, {
       type: "navigated",
       atEnd: resolveTimelineIsAtEnd(legendListRef.current?.getState()) !== false,
     });
@@ -301,6 +301,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       scroll.anchorScrollRestoreFrame = null;
     }
     if (before.mode === "following") legendListRef.current?.cancelScroll();
+    // Released away from the end, no later scroll report changes the state to show the pill.
+    if (after !== before && after.mode === "released" && !after.atEnd) {
+      scroll.showScrollDebouncer.maybeExecute();
+    }
   };
 
   // A run that starts while the live end is followed anchors its user message

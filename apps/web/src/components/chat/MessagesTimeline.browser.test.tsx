@@ -1710,75 +1710,83 @@ describe("MessagesTimeline citations", () => {
     );
   }
 
-  it("follows the next reply after a work group grown while open is closed at the end", async () => {
-    setup();
-    using _threadOutlineAtom = vi
-      .spyOn(environmentThreadDetails, "threadOutlineAtom")
-      .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
-    const routeThreadKey = `environment-local:thread-work-${Math.random().toString(36).slice(2)}`;
-    const runId = RunId.make("run-1");
-    const subagent = (id: string) =>
-      ({
-        id,
-        kind: "event",
-        createdAt: CREATED_AT,
-        projectedItem: v2Item("subagent", {
+  it.for(["closed at the end", "left open while scrolling up"] as const)(
+    "keeps follow reachable after a work group grown while open is %s",
+    async (path) => {
+      setup();
+      using _threadOutlineAtom = vi
+        .spyOn(environmentThreadDetails, "threadOutlineAtom")
+        .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
+      const routeThreadKey = `environment-local:thread-work-${Math.random().toString(36).slice(2)}`;
+      const runId = RunId.make("run-1");
+      const subagent = (id: string) =>
+        ({
           id,
-          status: "running",
-          subagentId: id,
-          origin: "app_owned",
-          driver: "codex",
-          providerInstanceId: "codex",
-          childThreadId: `${id}-thread`,
-          prompt: `Inspect ${id}`,
-          result: null,
-        }),
-      }) as Entry;
-    const context = Array.from({ length: 12 }, (_, index) =>
-      message(`Earlier context ${index}`, {}, `work-context-${index}`),
-    );
-    const agents = (count: number) =>
-      Array.from({ length: count }, (_, index) => subagent(`child-${index}`));
-    const timeline = (entries: Entry[]) => (
-      <CitationFollowTimeline
-        entries={entries}
-        routeThreadKey={routeThreadKey}
-        citationRequest={null}
-        runningRunId={runId}
-      />
-    );
-    await using screen = await renderElement(timeline([...context, ...agents(4)]));
-    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    const work = screen.getByRole("button", { name: /Working/ });
-    await expect.element(work).toHaveAttribute("aria-expanded", "true");
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+          kind: "event",
+          createdAt: CREATED_AT,
+          projectedItem: v2Item("subagent", {
+            id,
+            status: "running",
+            subagentId: id,
+            origin: "app_owned",
+            driver: "codex",
+            providerInstanceId: "codex",
+            childThreadId: `${id}-thread`,
+            prompt: `Inspect ${id}`,
+            result: null,
+          }),
+        }) as Entry;
+      const context = Array.from({ length: 12 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `work-context-${index}`),
+      );
+      const agents = (count: number) =>
+        Array.from({ length: count }, (_, index) => subagent(`child-${index}`));
+      const timeline = (entries: Entry[]) => (
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={null}
+          runningRunId={runId}
+        />
+      );
+      await using screen = await renderElement(timeline([...context, ...agents(4)]));
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const distanceFromEnd = () =>
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      const work = screen.getByRole("button", { name: /Working/ });
+      await expect.element(work).toHaveAttribute("aria-expanded", "true");
+      await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
 
-    await work.click();
-    await expect.element(work).toHaveAttribute("aria-expanded", "false");
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
-    // Reopened at the end, the group keeps its heading in place and grows below the viewport.
-    await work.click();
-    await expect.element(work).toHaveAttribute("aria-expanded", "true");
-    await screen.rerender(timeline([...context, ...agents(6)]));
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(40));
-    await work.click();
-    await expect.element(work).toHaveAttribute("aria-expanded", "false");
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+      await work.click();
+      await expect.element(work).toHaveAttribute("aria-expanded", "false");
+      await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+      // Reopened at the end, the group keeps its heading in place and grows below the viewport.
+      await work.click();
+      await expect.element(work).toHaveAttribute("aria-expanded", "true");
+      await screen.rerender(timeline([...context, ...agents(6)]));
+      await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(40));
+      if (path === "left open while scrolling up") {
+        await userEvent.wheel(viewport, { delta: { y: -100 } });
+        await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+        return;
+      }
+      await work.click();
+      await expect.element(work).toHaveAttribute("aria-expanded", "false");
+      await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
 
-    await screen.rerender(
-      timeline([
-        ...context,
-        ...agents(6),
-        message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "work-reply"),
-      ]),
-    );
-    await vi.waitFor(() => {
-      expect(screen.text()).toContain("Streamed reply");
-      expect(distanceFromEnd()).toBeLessThan(2);
-    });
-  });
+      await screen.rerender(
+        timeline([
+          ...context,
+          ...agents(6),
+          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "work-reply"),
+        ]),
+      );
+      await vi.waitFor(() => {
+        expect(screen.text()).toContain("Streamed reply");
+        expect(distanceFromEnd()).toBeLessThan(2);
+      });
+    },
+  );
 
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
