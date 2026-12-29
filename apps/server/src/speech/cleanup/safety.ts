@@ -164,7 +164,8 @@ function quotative(words: ReadonlyArray<string>, i: number): boolean {
 /**
  * "I mean" that carries meaning: subject and verb right after an unpunctuated subordinator ("what
  * I mean is"), or the only sign that kept words before it are wrong ("use Postgres, I mean MySQL").
- * Before a comma it stays filler ("it works, I mean, mostly").
+ * Only a comma before it and none after marks a correction: "it works I mean mostly" and "it
+ * works, I mean, mostly" stay filler.
  */
 function meaningfulIMean(
   words: ReadonlyArray<string>,
@@ -181,12 +182,18 @@ function meaningfulIMean(
     norm(words[i + 1]!) !== "mean"
   )
     return false;
+  if (
+    endsWord(words[i - 1]!) &&
+    ["when", "whenever", "what", "whatever", "if"].includes(norm(words[i - 1]!))
+  )
+    return true;
+  const corrected = words[prevKept];
   return (
-    (endsWord(words[i - 1]!) &&
-      ["when", "whenever", "what", "whatever", "if"].includes(norm(words[i - 1]!))) ||
-    (prevKept >= 0 &&
-      actions.slice(prevKept + 1, i).every((action) => action === "filler") &&
-      endsWord(words[i + 1]!))
+    corrected !== undefined &&
+    corrected.endsWith(",") &&
+    !["so", "but", "and", "well", "yeah", "okay", "ok"].includes(norm(corrected)) &&
+    actions.slice(prevKept + 1, i).every((action) => action === "filler") &&
+    endsWord(words[i + 1]!)
   );
 }
 
