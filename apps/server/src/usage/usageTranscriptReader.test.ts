@@ -241,9 +241,11 @@ describe("incomplete compressed transcripts", () => {
     const read = vi.spyOn(Object.getPrototypeOf(handle) as NodeFSP.FileHandle, "read");
     await handle.close();
     try {
+      const signal = AbortSignal.timeout(2_000);
       const result = await readTranscriptRecords(filePath, TEST_FORMATS.claude, undefined, {
-        signal: AbortSignal.timeout(2_000),
+        signal,
       });
+      assert.isFalse(signal.aborted);
       assert.isNull(result);
       assert.isBelow(read.mock.calls.length, 50);
     } finally {
