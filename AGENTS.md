@@ -44,7 +44,8 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 
 Use your judgment on defaults. Get the developer’s approval before overriding an explicit requirement.
 
-- Keep `~/.t3/userdata` read-only. Never serve from it, clean it up or symlink it into dev. Worktrees seed automatically from small databases. If you need fresh history, stop your worktree’s dev server and run `vp run migrate-dev-db` for a filtered snapshot of `statev2.sqlite`. Check disk space first for large databases. Copy settings or secrets only when needed.
+- Keep `~/.t3/userdata` read-only. Never serve from it, clean it up or symlink it into dev. Copy settings or secrets only when needed. Linked worktrees seed automatically from small databases.
+- For fresh history, stop the target dev server and check disk space first. Migration replaces the destination database with a filtered snapshot of `statev2.sqlite`. In a linked worktree, run `vp run migrate-dev-db`. In a plain clone or main checkout, run `vp run migrate-dev-db --base-dir .t3` then `vp run dev --home-dir .t3` from the repo root.
 - Keep servers, Metro and builds attached to your shell unless asked otherwise. Use the harness stop command (`vp` may leave children running). Never kill by name, path or pattern. Only kill a PID captured at launch or, on Linux, the owner of your port from `ss -H -ltnp` after verifying `/proc/<pid>/cwd` is your worktree.
 - Bound ad hoc build, bundle and replay loops. On Linux use `systemd-run --user --scope --quiet --collect --slice-inherit -p MemoryMax=4G -p MemorySwapMax=0 -- timeout -k 10 300 <command>`. Where unavailable, cap item count and runtime. After exit 137, shrink the job before retrying.
 
