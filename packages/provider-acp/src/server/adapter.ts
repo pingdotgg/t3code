@@ -11958,7 +11958,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // Retirement stops background work the last check still saw, so a finished reply
               // does not make the turn completed.
               const stopsBackgroundWork = context.lastBackgroundProgressTokens !== undefined;
-              if (recorded === "completed" && !stopsBackgroundWork) {
+              // The reply is on screen and only blank text followed it. Failing the turn would
+              // hold the follow-ups queued behind it, so it ends as the finished reply it is.
+              const endedInBlankTail =
+                recorded === undefined &&
+                context.lastBlankReplyAt > context.lastProgressAt &&
+                /\S/.test(lastAssistantReply(context)?.text ?? "");
+              if ((recorded === "completed" || endedInBlankTail) && !stopsBackgroundWork) {
+                // The agent never got to a steer still in flight; unread, it runs as the next turn.
+                if (endedInBlankTail) yield* settlePendingPromptSteers(context, "failed");
                 yield* finalizeTurn(context, "completed");
                 return "retired" as const;
               }

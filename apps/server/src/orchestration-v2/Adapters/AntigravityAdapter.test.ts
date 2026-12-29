@@ -2635,6 +2635,27 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    // regression: #68670 a steer sent into a blank tail was marked read and never answered
+    it.effect("leaves a steer unread when a blank reply tail ends the turn", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const steerId = MessageId.make("message-antigravity-blank-tail-steer");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.send(u.msg("A README introduces a project."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* turn.steer("FOLLOWUP: what is two plus two?", { messageId: steerId });
+        for (let minute = 0; minute < 16; minute += 1) {
+          yield* agy.send(u.msg(" \n".repeat(20)));
+          yield* TestClock.adjust("1 minute");
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(steerEvents(agy.harness.events()), [[steerId, "pending", false]]);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     // regression: #51206 agy left the steer's session/prompt open after its final reply
     it.effect("completes a steered turn whose steer prompt stays open", () =>
       Effect.gen(function* () {

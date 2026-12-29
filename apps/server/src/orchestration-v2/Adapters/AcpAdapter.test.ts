@@ -3762,7 +3762,7 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("fails a prompt that streams only whitespace past the inactivity timeout", () =>
+  it.effect("ends a prompt that streams only whitespace past the inactivity timeout", () =>
     Effect.gen(function* () {
       const acp = yield* openInactivityHarness();
       const t1 = yield* acp.thread.startTurn("turn 1");
@@ -3772,7 +3772,8 @@ describe("AcpAdapter", () => {
         yield* TestClock.adjust("1 minute");
       }
       assert.isFalse(yield* acp.nextTurnRejected());
-      assert.equal((yield* t1.awaitTerminal()).status, "failed");
+      // A failed turn would hold queued follow-ups; the reply was complete.
+      assert.equal((yield* t1.awaitTerminal()).status, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
 
