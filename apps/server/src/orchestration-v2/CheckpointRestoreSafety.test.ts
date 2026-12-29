@@ -425,17 +425,11 @@ it.live.each(["current", "legacy"] as const)(
           yield* git("update-ref", ref, legacy);
         }
         const reflog = (name: string) => path.join(repo, ".git", "worktrees", name, "logs", "HEAD");
-        // More HEAD moves since the snapshot than a capture reads back.
         const moves = yield* fs.readFileString(reflog("first"));
-        const [, head] = moves.trimEnd().split("\n").at(-1)!.split(" ");
-        const later = `${head} ${head} Test <test@test.local> 4000000000 +0000\tcommit: later\n`;
-        yield* fs.writeFileString(reflog("first"), moves + later.repeat(600));
         const target = { threadId, providerThreadId, checkpointId, scopeId };
-        const { thread } =
-          yield* (yield* ProjectionStore.ProjectionStoreV2).getCheckpointRollbackContext(
-            threadId,
-            target,
-          );
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const readContext = projections.getCheckpointRollbackContext(threadId, target);
+        const { thread } = yield* readContext;
         const validateIn = (cwd: string) =>
           checkpoints.validateRestore({
             targets: [
@@ -447,14 +441,15 @@ it.live.each(["current", "legacy"] as const)(
           });
         yield* validateIn(first);
         yield* Effect.flip(validateIn(second));
-        // Worktrees created in the same second from one commit have the same reflog entry.
-        yield* fs.copyFile(reflog("first"), reflog("second"));
-        if (version === "legacy") yield* Effect.flip(validateIn(first));
+        // Storage cleanup removes the reflog too. The thread can still restore once it is recreated,
+        // and when a worktree created in the same second has the same reflog entry.
+        yield* git("worktree", "remove", "--force", first);
+        yield* git("worktree", "add", first, "first");
+        yield* validateIn(first);
+        yield* fs.writeFileString(reflog("first"), moves);
+        yield* fs.writeFileString(reflog("second"), moves);
+        yield* validateIn(first);
         const sink = yield* EventSink.EventSinkV2;
-        const scope = makeCheckpointScope(threadId, scopeId, NOW, {
-          cwd: second,
-          providerThreadId,
-        });
         yield* sink.write({
           events: [
             {
@@ -464,9 +459,14 @@ it.live.each(["current", "legacy"] as const)(
               occurredAt: NOW,
               payload: { ...thread, worktreePath: second, branch: "second" },
             },
-            checkpointScopeCreatedEvent("second-scope", scope),
+            checkpointScopeCreatedEvent(
+              "second-scope",
+              makeCheckpointScope(threadId, scopeId, NOW, { cwd: second, providerThreadId }),
+            ),
           ],
         });
+        yield* git("worktree", "remove", "--force", first);
+        const scope = (yield* readContext).scope!;
         yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
         yield* fs.writeFileString(path.join(second, "agent.txt"), "new");
         const turn = yield* checkpoints.capture({
@@ -477,13 +477,10 @@ it.live.each(["current", "legacy"] as const)(
           appRunOrdinal: 1,
           capturedAt: NOW,
         });
-        // Turn starts don't pay for tracing an older snapshot; only a restore does.
-        if (version === "current") {
-          assert.deepEqual(
-            turn.files.map((file) => file.path),
-            ["agent.txt"],
-          );
-        }
+        assert.deepEqual(
+          turn.files.map((file) => file.path),
+          ["agent.txt"],
+        );
         const restoreTurn = checkpoints.validateRestore({ targets: [{ scope, checkpoint: turn }] });
         yield* restoreTurn;
         // A new baseline can reuse a lost ref, but it cannot stand in for that turn's snapshot.

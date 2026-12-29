@@ -2640,7 +2640,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({
         cwd: libraryCheckout,
         checkpointRef,
-        sameWorktree: "proven",
+        sameWorktree: "named",
         runId,
       }),
     );

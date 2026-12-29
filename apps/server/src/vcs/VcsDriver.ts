@@ -23,6 +23,8 @@ export interface VcsCaptureCheckpointInput {
   readonly runId?: RunId | null;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
+  /** The folder changed, so a previous checkpoint that does not name its worktree is not its start. */
+  readonly moved?: boolean;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
@@ -143,10 +145,10 @@ export interface VcsCheckpointOps {
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead"> & {
       /**
        * Worktrees share refs. Fails with `CHECKPOINT_WORKTREE_MISMATCH` when another one wrote it.
-       * Older checkpoints don't name theirs: "assumed" accepts them, and "proven", for a restore
-       * that overwrites files, looks for evidence in every worktree's reflog.
+       * Older checkpoints don't name theirs. "assumed" accepts them, "named" refuses them, and
+       * "unless-elsewhere" refuses one that only another worktree's reflog can account for.
        */
-      readonly sameWorktree?: "assumed" | "proven";
+      readonly sameWorktree?: "assumed" | "named" | "unless-elsewhere";
       /** With `sameWorktree`: also fails when the ref no longer holds this run's snapshot. */
       readonly runId?: RunId | null;
     },
@@ -156,7 +158,7 @@ export interface VcsCheckpointOps {
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range">,
+    input: Omit<VcsListAuthoredPathsInput, "range"> & Pick<VcsCaptureCheckpointInput, "moved">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would

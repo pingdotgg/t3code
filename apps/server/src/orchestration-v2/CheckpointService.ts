@@ -133,7 +133,7 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 
 type CheckpointRestoreTarget = {
-  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd" | "moved">;
   readonly checkpoint: Pick<
     OrchestrationV2Checkpoint,
     "ordinalWithinScope" | "ref" | "status" | "runId"
@@ -636,7 +636,12 @@ export const layer: Layer.Layer<
       ref: CheckpointRef,
     ) =>
       checkpointStore
-        .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: ref, sameWorktree: "assumed" })
+        .hasCheckpointRef({
+          cwd: scope.cwd,
+          checkpointRef: ref,
+          // Since the move, checkpoints name their worktree; one that does not was taken before it.
+          sameWorktree: scope.moved ? "named" : "assumed",
+        })
         .pipe(
           Effect.map((exists) => (exists ? null : ref)),
           Effect.catchIf(
@@ -684,6 +689,7 @@ export const layer: Layer.Layer<
                   ordinalWithinScope: input.sourceOrdinalWithinScope,
                 }),
                 toCheckpointRef: checkpointRef,
+                ...(input.scope.moved ? { moved: true } : {}),
               })
               .pipe(
                 Effect.timeout(BASELINE_CAPTURE_BUDGET),
@@ -910,6 +916,7 @@ export const layer: Layer.Layer<
                   checkpointRef,
                   runId: input.runId,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(input.scope.moved ? { moved: true } : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -1115,7 +1122,7 @@ export const layer: Layer.Layer<
       checkpointStore.hasCheckpointRef({
         cwd: target.scope.cwd,
         checkpointRef,
-        sameWorktree: "proven",
+        sameWorktree: target.scope.moved ? "named" : "unless-elsewhere",
         runId: checkpointRef === target.checkpoint.ref ? target.checkpoint.runId : null,
       });
 
@@ -1358,6 +1365,7 @@ export const layer: Layer.Layer<
                         cwd: folder.path,
                         label: folder.name,
                         repositoryPath: folder.repositoryPath ?? folder.path,
+                        ...(input.rootScope.moved ? { moved: true } : {}),
                         createdAt: input.rootScope.createdAt,
                       }) satisfies OrchestrationV2CheckpointScope,
                   ),
