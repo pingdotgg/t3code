@@ -23,7 +23,10 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts/environment";
 import { ProjectId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { worktreeAheadTarget } from "@t3tools/client-runtime/state/vcs";
+import {
+  resolveDefaultWorktreeBaseBranch,
+  worktreeAheadTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
@@ -176,7 +179,6 @@ import {
   WorktreeLayoutApprovalDialog,
 } from "./newThread/WorktreeLayoutApprovalDialog.ts";
 import {
-  defaultWorktreeBaseBranch,
   RememberedWorktreeChoice,
   rememberChoice,
   rememberedChoiceOf,
@@ -2041,7 +2043,7 @@ const listedRefsOf = (model: NewThreadModel, project: ProjectItem | undefined) =
 /** The base a New worktree with no pick starts from, once the refs are listed. */
 const defaultWorktreeBaseOf = (model: NewThreadModel, project: ProjectItem | undefined) => {
   const refs = listedRefsOf(model, project);
-  return refs === null ? null : defaultWorktreeBaseBranch(refs);
+  return refs === null ? null : resolveDefaultWorktreeBaseBranch(refs);
 };
 
 const NEW_WORKTREE = msg("New worktree");
