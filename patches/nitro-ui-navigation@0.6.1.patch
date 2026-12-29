@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..63bea3ad28f7659eb0e543fce2d5a43b799816fb
+index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d112698b02fd35
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,389 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -1105,9 +1105,10 @@ index 0000000000000000000000000000000000000000..63bea3ad28f7659eb0e543fce2d5a43b
 +  /**
 +   * How far above the window's bottom edge the sidebar's tab bar sits: the tappable navigation
 +   * inset, or half the gesture inset. A split's detail lines its own bottom controls up with it.
++   * -1 while the bar is not beside the detail.
 +   */
 +  @Volatile
-+  var bottomChromeLinePx: Int = 0
++  var bottomChromeLinePx: Int = -1
 +    internal set
 +
 +  /** The tab bar and compose FAB, so a snackbar can sit on the bar and push the FAB up, like Gmail's. */
@@ -3014,7 +3015,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f4ee4d551 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2d41f3aaf 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,60 @@
@@ -3121,7 +3122,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    override var selectedIndex: Double
-@@ -45,35 +102,190 @@ private constructor(
+@@ -45,35 +102,195 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3134,6 +3135,11 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
      listenToBar()
 +    AndroidNavigationChrome.bottomBar = java.lang.ref.WeakReference(bar)
 +    AndroidNavigationChrome.composeFab = java.lang.ref.WeakReference(composeFab)
++    // Lists and floating controls on the tab under the button clear it through their safe area.
++    com.margelo.nitro.renderer.FloatingChrome.register(composeFab, dp(FAB_EDGE_DP)) { it.tag != FAB_HIDING }
++    composeFab.addOnLayoutChangeListener { _, _, top, _, _, _, oldTop, _, _ ->
++      if (top != oldTop) com.margelo.nitro.renderer.FloatingChrome.changed()
++    }
 +
 +    composeFab.setOnClickListener {
 +      if (AndroidNavigationChrome.hasConnections) {
@@ -3323,7 +3329,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,17 +305,15 @@ private constructor(
+@@ -93,17 +310,15 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3344,7 +3350,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    override fun onActivityDetached() {
-@@ -181,29 +391,224 @@ private constructor(
+@@ -181,29 +396,226 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3407,7 +3413,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
 +    val gutter = dp(CARD_GUTTER_DP)
 +    bar.compact = inSidebar && showDockedBar
 +    val barHeight = dp(bar.barHeightDp) + sidebarBarBottom
-+    AndroidNavigationChrome.bottomChromeLinePx = sidebarBarBottom
++    AndroidNavigationChrome.bottomChromeLinePx = if (inSidebar && showDockedBar) sidebarBarBottom else -1
 +    val cardLeft = insetLeft + gutter
 +    val cardWidth = (sidebarPx - insetLeft - 2 * gutter).coerceAtLeast(0)
 +
@@ -3517,8 +3523,10 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
 +        .setInterpolator(PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
 +        .withEndAction(null)
 +        .start()
++      composeFab.post { com.margelo.nitro.renderer.FloatingChrome.changed() }
 +    } else {
 +      composeFab.tag = FAB_HIDING
++      com.margelo.nitro.renderer.FloatingChrome.changed()
 +      composeFab.animate()
 +        .alpha(0f)
 +        .scaleX(0.4f)
@@ -3587,7 +3595,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
    }
  
    private fun updateScreens() {
-@@ -216,6 +621,12 @@ private constructor(
+@@ -216,6 +628,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3600,7 +3608,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..06f71c0257620efd14b679dbca89e67f
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +642,352 @@ private constructor(
+@@ -231,45 +649,352 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()

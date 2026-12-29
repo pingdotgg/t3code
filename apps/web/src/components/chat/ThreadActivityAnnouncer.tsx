@@ -1,4 +1,4 @@
-import type { ScreenReaderAnnouncements } from "@t3tools/contracts";
+import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import { memo, useEffect, useRef } from "react";
 
 import { useLiveRegion } from "../../hooks/useLiveRegion";
@@ -170,6 +170,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     step.waiting = { label, timer };
     // The next run takes the label over; after an unmount nothing is left to speak it.
     return () => clearTimeout(timer);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new language (m) or host platform is nothing to announce; the next change is spoken with it
   }, [
     threadKey,
     status,

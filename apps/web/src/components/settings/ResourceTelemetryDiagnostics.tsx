@@ -1,6 +1,21 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isStaleProcessSignalMessage } from "@t3tools/client-runtime/process-signal";
 import { ProcessSignalActions } from "./ProcessSignalActions";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import type { BackgroundBooleanState } from "@t3tools/contracts/background";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ResourceAttributionEntry,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryHistoryBucket,
+  ResourceTelemetryIoSemantics,
+  ResourceTelemetryProcess,
+  ResourceTelemetryProcessCategory,
+  ResourceTelemetryProcessSummary,
+  ResourceTelemetrySourceHealth,
+  ResourceTelemetrySourceStatus,
+} from "@t3tools/contracts/resourceTelemetry";
+import type { ServerProcessSignal } from "@t3tools/contracts/server";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ActivityIcon,
@@ -14,20 +29,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
-import type {
-  BackgroundBooleanState,
-  EnvironmentId,
-  ResourceAttributionEntry,
-  ResourceTelemetryAggregate,
-  ResourceTelemetryHistoryBucket,
-  ResourceTelemetryIoSemantics,
-  ResourceTelemetryProcess,
-  ResourceTelemetryProcessCategory,
-  ResourceTelemetryProcessSummary,
-  ResourceTelemetrySourceHealth,
-  ResourceTelemetrySourceStatus,
-  ServerProcessSignal,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { RegistryContext } from "@effect/atom-react";
@@ -44,7 +45,7 @@ import {
   useResourceTelemetryHistory,
 } from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes, formatFixed } from "../../lib/formatBytes";
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -510,7 +511,11 @@ function ProcessTreeName({
       )}
       <span className={cn("size-1.5 rounded-full", categoryDotClass(process.category))} />
       <SharedTooltipTrigger
-        render={<span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+        render={
+          <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
+            {name}
+          </span>
+        }
         label={process.command || process.name}
         variant="code"
       />
@@ -769,7 +774,7 @@ function HistoryProcessTable({
                 <td className="px-4 py-2 sm:pl-5">
                   <SharedTooltipTrigger
                     render={
-                      <span className="block truncate font-medium text-foreground">
+                      <span dir="ltr" className="block truncate font-medium text-foreground">
                         {process.name || process.command}
                       </span>
                     }
@@ -982,13 +987,22 @@ function ResourceTelemetryDiagnosticsBody({
           throw squashAtomCommandFailure(result);
         }
         if (result.value.signaled) return;
+        const message = Option.getOrUndefined(result.value.message);
+        if (isStaleProcessSignalMessage(message)) {
+          telemetry.refresh();
+          toastManager.add({
+            type: "info",
+            title: gt`Process already exited`,
+            description: gt`The process is not a child of the T3 Server. It might already have exited.`,
+          });
+          return;
+        }
         toastManager.add({
           type: "error",
           title: gt`Could not send ${{ signal }}`,
-          description: Option.getOrElse(
-            result.value.message,
-            () => gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
-          ),
+          description:
+            message ??
+            gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
         });
       })
       .catch((error: unknown) => {
@@ -1113,7 +1127,7 @@ function ResourceTelemetryDiagnosticsBody({
                 : gt`Sampling every ...`}
             </div>
           </div>
-          <div className="grid grid-cols-1 divide-x divide-y divide-border/55 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 *:border-border/55 *:not-first:border-t sm:grid-cols-2 sm:*:nth-[-n+2]:border-t-0 sm:*:even:border-s lg:grid-cols-3 lg:*:nth-[-n+3]:border-t-0 lg:*:border-s lg:*:nth-[3n+1]:border-s-0">
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
@@ -1181,7 +1195,11 @@ function ResourceTelemetryDiagnosticsBody({
               icon={<GaugeIcon className="size-3.5" />}
               label={gt`CPU speed limit`}
               value={
-                snapshot ? (speedLimit === null ? gt`Unknown` : `${speedLimit.toFixed(0)}%`) : "..."
+                snapshot
+                  ? speedLimit === null
+                    ? gt`Unknown`
+                    : `${formatFixed(speedLimit, 0)}%`
+                  : "..."
               }
               detail={
                 snapshot

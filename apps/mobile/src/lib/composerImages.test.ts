@@ -11,6 +11,7 @@ const manipulator = vi.hoisted(() => {
   const manipulate = vi.fn((source: string | { width: number; height: number }) => {
     let size = typeof source === "string" ? state.sourceSize : source;
     const context = {
+      release: vi.fn(),
       resize: vi.fn((next: { width: number; height: number }) => {
         size = next;
         return context;
@@ -110,6 +111,17 @@ vi.mock("expo-file-system", () => ({
   },
   FileMode: { ReadOnly: "r", WriteOnly: "w" },
   Paths: { document: "file:///documents" },
+}));
+
+vi.mock("expo", () => ({
+  requireNativeModule: () => ({
+    copyContentWithinLimit: async (uri: string, target: string) => {
+      const entry = files.get(uri);
+      if (!entry) throw new Error("missing file");
+      files.set(target, { ...entry });
+      return true;
+    },
+  }),
 }));
 
 vi.mock("expo-crypto", () => ({
@@ -239,6 +251,7 @@ describe("native pasted image cleanup", () => {
 
     expect(attachments).toHaveLength(1);
     expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
+    expect(manipulator.manipulate).toHaveBeenCalledWith(uri, undefined);
     const context = manipulator.manipulate.mock.results[0]?.value as {
       resize: ReturnType<typeof vi.fn>;
     };

@@ -1,14 +1,15 @@
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
-  type PullRequestSummary,
-  type ThreadId,
-  type ThreadPullRequestKey,
-  type ThreadPullRequestLink,
-  type ThreadPullRequestSnapshot,
-  type ThreadPullRequestStack,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type {
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+  ThreadPullRequestStack,
+} from "@t3tools/contracts/threadPullRequest";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -56,10 +57,10 @@ const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 
-// Where a shell starts a command, past `NAME=value` assignments and wrappers like `timeout 60`.
+// Where a shell starts a command, past `NAME=value` and wrappers like `timeout 60` or `env -u NAME`.
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
 const COMMAND_START =
-  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env|time|nohup|timeout\\s+\\S+)\\s+)*";
+  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}`'\"<>]+)*|time|nohup|timeout\\s+\\S+)\\s+)*";
 const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
   ({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
@@ -354,9 +355,11 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
   if (url === link.url) return null;
-  return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number
-    ? url
-    : null;
+  if (sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number !== link.number) return null;
+  // A link's key is read through its URL, so a URL that changes the key would make the saved
+  // link unfindable. One under a subpath names another repository but leaves the key alone.
+  const key = normalizeThreadPullRequestKey(link);
+  return threadPullRequestKeysEqual({ ...key, url }, key) ? url : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
@@ -563,12 +566,23 @@ export const make = Effect.gen(function* () {
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logWarning(message, fields);
 
   const sweep = Effect.fn("PullRequestSyncReactor.sweep")(function* (scope: "all" | "requested") {
+    if (scope === "requested" && pendingRequests.size === 0 && requested.size === 0) return;
     const threads = yield* projections.getThreadsWithPullRequests();
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
     const nowIso = DateTime.formatIso(now);
 
     const groups = new Map<string, Array<LinkEntry>>();
+    const groupsByProjectStack = new Map<string, Set<string>>();
+    const indexStackGroup = (projectId: string, stackKey: string, groupKey: string) => {
+      const composite = `${projectId}\0${stackKey}`;
+      let members = groupsByProjectStack.get(composite);
+      if (members === undefined) {
+        members = new Set();
+        groupsByProjectStack.set(composite, members);
+      }
+      members.add(groupKey);
+    };
     for (const thread of threads) {
       for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
         // Reads depend on the project's checkout and credentials, including their failures.
@@ -576,6 +590,9 @@ export const make = Effect.gen(function* () {
         const entries = groups.get(key) ?? [];
         entries.push({ thread, link });
         groups.set(key, entries);
+        if (link.stack !== null) {
+          indexStackGroup(thread.projectId, nativeStackKeyOf(link, link.stack), key);
+        }
       }
     }
 
@@ -745,19 +762,24 @@ export const make = Effect.gen(function* () {
         // Only flag siblings in the same project: different credentials can yield lists that never agree.
         if (fetched !== null) {
           const fetchedKey = nativeStackKeyOf(first.link, fetched);
-          for (const [siblingKey, siblingEntries] of groups) {
-            if (siblingKey === key) continue;
-            if (siblingEntries[0]!.thread.projectId !== first.thread.projectId) continue;
-            const readThisSweep = stacksReadThisSweep.get(siblingKey);
-            const stale = siblingEntries.some(({ link }) => {
-              const stack = readThisSweep === undefined ? link.stack : readThisSweep;
-              return (
-                stack !== null &&
-                nativeStackKeyOf(link, stack) === fetchedKey &&
-                !sameLayerNumbers(stack, fetched)
-              );
-            });
-            if (stale) retryStacks.add(siblingKey);
+          indexStackGroup(first.thread.projectId, fetchedKey, key);
+          const siblingKeys = groupsByProjectStack.get(`${first.thread.projectId}\0${fetchedKey}`);
+          if (siblingKeys !== undefined) {
+            for (const siblingKey of siblingKeys) {
+              if (siblingKey === key) continue;
+              const siblingEntries = groups.get(siblingKey);
+              if (siblingEntries === undefined) continue;
+              const readThisSweep = stacksReadThisSweep.get(siblingKey);
+              const stale = siblingEntries.some(({ link }) => {
+                const stack = readThisSweep === undefined ? link.stack : readThisSweep;
+                return (
+                  stack !== null &&
+                  nativeStackKeyOf(link, stack) === fetchedKey &&
+                  !sameLayerNumbers(stack, fetched)
+                );
+              });
+              if (stale) retryStacks.add(siblingKey);
+            }
           }
         }
       }
@@ -974,7 +996,7 @@ export const make = Effect.gen(function* () {
   const start: PullRequestSyncReactor["Service"]["start"] = Effect.fn(
     "PullRequestSyncReactor.start",
   )(function* () {
-    const events = engine.streamDomainEvents;
+    const events = engine.streamReactorEvents("withTurnItems");
     // Linking and reopening dispatch under the thread's lock, so a busy thread delays only its
     // own reactions. Refreshes queue with them, so each thread's reactions keep event order.
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();

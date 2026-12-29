@@ -84,65 +84,59 @@ describe("parseCodexLine", () => {
     expect(repeat).toBeNull();
   });
 
-  it.each(["continuation"])(
-    "bills only the latest request when a %s has no initial counter baseline",
-    (source) => {
-      const state = initialCodexScanState();
+  it("bills only the latest request when a continuation has no initial counter baseline", () => {
+    const state = initialCodexScanState();
+    parseCodexLine(
+      JSON.stringify({
+        type: "session_meta",
+        timestamp: "2026-08-01T05:17:41.000Z",
+        payload: {
+          id: "child",
+          model_provider: "openai",
+          source: "vscode",
+        },
+      }),
+      state,
+    );
+    parseCodexLine(turnContext, state);
+    const request = {
+      ...counters(100, 20),
+      cached_input_tokens: 30,
+      cache_write_input_tokens: 10,
+      reasoning_output_tokens: 5,
+    };
+    const cumulative = {
+      ...counters(500, 60),
+      cached_input_tokens: 200,
+      cache_write_input_tokens: 20,
+      reasoning_output_tokens: 15,
+    };
+    const first = counted(request, cumulative);
+    expect(parseCodexLine(first, state)).toMatchObject({
+      sessionId: "child",
+      totals: {
+        uncachedInputTokens: 60,
+        cachedInputTokens: 30,
+        cacheCreationTokens: 10,
+        outputTokens: 20,
+        reasoningTokens: 5,
+      },
+    });
+    expect(parseCodexLine(first, state)).toBeNull();
+    expect(parseCodexLine(counted(counters(10, 2), cumulative), state)).toBeNull();
+    expect(
       parseCodexLine(
-        JSON.stringify({
-          type: "session_meta",
-          timestamp: "2026-08-01T05:17:41.000Z",
-          payload: {
-            id: "child",
-            model_provider: "openai",
-            ...(source === "fork" ? { forked_from_id: "parent" } : {}),
-            ...(source === "subagent"
-              ? { source: { subagent: { thread_spawn: { parent_thread_id: "parent" } } } }
-              : { source: "vscode" }),
-          },
+        counted(counters(10, 2), {
+          ...cumulative,
+          input_tokens: 510,
+          output_tokens: 62,
+          total_tokens: 572,
         }),
         state,
-      );
-      parseCodexLine(turnContext, state);
-      const request = {
-        ...counters(100, 20),
-        cached_input_tokens: 30,
-        cache_write_input_tokens: 10,
-        reasoning_output_tokens: 5,
-      };
-      const cumulative = {
-        ...counters(500, 60),
-        cached_input_tokens: 200,
-        cache_write_input_tokens: 20,
-        reasoning_output_tokens: 15,
-      };
-      const first = counted(request, cumulative);
-      expect(parseCodexLine(first, state)).toMatchObject({
-        sessionId: "child",
-        totals: {
-          uncachedInputTokens: 60,
-          cachedInputTokens: 30,
-          cacheCreationTokens: 10,
-          outputTokens: 20,
-          reasoningTokens: 5,
-        },
-      });
-      expect(parseCodexLine(first, state)).toBeNull();
-      expect(parseCodexLine(counted(counters(10, 2), cumulative), state)).toBeNull();
-      expect(
-        parseCodexLine(
-          counted(counters(10, 2), {
-            ...cumulative,
-            input_tokens: 510,
-            output_tokens: 62,
-            total_tokens: 572,
-          }),
-          state,
-        )?.totals.outputTokens,
-      ).toBe(2);
-      expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
-    },
-  );
+      )?.totals.outputTokens,
+    ).toBe(2);
+    expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
+  });
 
   it("bills each interrupted turn's request with the model, tier and time it was read under", () => {
     const state = initialCodexScanState();
@@ -169,6 +163,8 @@ describe("parseCodexLine", () => {
       // One interrupted turn whose requests straddle midnight.
       request("1T23:59:59", counters(150, 10)),
       request("2T00:00:01", counters(50, 5)),
+      // A rate-limit refresh repeats the last snapshot before any reports the interrupted requests.
+      snapshot("2T00:00:02", counters(100, 20), counters(100, 20)),
       tier("2T00:00:02", "priority"),
       context("2T00:00:02", "turn-2", "gpt-6-astra"),
       request("2T00:00:03", counters(50, 5)),

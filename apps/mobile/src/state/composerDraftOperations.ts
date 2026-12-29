@@ -1,4 +1,30 @@
-const operationsByDraftKey = new Map<string, Set<AbortController>>();
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
+
+interface ComposerDraftOperation {
+  readonly controller: AbortController;
+  draftKey: string;
+  /** Files the user already chose, which can land in another draft when this one's content moves. */
+  importsAttachments: boolean;
+}
+
+const operationsByDraftKey = new Map<string, Set<ComposerDraftOperation>>();
+
+function addOperation(operation: ComposerDraftOperation): void {
+  const operations = operationsByDraftKey.get(operation.draftKey) ?? new Set();
+  operations.add(operation);
+  operationsByDraftKey.set(operation.draftKey, operations);
+}
+
+function removeOperation(operation: ComposerDraftOperation): void {
+  const operations = operationsByDraftKey.get(operation.draftKey);
+  if (operations?.delete(operation) && operations.size === 0) {
+    operationsByDraftKey.delete(operation.draftKey);
+  }
+}
 
 export function hasComposerDraftOperations(draftKey: string): boolean {
   return operationsByDraftKey.has(draftKey);
@@ -12,27 +38,55 @@ export function hasComposerDraftOperations(draftKey: string): boolean {
 export function startComposerDraftOperation(draftKey: string): {
   readonly signal: AbortSignal;
   readonly finish: () => void;
+  /** The draft the result belongs in now. */
+  readonly draftKey: () => string;
+  /** The user chose files: from here on they follow the draft's content. */
+  readonly startAttachmentImport: () => void;
+  /** Keeps what this work attaches ahead of anything that joins a draft while it runs. */
+  readonly addition: AttachmentAddition;
 } {
-  const controller = new AbortController();
-  const operations = operationsByDraftKey.get(draftKey) ?? new Set();
-  operations.add(controller);
-  operationsByDraftKey.set(draftKey, operations);
+  const addition = beginAttachmentAddition();
+  const operation: ComposerDraftOperation = {
+    controller: new AbortController(),
+    draftKey,
+    importsAttachments: false,
+  };
+  addOperation(operation);
   return {
-    signal: controller.signal,
+    signal: operation.controller.signal,
     finish: () => {
-      operations.delete(controller);
-      if (operations.size === 0 && operationsByDraftKey.get(draftKey) === operations) {
-        operationsByDraftKey.delete(draftKey);
-      }
+      endAttachmentAddition(addition);
+      removeOperation(operation);
+    },
+    addition,
+    draftKey: () => operation.draftKey,
+    startAttachmentImport: () => {
+      operation.importsAttachments = true;
     },
   };
+}
+
+export function hasComposerAttachmentImports(draftKey: string): boolean {
+  return [...(operationsByDraftKey.get(draftKey) ?? [])].some(
+    (operation) => operation.importsAttachments,
+  );
+}
+
+/** Sends attachments still being imported into `from` to `to`; other work stays with `from`. */
+export function moveComposerAttachmentImports(from: string, to: string): void {
+  for (const operation of operationsByDraftKey.get(from) ?? []) {
+    if (!operation.importsAttachments) continue;
+    removeOperation(operation);
+    operation.draftKey = to;
+    addOperation(operation);
+  }
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;
   operationsByDraftKey.delete(draftKey);
-  for (const controller of operations) controller.abort();
+  for (const { controller } of operations) controller.abort();
 }
 
 export function abortComposerDraftOperationsWhere(matches: (draftKey: string) => boolean): void {
