@@ -101,7 +101,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..1cb27e23e72fced648035a3b6c324a3d
  
    @available(iOS 18, *)
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40aec9179f44 100644
+index c226d16550bdb66acfe23c318cd2719a58445beb..fd961b3115c6730619ed7134165d79f791e9d94d 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
 @@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
@@ -725,13 +725,17 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +920,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +920,16 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
 +    syncSidebarToggle()
      // The mode UIKit has while collapsed isn't an arrangement of the sidebar and detail.
      guard !isCollapsed, let mode = SplitDisplayMode(splitController.displayMode), mode != displayMode else { return }
++    // Once a swiped-in sidebar closes, UIKit prefers to show it again on the next column change until told otherwise.
++    if displayMode == .sidebaroverdetail, mode == .detailonly {
++      splitController.preferredDisplayMode = .secondaryOnly
++    }
      displayMode = mode
 +    NotificationCenter.default.post(
 +      name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)

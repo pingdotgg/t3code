@@ -309,6 +309,10 @@ function WorkspaceColumns(
   };
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
+  // After an edge swipe, UIKit prefers the sidebar docked and shows it on a later layout change. The
+  // split applies our mode again only when a mode prop changes. A portrait mode equal to the preferred
+  // one means the same when left out, so switching between the two resets UIKit and nothing else.
+  const [omitsPortraitMode, setOmitsPortraitMode] = useState(false);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
     hostRef,
     usesSplitView: layout.usesSplitView,
@@ -358,6 +362,18 @@ function WorkspaceColumns(
   const primary = props.descriptors[props.primary.key];
   if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
+  const preferredDisplayMode = sidebarByOrientation
+    ? sidebarDisplayMode(sidebarByOrientation.landscape, false)
+    : sidebarDisplayMode(
+        // UIKit applies the mode as a collapsed split expands, before the new width reaches
+        // JS, so a collapsed split already carries the sidebar the expanded one will show.
+        (layout.usesSplitView ? panes.primarySidebarVisible : panes.primarySidebarWhenExpanded) ||
+          (!layout.usesSplitView && !activeDetailKey),
+        layout.variant === "medium",
+      );
+  const portraitDisplayMode = sidebarByOrientation
+    ? sidebarDisplayMode(sidebarByOrientation.portrait, true)
+    : preferredDisplayMode;
   return (
     <Split.Host
       ref={hostRef}
@@ -367,7 +383,9 @@ function WorkspaceColumns(
       }
       portraitPreferredSplitBehavior={sidebarByOrientation ? "overlay" : undefined}
       portraitPreferredDisplayMode={
-        sidebarByOrientation ? sidebarDisplayMode(sidebarByOrientation.portrait, true) : undefined
+        omitsPortraitMode && portraitDisplayMode === preferredDisplayMode
+          ? undefined
+          : portraitDisplayMode
       }
       primaryBackgroundStyle={deviceType === "pad" ? "none" : "default"}
       topColumnForCollapsing={compactColumn}
@@ -384,23 +402,15 @@ function WorkspaceColumns(
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
         openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });
       }}
-      preferredDisplayMode={
-        sidebarByOrientation
-          ? sidebarDisplayMode(sidebarByOrientation.landscape, false)
-          : sidebarDisplayMode(
-              // UIKit applies the mode as a collapsed split expands, before the new width reaches
-              // JS, so a collapsed split already carries the sidebar the expanded one will show.
-              (layout.usesSplitView
-                ? panes.primarySidebarVisible
-                : panes.primarySidebarWhenExpanded) ||
-                (!layout.usesSplitView && !activeDetailKey),
-              layout.variant === "medium",
-            )
-      }
-      onDisplayModeWillChange={({ nativeEvent }) => {
-        if (layout.variant !== "medium") return;
-        if (nativeEvent.nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
-        else if (nativeEvent.nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+      preferredDisplayMode={preferredDisplayMode}
+      onDisplayModeWillChange={({ nativeEvent: { currentDisplayMode, nextDisplayMode } }) => {
+        if (layout.variant === "medium") {
+          if (nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
+          else if (nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+          return;
+        }
+        if (currentDisplayMode === "oneOverSecondary" && !panes.primarySidebarVisible)
+          setOmitsPortraitMode((omits) => !omits);
       }}
       displayModeButtonVisibility="never"
       presentsWithGesture

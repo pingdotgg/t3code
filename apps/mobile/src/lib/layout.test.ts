@@ -90,7 +90,7 @@ describe("deriveWorkspacePaneLayout", () => {
           }),
         ).toMatchObject({
           primarySidebarVisible: primarySidebarPreferredVisible && !suppressed,
-          primarySidebarSuppressedByAuxiliary: primarySidebarPreferredVisible && suppressed,
+          primarySidebarNeedsAuxiliaryRoom: suppressed,
           auxiliaryPaneVisible: true,
         });
       }
