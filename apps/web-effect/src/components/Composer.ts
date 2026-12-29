@@ -3213,8 +3213,9 @@ const isPlainCtrlEnter = (press: KeyPressLike) =>
 /** The composer's part of apps/web's getShortcutContext, which the chat's other shortcuts read. */
 const composerShortcutValues = (model: ComposerView, props: ComposerProps): ShortcutValues => ({
   modelPickerOpen: model.panel === "model",
-  // apps/web's Escape stop waits for dictation and the composer's open panels to take Escape.
-  composerTakesEscape: dictating(model) || model.panel !== "none",
+  // apps/web's Escape stop waits for dictation, the composer's open panels and an opened usage
+  // limits card to take Escape.
+  composerTakesEscape: dictating(model) || model.panel !== "none" || model.usageLimits !== null,
   composerEmpty: composerShortcutEmpty({
     editingQueuedMessage: model.replacing !== null,
     pendingQuestion: props.pendingQuestion != null,
@@ -12584,6 +12585,21 @@ export const ComposerNoDeps = ComposerDef.make({
                 return ComposerMessage.DismissedPanels();
               }
             }
+            // apps/web's closesOnEscape: the usage limits card the user opened goes before Stop.
+            if (
+              press.key === "Escape" &&
+              !press.modal &&
+              !press.editable &&
+              !press.shift &&
+              !press.alt &&
+              !press.meta &&
+              !press.ctrl &&
+              model.usageLimits !== null &&
+              !dictating(model) &&
+              !escapeTakenBeforeDictation(active)
+            ) {
+              return ComposerMessage.DismissedUsageLimits();
+            }
             const option = questionOptionForKey(press, model, props);
             if (option !== null) {
               return press.repeat
@@ -13019,6 +13035,9 @@ export const ComposerNoDeps = ComposerDef.make({
         }
         if (menuOpen) return ComposerMessage.DismissedMenu();
         if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
+        if (model.usageLimits !== null && !dictating(model) && !modKey && !p.shift && !p.alt) {
+          return ComposerMessage.DismissedUsageLimits();
+        }
         return undefined;
       }
       if (

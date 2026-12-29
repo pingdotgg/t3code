@@ -404,6 +404,21 @@ it.effect("sending /usage-limits opens the provider's usage limits, which Dismis
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 
+it.effect("Escape dismisses the usage limits card before it can stop the turn, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const card = Locator.text("Usage limits", { exact: false });
+    for (const from of ["prompt", "page"] as const) {
+      yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.expect(card).toExist();
+      if (from === "prompt") yield* play.keydown(HtmlLocator.label("Message"), "Escape");
+      else yield* play.press("Escape");
+      yield* play.expect(card).toBeAbsent();
+    }
+  }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
+
 // apps/web's "Show usage consumed": the bars fill with what is used.
 it.effect("usage limits read as used when Show usage consumed is on", () =>
   Effect.gen(function* () {
