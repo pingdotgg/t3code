@@ -165,9 +165,12 @@ export function resolveAddressBarInput(
     try {
       return normalizePreviewUrl(trimmed);
     } catch (error) {
-      // "http://localhost:3000 is not responding" is text that quotes an address. A mistyped URL
-      // with an "@" may hold a password, which must not reach the search engine.
-      if (!/^https?:/i.test(trimmed) || !/\s/.test(trimmed) || trimmed.includes("@")) throw error;
+      // "http://localhost:3000 is not responding" is a valid URL followed by text. Anything else is
+      // a mistyped URL that may hold a password, which must not reach the search engine.
+      const [firstWord = ""] = trimmed.split(/\s/, 1);
+      if (!/^https?:/i.test(trimmed) || trimmed.includes("@") || !URL.canParse(firstWord)) {
+        throw error;
+      }
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
   }
