@@ -111,18 +111,27 @@ export function focusedThreadPopout(): ThreadPopout | undefined {
     .popouts.find((popout) => popout.window.document.hasFocus());
 }
 
-let inputWindow: Window | null = null;
+let inputWindow: Window | null = typeof window === "undefined" ? null : window;
+const inputWindowListeners = new Set<() => void>();
 
 /** Records presses and keys in a window; a thread pop-out's must be tracked as well as this page's. */
 export function trackInputWindow(view: Window): void {
   const record = () => {
+    if (inputWindow === view) return;
     inputWindow = view;
+    for (const listener of inputWindowListeners) listener();
   };
   view.addEventListener("pointerdown", record, { capture: true });
   view.addEventListener("keydown", record, { capture: true });
 }
 
 if (typeof window !== "undefined") trackInputWindow(window);
+
+/** Runs `listener` when the user presses or types in another window than the last time. */
+export function onInputWindowChange(listener: () => void): () => void {
+  inputWindowListeners.add(listener);
+  return () => inputWindowListeners.delete(listener);
+}
 
 /**
  * The pop-out the user last pressed or typed in, if that was not the main window. On macOS a

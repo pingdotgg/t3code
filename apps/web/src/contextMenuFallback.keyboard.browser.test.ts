@@ -99,10 +99,14 @@ it("opens in the window that was right-clicked while another one has the keyboar
   composer.focus();
   expect(popout.document.hasFocus()).toBe(true);
   rightClick(document.body);
-  void showContextMenuFallback(items);
+  const inMain = showContextMenuFallback(items);
   expect(menuIn(document)).not.toBeNull();
   expect(menuIn(popout.document)).toBeNull();
-  dismissContextMenu();
+
+  // The main window was never active, so it reports no blur when the user goes back to the pop-out.
+  composer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  expect(menuIn(document)).toBeNull();
+  await expect(inMain).resolves.toBeNull();
 
   window.focus();
   rightClick(composer);
