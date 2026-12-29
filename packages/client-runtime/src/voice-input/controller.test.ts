@@ -509,6 +509,33 @@ describe("VoiceInputController", () => {
     },
   );
 
+  it("records again after cancelling a transcription that never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const entered = deferred<void>();
+      const harness = createHarness({
+        getTranscriber: () => ({
+          prepare: async () =>
+            preparedTranscription(() => {
+              entered.resolve();
+              return new Promise<string>(() => {});
+            }),
+        }),
+      });
+      await harness.controller.start();
+      void harness.controller.stop();
+      await entered.promise;
+      harness.controller.cancel();
+
+      const next = createHarness();
+      void next.controller.start();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(next.controller.currentState.phase).toBe("recording");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts streaming transcription during recording and commits only after stopping", async () => {
     const transcript = deferred<string>();
     const start = vi.fn(() => transcript.promise);

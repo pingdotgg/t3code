@@ -8,6 +8,7 @@ import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t3tools/shared/sp
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   BearerConnectionTarget,
@@ -240,6 +241,25 @@ describe("transcribeEnvironmentPcm", () => {
           DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
         ),
       );
+    }),
+  );
+});
+
+describe("transcribeEnvironmentPcm timeout", () => {
+  it.effect("fails long before a model download would when the environment never answers", () =>
+    Effect.gen(function* () {
+      const transcription = yield* transcribeEnvironmentPcm(
+        SPEECH_PREPARED,
+        new Uint8Array(4),
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(
+        Effect.provide(RpcHttp.layerRemoteHttpClient(() => new Promise<Response>(() => {}))),
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("15 minutes");
+      expect(transcription.pollUnsafe()).toBeDefined();
     }),
   );
 });
