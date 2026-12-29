@@ -938,18 +938,20 @@ export const make = Effect.gen(function* () {
         latestMenuRequests.set(ownerWindow, request);
         const position = contents === window.webContents ? { x: params.x, y: params.y } : undefined;
         const showMenu = () => {
+          const frame = params.frame;
           if (
             request !== latestMenuRequests.get(ownerWindow) ||
             contents.isDestroyed() ||
             ownerWindow.isDestroyed() ||
-            params.frame?.isDestroyed()
+            (contents === window.webContents && !frame) ||
+            frame?.isDestroyed()
           )
             return;
           void runPromise(
             electronMenu.popupTemplate({
               window: ownerWindow,
               template: menuTemplate,
-              ...(params.frame ? { frame: params.frame } : {}),
+              ...(frame ? { frame } : {}),
               ...(position ? { position } : {}),
               source: Option.some(params.menuSourceType),
             }),
@@ -975,13 +977,18 @@ export const make = Effect.gen(function* () {
                     code: "[window.navigation?.canGoBack === true, window.navigation?.canGoForward === true]",
                   },
                 ]),
-              catch: () => "history-read-failed" as const,
+              catch: (cause) => ({ _tag: "HistoryReadFailed" as const, cause }),
             }).pipe(
               Effect.timeoutOption(200),
-              Effect.catch(() =>
-                logWindowWarning("failed to read context-menu navigation history").pipe(
-                  Effect.as(Option.none()),
-                ),
+              Effect.catch(({ cause }) =>
+                logWindowWarning("failed to read context-menu navigation history", {
+                  errorType:
+                    cause instanceof TypeError
+                      ? "TypeError"
+                      : cause instanceof Error
+                        ? "Error"
+                        : typeof cause,
+                }).pipe(Effect.as(Option.none())),
               ),
             );
             if (Option.isSome(result)) {
