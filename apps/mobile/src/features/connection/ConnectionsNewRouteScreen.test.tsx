@@ -9,6 +9,8 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    cameraPermission: null as { readonly granted: boolean; readonly canAskAgain: boolean } | null,
+    requestCameraPermission: vi.fn(async () => ({ granted: false, canAskAgain: true })),
     isFocused: true,
     navigation: {
       canGoBack: () => true,
@@ -24,7 +26,21 @@ const { Children, harness } = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
   View: Children,
-  Pressable: Children,
+  Pressable: ({
+    accessibilityLabel,
+    disabled,
+    onPress,
+    children,
+  }: {
+    accessibilityLabel?: string;
+    disabled?: boolean;
+    onPress?: () => void;
+    children?: ReactNode;
+  }) => (
+    <button type="button" aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
   Linking: { openSettings: vi.fn() },
   StyleSheet: { absoluteFill: {} },
 }));
@@ -45,8 +61,10 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  CameraView: ({ active }: { readonly active?: boolean }) => (
+    <div data-testid="camera-view" data-active={String(Boolean(active))} />
+  ),
+  useCameraPermissions: () => [harness.cameraPermission, harness.requestCameraPermission],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
@@ -226,6 +244,79 @@ it("prefills Address and Code from a pairing link in release builds without conn
       "",
     );
   } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("keeps the QR scanner paused when a pairing link opens or refills the form until tapped", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.cameraPermission = { granted: true, canAskAgain: true };
+  harness.requestCameraPermission.mockReset();
+  harness.requestCameraPermission.mockResolvedValue({ granted: true, canAskAgain: true });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    // Manual open without a link starts the camera when permission is granted.
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    expect(container.querySelector('[data-testid="camera-view"]')).not.toBeNull();
+
+    // Opening via a pairing link keeps the camera paused so a visible QR code cannot replace it.
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: "https://first.example.ts.net/pair#token=first-code",
+              mode: "direct",
+              linkNonce: 1,
+            },
+          }}
+        />,
+      ),
+    );
+    expect(container.querySelector('[data-testid="camera-view"]')).toBeNull();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "https://first.example.ts.net",
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
+      "first-code",
+    );
+
+    // Explicit "Tap to scan" resumes the scanner.
+    const scanButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Scan QR code"]',
+    )!;
+    await act(async () => {
+      scanButton.click();
+    });
+    expect(harness.requestCameraPermission).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="camera-view"]')).not.toBeNull();
+
+    // A subsequent link delivery refills the form and parks the scanner again.
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: "https://second.example.ts.net/pair#token=second-code",
+              mode: "direct",
+              linkNonce: 2,
+            },
+          }}
+        />,
+      ),
+    );
+    expect(container.querySelector('[data-testid="camera-view"]')).toBeNull();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "https://second.example.ts.net",
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
+      "second-code",
+    );
+  } finally {
+    harness.cameraPermission = null;
     act(() => root.unmount());
   }
 });

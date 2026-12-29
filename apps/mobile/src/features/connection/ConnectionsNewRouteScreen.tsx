@@ -127,8 +127,9 @@ function PairingForm({
   const addsRoute = routeFor !== undefined && linked === null;
   const showSignIn = !addsRoute && (account === "signed-out" || account === "loading");
   const signInFirst = showSignIn && !routeFor && !routePairingUrl;
-  // Wait for a tap when sign-in comes first, and park the camera after a good scan.
-  const [scannerPaused, setScannerPaused] = useState(signInFirst);
+  // Wait for a tap when sign-in comes first or a link already filled the form, and park the camera
+  // after a good scan.
+  const [scannerPaused, setScannerPaused] = useState(signInFirst || routePairingUrl !== "");
   const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
 
   const headerIconColor = useUniwindTheme()["--color-icon"];

@@ -47,7 +47,7 @@ export function AddEnvironmentScreen() {
   // fills the form; it never connects. Keying on the link delivery remounts the form cleanly so
   // repeated deliveries refill after edits and an in-flight submit cannot affect a newer link.
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
-  const linkedPairingUrl = params?.pairingUrl ?? "";
+  const linkedPairingUrl = params?.pairingUrl?.trim() ?? "";
   return (
     <AddEnvironmentForm
       key={`${linkedPairingUrl}:${params?.linkNonce ?? 0}:${params?.routeFor ?? ""}`}
@@ -86,8 +86,9 @@ function AddEnvironmentForm({
   const routeFor = params?.routeFor;
   const showSignIn = !signedIn && params?.mode !== "direct" && routeFor === undefined;
   const signInFirst = showSignIn && !linkedPairingUrl;
-  // Wait for a tap when sign-in comes first, and park the camera after a good scan.
-  const [scannerPaused, setScannerPaused] = useState(signInFirst);
+  // Wait for a tap when sign-in comes first or a link already filled the form, and park the camera
+  // after a good scan.
+  const [scannerPaused, setScannerPaused] = useState(signInFirst || linkedPairingUrl !== "");
   const connectDisabled = connecting || host.trim() === "";
 
   const fill = (next: { readonly host: string; readonly code: string }) => {
