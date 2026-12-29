@@ -101,8 +101,8 @@ export interface SearchRange {
 const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
 
-// Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
-const STROKE_LETTERS: Readonly<Record<string, string>> = {
+/** Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike. */
+export const STROKE_LETTERS: Readonly<Record<string, string>> = {
   ł: "l",
   ø: "o",
   đ: "d",

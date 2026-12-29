@@ -817,6 +817,26 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["kestrel ło", "kestrel né", "falcon ło", "falcon né"]) {
           assert.include(yield* threadIds(query), latin, query);
         }
+        // The index keeps a stroke the matcher folds, so a stroked word also looks up its plain
+        // spelling, alone and in a phrase.
+        const stroked = ThreadId.make("thread:stroked");
+        const unstroked = ThreadId.make("thread:unstroked");
+        const mixed = ThreadId.make("thread:mixed");
+        yield* Effect.forEach(
+          [
+            thread(stroked, project),
+            message(stroked, "stroked", "user", "Review the Søren Ødegård migration"),
+            thread(unstroked, project),
+            message(unstroked, "unstroked", "user", "Review the Soren Odegard migration"),
+            thread(mixed, project),
+            message(mixed, "mixed", "user", "Review the Soren Ødegård migration"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["søren", "Søren ødegård", '"søren ødegård migration"']) {
+          assert.sameMembers(yield* threadIds(query), [stroked, unstroked, mixed], query);
+        }
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");
         const rust = ThreadId.make("thread:rust");

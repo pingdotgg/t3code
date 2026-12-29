@@ -32,6 +32,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
   PHRASE_WORD_ACCENTS,
+  STROKE_LETTERS,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
@@ -206,6 +207,15 @@ function accentInsensitiveGlob(token: string): string {
   return `*${pattern.join("")}*`;
 }
 
+// The most stroked words of an exact phrase whose every mix of spellings is looked up.
+const PLAIN_PHRASE_WORDS = 3;
+
+/** `token` as the matcher reads its stroked letters: "soren" for "søren". The index keeps them. */
+const plainSpelling = (token: string) =>
+  Array.from(token, (char) =>
+    char.normalize("NFD").replace(/\p{M}/gu, "") in STROKE_LETTERS ? foldSearchQuery(char) : char,
+  ).join("");
+
 /**
  * The SQL inputs for a message search, or null when the query has no token
  * long enough to search. Tokens of three or more characters go to the
@@ -216,11 +226,20 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+):
+  | (Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> & {
+      /**
+       * The index query for hits that spell a stroked word plainly, which `match` cannot
+       * return. Null for a query without a stroked letter. It leaves out `match`'s hits,
+       * so each spelling fills its own hit limit and neither hides the other's older hits.
+       */
+      readonly plainMatch: string | null;
+    })
+  | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  const quoted = (tokens: ReadonlyArray<string>) =>
-    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  const quote = (token: string) => `"${token.replaceAll('"', '""')}"`;
+  const quoted = (tokens: ReadonlyArray<string>) => tokens.map(quote).join(" ");
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   // A two-character CJK word is too short for trigrams, so such a query reads the pair index
   // for its CJK words: a message holding one holds each pair of its letters. A pair is the
@@ -237,8 +256,40 @@ function buildMessageSearch(
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const match = near === null ? phrases : `NEAR(${phrases}, ${near})`;
+  const plain = long.map(plainSpelling);
+  const stroked = long.filter((token, index) => plain[index] !== token).length;
+  // NEAR takes no alternatives, so a phrase is looked up once per mix of spellings; with
+  // many stroked words, only as all of them plain.
+  const plainPhrases =
+    near === null
+      ? long
+          .map((token, index) =>
+            plain[index] === token ? quote(token) : `(${quote(token)} OR ${quote(plain[index]!)})`,
+          )
+          .join(" AND ")
+      : (stroked > PLAIN_PHRASE_WORDS
+          ? [plain]
+          : long
+              .reduce<ReadonlyArray<ReadonlyArray<string>>>(
+                (mixes, token, index) =>
+                  mixes.flatMap((mix) =>
+                    plain[index] === token
+                      ? [[...mix, token]]
+                      : [
+                          [...mix, token],
+                          [...mix, plain[index]!],
+                        ],
+                  ),
+                [[]],
+              )
+              .slice(1)
+        )
+          .map((mix) => `NEAR(${quoted(mix)}, ${near})`)
+          .join(" OR ");
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    match: indexed ? match : null,
+    plainMatch: indexed && stroked > 0 ? `(${plainPhrases}) NOT (${match})` : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -1008,11 +1059,16 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const { plainMatch, ...typed } = messageSearch;
+        const request = {
+          ...typed,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const hits = yield* searchRows(request);
+        return plainMatch === null
+          ? hits
+          : [...hits, ...(yield* searchRows({ ...request, match: plainMatch }))];
       }),
     );
     const best = new Map<ThreadId, Hit>();
