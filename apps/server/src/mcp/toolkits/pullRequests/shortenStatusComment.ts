@@ -28,7 +28,11 @@ export function shortenStatusComment(body: string): string {
     const end = match.index + text.length;
     if (open !== undefined) {
       // `<details open>` is in the first view; collapsed blocks inside it are not.
-      if (depth === 0 && /\sopen(?=[\s=/>])/i.test(open.replace(/"[^"]*"|'[^']*'/g, ""))) continue;
+      if (
+        depth === 0 &&
+        /\sopen(?=[\s=/>])/i.test(open.replace(/=\s*("[^"]*"?|'[^']*'?|[^\s>]+)/g, " "))
+      )
+        continue;
       if (depth === 0) opened = match.index;
       depth += 1;
     } else if (close !== undefined && depth > 0) {
