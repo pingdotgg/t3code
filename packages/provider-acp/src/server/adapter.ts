@@ -752,7 +752,7 @@ export interface AcpAdapterFlavor {
   readonly steerPromptMeta?: NonNullable<EffectAcpSchema.PromptRequest["_meta"]>;
   /**
    * Optional per-turn boundary classifier for `steersWithPrompt` flavors whose agent can finish
-   * an in-flight reply before starting a steered prompt.
+   * an in-flight reply before starting a steered prompt. The session then reports steer receipts.
    */
   readonly promptSteerBoundary?: () => AcpPromptSteerBoundary;
   /**
@@ -2192,11 +2192,11 @@ interface ActiveAcpTurn {
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
-  /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
+  /** Prompt-steers the agent has not started a model step for yet. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
   /**
-   * Step completed by `steerBoundary` while deferred steers are pending, with its assistant reply
-   * when it wrote one; a tool-only step has none.
+   * The step that ended before the pending steers, so the next one reads them. `reply` is the
+   * assistant reply still to finalize; a tool-only step or a steer sent between replies has none.
    */
   completedPreSteerStep: { readonly reply: ActiveTextSegment | null } | null;
 }

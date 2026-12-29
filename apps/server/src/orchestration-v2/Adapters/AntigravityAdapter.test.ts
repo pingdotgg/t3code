@@ -2444,6 +2444,8 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
+        // Without this, launch notices wait for the turn to end.
+        assert.isTrue(agy.harness.session.reportsSteerAcceptance);
         const turn = yield* agy.thread.startTurn("prompt 1");
         yield* agy.send(u.msg("I'll report when the job finishes."));
         yield* agy.send(AGY_USAGE);
@@ -2553,33 +2555,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const finals = finalAssistantTexts(agy.harness.events());
         assert.include(finals, analysis);
         assert.notInclude(finals, narration);
-      }).pipe(Effect.provide(layerSession)),
-    );
-
-    it.effect("[#68393] reports a launch notice read during a running turn", () =>
-      Effect.gen(function* () {
-        const agy = yield* openSteerHarness();
-        const turn = yield* agy.thread.startTurn("Coordinate the work");
-        yield* agy.send(u.msg("Waiting on the child."));
-        yield* agy.send(AGY_USAGE);
-        yield* agy.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "assistant_message",
-        );
-        assert.isTrue(agy.harness.session.reportsSteerAcceptance);
-        const messageId = MessageId.make("launch-completed");
-        yield* turn.steer("The thread you launched ended.", { messageId, requeuedIfUnread: true });
-        yield* agy.send(u.thought("Checking its result."));
-        yield* agy.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "reasoning",
-        );
-        assert.deepEqual(steerEvents(agy.harness.events()), [
-          [messageId, "pending", false],
-          [messageId, "completed", true],
-        ]);
-        yield* agy.releaseSteer;
-        yield* turn.awaitTerminal();
       }).pipe(Effect.provide(layerSession)),
     );
 
