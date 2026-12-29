@@ -68,6 +68,7 @@ jobs:
           sparse-checkout: |
             /.github/scripts/fork-archives.cjs
             /apps/*/deps/
+            /packages/audio-cpp/src/runtime.ts
           sparse-checkout-cone-mode: false
 
       - name: Require archives to come from the fork's CI
