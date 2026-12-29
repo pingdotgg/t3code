@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { isUnreportedCheck } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type {
   OrchestrationV2Notification,
   OrchestrationV2ThreadProjection,
@@ -26,6 +27,8 @@ import * as Schema from "effect/Schema";
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
+/** Jobs can start late, so reported checks stay finished this long before missing ones are news. */
+const UNREPORTED_CHECKS_MS = 6 * 60_000;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
@@ -36,6 +39,12 @@ export type PullRequestWatchChange =
       readonly kind: "checks-finished";
       readonly passed: number;
       readonly failing: ReadonlyArray<PullRequestCheck>;
+    }
+  | {
+      readonly kind: "checks-unreported";
+      readonly reported: number;
+      readonly failing: ReadonlyArray<PullRequestCheck>;
+      readonly unreported: ReadonlyArray<string>;
     }
   | { readonly kind: "checks-awaiting-approval"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
@@ -277,11 +286,6 @@ export function evaluatePullRequestWatch(
   const failedBefore = failedChecks;
   let toldFailed = false;
   if (checks.length > 0) {
-    // A run awaiting approval waits on a person, like a review, so only running checks count.
-    // An unfinished baseline read keeps the seed below for the next one.
-    checksPending =
-      checks.some((check) => check.status === "pending") ||
-      (checksBaseline && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
@@ -416,6 +420,41 @@ export function evaluatePullRequestWatch(
           ? gateNames
           : [...new Set([...told, ...gateNames])];
   }
+
+  // A required check can report only after someone acts, so it cannot hold the watch forever.
+  let checksQuiet = headMoved ? undefined : watch.checksQuiet;
+  let unreportedChecks = headMoved ? [] : (watch.unreportedChecks ?? []);
+  if (checks.length > 0) {
+    // A run awaiting approval waits on a person, like a review, so only running checks count.
+    const unreported = checks.filter(isUnreportedCheck).map((check) => check.name);
+    const reported = checks.length - unreported.length;
+    const running = checks.some((check) => check.status === "pending" && !isUnreportedCheck(check));
+    // A rerun of a failed check is news again once it finishes.
+    if (failedBefore.some((name) => !failedChecks.includes(name))) unreportedChecks = [];
+    if (
+      running ||
+      awaitingApproval.length > 0 ||
+      unreported.every((name) => unreportedChecks.includes(name))
+    ) {
+      checksQuiet = undefined;
+    } else {
+      if (checksQuiet?.reported !== reported) {
+        checksQuiet = { since: DateTime.formatIso(DateTime.makeUnsafe(now)), reported };
+      }
+      const wait = reported === 0 ? PULL_REQUEST_WATCH_NO_CHECKS_MS : UNREPORTED_CHECKS_MS;
+      if (!unread && now - Date.parse(checksQuiet.since) >= wait) {
+        changes.push({ kind: "checks-unreported", reported, failing: failed, unreported });
+        unreportedChecks = unreported;
+        checksQuiet = undefined;
+      }
+    }
+    // An unfinished baseline read keeps the seed for the next one.
+    checksPending =
+      running ||
+      checksQuiet !== undefined ||
+      (checksBaseline && unread && watch.checksPending === true);
+  }
+
   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
   if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
 
@@ -539,6 +578,8 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
+      ...(checksQuiet && { checksQuiet }),
+      ...(unreportedChecks.length > 0 && { unreportedChecks }),
       ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
     },
@@ -690,6 +731,21 @@ function changeLines(
         `- Every check has finished${context.commit}: ${change.passed} passed, ${change.failing.length} still failing:`,
         ...listed(change.failing, failedCheckLine),
       ];
+    case "checks-unreported": {
+      const { reported, failing, unreported } = change;
+      const finished =
+        reported === 0
+          ? `- No checks have reported${context.commit}.`
+          : failing.length === 0
+            ? `- ${reported === 1 ? "The only check" : `All ${reported} checks`} that reported passed${context.commit}.`
+            : `- Every check that reported has finished${context.commit}, ${failing.length} of ${reported} failing:`;
+      return [
+        finished,
+        ...listed(failing, failedCheckLine),
+        `- ${unreported.length} required ${unreported.length === 1 ? "check has" : "checks have"} not reported and may start only after someone acts:`,
+        ...listed(unreported, (name) => `  - ${name}`),
+      ];
+    }
     case "checks-awaiting-approval":
       return approvalLines(approvalBatch(change.checks), context.commit);
     case "checks-passed":
@@ -731,6 +787,7 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-failed": "checks failed",
   "checks-passed": "checks passed",
   "checks-finished": "checks finished",
+  "checks-unreported": "required checks not reported",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",
   "no-checks": "no checks reported",
@@ -896,6 +953,7 @@ export function pullRequestWatchMessage(input: {
     (change) =>
       change.kind === "checks-failed" ||
       change.kind === "checks-finished" ||
+      (change.kind === "checks-unreported" && change.failing.length > 0) ||
       change.kind === "conflicting" ||
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",

@@ -42,6 +42,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   dedupeChecks,
   rollupCheckStatuses,
+  UNREPORTED_CHECK_DESCRIPTION,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
 
@@ -839,7 +840,7 @@ function missingRequiredChecks(
     name,
     state: "EXPECTED",
     isRequired: true,
-    description: "Waiting for this required check to report a status.",
+    description: UNREPORTED_CHECK_DESCRIPTION,
   }));
 }
 

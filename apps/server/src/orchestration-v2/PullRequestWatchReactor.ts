@@ -46,6 +46,7 @@ import {
   type ProviderRemarkCursor,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { isUnreportedCheck } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -290,6 +291,9 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
+    left.checksQuiet?.since === right.checksQuiet?.since &&
+    left.checksQuiet?.reported === right.checksQuiet?.reported &&
+    (left.unreportedChecks ?? []).join("\n") === (right.unreportedChecks ?? []).join("\n") &&
     left.checksExpected === right.checksExpected &&
     left.until === right.until
   );
@@ -893,7 +897,17 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const running = detail.checks.some((check) => check.status === "pending");
+    const reports = new Map(
+      targets.map((target) => [
+        target,
+        evaluatePullRequestWatch(target.watch, detail, remarks, now),
+      ]),
+    );
+    // Once every watch gave up on a check that has not reported, the fingerprint shows it start.
+    const awaited = [...reports.values()].some(({ next }) => next.checksPending);
+    const running = detail.checks.some(
+      (check) => check.status === "pending" && (awaited || !isUnreportedCheck(check)),
+    );
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
@@ -920,7 +934,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = reports.get(target)!;
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

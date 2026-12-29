@@ -3,6 +3,7 @@ import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pu
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import { UNREPORTED_CHECK_DESCRIPTION } from "@t3tools/source-control-core/server/pullRequestChecks";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -710,6 +711,51 @@ describe("evaluatePullRequestWatch", () => {
       state = report.next;
     }
     assert.strictEqual(wakes, 1);
+  });
+
+  // regression: #28183 woke the agent before late jobs had started
+  it("waits for late jobs before naming unreported checks, then releases the thread", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    const gate: PullRequestCheck = {
+      name: "merge-gate",
+      status: "pending",
+      description: UNREPORTED_CHECK_DESCRIPTION,
+      url: null,
+      required: true,
+    };
+    const lint = required("lint", "success");
+    let state = watch();
+    const read = (minute: number, checks: ReadonlyArray<PullRequestCheck>) => {
+      const now = Date.parse(STARTED) + minute * 60_000;
+      const report = evaluate(state, detail({ checks }), noRemarks, now);
+      state = report.next;
+      return report.changes;
+    };
+    assert.deepEqual(read(0, [lint, gate]), []);
+    assert.deepEqual(read(4, [lint, required("test", "pending"), gate]), []);
+    const failed = required("test", "failure");
+    assert.deepEqual(
+      read(8, [lint, failed, gate]).map((change) => change.kind),
+      ["checks-failed"],
+    );
+    assert.isTrue(state.checksPending);
+    assert.deepEqual(read(14, [lint, failed, gate]), [
+      { kind: "checks-unreported", reported: 2, failing: [failed], unreported: ["merge-gate"] },
+    ]);
+    assert.isFalse(state.checksPending);
+    // A rerun that fixes the failure is news again, and so is the gate once it reports.
+    const passed = required("test", "success");
+    assert.deepEqual(read(16, [lint, required("test", "pending"), gate]), []);
+    assert.deepEqual(read(18, [lint, passed, gate]), []);
+    assert.deepEqual(read(24, [lint, passed, gate]), [
+      { kind: "checks-unreported", reported: 2, failing: [], unreported: ["merge-gate"] },
+    ]);
+    assert.deepEqual(read(26, [lint, passed, required("merge-gate", "success")]), [
+      { kind: "checks-passed", count: 3, required: true },
+    ]);
   });
 
   // regression: #32276 a pending read on the same head forgot the pass already told
