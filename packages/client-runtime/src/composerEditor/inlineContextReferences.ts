@@ -61,13 +61,16 @@ export function draftPromptPreview(
   prompt: string,
   labelFor: Parameters<typeof replaceComposerContextReferences>[1],
 ): string {
-  const firstLine =
+  const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
+  // Quotes expand last, so a model mention inside one stays literal.
+  return firstLine(
     assistantCitationsToPlainText(
-      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
-    )
-      .trim()
-      .split("\n", 1)[0] ?? "";
-  return composerModelMentionsToPlainText(firstLine, (_source, { model }) => model);
+      composerModelMentionsToPlainText(
+        firstLine(composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor))),
+        (_source, { model }) => model,
+      ),
+    ),
+  );
 }
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
