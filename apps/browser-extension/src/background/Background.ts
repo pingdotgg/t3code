@@ -363,6 +363,7 @@ const layerPopup = PopupRpcs.toLayer(
       tab: BrowserTab & { readonly id: number },
       url: URL,
     ) {
+      yield* Effect.annotateCurrentSpan({ tabId: tab.id });
       const { origin } = url;
       const pairingPage = isPairBrowserPath(url) && /[#&]token=/.test(url.hash);
       // A link can name another server to pair with, which its own origin says nothing about.
