@@ -24,13 +24,27 @@ const HTML_ENTITY_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
   ["amp", "&"],
   ["apos", "'"],
   ["gt", ">"],
+  ["hellip", "\u2026"],
+  ["ldquo", "\u201c"],
+  ["lsquo", "\u2018"],
   ["lt", "<"],
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- HTML &mdash; entity decodes to U+2014.
+  ["mdash", "\u2014"],
+  ["middot", "\u00b7"],
   ["nbsp", " "],
+  ["ndash", "\u2013"],
   ["quot", '"'],
+  ["rdquo", "\u201d"],
+  ["rsquo", "\u2019"],
 ]);
 
 function decodeCodePoint(codePoint: number, entity: string): string {
-  if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
+  if (
+    !Number.isInteger(codePoint) ||
+    codePoint <= 0 ||
+    codePoint > 0x10ffff ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff)
+  ) {
     return `&${entity};`;
   }
   return String.fromCodePoint(codePoint);
@@ -39,7 +53,7 @@ function decodeCodePoint(codePoint: number, entity: string): string {
 function decodeHtmlEntity(entity: string): string {
   const named = HTML_ENTITY_REPLACEMENTS.get(entity);
   if (named) return named;
-  if (entity.startsWith("#x")) {
+  if (entity.startsWith("#x") || entity.startsWith("#X")) {
     return decodeCodePoint(Number.parseInt(entity.slice(2), 16), entity);
   }
   if (entity.startsWith("#")) {
@@ -49,22 +63,58 @@ function decodeHtmlEntity(entity: string): string {
 }
 
 function decodeHtmlEntities(input: string): string {
-  return input.replace(/&([a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g, (_, entity: string) =>
+  return input.replace(/&([a-zA-Z]+|#\d+|#[xX][0-9a-fA-F]+);/g, (_, entity: string) =>
     decodeHtmlEntity(entity),
   );
 }
 
-function stripMarkup(input: string, keepBold = false): string {
-  const markdown = decodeHtmlEntities(
-    input
+const INLINE_CODE_SPAN = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g;
+
+function stripHtmlOutsideCode(input: string): string {
+  const stripHtml = (segment: string) =>
+    segment
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "\n- ")
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
       .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<(?=[a-z!/])[^>]*>/gi, "")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
-  );
+      .replace(/<(?=[a-z!/])[^>]*>/gi, "");
+
+  let result = "";
+  let cursor = 0;
+  for (const match of input.matchAll(INLINE_CODE_SPAN)) {
+    result += stripHtml(input.slice(cursor, match.index)) + match[0];
+    cursor = match.index + match[0].length;
+  }
+  return result + stripHtml(input.slice(cursor));
+}
+
+function stripMarkdownLinks(input: string): string {
+  let result = "";
+  let cursor = 0;
+  while (cursor < input.length) {
+    const open = input.indexOf("[", cursor);
+    const close = open < 0 ? -1 : input.indexOf("]", open + 1);
+    if (open < 0 || close < 0) return result + input.slice(cursor);
+    const label = input.slice(open + 1, close);
+    let end = -1;
+    if (input[close + 1] === "(" && label && !label.includes("\n") && !label.includes("[")) {
+      let depth = 1;
+      let i = close + 2;
+      while (i < input.length && depth > 0 && input[i] !== "\n") {
+        depth += input[i] === "(" ? 1 : input[i] === ")" ? -1 : 0;
+        i += 1;
+      }
+      if (depth === 0 && i > close + 3) end = i;
+    }
+    result += end >= 0 ? input.slice(cursor, open) + label : input.slice(cursor, open + 1);
+    cursor = end >= 0 ? end : open + 1;
+  }
+  return result;
+}
+
+function stripMarkup(input: string, keepBold = false): string {
+  const markdown = decodeHtmlEntities(stripMarkdownLinks(stripHtmlOutsideCode(input)));
   return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 
@@ -121,7 +171,13 @@ function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
       continue;
     }
     if (/^[-*]\s+/.test(line)) {
-      items.push(line.replace(/^[-*]\s+/, ""));
+      const bullet = line.replace(/^[-*]\s+/, "");
+      const truncated = truncateReleaseNoteItem(bullet);
+      items.push(
+        truncated !== bullet && truncated.startsWith("**") && !/^\*\*[^*]+\*\* /.test(truncated)
+          ? truncateReleaseNoteItem(plain.replace(/^[-*]\s+/, ""))
+          : truncated,
+      );
     } else {
       intro.push(plain);
     }
@@ -138,8 +194,10 @@ function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
 function extractReleaseNoteItems(note: string | null | undefined): ExtractedReleaseNoteItems {
   if (!note) return { items: [], totalItems: 0 };
 
-  // Generated summaries fold GitHub's full list under this exact <details> block.
-  const summaryEnd = note.search(/<details>\s*<summary>\s*Full changelog\s*<\/summary>/i);
+  // Generated summaries fold GitHub's full list under this <details> block.
+  const summaryEnd = note.search(
+    /<details(?:\s[^>]*)?>\s*<summary(?:\s[^>]*)?>\s*Full changelog\s*<\/summary\s*>/i,
+  );
   if (summaryEnd >= 0) return extractReleaseNoteSummary(note.slice(0, summaryEnd));
   const items: string[] = [];
   let totalItems = 0;

@@ -106,4 +106,69 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       },
     ]);
   });
+
+  it("decodes uppercase hex and common GitHub entities while leaving NUL and surrogates literal", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      "- Fast &#X2014; zero lag &mdash; smooth &ndash; UI &hellip; &lsquo;ok&rsquo; &ldquo;hi&rdquo; v1 &middot; v2 &#0; &#xD800; &#xDFFF;",
+      "1.2.3",
+      "latest",
+    );
+
+    expect(result.releaseNotes).toEqual([
+      {
+        version: "1.2.3",
+        items: [
+          "Fast \u2014 zero lag \u2014 smooth \u2013 UI \u2026 \u2018ok\u2019 \u201chi\u201d v1 \u00b7 v2 &#0; &#xD800; &#xDFFF;",
+        ],
+        totalItems: 1,
+      },
+    ]);
+  });
+
+  it("preserves angle-bracketed generics inside backticks and strips balanced-paren links", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        "- Return `Promise<void>` and `Record<string, unknown>` from <b>API</b>",
+        "- **Use `Map<string, number>`** ([Function_(mathematics)](https://en.wikipedia.org/wiki/Function_(mathematics)))",
+      ].join("\n"),
+      "1.2.3",
+      "latest",
+    );
+
+    expect(result.releaseNotes).toEqual([
+      {
+        version: "1.2.3",
+        items: [
+          "Use `Map<string, number>` (Function_(mathematics))",
+          "Return `Promise<void>` and `Record<string, unknown>` from API",
+        ],
+        totalItems: 2,
+      },
+    ]);
+  });
+
+  it("splits attributed GitHub details blocks and truncates long summary bullets", () => {
+    const longDetail = "a".repeat(260);
+    const longBoldHeading = "b".repeat(240);
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        "<p><strong>v1.2.4</strong> &middot; 12 changes from 3 contributors</p>",
+        `<ul><li><strong>Fast mode.</strong> ${longDetail}</li><li><strong>${longBoldHeading}</strong> tail</li></ul>`,
+        '<details dir="auto"><summary dir="auto">Full changelog</summary>',
+        "<ul><li>fix: hidden raw commit</li></ul>",
+        "</details>",
+      ].join("\n"),
+      "1.2.4",
+      "latest",
+    );
+
+    expect(result.releaseNotes).toEqual([
+      {
+        version: "1.2.4",
+        stats: "12 changes from 3 contributors",
+        items: [`**Fast mode.** ${"a".repeat(202)}...`, `${"b".repeat(217)}...`],
+        totalItems: 2,
+      },
+    ]);
+  });
 });
