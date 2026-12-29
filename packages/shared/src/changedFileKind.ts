@@ -94,7 +94,7 @@ const ROOM_SCHEMA_PATH = /(^|\/)schemas\/\w+(?:\.\w+)+\/\d+\.json$/;
 const SQLX_QUERY_PATH = /(^|\/)\.sqlx\/query-[\da-f]+\.json$/;
 // Flutter regenerates these files when the desktop plugin list changes.
 const FLUTTER_PLUGIN_PATH =
-  /(^|\/)(linux|windows)\/flutter\/(generated_plugin_registrant\.(cc|h)|generated_plugins\.cmake)$/;
+  /(^|\/)(?:(?:linux|windows)\/flutter\/(?:generated_plugin_registrant\.(?:cc|h)|generated_plugins\.cmake)|macos\/Flutter\/GeneratedPluginRegistrant\.swift)$/;
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
