@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -35,8 +36,11 @@ export const runPromptOrigin = Effect.fn("runOrigin.runPromptOrigin")(
   Effect.orElseSucceed(() => undefined),
 );
 
-// Longer than any real chain of agents; past it the turn counts as nobody's.
-const MAX_HOPS = 16;
+// An ordinary turn takes three. Past this many the turn counts as nobody's, which keeps a check
+// that runs on every preview call from reading its way through a whole history.
+const MAX_READS = 200;
+
+class TooManyReads extends Schema.TaggedError<TooManyReads>()("TooManyReads", {}) {}
 
 type Author =
   | { readonly kind: "person" }
@@ -72,131 +76,18 @@ const authorOf = (
   return message.creationSource === "mcp" ? { kind: "unattended" } : { kind: "continuation" };
 };
 
-/** Which of a thread's runs to look at, and as of when if not now. */
-interface RunQuestion {
-  readonly threadId: ThreadId;
-  readonly pick: (runs: ReadonlyArray<OrchestrationV2Run>) => OrchestrationV2Run | undefined;
-  readonly runIds?: ReadonlyArray<RunId>;
-  readonly at?: DateTime.Utc | undefined;
-  readonly hops: number;
-}
-
 const latestOf = (runs: ReadonlyArray<OrchestrationV2Run>) =>
   runs.reduce<OrchestrationV2Run | undefined>(
     (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
     undefined,
   );
 
-/** The run an agent was in when it wrote something. */
-const runningAt = (at: DateTime.Utc) => (runs: ReadonlyArray<OrchestrationV2Run>) =>
-  latestOf(
-    runs.filter((run) => run.startedAt !== null && DateTime.isLessThanOrEqualTo(run.startedAt, at)),
-  );
-
-/** `undefined` when the thread has no such run. */
-const askWhetherPersons = Effect.fn("runOrigin.askWhetherPersons")(function* ({
-  threadId,
-  pick,
-  runIds,
-  at,
-  hops,
-}: RunQuestion): Effect.fn.Return<
-  boolean | undefined,
-  Orchestrator.OrchestratorV2Error,
-  ThreadManagementService.ThreadManagementService
-> {
-  if (hops > MAX_HOPS) return false;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const shell = yield* threads.getThreadShell(threadId);
-  if (
-    shell === null ||
-    shell.workflowRun !== undefined ||
-    (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true)
-  ) {
-    return false;
-  }
-  const { runs } = yield* threads.getThreadRecords(
-    threadId,
-    ["runs"],
-    runIds === undefined ? {} : { runIds },
-  );
-  const run = pick(runs);
-  if (run === undefined) return undefined;
-  const { messages, turnItems } = yield* threads.getThreadRecords(
-    threadId,
-    ["messages", "turnItems"],
-    {
-      messageRunIds: [run.id],
-      messageRoles: ["user"],
-      turnItemTypes: ["user_input_request"],
-    },
-  );
-  const answers = turnItems.flatMap((item) =>
-    item.type === "user_input_request" && item.answeredBy !== undefined
-      ? [{ ...item, answeredBy: item.answeredBy }]
-      : [],
-  );
-  const answeredBy = new Map(
-    answers.map((answer): [string, OrchestrationV2ThreadReference] => [
-      answer.requestId,
-      answer.answeredBy,
-    ]),
-  );
-  const said = [
-    ...messages.map((message) => ({
-      author: authorOf(message, answeredBy),
-      at: message.createdAt,
-      // A message still in the queue can be added to or rewritten.
-      until: message.updatedAt,
-    })),
-    ...answers.flatMap(({ runId, completedAt, answeredBy: answerer }) =>
-      runId === run.id && completedAt !== null
-        ? [{ author: agentAuthor(answerer), at: completedAt, until: completedAt }]
-        : [],
-    ),
-  ].filter((entry) => at === undefined || DateTime.isLessThanOrEqualTo(entry.at, at));
-
-  const personAt = Math.max(
-    ...said.flatMap((entry) =>
-      entry.author.kind === "person" ? [entry.at.epochMilliseconds] : [],
-    ),
-  );
-  let answered = personAt > -Infinity;
-  for (const { author, at: from, until } of said) {
-    if (author.kind === "person" || author.kind === "continuation") continue;
-    if (until.epochMilliseconds < personAt) continue;
-    if (author.kind === "unattended") return false;
-    const ask = (when: DateTime.Utc) =>
-      askWhetherPersons({
-        threadId: author.threadId,
-        pick: runningAt(when),
-        at: when,
-        hops: hops + 1,
-      });
-    if ((yield* ask(until)) !== true) return false;
-    if (!DateTime.Equivalence(from, until) && (yield* ask(from)) === false) return false;
-    answered = true;
-  }
-  if (answered) return true;
-
-  const prompt = messages.find((message) => message.id === run.userMessageId);
-  if (prompt === undefined) return false;
-  const continuedId =
-    run.restartContinuationOfRunId ??
-    run.manualContinuationOfRunId ??
-    run.usageLimitContinuationOfRunId ??
-    prompt.delegatedCompletion?.parentRunId ??
-    prompt.notification?.sourceRunId;
-  return yield* askWhetherPersons({
-    threadId,
-    pick: (all) => {
-      const earlier = all.filter((other) => other.ordinal < run.ordinal);
-      return earlier.find((other) => other.id === continuedId) ?? latestOf(earlier);
-    },
-    at,
-    hops: hops + 1,
-  });
-});
+/** What was said in a run, by whom. `until` is later where a queued message was rewritten. */
+interface Said {
+  readonly author: Author;
+  readonly at: DateTime.Utc;
+  readonly until: DateTime.Utc;
+}
 
 /**
  * Whether a person is behind a run: theirs is the last word in it, or that of an agent whose own
@@ -206,13 +97,154 @@ const askWhetherPersons = Effect.fn("runOrigin.askWhetherPersons")(function* ({
  */
 export const hasPersonBehind = Effect.fn("runOrigin.hasPersonBehind")(
   function* (threadId: ThreadId, runId: RunId) {
-    const personal = yield* askWhetherPersons({
-      threadId,
-      pick: (runs) => runs.find((run) => run.id === runId),
-      runIds: [runId],
-      hops: 0,
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    let reads = 0;
+    /** Reads each thing once in this check, however many messages lead to it. */
+    const readOnce = <K, A>(
+      load: (key: K) => Effect.Effect<A, Orchestrator.OrchestratorV2Error>,
+      idOf: (key: K) => string = String,
+    ) => {
+      const loaded = new Map<string, A>();
+      return Effect.fnUntraced(function* (key: K) {
+        const known = loaded.get(idOf(key));
+        if (known !== undefined) return known;
+        reads += 1;
+        if (reads > MAX_READS) return yield* new TooManyReads();
+        const value = yield* load(key);
+        loaded.set(idOf(key), value);
+        return value;
+      });
+    };
+
+    const isAttended = readOnce((id: ThreadId) =>
+      Effect.map(
+        threads.getThreadShell(id),
+        (shell) =>
+          shell !== null &&
+          shell.workflowRun === undefined &&
+          (shell.linkOrigin === undefined || shell.linkOrigin.adopted === true),
+      ),
+    );
+    const runsOf = readOnce((id: ThreadId) =>
+      Effect.map(threads.getThreadRecords(id, ["runs"]), ({ runs }) => runs),
+    );
+    const saidIn = readOnce(
+      (run: OrchestrationV2Run) =>
+        Effect.map(
+          threads.getThreadRecords(run.threadId, ["messages", "turnItems"], {
+            messageRunIds: [run.id],
+            messageRoles: ["user"],
+            turnItemTypes: ["user_input_request"],
+          }),
+          ({ messages, turnItems }) => {
+            const answers = turnItems.flatMap((item) =>
+              item.type === "user_input_request" && item.answeredBy !== undefined
+                ? [{ ...item, answeredBy: item.answeredBy }]
+                : [],
+            );
+            const answeredBy = new Map(
+              answers.map((answer): [string, OrchestrationV2ThreadReference] => [
+                answer.requestId,
+                answer.answeredBy,
+              ]),
+            );
+            const said: ReadonlyArray<Said> = [
+              ...messages.map((message) => ({
+                author: authorOf(message, answeredBy),
+                at: message.createdAt,
+                until: message.updatedAt,
+              })),
+              ...answers.flatMap((answer) =>
+                answer.runId === run.id && answer.completedAt !== null
+                  ? [
+                      {
+                        author: agentAuthor(answer.answeredBy),
+                        at: answer.completedAt,
+                        until: answer.completedAt,
+                      },
+                    ]
+                  : [],
+              ),
+            ];
+            return { said, prompt: messages.find((message) => message.id === run.userMessageId) };
+          },
+        ),
+      (run) => run.id,
+    );
+
+    // By run and moment, since what a run was doing for changes as it is written to. False while
+    // being worked out, so messages that lead back to themselves have no person behind them.
+    const verdicts = new Map<string, boolean>();
+    const isPersons = Effect.fnUntraced(function* (
+      run: OrchestrationV2Run,
+      at: DateTime.Utc | undefined,
+    ): Effect.fn.Return<boolean, Orchestrator.OrchestratorV2Error | TooManyReads> {
+      const key = `${at?.epochMilliseconds ?? "now"} ${run.id}`;
+      const known = verdicts.get(key);
+      if (known !== undefined) return known;
+      verdicts.set(key, false);
+      const verdict = yield* judge(run, at);
+      verdicts.set(key, verdict);
+      return verdict;
     });
-    return personal === true;
+
+    /** Asks about the run an agent was in at some moment; `undefined` when it was in none. */
+    const wasPersons = Effect.fnUntraced(function* (id: ThreadId, at: DateTime.Utc) {
+      if (!(yield* isAttended(id))) return false;
+      const run = latestOf(
+        (yield* runsOf(id)).filter(
+          ({ startedAt }) => startedAt !== null && DateTime.isLessThanOrEqualTo(startedAt, at),
+        ),
+      );
+      return run === undefined ? undefined : yield* isPersons(run, at);
+    });
+
+    const judge = Effect.fnUntraced(function* (
+      run: OrchestrationV2Run,
+      at: DateTime.Utc | undefined,
+    ): Effect.fn.Return<boolean, Orchestrator.OrchestratorV2Error | TooManyReads> {
+      const { said, prompt } = yield* saidIn(run);
+      const heard = said.filter(
+        (entry) => at === undefined || DateTime.isLessThanOrEqualTo(entry.at, at),
+      );
+      const personAt = Math.max(
+        ...heard.flatMap((entry) =>
+          entry.author.kind === "person" ? [entry.at.epochMilliseconds] : [],
+        ),
+      );
+      const since = heard.filter(({ until }) => until.epochMilliseconds >= personAt);
+      if (since.some(({ author }) => author.kind === "unattended")) return false;
+      let answered = personAt > -Infinity;
+      for (const { author, at: from, until } of since) {
+        if (author.kind !== "agent") continue;
+        if ((yield* wasPersons(author.threadId, until)) !== true) return false;
+        if (
+          !DateTime.Equivalence(from, until) &&
+          (yield* wasPersons(author.threadId, from)) === false
+        ) {
+          return false;
+        }
+        answered = true;
+      }
+      if (answered) return true;
+
+      if (prompt === undefined) return false;
+      const continuedId =
+        run.restartContinuationOfRunId ??
+        run.manualContinuationOfRunId ??
+        run.usageLimitContinuationOfRunId ??
+        prompt.delegatedCompletion?.parentRunId ??
+        prompt.notification?.sourceRunId;
+      const earlier = (yield* runsOf(run.threadId)).filter((other) => other.ordinal < run.ordinal);
+      const continued = earlier.find((other) => other.id === continuedId) ?? latestOf(earlier);
+      return continued === undefined ? false : yield* isPersons(continued, at);
+    });
+
+    if (!(yield* isAttended(threadId))) return false;
+    reads += 1;
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+    const run = runs.find((candidate) => candidate.id === runId);
+    return run === undefined ? false : yield* isPersons(run, undefined);
   },
   Effect.orElseSucceed(() => false),
 );
