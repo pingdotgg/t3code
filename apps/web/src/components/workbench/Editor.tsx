@@ -33,7 +33,7 @@ type Request = {
 interface Props extends WorkspaceProps {
   path: string;
   doc: WorkbenchDocument;
-  mode: DiffMode;
+  mode: Exclude<DiffMode, "preview">;
   focus: { line: number; column: number; jump?: number };
   onPick: (location: CodeLocation, from: { line: number; column: number }) => void;
   onFind: (name: string) => void;

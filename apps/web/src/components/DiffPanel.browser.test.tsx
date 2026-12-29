@@ -433,3 +433,69 @@ it("keeps tree scroll on folder toggle, jumps editor instantly, and preserves wo
   expect(screen.container.textContent).not.toContain("Loading repository");
   expect(screen.container.querySelectorAll("[data-editor-tab]")).toHaveLength(2);
 });
+
+it("renders Markdown files in preview by default and toggles to source", async () => {
+  const stack = new DisposableStack();
+  const markdown = [
+    "---",
+    "title: Guide",
+    "---",
+    "# Welcome",
+    "",
+    "Read **carefully**.",
+    "",
+    "| Col | Val |",
+    "| --- | --- |",
+    "| A | 1 |",
+  ].join("\n");
+  const workspace: WorkspaceSnapshot = {
+    active: "careera",
+    branch: "main",
+    pull: null,
+    baseRef: "main",
+    mergeBase: "abc",
+    head: "def",
+    snapshot: "d".repeat(64),
+    services: [{ name: "careera", branch: "main" }],
+    files: ["README.md"],
+    changes: [],
+  };
+  stack.use(
+    vi.spyOn(client, "workspace").mockReturnValue(Atom.make(AsyncResult.success(workspace))),
+  );
+  stack.use(
+    vi
+      .spyOn(client, "document")
+      .mockReturnValue(
+        Atom.make(
+          AsyncResult.success<WorkbenchDocument>({ head: markdown, base: markdown, hunks: [] }),
+        ),
+      ),
+  );
+  stack.use(
+    vi.spyOn(client, "inspect").mockReturnValue(Atom.make(AsyncResult.success(inspection))),
+  );
+  using _cleanup = stack;
+
+  await using screen = await render(panel({ path: "README.md" }));
+  await editorAt("README.md", 1);
+  expect(screen.container.querySelector("[data-workbench-markdown]")).not.toBeNull();
+  await expect.element(screen.getByRole("heading", { name: "Welcome" })).toBeVisible();
+  expect(screen.container.querySelector("table")).not.toBeNull();
+  expect(screen.container.textContent).not.toContain("title: Guide");
+
+  await screen.getByRole("button", { name: "Show markdown source" }).click();
+  await vi.waitFor(() =>
+    expect(
+      screen.container.querySelector("[data-workbench-editor]")?.getAttribute("data-mode"),
+    ).toBe("source"),
+  );
+  expect(screen.container.querySelector('[data-source-line="4"]')?.textContent).toContain(
+    "# Welcome",
+  );
+
+  await screen.getByRole("button", { name: "Show rendered markdown" }).click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-workbench-markdown]")).not.toBeNull(),
+  );
+});

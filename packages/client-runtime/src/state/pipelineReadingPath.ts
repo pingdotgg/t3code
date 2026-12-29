@@ -67,7 +67,7 @@ export function createDiffClient<R, E>(
   };
 }
 
-export type DiffMode = "source" | "review" | "unified";
+export type DiffMode = "source" | "review" | "unified" | "preview";
 export interface DiffDestination {
   readonly projectId?: typeof Api.WorkspaceRequest.Type.projectId;
   readonly service?: string;
@@ -222,7 +222,7 @@ export function ancestors(path: string) {
     result.push(path.slice(0, at));
   return result;
 }
-export function workbenchRows(doc: Api.WorkbenchDocument, mode: DiffMode) {
+export function workbenchRows(doc: Api.WorkbenchDocument, mode: Exclude<DiffMode, "preview">) {
   const head = doc.head.split(/\r?\n/),
     base = doc.base.split(/\r?\n/);
   type Hunk = Api.WorkbenchDocument["hunks"][number];

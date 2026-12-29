@@ -11,6 +11,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { WorkbenchDocument, WorkspaceSnapshot } from "@t3tools/contracts/pipelineReadingPath";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { pullRequestDiffPathMatches } from "@t3tools/shared/pullRequestAnchor";
 import { useGT } from "gt-react";
 import {
@@ -20,6 +21,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Code2,
+  Eye,
   FolderTree,
   Minimize2Icon,
   Palette,
@@ -36,6 +39,7 @@ import { Editor } from "./workbench/Editor";
 import { EditorTabs, type WorkbenchTab } from "./workbench/EditorTabs";
 import { FileTree } from "./workbench/FileTree";
 import { QuickSearch } from "./workbench/Lookup";
+import { MarkdownPreview } from "./workbench/MarkdownPreview";
 import { WorkbenchDivider } from "./workbench/WorkbenchDivider";
 
 interface Props {
@@ -199,6 +203,10 @@ const treeOptions = {
   edge: "right",
 } as const;
 
+function isMarkdownFile(path: string) {
+  return filePreviewKind({ name: path }) === "markdown";
+}
+
 function makePosition(
   changed: ReadonlyMap<string, WorkspaceSnapshot["changes"][number]>,
   path: string,
@@ -207,11 +215,19 @@ function makePosition(
   display?: DiffMode,
 ): WorkbenchTab {
   const item = changed.get(path);
+  const defaultMode: DiffMode =
+    item?.status === "D"
+      ? "unified"
+      : item
+        ? "review"
+        : isMarkdownFile(path) && (line === undefined || line <= 1)
+          ? "preview"
+          : "source";
   return {
     path,
     line,
     column,
-    mode: display ?? (item?.status === "D" ? "unified" : item ? "review" : "source"),
+    mode: display ?? defaultMode,
   };
 }
 
@@ -254,6 +270,8 @@ function Workbench({
   data,
   projectId,
   environmentId,
+  threadRef,
+  workspaceMutationId,
   workspaceRoot,
   visible,
   maximized,
@@ -281,7 +299,10 @@ function Workbench({
   const [past, setPast] = useState<WorkbenchTab[]>([]);
   const [future, setFuture] = useState<WorkbenchTab[]>([]);
   const [filesTab, setFilesTab] = useState(
-    folder !== undefined || initial.mode === "source" || !data.changes.length,
+    folder !== undefined ||
+      initial.mode === "source" ||
+      initial.mode === "preview" ||
+      !data.changes.length,
   );
   const treeSize = useResizableWidth(treeOptions);
   const [drawer, setDrawer] = useState(folder !== undefined && !maximized);
@@ -302,7 +323,8 @@ function Workbench({
           ? current.map((tab) => (tab.path === next.path ? next : tab))
           : [...current, next],
       );
-      if (next.mode === "source" || !data.changes.length) setFilesTab(true);
+      if (next.mode === "source" || next.mode === "preview" || !data.changes.length)
+        setFilesTab(true);
     } else if (destination?.folder !== undefined) {
       setFilesTab(true);
       if (!maximized) setDrawer(true);
@@ -339,11 +361,16 @@ function Workbench({
       workspaceRoot.endsWith("\\" + data.active))
       ? workspaceRoot
       : undefined;
+  const activeIsMarkdown = active ? isMarkdownFile(active.path) : false;
   const labels: Record<DiffMode, string> = {
+    preview: gt`Preview`,
     review: gt`In-Editor Review`,
     unified: gt`Unified Diff`,
     source: gt`Pure Source`,
   };
+  const modes: readonly DiffMode[] = activeIsMarkdown
+    ? ["preview", "review", "unified", "source"]
+    : ["review", "unified", "source"];
   function select(next: WorkbenchTab, jump = false) {
     setActive(next);
     if (jump) setJumpSeq((n) => n + 1);
@@ -370,7 +397,7 @@ function Workbench({
     (forward ? setFuture : setPast)(list.slice(0, -1));
     if (active) (forward ? setPast : setFuture)((current) => [...current, active]);
     select(next, true);
-    setFilesTab(!changed.has(next.path) || next.mode === "source");
+    setFilesTab(!changed.has(next.path) || next.mode === "source" || next.mode === "preview");
   }
   function applyTabState(next: WorkbenchTabState<WorkbenchTab>) {
     setTabs([...next.tabs]);
@@ -390,7 +417,16 @@ function Workbench({
     const hit = next
       ? (hunks.find((item) => item.first > active.line) ?? hunks[0])
       : (hunks.findLast((item) => item.first < active.line) ?? hunks.at(-1));
-    if (hit) select({ ...active, line: hit.first, column: 1 }, true);
+    if (hit)
+      select(
+        {
+          ...active,
+          mode: active.mode === "preview" ? "review" : active.mode,
+          line: hit.first,
+          column: 1,
+        },
+        true,
+      );
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Intercept workspace shortcuts before the host shell.
   useEffect(() => {
@@ -490,6 +526,25 @@ function Workbench({
             disabled={!hunks.length}
             onClick={() => step(true)}
           />
+          {active && activeIsMarkdown && (
+            <Tool
+              icon={active.mode === "preview" ? Code2 : Eye}
+              label={
+                active.mode === "preview" ? gt`Show markdown source` : gt`Show rendered markdown`
+              }
+              onClick={() =>
+                select({
+                  ...active,
+                  mode:
+                    active.mode === "preview"
+                      ? changed.has(active.path)
+                        ? "review"
+                        : "source"
+                      : "preview",
+                })
+              }
+            />
+          )}
           {active && (
             <Menu>
               <MenuTrigger
@@ -505,7 +560,7 @@ function Workbench({
                 <ChevronDown className="size-3 shrink-0" />
               </MenuTrigger>
               <MenuPopup align="end">
-                {(["review", "unified", "source"] as const).map((mode) => (
+                {modes.map((mode) => (
                   <MenuItem key={mode} onClick={() => select({ ...active, mode })}>
                     {labels[mode]}
                   </MenuItem>
@@ -528,26 +583,39 @@ function Workbench({
           </div>
         )}
         {active && activeDoc ? (
-          <Suspense fallback={null}>
-            <Editor
+          active.mode === "preview" && activeIsMarkdown ? (
+            <MarkdownPreview
               key={path}
               {...workspace}
               path={path}
               doc={activeDoc}
-              mode={active.mode}
-              focus={{ line: active.line, column: active.column, jump: jumpSeq }}
-              onInsert={onInsert}
-              onFind={setSearch}
-              onPick={(hit, from) => {
-                setFilesTab(true);
-                navigate(position(hit.path, hit.line, hit.column), {
-                  ...active,
-                  line: from.line,
-                  column: from.column,
-                });
-              }}
+              threadRef={threadRef}
+              repoRoot={repoRoot}
+              workspaceMutationId={workspaceMutationId}
+              onOpenWorkbenchFile={(targetPath, line) => navigate(position(targetPath, line))}
             />
-          </Suspense>
+          ) : (
+            <Suspense fallback={null}>
+              <Editor
+                key={path}
+                {...workspace}
+                path={path}
+                doc={activeDoc}
+                mode={active.mode === "preview" ? "source" : active.mode}
+                focus={{ line: active.line, column: active.column, jump: jumpSeq }}
+                onInsert={onInsert}
+                onFind={setSearch}
+                onPick={(hit, from) => {
+                  setFilesTab(true);
+                  navigate(position(hit.path, hit.line, hit.column), {
+                    ...active,
+                    line: from.line,
+                    column: from.column,
+                  });
+                }}
+              />
+            </Suspense>
+          )
         ) : (
           <div className="m-auto p-4 text-center text-xs text-muted-foreground">
             {doc.error
