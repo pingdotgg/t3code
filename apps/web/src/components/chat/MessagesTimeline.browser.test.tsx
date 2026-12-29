@@ -1014,6 +1014,58 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).not.toContain("Retrying in 30s");
   });
 
+  it("opens Zen's live thinking line to the full thought and streams into it", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "zen" });
+    using _settings = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
+    const runId = RunId.make("zen-run");
+    const props = {
+      ...baseProps(),
+      isWorking: true,
+      latestRun: { runId, status: "running" as const, startedAt: CREATED_AT, completedAt: null },
+    };
+    const entries = (detail: string) => [
+      message("Fix the parser", { runId }, "prompt"),
+      work("thought", {
+        runId,
+        label: "Thinking",
+        detail,
+        tone: "thinking",
+        itemType: "reasoning",
+        toolLifecycleStatus: "inProgress",
+      }),
+    ];
+    const start = "Read the logs first. Then compare both runs.";
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries(start)} />,
+    );
+    const toggle = screen.getByRole("button", { name: "Read the logs first." });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.text()).not.toContain("both runs");
+
+    toggle.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText(start)).toBeVisible();
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries(`${start}\n\nThe second one stops early.`)}
+      />,
+    );
+    await expect.element(screen.getByText("The second one stops early.")).toBeVisible();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.keyboard(" ");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await vi.waitFor(() => expect(screen.text()).not.toContain("both runs"));
+
+    await toggle.click();
+    await expect.element(screen.getByText("The second one stops early.")).toBeVisible();
+  });
+
   it("toggles an answered feedback report from the keyboard", async () => {
     setup();
     using consoleError = vi.spyOn(console, "error");

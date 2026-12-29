@@ -647,6 +647,8 @@ type MessagesTimelineRowContent =
       label?: string;
       groupId?: string;
       expanded?: boolean;
+      /** The group is Zen's hidden thoughts, not a tool group. */
+      opensThoughts?: true;
     }
   | {
       kind: "work-toggle";
@@ -1881,6 +1883,56 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
   return null;
 }
 
+const replyThoughts = new WeakMap<TimelineEntry, WorkLogEntry>();
+
+function replyAsThought(entry: Extract<TimelineEntry, { kind: "message" }>): WorkLogEntry {
+  let thought = replyThoughts.get(entry);
+  if (!thought) {
+    thought = {
+      id: entry.id,
+      createdAt: entry.createdAt,
+      runId: entry.message.runId,
+      label: entry.message.text,
+      detail: entry.message.text,
+      tone: "thinking",
+      itemType: "reasoning",
+      toolLifecycleStatus: entry.message.streaming ? "inProgress" : "completed",
+    };
+    replyThoughts.set(entry, thought);
+  }
+  return thought;
+}
+
+/** The hidden text behind Zen's live line: what `liveAnswerPreview` reads, less replies on screen. */
+function zenLiveThoughts(
+  entries: ReadonlyArray<TimelineEntry>,
+  shownEntries: ReadonlyArray<TimelineEntry>,
+): { groupId: string; createdAt: string; entries: WorkLogEntry[] } | null {
+  const boundary = lastResponseBoundaryIndex(entries);
+  const shownIds = new Set(shownEntries.map((entry) => entry.id));
+  const thoughts = settleSupersededReasoning(entries.slice(boundary + 1)).flatMap((entry) => {
+    if (shownIds.has(entry.id)) return [];
+    if (entry.kind === "work") {
+      return entry.entry.itemType === "reasoning" && workEntryIsVisibleInGroup(entry.entry)
+        ? [entry.entry]
+        : [];
+    }
+    return entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.text.trim()
+      ? [replyAsThought(entry)]
+      : [];
+  });
+  if (thoughts.length === 0) return null;
+  // Keyed by what the turn answers, so new thoughts keep it open and the next turn starts closed.
+  const anchor = entries[Math.max(boundary, 0)]!;
+  return {
+    groupId: workGroupId(`${anchor.id}:thoughts`),
+    createdAt: thoughts[0]!.createdAt,
+    entries: thoughts,
+  };
+}
+
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
 function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
   const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
@@ -3039,12 +3091,24 @@ export function deriveMessagesTimelineRows(
               withoutSubagentDelegationRows(input.timelineEntries),
               unsettledRunId,
             );
+      const thoughts =
+        input.toolCallVisibility === "zen"
+          ? zenLiveThoughts(input.timelineEntries, timelineEntries)
+          : null;
+      const expanded =
+        thoughts !== null && (input.expandedWorkGroupIds?.has(thoughts.groupId) ?? false);
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
         ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
+        ...(thoughts !== null
+          ? { groupId: thoughts.groupId, expanded, opensThoughts: true as const }
+          : {}),
       });
+      if (expanded) {
+        nextRows.push(expandedWorkGroupRow(thoughts.groupId, thoughts.createdAt, thoughts.entries));
+      }
     }
   }
 
@@ -3242,6 +3306,7 @@ function replaceStreamingMessageRows(
     return null;
   }
   const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
+  const replies = new Map<string, Extract<TimelineEntry, { kind: "message" }>>();
   const thoughts = new Map<string, WorkLogEntry>();
   const plans = new Map<string, ProposedPlan>();
   for (let index = 0; index < timelineEntries.length; index += 1) {
@@ -3283,14 +3348,23 @@ function replaceStreamingMessageRows(
     )
       continue;
     if (!isStreamingMessageTextUpdate(previousEntry.message, entry.message)) return null;
+    // Zen's live line opens only once a hidden reply has text.
+    if (
+      input.toolCallVisibility === "zen" &&
+      Boolean(previousEntry.message.text.trim()) !== Boolean(entry.message.text.trim())
+    ) {
+      return null;
+    }
     replacements.set(previousEntry.message, entry);
+    replies.set(entry.id, entry);
   }
   if (replacements.size === 0 && thoughts.size === 0 && plans.size === 0) return previous.rows;
   // Rows settle superseded thinking after tool visibility filtering, which these entries
   // have not seen; the fast path keeps item status, so the row's settled status still holds.
   const patchedThoughts = new Map<WorkLogEntry, WorkLogEntry>();
   const patchThought = (entry: WorkLogEntry) => {
-    const thought = thoughts.get(entry.id);
+    const reply = replies.get(entry.id);
+    const thought = reply ? replyAsThought(reply) : thoughts.get(entry.id);
     if (!thought) return entry;
     let patched = patchedThoughts.get(entry);
     if (!patched) {
@@ -3305,7 +3379,7 @@ function replaceStreamingMessageRows(
   };
   const patchedGroups = new Map<WorkLogEntry[], WorkLogEntry[]>();
   const patchGroup = (group: WorkLogEntry[]) => {
-    if (!group.some((entry) => thoughts.has(entry.id))) return group;
+    if (!group.some((entry) => thoughts.has(entry.id) || replies.has(entry.id))) return group;
     const patched = patchedGroups.get(group) ?? group.map(patchThought);
     patchedGroups.set(group, patched);
     return patched;

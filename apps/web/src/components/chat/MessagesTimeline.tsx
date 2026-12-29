@@ -611,8 +611,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     preserveDisclosurePosition(`turn-fold:${runId}`);
     setRunFolds((folds) => toggleRunFold(folds, runId));
   };
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(anchorKey, true);
+  const onToggleWorkGroup = (groupId: string, anchorKey: string, keepLiveFollow = false) => {
+    preserveDisclosurePosition(anchorKey, !keepLiveFollow);
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
       if (next.has(groupId)) {

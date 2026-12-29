@@ -1701,6 +1701,131 @@ describe("v2 run and attempt history", () => {
       "live-activity-row",
     ]);
   });
+  it("opens Zen's live line to the turn's hidden thoughts and keeps them current", () => {
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      runId: RunId,
+      text: string,
+      { streaming = false, steer = false } = {},
+    ): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text,
+        runId,
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming,
+        ...(steer ? { inputIntent: "steer" as const } : {}),
+      },
+    });
+    const work = (id: string, runId: RunId, fields: Partial<WorkLogEntry>): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(1),
+      entry: { id, createdAt: at(1), runId, label: id, tone: "tool", ...fields },
+    });
+    const thought = (id: string, runId: RunId, detail: string) =>
+      work(id, runId, {
+        detail,
+        tone: "thinking",
+        itemType: "reasoning",
+        toolLifecycleStatus: "inProgress",
+      });
+    const run = RunId.make("turn-1");
+    const input = (
+      timelineEntries: ReadonlyArray<TimelineEntry>,
+      expandedWorkGroupIds: ReadonlySet<string> = new Set(),
+      runId = run,
+    ) => ({
+      timelineEntries,
+      expandedWorkGroupIds,
+      isWorking: true,
+      latestRun: { runId, status: "running" as const, startedAt: at(0), completedAt: null },
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen" as const,
+    });
+    const live = (rows: ReadonlyArray<MessagesTimelineRow>) =>
+      rows.find((row) => row.kind === "thinking");
+    const panel = (rows: ReadonlyArray<MessagesTimelineRow>) =>
+      rows
+        .flatMap((row) => (row.kind === "work" ? row.groupedEntries : []))
+        .map((entry) => [entry.detail, entry.toolLifecycleStatus]);
+
+    const user = message("user", "user", run, "Fix it");
+    const tool = work("tool", run, {
+      itemType: "command_execution",
+      toolLifecycleStatus: "completed",
+    });
+    // Nothing to read yet: the line is plain status.
+    for (const entries of [[user], [user, thought("blank", run, " "), tool]]) {
+      expect(live(deriveMessagesTimelineRows(input(entries)))).not.toHaveProperty("groupId");
+    }
+
+    const first = thought("first", run, "Read the logs. Then compare both runs.");
+    const reply = (text: string) => message("reply", "assistant", run, text, { streaming: true });
+    const blank = deriveMessagesTimelineRowsWithState(input([user, reply("")]));
+    expect(live(blank.rows)).not.toHaveProperty("groupId");
+    expect(
+      live(deriveMessagesTimelineRowsWithState(input([user, reply("Now")]), blank).rows),
+    ).toMatchObject({ expanded: false });
+
+    const closed = deriveMessagesTimelineRows(input([user, first]));
+    const groupId = live(closed)?.groupId;
+    expect(live(closed)).toMatchObject({ expanded: false });
+    expect(panel(closed)).toEqual([]);
+    const open = new Set([groupId!]);
+    expect(panel(deriveMessagesTimelineRows(input([user, first], open)))).toEqual([
+      ["Read the logs. Then compare both runs.", "inProgress"],
+    ]);
+
+    const entries = [user, first, tool];
+    let projection = deriveMessagesTimelineRowsWithState(input([...entries, reply("Now")], open));
+    projection = deriveMessagesTimelineRowsWithState(
+      input([...entries, reply("Now fixing the parser. Tests next.")], open),
+      projection,
+    );
+    expect(panel(projection.rows)).toEqual([
+      ["Read the logs. Then compare both runs.", "completed"],
+      ["Now fixing the parser. Tests next.", "inProgress"],
+    ]);
+
+    // A reply that stays on screen is not repeated in the panel.
+    const steered = [
+      user,
+      first,
+      message("steer", "user", run, "Status?", { steer: true }),
+      message("answer", "assistant", run, "Halfway."),
+      message("step", "assistant", run, "Back to the parser."),
+    ];
+    expect(panel(deriveMessagesTimelineRows(input(steered, open)))).toEqual([
+      ["Read the logs. Then compare both runs.", "completed"],
+      ["Back to the parser.", "completed"],
+    ]);
+
+    const nextRun = RunId.make("turn-2");
+    const nextTurn = deriveMessagesTimelineRows(
+      input(
+        [
+          user,
+          first,
+          message("done", "assistant", run, "Done."),
+          message("follow-up", "user", nextRun, "Thanks"),
+          thought("next", nextRun, "New question."),
+        ],
+        open,
+        nextRun,
+      ),
+    );
+    expect(live(nextTurn)).toMatchObject({ expanded: false });
+    expect(panel(nextTurn)).toEqual([]);
+  });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
     const supersededAttemptId = "attempt-1" as never;
