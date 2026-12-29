@@ -14,10 +14,10 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
 
-export type ExternalBrowserApproval = ExternalBrowserThreadState["pendingApprovals"][number];
+type ExternalBrowserApproval = ExternalBrowserThreadState["pendingApprovals"][number];
 
 /** The sites an agent is waiting to open in the user's own browser, each with its answer. */
-export function ExternalBrowserApprovalList({
+function ExternalBrowserApprovalList({
   approvals,
   canAnswer,
   onAnswer,
@@ -30,14 +30,14 @@ export function ExternalBrowserApprovalList({
   ) => Promise<unknown>;
 }) {
   const gt = useGT();
-  const [answering, setAnswering] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const answer = async (
     approval: ExternalBrowserApproval,
     decision: ExternalBrowserOriginDecision,
   ) => {
-    setAnswering(approval.approvalId);
+    setAnswering((current) => new Set(current).add(approval.approvalId));
     await onAnswer(approval, decision);
-    setAnswering(null);
+    setAnswering((current) => new Set([...current].filter((id) => id !== approval.approvalId)));
   };
   return approvals.map((approval) => (
     <div
@@ -57,7 +57,7 @@ export function ExternalBrowserApprovalList({
         <span className="flex shrink-0 items-center gap-1.5">
           <Button
             size="xs"
-            disabled={answering === approval.approvalId}
+            disabled={answering.has(approval.approvalId)}
             onClick={() => void answer(approval, "allow-thread")}
           >
             {gt({ context: "verb, lets the agent open a site" })`Allow`}
@@ -65,7 +65,7 @@ export function ExternalBrowserApprovalList({
           <Button
             size="xs"
             variant="outline"
-            disabled={answering === approval.approvalId}
+            disabled={answering.has(approval.approvalId)}
             onClick={() => void answer(approval, "deny")}
           >
             {gt({ context: "verb, refuses to let the agent open a site" })`Deny`}
