@@ -1232,10 +1232,9 @@ function countLineBreaks(data: string): number {
   return lineBreaks;
 }
 
-function outsideSequence(state: TerminalReplayState): TerminalReplayState {
-  return state.sequenceState === TERMINAL_SEQUENCE_GROUND
-    ? state
-    : { ...state, sequenceState: TERMINAL_SEQUENCE_GROUND, modePrefix: undefined };
+function needsModeScan(state: TerminalReplayState, mayChangeModes: boolean | undefined): boolean {
+  // ESC followed by a control can leave a mode command open across sanitized chunks.
+  return mayChangeModes || state.sequenceState !== TERMINAL_SEQUENCE_GROUND;
 }
 
 export class BoundedTerminalHistory {
@@ -1482,7 +1481,7 @@ export class BoundedTerminalHistory {
     { data, mayChangeModes }: TerminalHistoryChunk,
     end = data.length,
   ): TerminalReplayState {
-    if (mayChangeModes || state.sequenceState !== TERMINAL_SEQUENCE_GROUND) {
+    if (needsModeScan(state, mayChangeModes)) {
       return terminalReplayStateAfter(state, data, 0, end);
     }
     const escape = end > 0 ? data.lastIndexOf("\u001b", end - 1) : -1;
@@ -1493,17 +1492,14 @@ export class BoundedTerminalHistory {
     let index = end;
     while (index > this.start && this.chunks[index]?.prefixState === undefined) index -= 1;
     let state = index > this.start ? this.chunks[index]!.prefixState! : this.startState;
-    // The last ESC before `end` alone decides the sequence state there, so of the chunks
-    // before it only those that may change a mode are read.
+    // The last ESC determines the final sequence state. Earlier chunks can still
+    // start or finish a mode change.
     let lastEscape = end - 1;
     while (lastEscape > index && !this.chunks[lastEscape]!.data.includes("\u001b")) lastEscape -= 1;
     for (; index < end; index += 1) {
       const chunk = this.chunks[index]!;
-      if (index < lastEscape && !chunk.mayChangeModes) {
-        state = outsideSequence(state);
-      } else {
-        state = this.stateAfter(state, chunk);
-      }
+      if (index < lastEscape && !needsModeScan(state, chunk.mayChangeModes)) continue;
+      state = this.stateAfter(state, chunk);
     }
     const next = this.chunks[end];
     if (next) next.prefixState = state;
@@ -5229,7 +5225,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               event.data,
             );
             session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
-            if (sanitized.mayChangeModes) {
+            if (needsModeScan(replay, sanitized.mayChangeModes)) {
               replay = terminalReplayStateAfter(replay, sanitized.visibleText);
             }
           }
