@@ -38,6 +38,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
@@ -152,6 +153,7 @@ export const layer = Layer.effect(
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
@@ -260,9 +262,23 @@ export const layer = Layer.effect(
                 Effect.provideContext(homeOwnerContext),
               )
             : Option.none<DesktopHomeOwner.HomeOwner>();
-        if (Option.isSome(owner) && owner.value.serviceManaged) {
+        // Pre-0.1.0 services write serviceManaged without holding server-owner.sqlite; they need `t3 service uninstall`.
+        const canOfferTurnOff =
+          Option.isSome(owner) &&
+          owner.value.serviceManaged === true &&
+          (yield* DesktopHomeOwner.isHomeOwnershipLocked().pipe(
+            Effect.provideContext(homeOwnerContext),
+          ));
+        if (canOfferTurnOff) {
+          const mainWindow = yield* electronWindow.main;
+          if (Option.isSome(mainWindow)) {
+            yield* electronWindow.reveal(mainWindow.value);
+          }
           const prompt = yield* electronDialog
-            .showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt())
+            .showMessageBox(
+              DesktopHomeOwner.serviceOwnedHomePrompt(),
+              Option.getOrUndefined(mainWindow),
+            )
             .pipe(
               Effect.catch((error) =>
                 logBackendPoolWarning("failed to show service-owned home prompt", {
@@ -285,15 +301,18 @@ export const layer = Layer.effect(
             );
             if (disabled) {
               yield* desktopWindow.runMainContentsCommand("reload");
-              yield* desktopWindow.createMainIfBackendReady.pipe(
+              const opened = yield* desktopWindow.createMainIfBackendReady.pipe(
+                Effect.as(true),
                 Effect.catch((error) =>
                   logBackendPoolWarning(
                     "failed to open main window after disabling local environment",
                     { error: error.message },
-                  ),
+                  ).pipe(Effect.as(false)),
                 ),
               );
-              return;
+              if (opened || Option.isSome(yield* electronWindow.main)) {
+                return;
+              }
             }
           }
         }

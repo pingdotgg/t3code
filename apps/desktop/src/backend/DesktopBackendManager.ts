@@ -1029,7 +1029,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ) {
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
-            yield* mutex.withPermits(1)(
+            const notifyStateDirOwned = yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
                   yield* SubscriptionRef.modify(
@@ -1106,26 +1106,28 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       desiredRunning: false,
                     }));
                     if (stateDirOwned) {
-                      yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(
-                        Effect.ignore,
-                      );
-                    } else {
-                      yield* logInstanceError("backend refused incompatible database", { reason });
-                      yield* reportStartupFailure(
-                        m(
-                          msg(
-                            "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
-                          ),
-                        ),
-                        "incompatible-database",
-                      );
+                      return true;
                     }
-                    return;
+                    yield* logInstanceError("backend refused incompatible database", { reason });
+                    yield* reportStartupFailure(
+                      m(
+                        msg(
+                          "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
+                        ),
+                      ),
+                      "incompatible-database",
+                    );
+                    return false;
                   }
                   yield* scheduleRestart(reason, exitCode);
                 }
+                return false;
               }),
             );
+            // Run outside the mutex so modal dialogs or quit-triggered stops cannot deadlock it.
+            if (notifyStateDirOwned) {
+              yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(Effect.ignore);
+            }
           });
 
           const program = runBackendProcess({

@@ -1,4 +1,7 @@
+import * as NodeSqlite from "node:sqlite";
+
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -27,6 +30,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
@@ -119,9 +123,32 @@ const runningConfig = {
   preflightFailure: Option.none(),
 } satisfies DesktopBackendStartConfig;
 
+const exitsWithStateDirOwnedSpawner = ChildProcessSpawner.make(() =>
+  Effect.succeed(
+    ChildProcessSpawner.makeHandle({
+      pid: ChildProcessSpawner.ProcessId(123),
+      stdout: Stream.empty,
+      stderr: Stream.empty,
+      all: Stream.empty,
+      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED)),
+      exitStatus: Effect.succeed({
+        _tag: "Exited",
+        code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+      }),
+      isRunning: Effect.succeed(false),
+      kill: () => Effect.void,
+      stdin: Sink.drain,
+      getInputFd: () => Sink.drain,
+      getOutputFd: () => Stream.empty,
+      unref: Effect.succeed(Effect.void),
+    }),
+  ),
+);
+
 function layerPool(
   labelRef: Ref.Ref<string>,
   options: {
+    readonly homeDirectory?: string;
     readonly config?: DesktopBackendStartConfig;
     readonly resolvePrimary?: Effect.Effect<DesktopBackendStartConfig>;
     readonly onMainContentsCommand?: (
@@ -138,12 +165,13 @@ function layerPool(
     readonly onQuit?: Effect.Effect<void>;
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopAppSettings.DesktopAppSettings> {
+  const homeDirectory = options.homeDirectory ?? "/test-home";
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         DesktopEnvironment.layer({
           dirname: "/repo/apps/desktop/src",
-          homeDirectory: "/test-home",
+          homeDirectory,
           platform: "linux",
           processArch: "x64",
           appVersion: "1.2.3",
@@ -153,7 +181,7 @@ function layerPool(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: homeDirectory })),
           ),
           Layer.orDie,
         ),
@@ -222,6 +250,10 @@ function layerPool(
         options.onErrorBox || options.onQuit
           ? Layer.mock(ElectronApp.ElectronApp, { quit: options.onQuit ?? Effect.void })
           : ElectronApp.layer,
+        Layer.mock(ElectronWindow.ElectronWindow, {
+          main: Effect.succeedNone,
+          reveal: () => Effect.void,
+        }),
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
           ensureMain: Effect.die("unexpected window ensure"),
@@ -408,29 +440,7 @@ describe("DesktopBackendPool", () => {
               exists: () => Effect.succeed(true),
               readFileString: (path) => Effect.die(`read the desktop home's ${path}`),
             },
-            spawner: ChildProcessSpawner.make(() =>
-              Effect.succeed(
-                ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(123),
-                  stdout: Stream.empty,
-                  stderr: Stream.empty,
-                  all: Stream.empty,
-                  exitCode: Effect.succeed(
-                    ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-                  ),
-                  exitStatus: Effect.succeed({
-                    _tag: "Exited",
-                    code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-                  }),
-                  isRunning: Effect.succeed(false),
-                  kill: () => Effect.void,
-                  stdin: Sink.drain,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
-                  unref: Effect.succeed(Effect.void),
-                }),
-              ),
-            ),
+            spawner: exitsWithStateDirOwnedSpawner,
             onErrorBox: (_title, content) =>
               Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
           }),
@@ -443,8 +453,23 @@ describe("DesktopBackendPool", () => {
     "offers to disable the local environment when a background service owns the home: %s",
     (choice) =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-service-" });
+        const stateDir = path.join(baseDir, "userdata");
+        yield* fs.makeDirectory(stateDir);
+        yield* fs.writeFileString(
+          path.join(stateDir, "server-runtime.json"),
+          JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
+        );
+        const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+        lock.exec("BEGIN EXCLUSIVE;");
+
         const done = yield* Deferred.make<void>();
-        const events: string[] = [];
+        let reloaded = false;
+        let opened = false;
+        let quit = false;
         yield* Effect.gen(function* () {
           const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
           yield* primary.start;
@@ -454,46 +479,19 @@ describe("DesktopBackendPool", () => {
           assert.equal(settings.localEnvironmentEnabled, choice === "Quit");
           assert.isFalse(snapshot.desiredRunning);
           assert.isFalse(snapshot.restartScheduled);
-          assert.deepEqual(
-            events,
-            choice === "Turn off and open" ? ["reload", "createMainIfBackendReady"] : ["quit"],
-          );
+          assert.equal(reloaded, choice === "Turn off and open");
+          assert.equal(opened, choice === "Turn off and open");
+          assert.equal(quit, choice === "Quit");
         }).pipe(
           Effect.provide(
             layerPool(Ref.makeUnsafe("Local"), {
+              homeDirectory: baseDir,
               config: runningConfig,
               fileSystem: {
                 exists: () => Effect.succeed(true),
-                readFileString: (path) =>
-                  path === runtimePath
-                    ? Effect.succeed(
-                        JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
-                      )
-                    : Effect.die(`unexpected read of ${path}`),
+                readFileString: (file) => fs.readFileString(file),
               },
-              spawner: ChildProcessSpawner.make(() =>
-                Effect.succeed(
-                  ChildProcessSpawner.makeHandle({
-                    pid: ChildProcessSpawner.ProcessId(123),
-                    stdout: Stream.empty,
-                    stderr: Stream.empty,
-                    all: Stream.empty,
-                    exitCode: Effect.succeed(
-                      ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-                    ),
-                    exitStatus: Effect.succeed({
-                      _tag: "Exited",
-                      code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-                    }),
-                    isRunning: Effect.succeed(false),
-                    kill: () => Effect.void,
-                    stdin: Sink.drain,
-                    getInputFd: () => Sink.drain,
-                    getOutputFd: () => Stream.empty,
-                    unref: Effect.succeed(Effect.void),
-                  }),
-                ),
-              ),
+              spawner: exitsWithStateDirOwnedSpawner,
               onMessageBox: ({ buttons = [] }) => {
                 assert.include(buttons, choice);
                 return Effect.succeed({
@@ -504,18 +502,61 @@ describe("DesktopBackendPool", () => {
               onErrorBox: () => Effect.die("unexpected error box"),
               onMainContentsCommand: (command) =>
                 Effect.sync(() => {
-                  events.push(command);
+                  if (command === "reload") reloaded = true;
                 }),
               onCreateMainIfBackendReady: Effect.sync(() => {
-                events.push("createMainIfBackendReady");
+                opened = true;
               }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid),
               onQuit: Effect.sync(() => {
-                events.push("quit");
+                quit = true;
               }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid),
             }),
           ),
         );
-      }),
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "shows the uninstall error instead of turn-off prompt when a background service holds no ownership lock",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-legacy-" });
+        const stateDir = path.join(baseDir, "userdata");
+        yield* fs.makeDirectory(stateDir);
+        yield* fs.writeFileString(
+          path.join(stateDir, "server-runtime.json"),
+          JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
+        );
+
+        const errorBox = yield* Deferred.make<string>();
+        const quitCalled = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          yield* primary.start;
+          const message = yield* Deferred.await(errorBox);
+          yield* Deferred.await(quitCalled);
+          const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
+          assert.include(message, `t3 service uninstall --base-dir "${baseDir}"`);
+          assert.isTrue(settings.localEnvironmentEnabled);
+        }).pipe(
+          Effect.provide(
+            layerPool(Ref.makeUnsafe("Local"), {
+              homeDirectory: baseDir,
+              config: runningConfig,
+              fileSystem: {
+                exists: () => Effect.succeed(true),
+                readFileString: (file) => fs.readFileString(file),
+              },
+              spawner: exitsWithStateDirOwnedSpawner,
+              onErrorBox: (_title, content) =>
+                Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+              onQuit: Deferred.succeed(quitCalled, undefined).pipe(Effect.asVoid),
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("unregister stops the registered instance", () =>
