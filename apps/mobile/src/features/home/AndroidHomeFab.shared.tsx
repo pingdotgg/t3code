@@ -6,8 +6,6 @@ export function AndroidHomeFabLayout(props: {
   readonly sidebar?: boolean;
   readonly paneWidth?: number;
   readonly disabled?: boolean;
-  /** False hides the New thread button without changing the clearance the layout reserves. */
-  readonly showFab?: boolean;
   readonly reserveSafeAreaBottom?: boolean;
 }) {
   return <>{props.children}</>;

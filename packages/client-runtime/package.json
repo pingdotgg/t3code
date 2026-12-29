@@ -213,6 +213,7 @@
     "./state/thread-sort": "./src/state/threadSort.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/workspace": "./src/state/workspace.ts",
+    "./state/workspace-badges": "./src/state/workspaceBadges.ts",
     "./icon-search": "./src/iconSearch.ts",
     "./thread-group-editor": "./src/threadGroupEditor.ts",
     "./state/thread-groups": "./src/state/threadGroups.ts",

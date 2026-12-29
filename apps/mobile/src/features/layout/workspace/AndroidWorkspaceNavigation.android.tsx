@@ -86,7 +86,6 @@ export function AndroidWorkspaceNavigation(props: {
   readonly onNewThread: () => void;
   readonly rail?: boolean;
   readonly floating?: boolean;
-  readonly fillWidth?: boolean;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;
   /** The rail needs the whole workspace while it widens over the list. */
@@ -121,7 +120,7 @@ export function AndroidWorkspaceNavigation(props: {
   );
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth = floatingTabsBarWidth(props.paneWidth ?? window.width, insets.left);
-  const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
+  const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth);
   if (!rail && keyboardVisible) return null;
 
   return (
@@ -129,11 +128,7 @@ export function AndroidWorkspaceNavigation(props: {
       style={
         // The rail draws its own surface and pads the system bars; while open it spans the
         // workspace, so the rest of it must stay transparent.
-        rail
-          ? { flex: 1 }
-          : floating
-            ? undefined
-            : { backgroundColor: containerColor, paddingBottom: insets.bottom }
+        rail ? { flex: 1 } : undefined
       }
     >
       <NativeNavigation
@@ -188,12 +183,10 @@ export function AndroidWorkspaceNavigation(props: {
         style={
           rail
             ? { flex: 1 }
-            : floating
-              ? {
-                  width: metrics.pill + 2 * FLOATING_TABS.shadow,
-                  height: metrics.height + 2 * FLOATING_TABS.shadow,
-                }
-              : { height: 80 * Math.max(1, scale) }
+            : {
+                width: metrics.pill + 2 * FLOATING_TABS.shadow,
+                height: metrics.height + 2 * FLOATING_TABS.shadow,
+              }
         }
       />
     </View>
@@ -201,7 +194,6 @@ export function AndroidWorkspaceNavigation(props: {
 }
 
 export function FloatingWorkspaceTabs(props: {
-  readonly fillWidth?: boolean;
   readonly onNewThread: () => void;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;

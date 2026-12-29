@@ -35,21 +35,36 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
 export const BOTTOM_ROW_TABS = ["threads", "messaging", "bots"] as const;
 export type BottomRowTab = (typeof BOTTOM_ROW_TABS)[number];
 
-/**
- * One switch per bottom-row destination. Sign-in turns a destination off for a person who has no
- * access to it, instead of leaving a tab that opens an empty page.
- */
-export const BOTTOM_ROW_ENABLED: Readonly<Record<BottomRowTab, boolean>> = {
+export type Place = NavigationTab | "settings" | "work";
+
+export const PLACE_ENABLED: Readonly<Record<Place, boolean>> = {
   threads: true,
   messaging: true,
   bots: true,
+  work: true,
+  pullRequests: true,
+  issues: true,
+  usage: true,
+  settings: true,
+  workflows: false,
 };
 
 function inBottomRow(tab: NavigationTab): tab is BottomRowTab {
-  return (
-    BOTTOM_ROW_TABS.some((candidate) => candidate === tab) &&
-    BOTTOM_ROW_ENABLED[tab as BottomRowTab]
-  );
+  return BOTTOM_ROW_TABS.some((candidate) => candidate === tab);
+}
+
+export function workspacePlaces(tabs: readonly NavigationTab[], access = PLACE_ENABLED): Place[] {
+  const places: Place[] = tabs.filter((tab) => access[tab]);
+  const lastPrimary = places.findLastIndex((place) => BOTTOM_ROW_TABS.some((tab) => tab === place));
+  if (access.work) places.splice(lastPrimary + 1, 0, "work");
+  if (access.settings) places.push("settings");
+  return places;
+}
+
+export function selectedPlace(tab: NavigationTab, route?: string): Place {
+  if (route?.startsWith("Settings")) return "settings";
+  if (route === "Thread") return "threads";
+  return tab;
 }
 
 export function navigationCustomizationAvailable(
@@ -105,7 +120,9 @@ export function toggleNavigationTabVisibility(
 
 export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
   const excluded = resolveHiddenNavigationTabs(hidden);
-  return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
+  return resolveNavigationTabOrder(saved).filter(
+    (tab) => PLACE_ENABLED[tab] && !excluded.includes(tab),
+  );
 }
 
 export function visibleNavigationTabs(

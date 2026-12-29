@@ -7,6 +7,7 @@ import { appBarMenuItemsFromActions } from "../../../components/ui/menuActionIte
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import type { SharedSlotTab } from "./navigation-tab-order";
+import { usePlacesButton } from "./PlacesButton";
 import { SharedSlotTitle } from "./SharedSlotTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
@@ -20,6 +21,7 @@ export function ListSearchToolbar(props: {
   readonly onRequestVisibility?: () => void;
 }) {
   const gt = useGT();
+  const leading = usePlacesButton();
   const navigation = useNavigation();
   const { filters, tab: section } = props;
   const workspace = useWorkspaceTabControls()!;
@@ -61,13 +63,16 @@ export function ListSearchToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive, section]);
   return (
     <AppBar
-      title="T3 Code"
+      leading={leading}
+      title={section === "issues" ? gt`Issues` : gt`Pull requests`}
       titleContent={
-        <WorkspaceConnectionTitle
-          grow
-          onPress={() => openSettings(navigation, "SettingsEnvironments")}
-          brand={<SharedSlotTitle tab={section} />}
-        />
+        leading ? undefined : (
+          <WorkspaceConnectionTitle
+            grow
+            onPress={() => openSettings(navigation, "SettingsEnvironments")}
+            brand={<SharedSlotTitle tab={section} />}
+          />
+        )
       }
       search={{
         value: tab.query,

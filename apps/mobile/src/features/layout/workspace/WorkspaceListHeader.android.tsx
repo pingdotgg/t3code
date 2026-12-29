@@ -6,6 +6,8 @@ import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
+import { usePlacesButton } from "./PlacesButton";
+import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
@@ -16,6 +18,8 @@ import {
 
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const gt = useGT();
+  const leading = usePlacesButton();
+  const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
   const navigation = useNavigation();
   const workspace = useWorkspaceTabControls();
   const threadsSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "threads");
@@ -66,12 +70,20 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
 
   return (
     <AppBar
-      title="T3 Code"
+      leading={leading}
+      title={layout.usesSplitView ? "T3 Code" : gt`Threads`}
+      actions={
+        !layout.usesSplitView && connectionState.hasConnections
+          ? [{ icon: "plus", accessibilityLabel: gt`New thread`, onPress: startNewTask }]
+          : undefined
+      }
       titleContent={
-        <WorkspaceBrandTitle
-          accessibilityLabel={props.accessibilityLabel}
-          onOpenEnvironments={props.onOpenEnvironments}
-        />
+        !layout.usesSplitView ? undefined : (
+          <WorkspaceBrandTitle
+            accessibilityLabel={props.accessibilityLabel}
+            onOpenEnvironments={props.onOpenEnvironments}
+          />
+        )
       }
       search={{
         inputRef: searchInputRef,

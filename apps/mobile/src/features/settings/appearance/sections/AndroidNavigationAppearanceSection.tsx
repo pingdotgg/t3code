@@ -1,3 +1,4 @@
+import { useAdaptiveWorkspaceLayout } from "../../../layout/adaptive-workspace-context";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
@@ -8,6 +9,8 @@ import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 export function AndroidNavigationAppearanceSection() {
   const gt = useGT();
   const { isReady, androidNavigationStyle, setAndroidNavigationStyle } = useAppearancePreferences();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  if (!layout.usesSplitView) return null;
   return (
     <SettingsSection title={gt({ context: "navigation bar style" })`Navigation`}>
       <View accessibilityRole="radiogroup">

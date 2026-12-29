@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -12,11 +13,13 @@ import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.views.ExpoView
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
@@ -25,12 +28,26 @@ import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// The drawer mounts this non-interactive view only over its swipe target. Android stops
+// considering the exclusion when the view leaves the hierarchy.
+class T3PlacesGestureExclusionView(context: Context, appContext: AppContext) :
+  ExpoView(context, appContext) {
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      systemGestureExclusionRects = listOf(Rect(0, 0, w, h))
+    }
+  }
+}
+
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
+
+    View(T3PlacesGestureExclusionView::class) {}
 
     AsyncFunction("setApplicationNightMode", ::setApplicationNightMode)
 

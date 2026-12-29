@@ -1,3 +1,4 @@
+import { PlacesDrawer } from "../layout/workspace/PlacesDrawer.android";
 import { T, useGT } from "gt-react-native";
 import { NavigationRouteContext } from "@react-navigation/native";
 import { Activity, useState, type ReactNode } from "react";
@@ -44,7 +45,9 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
           importantForAccessibility={emptyDetail ? "no-hide-descendants" : "auto"}
           style={emptyDetail ? { opacity: 0 } : undefined}
         >
-          {props.children}
+          <PlacesDrawer route={root?.currentRoute} usesSplitView={layout.usesSplitView}>
+            {props.children}
+          </PlacesDrawer>
         </View>
         {emptyDetail ? (
           <View className="absolute inset-0">

@@ -11,6 +11,7 @@ interface AndroidWorkspaceRoot {
    * Target the root stack's key (and read `rootNavigationRef`'s state) so a tab press resets the root.
    */
   readonly key: string;
+  readonly currentRoute: string | undefined;
   /** Settings is derived from navigation rather than kept in the tab reducer. */
   readonly settingsOpen: boolean;
   readonly settingsRoute: NavigationState["routes"][number] | undefined;
@@ -34,7 +35,13 @@ export function AndroidWorkspaceTabsProvider(props: {
   const settingsRoute = settingsIndex < 0 ? undefined : props.state.routes[settingsIndex];
   const settingsPage =
     settingsIndex < 0 ? null : (props.state.routes[settingsIndex + 1]?.name ?? null);
-  const root = { key, settingsOpen, settingsRoute, settingsPage };
+  const root = {
+    currentRoute: props.state.routes[props.state.index]?.name,
+    key,
+    settingsOpen,
+    settingsRoute,
+    settingsPage,
+  };
   return Platform.OS === "android" ? (
     // A cold-start link lands on a page with no list selection; start on that page's list.
     <WorkspaceTabsProvider

@@ -1,29 +1,91 @@
 import { describe, expect, it } from "vite-plus/test";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { makeRawThreadShell, makeThreadShellFixture } from "../../../test-fixtures";
 import {
-  BOTTOM_ROW_TABS,
-  overflowNavigationTabs,
-  selectedNavigationTab,
-  visibleNavigationTabs,
+  pingUnreadCount,
+  threadNeedsAttention,
+  workspaceBadges,
+} from "@t3tools/client-runtime/state/workspace-badges";
+import {
+  PLACE_ENABLED,
+  enabledNavigationTabs,
+  selectedPlace,
+  workspacePlaces,
 } from "./navigation-tab-order";
 
-describe("navigation tab order", () => {
-  it("puts only the bottom-row destinations in the bar", () => {
-    expect(visibleNavigationTabs()).toEqual(["threads", "messaging", "bots"]);
-    expect(BOTTOM_ROW_TABS).toEqual(["threads", "messaging", "bots"]);
+describe("workspace places", () => {
+  it("inserts Work before the secondary places and keeps Settings last", () => {
+    expect(workspacePlaces(enabledNavigationTabs())).toEqual([
+      "threads",
+      "messaging",
+      "bots",
+      "work",
+      "pullRequests",
+      "issues",
+      "usage",
+      "settings",
+    ]);
   });
 
-  it("keeps pull requests, issues and usage on the More page, all of them", () => {
-    expect(overflowNavigationTabs()).toEqual(["pullRequests", "issues", "usage"]);
+  it("retains saved order, honors hidden tabs and gates individual places", () => {
+    const tabs = enabledNavigationTabs(["bots", "threads", "usage"], ["issues"]);
+    expect(workspacePlaces(tabs)).toEqual([
+      "bots",
+      "threads",
+      "usage",
+      "messaging",
+      "work",
+      "pullRequests",
+      "settings",
+    ]);
+    expect(workspacePlaces(tabs, { ...PLACE_ENABLED, messaging: false, bots: false })).toEqual([
+      "threads",
+      "work",
+      "usage",
+      "pullRequests",
+      "settings",
+    ]);
+    expect(workspacePlaces([])).toEqual(["work", "settings"]);
   });
 
-  it("honours a hidden tab and the saved order within the bottom row", () => {
-    expect(visibleNavigationTabs(["bots", "threads"], ["messaging"])).toEqual(["bots", "threads"]);
-    expect(overflowNavigationTabs(undefined, ["issues"])).toEqual(["pullRequests", "usage"]);
+  it("maps detail routes and the selected list to their own place", () => {
+    expect(selectedPlace("bots", "Thread")).toBe("threads");
+    expect(selectedPlace("messaging", "SettingsEnvironments")).toBe("settings");
+    expect(selectedPlace("pullRequests", "Home")).toBe("pullRequests");
   });
 
-  it("highlights More while a page outside the bottom row is open", () => {
-    expect(selectedNavigationTab(undefined, "pullRequests", false)).toBe("settings");
-    expect(selectedNavigationTab(undefined, "bots", false)).toBe("bots");
-    expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
+  it("only badges pending approvals and unseen failures, not unread completions", () => {
+    const thread = makeThreadShellFixture();
+    const run = (status: "completed" | "failed") =>
+      presentThreadShell(
+        thread.environmentId,
+        makeRawThreadShell({ latestRunId: RunId.make("run"), status }),
+      );
+    const earlier = "2025-12-31T00:00:00.000Z";
+    const later = "2026-01-02T00:00:00.000Z";
+    const quiet = [
+      thread,
+      { ...run("completed"), lastVisitedAt: earlier },
+      { ...run("failed"), lastVisitedAt: later },
+      { ...thread, hasPendingUserInput: true },
+      { ...thread, archivedAt: later, hasPendingApprovals: true },
+    ];
+    expect(quiet.filter(threadNeedsAttention)).toEqual([]);
+    const waiting = [
+      { ...thread, hasPendingApprovals: true },
+      { ...run("failed"), lastVisitedAt: earlier },
+    ];
+    expect([...quiet, ...waiting].filter(threadNeedsAttention)).toEqual(waiting);
+  });
+
+  it("counts mentions once and ignores hidden and empty badges", () => {
+    const messaging = pingUnreadCount([{ unreadCount: 3, mentionCount: 2 }, { mentionCount: 1 }]);
+    expect(
+      workspaceBadges(workspacePlaces(enabledNavigationTabs()), { threads: 2, messaging, bots: 0 }),
+    ).toEqual({ badges: { threads: 2, messaging: 4 }, total: 6 });
+    expect(
+      workspaceBadges(workspacePlaces(enabledNavigationTabs([], ["messaging"])), { messaging }),
+    ).toEqual({ badges: {}, total: 0 });
   });
 });
