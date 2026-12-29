@@ -959,6 +959,21 @@ const visit = (worker: Worker, url: string) =>
     return tab.id;
   });
 
+/** Opens a page that pairs, and waits for the worker to write the outcome into its address. */
+const visitToPair = (worker: Worker, url: string) =>
+  Effect.gen(function* () {
+    const outcome = yield* Deferred.make<number>();
+    const listener = (tabId: number, change: { readonly url?: string }) => {
+      if (/#(?:paired|error=)/.test(change.url ?? ""))
+        Deferred.doneUnsafe(outcome, Effect.succeed(tabId));
+    };
+    worker.browser.api.tabs.onUpdated.addListener(listener);
+    yield* visit(worker, url);
+    const tabId = yield* Deferred.await(outcome);
+    worker.browser.api.tabs.onUpdated.removeListener(listener);
+    return tabId;
+  });
+
 const now = (worker: Worker) => snapshotWhere(worker, () => true);
 const pairedIds = (worker: Worker) =>
   Effect.map(now(worker), (snapshot) =>
@@ -974,7 +989,7 @@ it.effect("a local page adds another environment, and keeps this computer's sock
   Effect.gen(function* () {
     const worker = yield* startWorker;
     const { socket } = yield* pairAndConnect(worker);
-    yield* visit(worker, withRemote("fresh"));
+    yield* visitToPair(worker, withRemote("fresh"));
     assert.deepStrictEqual(yield* pairedIds(worker), ["env-work", "env-remote"]);
     assert.strictEqual(socket.readyState, 1);
     assert.lengthOf(
@@ -988,7 +1003,7 @@ it.effect("a local page whose own token is refused pairs none of the links it li
   Effect.gen(function* () {
     const worker = yield* startWorker;
     yield* pairAndConnect(worker);
-    const tab = yield* visit(worker, withRemote("junk"));
+    const tab = yield* visitToPair(worker, withRemote("junk"));
     assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
     assert.include(urlOf(worker, tab), "#error=");
   }),
@@ -1010,7 +1025,7 @@ it.effect("a browser the user removed or disconnected waits to be paired by hand
     }
     assert.deepStrictEqual(yield* pairedIds(second), []);
 
-    yield* visit(second, `${SERVER}/pair-browser#token=by-hand`);
+    yield* visitToPair(second, `${SERVER}/pair-browser#token=by-hand`);
     assert.deepStrictEqual(yield* pairedIds(second), ["env-work"]);
     (yield* Queue.take(second.sockets)).serverClose(4401, "session revoked");
     yield* snapshotWhere(second, (snapshot) => connectionOf(snapshot) === "revoked");
@@ -1047,7 +1062,7 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
     yield* worker.popup.AcceptPairingOffer({ origin: REMOTE });
     assert.strictEqual(urlOf(worker, page), `${REMOTE}/pair-browser#paired`);
 
-    const again = yield* visit(worker, `${REMOTE}/pair-browser#token=y`);
+    const again = yield* visitToPair(worker, `${REMOTE}/pair-browser#token=y`);
     assert.strictEqual(urlOf(worker, again), `${REMOTE}/pair-browser#paired`);
   }),
 );
