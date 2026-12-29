@@ -39,8 +39,21 @@ const send = (method, params = {}) =>
     socket.send(JSON.stringify({ id, method, params }));
   });
 
-// Let the first render settle.
+// Let the first render settle, then pass the first-run sign-in screen so the navigation shows.
 await sleep(10_000);
+const skipped = await send("Runtime.evaluate", {
+  returnByValue: true,
+  expression: `(() => {
+    const skip = [...document.querySelectorAll("button, a")].find((el) => /continue without signing in/i.test(el.innerText || ""));
+    if (!skip) return false;
+    skip.click();
+    return true;
+  })()`,
+});
+if (skipped.result.value) {
+  console.log("passed the sign-in screen with 'Continue without signing in'");
+  await sleep(8_000);
+}
 const layout = await send("Runtime.evaluate", {
   returnByValue: true,
   expression: `(() => {

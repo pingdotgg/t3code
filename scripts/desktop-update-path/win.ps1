@@ -65,7 +65,13 @@ function Start-Feed {
 
 # The whole screen, so the window's own controls show beside the app's content.
 function Save-Screenshot {
-  Start-Sleep 8
+  # Relaunch with DevTools to pass the first-run sign-in screen and capture the page, then the
+  # whole screen so the caption buttons show beside the navigation.
+  Get-AppProcesses $env:APP_DIR | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep 5
+  Start-Process -FilePath $env:APP_EXE -ArgumentList "--remote-debugging-port=$cdpPort" | Out-Null
+  & node (Join-Path $here 'capture-page.mjs') $cdpPort (Join-Path $out 'screenshot-page.png') 2>&1 | ForEach-Object { Say "$_" }
+  Start-Sleep 3
   try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -77,12 +83,6 @@ function Save-Screenshot {
   } catch {
     Say "WARN: screenshot failed: $_"
   }
-  # A runner without an interactive desktop captures nothing, so also capture the page itself.
-  Get-AppProcesses $env:APP_DIR | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  Start-Sleep 5
-  Start-Process -FilePath $env:APP_EXE -ArgumentList "--remote-debugging-port=$cdpPort" | Out-Null
-  & node (Join-Path $here 'capture-page.mjs') $cdpPort (Join-Path $out 'screenshot-page.png') 2>&1 | ForEach-Object { Say "$_" }
-  Say 'Windows draws the caption buttons over the page (titleBarOverlay); they are not in screenshot-page.png'
 }
 
 switch ($Phase) {

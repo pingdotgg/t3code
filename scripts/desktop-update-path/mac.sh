@@ -168,14 +168,8 @@ verify_after() {
 
 # The whole screen, so the window's own controls (traffic lights) show beside the app's content.
 screenshot() {
-  open -a "$APP"
-  sleep 8
-  if screencapture -x "$out/screenshot-after-update.png"; then
-    say "screenshot: screenshot-after-update.png ($(sips -g pixelWidth -g pixelHeight "$out/screenshot-after-update.png" | awk '/pixel/ { printf "%s ", $2 }'))"
-  else
-    say "WARN: screencapture failed"
-  fi
-  # A locked runner screen shows only the login window, so also capture the page itself.
+  # Relaunch with DevTools to pass the first-run sign-in screen and capture the page, then the
+  # whole screen (a locked runner shows only the login window there).
   osascript -e "quit app \"$APP\"" || true
   local deadline=$((SECONDS + 60))
   while ((SECONDS < deadline)) && [[ -n $(app_pids) ]]; do sleep 2; done
@@ -183,6 +177,11 @@ screenshot() {
   node "$here/capture-page.mjs" "$CDP_PORT" "$out/screenshot-page.png" 2>&1 | tee -a "$report" ||
     say "WARN: page screenshot failed"
   say "macOS draws the traffic lights at x=16 over the page (trafficLightPosition); they are not in screenshot-page.png"
+  if screencapture -x "$out/screenshot-after-update.png"; then
+    say "screenshot: screenshot-after-update.png"
+  else
+    say "WARN: screencapture failed"
+  fi
 }
 
 collect() {
