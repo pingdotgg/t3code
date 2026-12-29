@@ -257,21 +257,14 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
   },
 );
 
-// Repository keys omit ports, so two servers on one host can share a key.
-function differInWebPort(left: string, right: string): boolean {
-  if (isSshRemoteUrl(left) || isSshRemoteUrl(right)) return false;
-  return URL.parse(left)?.port !== URL.parse(right)?.port;
-}
-
 function buildRepositoryOrigin(
   originUrl: string | undefined,
   originKeyUrl: string | undefined,
   canonicalKey: string,
-  selectedUrl: string,
 ): RepositoryIdentity["origin"] {
   if (!originUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
-  if (originKey === canonicalKey && !differInWebPort(originUrl, selectedUrl)) return undefined;
+  if (originKey === canonicalKey) return undefined;
   const displayName = repositoryPathOf(originKey, originUrl);
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
 }
@@ -290,12 +283,7 @@ function buildRepositoryIdentity(input: {
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
-  const origin = buildRepositoryOrigin(
-    input.originUrl,
-    input.originKeyUrl,
-    canonicalKey,
-    input.remoteUrl,
-  );
+  const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
 
   return {
     canonicalKey,
@@ -311,6 +299,27 @@ function buildRepositoryIdentity(input: {
     ...(repositoryName ? { name: repositoryName } : {}),
     ...(origin ? { origin } : {}),
   };
+}
+
+const webPortOf = (address: string) =>
+  /^https?:\/\//iu.test(address) ? (URL.parse(address)?.port ?? "") : "";
+
+// Keys omit ports, so an origin on another server of the same host can share the primary's key.
+// Runs after refinement, which knows the web port behind an SSH primary.
+function withSameKeyOrigin(
+  identity: RepositoryIdentity,
+  originUrl: string | undefined,
+): RepositoryIdentity {
+  const { canonicalKey, displayName, locator, webUrl } = identity;
+  if (
+    originUrl === undefined ||
+    originUrl === locator.remoteUrl ||
+    webPortOf(originUrl) === webPortOf(webUrl ?? locator.remoteUrl)
+  ) {
+    return identity;
+  }
+  const origin = { canonicalKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
+  return { ...identity, origin };
 }
 
 class RepositoryIdentityCacheKey extends Data.Class<{
@@ -456,6 +465,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
 )(function* (
   cacheKey: RepositoryIdentityCacheKey,
   configStamp: string | undefined,
+  refine: NonNullable<RepositoryIdentityResolverOptions["refine"]>,
 ): Effect.fn.Return<
   RepositoryIdentity | Unresolved,
   RepositoryIdentityUnavailableError,
@@ -507,13 +517,15 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     originUrl === undefined || originUrl === remote.remoteUrl
       ? keyUrl
       : yield* sshResolvedRemoteUrl(originUrl);
-  return buildRepositoryIdentity({
+  const identity = buildRepositoryIdentity({
     ...remote,
     keyUrl,
     originUrl,
     originKeyUrl,
     rootPath: cacheKey.rootPath,
   });
+  const refined = yield* refine(identity).pipe(Effect.orElseSucceed(() => identity));
+  return identity.origin ? refined : withSameKeyOrigin(refined, originUrl);
 });
 
 export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
@@ -624,12 +636,8 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     (cacheKey: RepositoryIdentityCacheKey) =>
       // Stamped before Git reads the files, so a write in between changes the next comparison.
       configStamp(cacheKey).pipe(
-        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
+        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp, refine)),
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-        Effect.filterOrElse(
-          (identity): identity is Unresolved => identity instanceof Unresolved,
-          (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
-        ),
       ),
     { capacity: cacheCapacity, timeToLive },
   );

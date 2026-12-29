@@ -177,12 +177,18 @@ export function findPromptLinkProjects<
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   const linkPort = webPortOf(repository.url);
-  return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
-    if (archivedAt != null || identity == null) return false;
-    if (!keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return false;
+  const matches: P[] = [];
+  const onLinkPort: P[] = [];
+  for (const project of projects) {
+    const identity = project.repositoryIdentity;
+    if (project.archivedAt != null || identity == null) continue;
+    if (!keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) continue;
+    matches.push(project);
     const port = promptLinkWebPort(identity);
-    return port === null || port === linkPort;
-  });
+    if (port === null || port === linkPort) onLinkPort.push(project);
+  }
+  // Links copied from an SSH checkout or by an older client omit a port they could not name.
+  return onLinkPort.length === 0 && linkPort === "" ? matches : onLinkPort;
 }
 
 export function findPromptLinkPullRequestThread<

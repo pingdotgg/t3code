@@ -277,13 +277,17 @@ describe("findPromptLinkProjects", () => {
         origin: { canonicalKey: key, remoteUrl: `https://${host}:3000/${path}.git` },
       }),
     ];
-    const matches = (port: string) =>
-      findPromptLinkProjects(projects, { host, path, url: `https://${host}${port}/${path}` }).map(
+    const matches = (port: string, among = projects) =>
+      findPromptLinkProjects(among, { host, path, url: `https://${host}${port}/${path}` }).map(
         ({ id }) => id,
       );
     expect(matches(":3000")).toEqual(["3000", "ssh-3000", "ssh-unknown", "fork-3000"]);
     expect(matches("")).toEqual(["default", "ssh-unknown"]);
     expect(matches(":2222")).toEqual(["ssh-unknown"]);
+
+    const only3000 = projects.filter(({ id }) => id === "3000");
+    expect(matches("", only3000)).toEqual(["3000"]);
+    expect(matches(":3001", only3000)).toEqual([]);
   });
 
   it("matches a Bitbucket checkout cloned over its SSH host", () => {

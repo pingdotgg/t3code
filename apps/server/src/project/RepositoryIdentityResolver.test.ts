@@ -419,22 +419,33 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect("preserves a distinct origin web port even when the grouping keys match", () =>
+  it.effect("keeps an origin that differs from the resolved upstream only in its web port", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped();
       const origin = "https://forgejo.example.com:3000/team/app.git";
-      const upstream = "https://forgejo.example.com:3001/team/app.git";
       yield* git(cwd, ["init"]);
       yield* git(cwd, ["remote", "add", "origin", origin]);
-      yield* git(cwd, ["remote", "add", "upstream", upstream]);
+      yield* git(cwd, [
+        "remote",
+        "add",
+        "upstream",
+        "ssh://git@forgejo.example.com:2222/team/app.git",
+      ]);
+      const resolveWith = (webUrl: string) =>
+        RepositoryIdentityResolver.make({
+          refine: (identity) => Effect.succeed({ ...identity, webUrl }),
+        }).pipe(Effect.flatMap((resolver) => resolver.resolve(cwd)));
 
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const identity = yield* resolver.resolve(cwd);
-      expect(identity?.locator.remoteUrl).toBe(upstream);
-      expect(identity?.origin?.remoteUrl).toBe(origin);
-      expect(identity?.origin?.canonicalKey).toBe(identity?.canonicalKey);
-    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+      const otherServer = yield* resolveWith("https://forgejo.example.com:3001/team/app");
+      expect(otherServer?.origin).toEqual({
+        canonicalKey: "forgejo.example.com/team/app",
+        remoteUrl: origin,
+        displayName: "team/app",
+      });
+      const sameServer = yield* resolveWith("https://forgejo.example.com:3000/team/app");
+      expect(sameServer?.origin).toBeUndefined();
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("uses the fork as the identity when gh repo set-default points at it", () =>
