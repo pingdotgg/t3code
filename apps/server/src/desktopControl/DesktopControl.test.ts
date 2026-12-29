@@ -24,8 +24,10 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
+import type { LiveVoiceEvent } from "./LiveVoiceBridge.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
+import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 
 const info: DesktopControl.HelperInfo = {
   displays: [
@@ -85,6 +87,10 @@ const setup = (options: {
   /** Cached tiles held by the fake click finder, and their locateCached answers in turn. */
   readonly cachedTiles?: ReadonlyArray<ClickFinder.CachedTile>;
   readonly cachedFound?: ReadonlyArray<{ readonly x: number; readonly y: number } | undefined>;
+  /** The pill's live voice connection opening and closing. */
+  readonly live?: Queue.Queue<LiveVoiceEvent>;
+  /** Whether TruSphere grants live voice sessions; unset leaves its client out. */
+  readonly liveAllowed?: boolean;
   /** Use the real ClickFinder.layer instead of the fake finder. */
   readonly realFinder?: boolean;
 }) => {
@@ -145,6 +151,11 @@ const setup = (options: {
   }> = [];
   const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
+  const providers: Array<string> = [];
+  const liveSessions: Array<string> = [];
+  const liveRefusals: Array<string> = [];
+  const liveResults: Array<{ callId: string; summary: string }> = [];
+  const liveUsage: Array<string> = [];
   const cursors: Array<{ style: string; color: string }> = [];
   const acks: Array<{ id: string; rev: number; outcome: DesktopControl.UtteranceAckOutcome }> = [];
   const nudged: Array<string> = [];
@@ -192,7 +203,24 @@ const setup = (options: {
     speak: (text) => Effect.sync(() => void spoken.push(text)),
     reader: (input) =>
       Effect.sync(() => void readers.push(input)).pipe(Effect.andThen(call("reader"))),
-    voice: (careful, realtime) => Effect.sync(() => void voices.push({ careful, realtime })),
+    voice: (careful, realtime, provider) =>
+      Effect.sync(() => {
+        voices.push({ careful, realtime });
+        providers.push(provider);
+      }),
+    live: options.live === undefined ? Stream.never : Stream.fromQueue(options.live),
+    liveSession: (grant) =>
+      Effect.sync(() => void liveSessions.push(grant.sessionId)).pipe(
+        Effect.andThen(call("live-session")),
+      ),
+    liveUnavailable: (message) =>
+      Effect.sync(() => void liveRefusals.push(message)).pipe(
+        Effect.andThen(call("live-unavailable")),
+      ),
+    liveResult: (callId, summary) =>
+      Effect.sync(() => void liveResults.push({ callId, summary })).pipe(
+        Effect.andThen(call("live-result")),
+      ),
     listening: (on) =>
       Effect.sync(() => {
         if (on && options.pillShows === false) return undefined;
@@ -261,7 +289,41 @@ const setup = (options: {
   const finderLayer = options.realFinder
     ? ClickFinder.layer
     : Layer.succeed(ClickFinder.ClickFinder, finder);
+  const voiceClient = TruSphereVoiceClient.TruSphereVoiceClient.of({
+    getAvailability: () => Effect.succeed({ allowed: options.liveAllowed === true, providers: [] }),
+    createSession: ({ provider }) =>
+      options.liveAllowed === true
+        ? Effect.succeed({
+            sessionId: `voice-${liveSessions.length + 1}`,
+            provider,
+            model: "gemini-live-1",
+            authMode: "relay" as const,
+            endpoint: "wss://trusphere.example/relay",
+            token: "one-time",
+            expiresAt: "2026-12-28T23:30:00Z",
+            newSessionExpiresAt: "2026-12-28T23:16:00Z",
+            maxDurationSeconds: null,
+            setup: {},
+            privacyNotice: "",
+          })
+        : Effect.fail(
+            new TruSphereVoiceClient.TruSphereVoiceError({
+              code: "VOICE_NOT_ALLOWED",
+              message: "Live voice is not enabled for your account",
+            }),
+          ),
+    reportUsage: (sessionId) =>
+      Effect.sync(() => {
+        liveUsage.push(sessionId);
+        return Option.none();
+      }),
+  });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
+    Layer.provide(
+      options.liveAllowed === undefined
+        ? Layer.empty
+        : Layer.succeed(TruSphereVoiceClient.TruSphereVoiceClient, voiceClient),
+    ),
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
@@ -301,6 +363,11 @@ const setup = (options: {
     context,
     mic,
     voices,
+    providers,
+    liveSessions,
+    liveRefusals,
+    liveResults,
+    liveUsage,
     cursors,
     acks,
     nudged,
@@ -367,6 +434,58 @@ describe("DesktopControl", () => {
       expect(voices).toEqual([{ careful: false, realtime: true }]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("answers a live voice call once, from the reply in words or from the run's end", () =>
+    Effect.gen(function* () {
+      const live = yield* Queue.unbounded<LiveVoiceEvent>();
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const calls = yield* Queue.unbounded<string>();
+      const pill = setup({ live, liveAllowed: true, prompts, runs, calls });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const caller = { threadId: ThreadId.make("thread-new") };
+        yield* Queue.offer(live, { kind: "start" });
+        yield* called(calls, "live-session");
+
+        const ask = (liveCallId: string, generation: number, text: string) =>
+          Queue.offer(prompts, { kind: "prompt", text, generation, liveCallId });
+        yield* ask("call-1", 1, "Merge it");
+        yield* called(calls, "status");
+        yield* desktop.speakReply({ text: "Merged." }, caller);
+        // The call is answered, so a second reply is spoken on its own.
+        yield* desktop.speakReply({ text: "CI is green." }, caller);
+        expect(pill.liveResults).toEqual([{ callId: "call-1", summary: "Merged." }]);
+        expect(pill.spoken).toEqual(["CI is green."]);
+
+        yield* Queue.clear(calls);
+        yield* ask("call-2", 2, "Open Notes");
+        yield* called(calls, "status");
+        pill.shell.running = false;
+        yield* Queue.offer(runs, { ...caller, status: "completed" });
+        yield* called(calls, "live-result");
+        expect(pill.liveResults.at(-1)).toEqual({ callId: "call-2", summary: "Done." });
+      }).pipe(Effect.provide(pill.layer));
+    }),
+  );
+
+  it.effect("has the pill listen on the Mac when TruSphere refuses a live voice session", () =>
+    Effect.gen(function* () {
+      const live = yield* Queue.unbounded<LiveVoiceEvent>();
+      const calls = yield* Queue.unbounded<string>();
+      const pill = setup({ live, liveAllowed: false, calls });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(live, { kind: "start" });
+        yield* called(calls, "live-unavailable");
+        expect(pill.liveSessions).toEqual([]);
+        expect(pill.liveRefusals).toEqual(["Using this Mac's voice"]);
+      }).pipe(Effect.provide(pill.layer));
+    }),
+  );
 
   it.effect("dedupes real-time utterances and ends them without a word in the pill", () =>
     Effect.gen(function* () {

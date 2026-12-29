@@ -5,6 +5,7 @@ import {
   TandemCursorColor,
   TandemCursorStyle,
 } from "./desktopControl.ts";
+import { TandemVoiceProvider } from "./tandemVoice.ts";
 import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1700,6 +1701,10 @@ export const ServerSettings = Schema.Struct({
   desktopControlRealtimeVoice: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Voice backend for the Tandem pill: Apple on-device speech or TruSphere-managed Gemini Live. */
+  desktopControlVoiceProvider: TandemVoiceProvider.pipe(
+    Schema.withDecodingDefault(Effect.succeed("apple" as const)),
+  ),
   /**
    * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set.
    * On by default so signed-in Hub users outside the office network can click by description.
@@ -2630,6 +2635,7 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
+  desktopControlVoiceProvider: Schema.optionalKey(TandemVoiceProvider),
   desktopControlClickFinderViaTruSphere: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),

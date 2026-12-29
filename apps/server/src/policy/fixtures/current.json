@@ -46,6 +46,7 @@
     "desktopControlPlannerModelSelection": { "value": null, "locked": true },
     "desktopControlRealtimeVoice": { "value": false, "locked": true },
     "desktopControlStreamFps": { "value": 2, "locked": true },
+    "desktopControlVoiceProvider": { "value": "apple", "locked": true },
     "deviceHosts": {
       "value": [{ "kind": "ssh", "id": "mac-1", "label": "Mac 1", "target": "ci@mac-1" }],
       "locked": true

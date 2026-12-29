@@ -201,6 +201,12 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
   shows. The pill reports `heard` at most once a second while
   the user talks, and the server asks a waiting agent to clarify after 4 s without one,
   once until the user says more or the agent replies in words.
+- **The live voice model never acts.** With `desktopControlVoiceProvider` on `gemini_live`, the
+  helper holds the audio connection and the model has one function, whose call becomes an ordinary
+  pill `prompt`. The call then waits: `tandem_speak_reply` answers it, or the run's end does, so a
+  silent run can't leave the model hanging. No provider key reaches the Mac. TruSphere grants each
+  session, by default relaying the audio itself. A refused grant falls back to Apple voice for that
+  listening session without changing the setting. Usage adds up every report the provider sends.
 - **The pill never shows chat text.** A finished turn ends the working state with no word, and only
   `tandem_speak_reply` (`DesktopControl.speakReply`) puts words in the pill or reads them aloud.
 - **Rules and memory are sent once per context.** Every copy in a tool result stays in the thread

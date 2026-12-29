@@ -10,7 +10,10 @@ import {
   tandemActorModelOptions,
   tandemPlannerModelOptions,
   TANDEM_STREAM_FPS_OPTIONS,
+  effectiveTandemVoiceProvider,
   tandemVoiceModePatch,
+  tandemVoiceProviderDescription,
+  tandemVoiceProviderOptions,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -28,6 +31,7 @@ import { clickFinderStatus } from "../../state/clickFinderStatus.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { tandemVoiceAvailability } from "../../state/tandemVoice.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
@@ -117,6 +121,15 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
     />
   );
 
+  const availability = AsyncResult.getOrElse(
+    useAtomValue(tandemVoiceAvailability({ environmentId, input: {} })),
+    () => null,
+  );
+  const voices = tandemVoiceProviderOptions(availability, m);
+  const voice = effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability);
+  const voiceTitle = m(msg("Tandem voice"));
+  const voiceLabel = voices.find((option) => option.id === voice)?.label ?? "";
+
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
@@ -131,8 +144,40 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         onUpdate={updateSettings}
       />
       <GroupedSection
-        key="voice"
+        key="voice-provider"
         title={m(msg`Tandem voice on ${{ machine: label }}`)}
+        footer={[
+          tandemVoiceProviderDescription(voices, m),
+          managed("desktopControlVoiceProvider") ? managedText : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        <ValueRow
+          label={voiceTitle}
+          value={voiceLabel}
+          chevron="menu"
+          disabled={locked("desktopControlVoiceProvider")}
+          menu={
+            <MenuOverlay
+              accessibilityTitle={`${voiceTitle}, ${voiceLabel}`}
+              items={voices.map((option) => ({
+                id: option.id,
+                title: option.label,
+                group: "",
+                on: option.id === voice,
+              }))}
+              onSelect={(id) => {
+                const option = voices.find((candidate) => candidate.id === id);
+                if (option !== undefined) save({ desktopControlVoiceProvider: option.id });
+              }}
+            />
+          }
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="voice"
+        title={m(msg`Tandem listening on ${{ machine: label }}`)}
         footer={m(
           msg(
             'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you\'re still talking and adjusts as the rest arrives. If it can\'t guess yet, it waits quietly, and asks a short question once you\'ve been quiet for a few seconds.',

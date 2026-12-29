@@ -39,6 +39,7 @@ import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
 import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
+import * as TruSphereVoiceClient from "./desktopControl/TruSphereVoiceClient.ts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -1705,7 +1706,9 @@ export const layerApplication = Layer.unwrap(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
       Layer.provideMerge(DesktopControl.layerLauncher),
-      Layer.provideMerge(Layer.merge(TandemTaskLedger.layer, ClickFinder.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(TandemTaskLedger.layer, ClickFinder.layer, TruSphereVoiceClient.layer),
+      ),
       Layer.provideMerge(Layer.merge(layerTruSphereSignedHttp, KevBinding.layerLive)),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
