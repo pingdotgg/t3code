@@ -206,7 +206,8 @@ export function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
   if (value === 850) return dosMultilingualDecoder;
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  return label ? rtfDecoder(label) : undefined;
+  if (!label) return;
+  return value === 10001 || value === 10008 ? macAsianRtfDecoder(label) : rtfDecoder(label);
 }
 
 export interface RtfCharacterStyle {
