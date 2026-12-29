@@ -118,9 +118,9 @@ function isX11UrlLaunch(scheme: string): boolean {
 
 // Electron leaves X11 launches busy until timeout. GDK took the startup ID out of the environment
 // when it loaded, so only a GDK display can complete the launch.
-function completeX11Startup(): void {
+async function completeX11Startup(): Promise<void> {
   try {
-    const koffi: typeof import("koffi") = require("koffi");
+    const koffi = await import("koffi");
     const gdk = koffi.load(null);
     const display =
       gdk.func("void *gdk_display_get_default()")() ??
@@ -138,7 +138,7 @@ function completeX11StartupOnFirstShow(): void {
   const onWindowCreated = (_event: Electron.Event, window: Electron.BrowserWindow) => {
     window.once("show", () => {
       Electron.app.off("browser-window-created", onWindowCreated);
-      completeX11Startup();
+      void completeX11Startup();
     });
   };
   Electron.app.on("browser-window-created", onWindowCreated);
@@ -324,7 +324,7 @@ export const make = Effect.gen(function* () {
     return {
       linux,
       linuxPasswordStoreCommandLine,
-      completeForwardedLaunch: x11UrlLaunch ? Effect.sync(completeX11Startup) : Effect.void,
+      completeForwardedLaunch: x11UrlLaunch ? Effect.promise(completeX11Startup) : Effect.void,
     };
   });
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
