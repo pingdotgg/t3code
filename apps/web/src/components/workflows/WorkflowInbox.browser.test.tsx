@@ -312,4 +312,155 @@ describe("WorkflowInbox", () => {
     expect(press("о", "KeyJ")).toBe(false);
     expect(selectedRow()).toContain("#1 Crash");
   });
+
+  it("ignores Shift+Escape and does not cascade repeated Escape dismissals", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 1)],
+    };
+    state.references = {
+      a: [
+        {
+          kind: "issue",
+          key: "1",
+          title: "#1 Crash",
+          state: "open",
+          address: { projectId: "proj-1", tracker: "github", scope: "pingdotgg/t3code", key: "1" },
+          url: null,
+          steps: [],
+          origin: "trigger",
+        },
+      ],
+    };
+    const onCloseLinked = vi.fn();
+    const onCloseRunDetail = vi.fn();
+    const pressEscape = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    const props = (overrides?: {
+      readonly runOpen?: boolean;
+      readonly shownTab?: { readonly kind: string; readonly key: string } | null;
+    }) => (
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId="a"
+        runOpen={overrides?.runOpen ?? false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={onCloseRunDetail}
+        onOpenRun={vi.fn()}
+        shownTab={overrides?.shownTab ?? null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={onCloseLinked}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />
+    );
+
+    await using screen = await render(props());
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    const listbox = document.querySelector<HTMLElement>("[role=listbox]")!;
+
+    // Arm a choice, then verify Shift+Escape does nothing from list, filter, reason, or button.
+    await userEvent.keyboard("1");
+    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+
+    const filterInput = screen.getByLabelText("Filter questions").element() as HTMLElement;
+    filterInput.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(filterInput);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(document.activeElement).toBe(filterInput);
+
+    // Holding Escape in filter leaves the field on the first press, then stops before disarming.
+    expect(pressEscape()).toBe(true);
+    expect(document.activeElement).toBe(listbox);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+
+    // Holding Escape in reason field leaves the field on the first press, then stops before disarming.
+    const reasonInput = screen.getByLabelText(/Reason for/).element() as HTMLElement;
+    reasonInput.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(reasonInput);
+    expect(pressEscape()).toBe(true);
+    expect(document.activeElement).toBe(listbox);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+
+    // A control button ignores Shift+Escape and repeated Escape.
+    const choiceButton = screen.getByRole("button", { name: /Intended/ }).element() as HTMLElement;
+    choiceButton.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(choiceButton);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(document.activeElement).toBe(choiceButton);
+
+    // Returning to list and pressing unmodified Escape once disarms; repeated Escape with nothing to dismiss does not prevent default.
+    expect(pressEscape()).toBe(true);
+    expect(document.activeElement).toBe(listbox);
+    expect(pressEscape()).toBe(true);
+    await expect
+      .element(screen.getByText("Answer Bug? Press", { exact: false }))
+      .not.toBeInTheDocument();
+    expect(pressEscape({ repeat: true })).toBe(false);
+
+    // With linked item and run detail open, Shift+Escape and repeated Escape do not close either.
+    await screen.rerender(props({ runOpen: true, shownTab: { kind: "issue", key: "1" } }));
+    await expect.element(screen.getByText("Issue view pingdotgg/t3code#1")).toBeVisible();
+
+    const viewerButton = screen
+      .getByRole("button", { name: "Close issue" })
+      .element() as HTMLElement;
+    viewerButton.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(onCloseLinked).not.toHaveBeenCalled();
+
+    const viewerRegion = viewerButton.closest<HTMLElement>("[role=region]")!;
+    viewerRegion.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(onCloseLinked).not.toHaveBeenCalled();
+    expect(pressEscape()).toBe(true);
+    expect(onCloseLinked).toHaveBeenCalledTimes(1);
+
+    listbox.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(onCloseLinked).toHaveBeenCalledTimes(1);
+    expect(pressEscape()).toBe(true);
+    expect(onCloseLinked).toHaveBeenCalledTimes(2);
+
+    await screen.rerender(props({ runOpen: true, shownTab: null }));
+    await expect.element(screen.getByText("Run detail #1 Crash")).toBeVisible();
+    const runButton = screen
+      .getByRole("button", { name: "Go to decision" })
+      .element() as HTMLElement;
+    runButton.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(onCloseRunDetail).not.toHaveBeenCalled();
+
+    listbox.focus();
+    expect(pressEscape({ shiftKey: true })).toBe(false);
+    expect(pressEscape({ repeat: true })).toBe(true);
+    expect(onCloseRunDetail).not.toHaveBeenCalled();
+    expect(pressEscape()).toBe(true);
+    expect(onCloseRunDetail).toHaveBeenCalledTimes(1);
+  });
 });
