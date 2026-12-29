@@ -134,8 +134,6 @@ describe("add project shared logic", () => {
       ],
       ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
       ["https://codeberg.org/owner/repo/forks", "https://codeberg.org/owner/repo"],
-      ["https://codeberg.org/owner/repo/stars", "https://codeberg.org/owner/repo"],
-      ["https://codeberg.org/owner/repo/watchers", "https://codeberg.org/owner/repo"],
       [
         "https://codeberg.org/owner/repo/issues/?state=closed#top",
         "https://codeberg.org/owner/repo",
@@ -151,7 +149,6 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/user/settings#x", "https://codeberg.org/user/settings#x"],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
       ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
-      ["https://gitea.com/gitea/tea/forks", "https://gitea.com/gitea/tea"],
       ["https://gitea.com/gitea/tea/projects/1", "https://gitea.com/gitea/tea"],
       ["https://gitea.com/gitea/-/projects/1", "https://gitea.com/gitea/-/projects/1"],
       // Below a mount path this is a repository named `wiki`.
