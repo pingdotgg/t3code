@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -23,7 +24,7 @@ public:
   ZstdFrameDecoder& operator=(const ZstdFrameDecoder&) = delete;
   ~ZstdFrameDecoder() { ZSTD_freeDStream(_stream); }
 
-  size_t memorySize() const { return ZSTD_sizeof_DStream(_stream); }
+  size_t memorySize() const { return ZSTD_sizeof_DStream(_stream) + kChunkBytes; }
 
   /** Throws on a corrupt stream, and on every call after that: a stream cannot skip a frame. */
   std::string decode(const uint8_t* frame, size_t size) {
@@ -31,29 +32,31 @@ public:
     _failed = true;
     std::string message;
     ZSTD_inBuffer input{frame, size, 0};
-    ZSTD_outBuffer output{nullptr, 0, 0};
-    // A full buffer can leave decoded bytes behind in the stream, even with the input used up.
-    while (input.pos < input.size || output.pos == output.size) {
-      if (message.size() >= kMaxMessageBytes) throw std::runtime_error("zstd socket frame is too large");
-      message.resize(message.empty() ? kFirstChunkBytes : message.size() * 2);
-      output.dst = message.data();
-      output.size = message.size();
+    ZSTD_outBuffer output;
+    do {
+      output = {_chunk.get(), kChunkBytes, 0};
       const size_t result = ZSTD_decompressStream(_stream, &output, &input);
       if (ZSTD_isError(result)) {
-        throw std::runtime_error(std::string("zstd socket frame is corrupt: ") + ZSTD_getErrorName(result));
+        throw std::runtime_error(std::string("zstd socket frame is corrupt: ") +
+                                 ZSTD_getErrorName(result));
       }
-    }
-    message.resize(output.pos);
+      message.append(_chunk.get(), output.pos);
+      if (message.size() > kMaxMessageBytes) {
+        throw std::runtime_error("zstd socket frame is too large");
+      }
+      // A full chunk can leave decoded bytes behind in the stream, even with the input used up.
+    } while (input.pos < input.size || output.pos == output.size);
     _failed = false;
     return message;
   }
 
 private:
-  // A frame part (SOCKET_FRAME_PART_BYTES) fits in the first chunk.
-  static constexpr size_t kFirstChunkBytes = 64 * 1024;
+  // Holds a frame part (SOCKET_FRAME_PART_BYTES). Kept, so a small frame allocates only its text.
+  static constexpr size_t kChunkBytes = 64 * 1024;
   static constexpr size_t kMaxMessageBytes = 64 * 1024 * 1024;
 
   ZSTD_DStream* _stream;
+  std::unique_ptr<char[]> _chunk{new char[kChunkBytes]};
   bool _failed = false;
 };
 
