@@ -4,6 +4,7 @@ import {
   isContextMenuOpen,
   showContextMenuFallback,
 } from "./contextMenuFallback";
+import { openContextMenuFromKeyboard } from "./contextMenuSource";
 
 const items = [
   { id: "heading", label: "Thread actions", header: true },
@@ -78,4 +79,30 @@ it("activates the focused action with Space or Enter", async () => {
     .dispatchEvent(new MouseEvent("mouseenter"));
   press("Enter");
   await expect(third).resolves.toBe("rename");
+});
+
+it("cancels the menu request Windows sends when the Applications key is released", async () => {
+  using fixture = setup();
+  const { origin } = fixture;
+  origin.addEventListener("keydown", (event) =>
+    openContextMenuFromKeyboard({
+      key: event.key,
+      shiftKey: event.shiftKey,
+      preventDefault: () => event.preventDefault(),
+      currentTarget: origin,
+    }),
+  );
+  origin.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    void showContextMenuFallback(items);
+  });
+
+  press("ContextMenu");
+  // Chromium on Windows sends this on keyup, to whatever has focus by then. Left uncancelled,
+  // the desktop app opens its native text menu over the one already open.
+  const released = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: -1 });
+  document.activeElement!.dispatchEvent(released);
+
+  expect(released.defaultPrevented).toBe(true);
+  expect(isContextMenuOpen()).toBe(true);
 });
