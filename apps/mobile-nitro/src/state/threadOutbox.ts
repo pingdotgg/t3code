@@ -1,7 +1,7 @@
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { visibleThreadRefs } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -160,22 +160,17 @@ const sendingChatsAtom = Atom.make((get) => {
 });
 
 /** The chats the outbox is sending now; the list shows them as launching threads. */
-export const launchingChatsAtom = Atom.make((get) => {
-  const hiddenKeys = get(environmentThreadShells.hiddenThreadKeysAtom);
-  const sending = get(sendingChatsAtom);
-  return hiddenKeys.size === 0
-    ? sending
-    : sending.filter((chat) => !hiddenKeys.has(threadKey(chat)));
-}).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
+export const launchingChatsAtom = Atom.make((get) =>
+  visibleThreadRefs(get(sendingChatsAtom), get(environmentThreadShells.hiddenThreadKeysAtom)),
+).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(sendingChatsAtom).map((chat) => chat.messageId));
-  const hiddenKeys = get(environmentThreadShells.hiddenThreadKeysAtom);
-  return get(threadOutboxAtom)
-    .filter((chat) => !sending.has(chat.messageId) && !hiddenKeys.has(threadKey(chat)))
+  return visibleThreadRefs(get(threadOutboxAtom), get(environmentThreadShells.hiddenThreadKeysAtom))
+    .filter((chat) => !sending.has(chat.messageId))
     .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
 }).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));

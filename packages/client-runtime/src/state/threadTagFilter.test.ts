@@ -88,6 +88,77 @@ describe("hiddenThreadKeys", () => {
     expect(hiddenIds(null, ["client", "private"])).toEqual([key(linked, "linked-client")]);
   });
 
+  it("hides moved source copies of a hidden continuation without hiding visible continuations", () => {
+    const hidden = hiddenThreadKeys([
+      {
+        environmentId: local,
+        hiddenTags: ["local-only"],
+        threads: [
+          thread("stale-source", []),
+          thread("stale-source-sub", [], { id: "stale-source", relationship: "subagent" }),
+          {
+            ...thread("departed-source", []),
+            handoff: {
+              handoffId: "h-1",
+              state: "departed" as const,
+              environmentId: linked,
+              label: "Linked",
+              threadId: ThreadId.make("departed-dest"),
+            },
+          },
+          {
+            ...thread("departed-unloaded", []),
+            handoff: {
+              handoffId: "h-2",
+              state: "departed" as const,
+              environmentId: linked,
+              label: "Linked",
+              threadId: ThreadId.make("missing-dest"),
+            },
+          },
+          thread("chain-start", []),
+          thread("hidden-source", ["local-only"]),
+        ],
+      },
+      {
+        environmentId: linked,
+        hiddenTags: ["private"],
+        threads: [
+          {
+            ...thread("hidden-continuation", ["private"]),
+            movedFrom: { environmentId: local, threadId: ThreadId.make("stale-source") },
+          },
+          thread("departed-dest", ["private"]),
+          {
+            ...thread("chain-mid", []),
+            movedFrom: { environmentId: local, threadId: ThreadId.make("chain-start") },
+          },
+          {
+            ...thread("chain-end", ["private"]),
+            movedFrom: { environmentId: linked, threadId: ThreadId.make("chain-mid") },
+          },
+          {
+            ...thread("visible-continuation", []),
+            movedFrom: { environmentId: local, threadId: ThreadId.make("hidden-source") },
+          },
+        ],
+      },
+    ]);
+    expect([...hidden].toSorted()).toEqual(
+      [
+        key(local, "stale-source"),
+        key(local, "stale-source-sub"),
+        key(local, "departed-source"),
+        key(local, "chain-start"),
+        key(local, "hidden-source"),
+        key(linked, "hidden-continuation"),
+        key(linked, "departed-dest"),
+        key(linked, "chain-mid"),
+        key(linked, "chain-end"),
+      ].toSorted(),
+    );
+  });
+
   it("judges loaded PR rows by visibility and leaves out unloaded rows while hiding", () => {
     const hidden = hiddenThreadKeys([
       { environmentId: local, threads: localThreads, hiddenTags: ["private"] },
