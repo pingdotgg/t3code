@@ -3,6 +3,7 @@ import {
   DatabaseReclaimError,
   type DatabaseStorageStatus,
 } from "@t3tools/contracts/settings";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -28,6 +29,8 @@ import { forkParked } from "../serverActivation.ts";
 
 // Without a backlog, new writes soon reuse free pages, so return only a few each minute.
 const RECLAIM_PAGES_PER_PASS = 1024;
+// Leave a pass of churn for inserts to reuse instead of shrinking and extending the file.
+const RECLAIM_RESERVE_PAGES = RECLAIM_PAGES_PER_PASS;
 // Every batch is a commit and a rest, and Windows rounds a short rest up to about 15 ms. Freeing a page can
 // take 0.02 ms or over 1 ms, so batches grow only while they hold the writer briefly.
 const RECLAIM_MIN_BATCH_SIZE = 4;
@@ -47,7 +50,7 @@ const NO_STEPS_PRUNED = { deletedStepCount: 0, expiredOutputCount: 0, deletedNod
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
   {
-    /** Return free pages to the filesystem on databases with incremental auto_vacuum. */
+    /** Return free pages beyond the reserve to the filesystem on databases with incremental auto_vacuum. */
     readonly reclaim: Effect.Effect<void>;
     /** Current file accounting, re-published after each maintenance pass. Null until first read. */
     readonly status: Stream.Stream<DatabaseStorageStatus | null>;
@@ -90,58 +93,40 @@ const make = Effect.gen(function* () {
     restart && pending && doctorTargetsThisDatabase
       ? yield* fs.stat(config.dbPath).pipe(Effect.orElseSucceed(() => null))
       : null;
-  // Only VACUUM changes these, and doctor refuses to VACUUM while a server has the database open.
-  let layout:
-    | {
-        readonly pageSize: number;
-        readonly autoVacuum: number;
-        readonly incrementalVacuum: boolean;
-      }
-    | undefined;
-  const readLayout = Effect.suspend(() =>
-    layout !== undefined
-      ? Effect.succeed(layout)
-      : Effect.gen(function* () {
-          const size = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
-          const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
-          const autoVacuum = mode[0]?.auto_vacuum ?? 0;
-          layout = {
-            pageSize: size[0]?.page_size ?? 0,
-            autoVacuum,
-            incrementalVacuum: autoVacuum === 2,
-          };
-          return layout;
-        }),
+  const readPages = sql<{
+    readonly page_size: number;
+    readonly page_count: number;
+    readonly freelist_count: number;
+    readonly auto_vacuum: number;
+  }>`
+    SELECT page_size, page_count, freelist_count, auto_vacuum
+    FROM pragma_page_size, pragma_page_count, pragma_freelist_count, pragma_auto_vacuum
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]!),
   );
-  const readPages = Effect.gen(function* () {
-    const { pageSize, incrementalVacuum } = yield* readLayout;
-    const pages = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
-    const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-    return {
-      databaseBytes: (pages[0]?.page_count ?? 0) * pageSize,
-      reclaimableBytes: (free[0]?.freelist_count ?? 0) * pageSize,
-      incrementalVacuum,
-    };
-  });
-  const publishStatus = Effect.gen(function* () {
-    if (!doctorTargetsThisDatabase) return;
-    const { databaseBytes, reclaimableBytes, incrementalVacuum } = yield* readPages;
-    const next: DatabaseStorageStatus = {
-      databaseBytes,
-      reclaimableBytes,
-      incrementalVacuumEnabled: incrementalVacuum,
-      compactCommand,
-      canReclaim: openedFile !== null,
-      canReclaimIncremental: openedFile !== null,
-      ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
-    };
-    // Every set reaches each open Storage page; most passes change nothing.
-    if (!Equal.equals(yield* SubscriptionRef.get(statusRef), next)) {
-      yield* SubscriptionRef.set(statusRef, next);
-    }
-  }).pipe(
+  const publishStatus = Effect.fnUntraced(
+    function* (snapshot: Effect.Success<typeof readPages> | undefined) {
+      if (!doctorTargetsThisDatabase) return;
+      const pages = snapshot ?? (yield* readPages);
+      const next: DatabaseStorageStatus = {
+        databaseBytes: pages.page_count * pages.page_size,
+        reclaimableBytes: pages.freelist_count * pages.page_size,
+        incrementalVacuumEnabled: pages.auto_vacuum === 2,
+        compactCommand,
+        canReclaim: openedFile !== null,
+        canReclaimIncremental: openedFile !== null,
+        ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
+      };
+      // Every set reaches each open Storage page; most passes change nothing.
+      if (!Equal.equals(yield* SubscriptionRef.get(statusRef), next)) {
+        yield* SubscriptionRef.set(statusRef, next);
+      }
+    },
     Effect.catch((cause) => Effect.logWarning("Database storage inspection failed", { cause })),
   );
+
+  const refreshStatus = publishStatus(undefined);
 
   // SQLite keeps the WAL beside the resolved file, not beside a symlink to it.
   const walPath = `${yield* fs.realPath(config.dbPath).pipe(Effect.orElseSucceed(() => config.dbPath))}-wal`;
@@ -150,7 +135,7 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  // Succeeds with whether the pass stopped at the page limit.
+  // Succeeds with whether the pass stopped at the page limit, and the snapshot when nothing ran.
   const reclaimPass = Effect.suspend(() => {
     let reclaimed = 0;
     let heldMs = 0;
@@ -159,8 +144,12 @@ const make = Effect.gen(function* () {
     const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
       const writer = yield* sql.reserve;
       const startedAt = yield* Clock.monotonicTimeNanos;
+      // Foreground writes can reuse pages before we acquire the writer for each batch.
+      const [current] = yield* writer.execute("PRAGMA freelist_count", [], undefined);
+      const allowed = Math.min(pages, current.freelist_count - RECLAIM_RESERVE_PAGES);
+      if (allowed <= 0) return 0;
       const freed = yield* writer
-        .execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined)
+        .execute(`PRAGMA incremental_vacuum(${allowed})`, [], undefined)
         .pipe(
           Effect.map((rows) => {
             reclaimed += rows.length;
@@ -172,12 +161,14 @@ const make = Effect.gen(function* () {
       return freed;
     }, Effect.scoped);
     return Effect.gen(function* () {
-      const { incrementalVacuum, pageSize } = yield* readLayout;
-      if (!incrementalVacuum) return false;
-      const pages = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      const free = pages[0]?.freelist_count ?? 0;
-      const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
-      const limit = backlog ? free : Math.min(free, RECLAIM_PAGES_PER_PASS);
+      const pages = yield* readPages;
+      const excess = pages.freelist_count - RECLAIM_RESERVE_PAGES;
+      if (pages.auto_vacuum !== 2 || excess <= 0) {
+        return { reachedLimit: false, unchanged: pages };
+      }
+      const backlog =
+        pages.freelist_count * pages.page_size >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
+      const limit = backlog ? excess : Math.min(excess, RECLAIM_PAGES_PER_PASS);
       const startedAt = yield* Clock.monotonicTimeNanos;
       let publishedAt = startedAt;
       let walCheckedAt: bigint | undefined;
@@ -188,11 +179,10 @@ const make = Effect.gen(function* () {
         if (!backlog && now - startedAt >= RECLAIM_PASS_BUDGET_NANOS) break;
         // Giving back a backlog can take hours. Settings shows it shrink.
         if (now - publishedAt >= 60_000_000_000n) {
-          yield* publishStatus;
+          yield* refreshStatus;
           publishedAt = now;
         }
         const batch = Math.min(batchSize, limit - reclaimed);
-        // A foreground write can reuse free pages between batches.
         if ((yield* reclaimBatch(batch)) < batch) break;
         // Draining a backlog faster hands one checkpoint more pages, and writes can wait seconds for its sync.
         // Doubling a batch about doubles its hold, so grow only from under half the target.
@@ -208,13 +198,18 @@ const make = Effect.gen(function* () {
           if (yield* walOverLimit) break;
         }
       }
-      return !backlog && reclaimed >= RECLAIM_PAGES_PER_PASS;
+      return {
+        reachedLimit: !backlog && reclaimed >= RECLAIM_PAGES_PER_PASS,
+        unchanged: undefined,
+      };
     }).pipe(
       Effect.ensuring(
         Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
       ),
       Effect.catch((cause) =>
-        Effect.logWarning("Database space reclamation failed", { cause }).pipe(Effect.as(false)),
+        Effect.logWarning("Database space reclamation failed", { cause }).pipe(
+          Effect.as({ reachedLimit: false, unchanged: undefined }),
+        ),
       ),
       // The pass owns the span; tracing each batch floods the server trace.
       Effect.withTracerEnabled(false),
@@ -227,12 +222,13 @@ const make = Effect.gen(function* () {
   // Runs every minute, so the published status stays current between passes.
   const reclaimWhenDue = Effect.gen(function* () {
     minutesUntilDue -= 1;
-    if (minutesUntilDue > 0) return;
-    const reachedLimit = yield* reclaimPass;
+    if (minutesUntilDue > 0) return undefined;
+    const { reachedLimit, unchanged } = yield* reclaimPass;
     intervalMinutes = reachedLimit
       ? Math.min(RECLAIM_MAX_INTERVAL_MINUTES, intervalMinutes * 2)
       : 1;
     minutesUntilDue = intervalMinutes;
+    return unchanged;
   });
 
   // Even a pass that deletes nothing scans the event store. Persist completion
@@ -249,13 +245,16 @@ const make = Effect.gen(function* () {
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
     const events = yield* maintenance.pruneEventStore(betweenPages);
-    const { databaseBytes, reclaimableBytes } = yield* readPages;
+    const pages = yield* readPages;
     const steps = yield* Effect.scoped(
       Effect.gen(function* () {
         // Subscribed before the read, so a change between the two is not missed.
         const changes = yield* settings.subscribeChanges;
         const { deleteOldToolCalls } = yield* settings.getSettings;
-        if (!deleteOldToolCalls || databaseBytes - reclaimableBytes < MIN_BYTES_TO_PRUNE_STEPS)
+        if (
+          !deleteOldToolCalls ||
+          (pages.page_count - pages.freelist_count) * pages.page_size < MIN_BYTES_TO_PRUNE_STEPS
+        )
           return NO_STEPS_PRUNED;
         // A pass can take hours at this pace, so turning the setting off ends it.
         return yield* maintenance.pruneSteps({ betweenPages }).pipe(
@@ -304,18 +303,18 @@ const make = Effect.gen(function* () {
     Effect.sleep(firstCompactionDelay).pipe(
       Effect.andThen(
         compact.pipe(
-          Effect.andThen(publishStatus),
+          Effect.andThen(refreshStatus),
           Effect.repeat(Schedule.spaced(COMPACTION_INTERVAL)),
         ),
       ),
     ),
   );
   yield* forkParked(
-    publishStatus.pipe(
+    refreshStatus.pipe(
       Effect.andThen(Effect.sleep("1 minute")),
       Effect.andThen(
         reclaimWhenDue.pipe(
-          Effect.andThen(publishStatus),
+          Effect.flatMap((unchanged) => publishStatus(unchanged)),
           Effect.repeat(Schedule.spaced("1 minute")),
         ),
       ),
@@ -328,17 +327,17 @@ const make = Effect.gen(function* () {
         reason: `Stop T3 Code on this machine, then run: ${compactCommand}`,
       });
     }
-    const { autoVacuum, databaseBytes, reclaimableBytes } =
-      yield* DatabaseMaintenance.readStorage.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    const pages = yield* readPages;
+    const reclaimableBytes = pages.freelist_count * pages.page_size;
     // A stale dialog can ask after another client's repair, or after automatic shrinking caught up.
-    if (autoVacuum !== 0 && reclaimableBytes < DATABASE_COMPACTION_RECOMMENDED_BYTES) {
+    if (pages.auto_vacuum !== 0 && reclaimableBytes < DATABASE_COMPACTION_RECOMMENDED_BYTES) {
       return yield* new DatabaseReclaimError({
         reason: "Less than 1 GiB is left to reclaim. This database shrinks on its own.",
       });
     }
     yield* DatabaseMaintenance.checkReclaimSpace(
       config.dbPath,
-      databaseBytes - reclaimableBytes,
+      (pages.page_count - pages.freelist_count) * pages.page_size,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -350,9 +349,14 @@ const make = Effect.gen(function* () {
     }
     yield* fs.remove(failure, { force: true });
     reclaimFailure = undefined;
-    yield* publishStatus;
+    yield* refreshStatus;
     const requestedAt = yield* Clock.currentTimeMillis;
-    yield* Deferred.succeed(pending, { file: openedFile, autoVacuum, requestedAt, restart });
+    yield* Deferred.succeed(pending, {
+      file: openedFile,
+      autoVacuum: pages.auto_vacuum,
+      requestedAt,
+      restart,
+    });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(
     Effect.mapError((cause) => {

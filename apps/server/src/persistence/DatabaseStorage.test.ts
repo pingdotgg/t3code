@@ -50,13 +50,13 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     yield* sql`CREATE TABLE retained (value TEXT)`;
     yield* sql`INSERT INTO retained VALUES ('keep')`;
     yield* sql`CREATE TABLE discarded (value BLOB)`;
-    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(10485760))`;
     yield* sql`DROP TABLE discarded`;
     const initial = yield* freePages;
     assert.lengthOf(yield* sql`PRAGMA incremental_vacuum(8)`, 8);
     const before = yield* freePages;
     assert.equal(initial - before, 8);
-    assert.isAbove(before, 1024);
+    assert.isAbove(before, 2048);
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
       span(options) {
@@ -78,36 +78,83 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
     );
     assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 1024);
     yield* reclaim;
-    assert.equal(yield* freePages, 0);
-    assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 1024);
+    assert.equal(yield* freePages, 1024);
+    assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 2048);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
   }).pipe(Effect.provide(storageLayer(file))),
 );
 
-it.effect("waits longer between passes that reach the page limit, until one does not", () =>
+const watchMaintenanceSleeps = (options?: { readonly restless?: boolean }) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     // Each maintenance loop reports here when it starts waiting for a minute, so after its pass.
-    const waiting = yield* Queue.unbounded<void>();
-    // Rests inside a pass take no time.
-    const restless = {
+    const minute = yield* Queue.unbounded<void>();
+    const rest = yield* Queue.unbounded<void>();
+    const watched = {
       ...clock,
-      monotonicTimeNanos: Effect.succeed(0n),
-      sleep: (duration: Duration.Duration) =>
-        Duration.toMillis(duration) < 1000
-          ? Effect.yieldNow
-          : Duration.toMillis(duration) === 60_000
-            ? Effect.andThen(Queue.offer(waiting, undefined), clock.sleep(duration))
-            : clock.sleep(duration),
+      ...(options?.restless ? { monotonicTimeNanos: Effect.succeed(0n) } : {}),
+      sleep: (duration: Duration.Duration) => {
+        const millis = Duration.toMillis(duration);
+        if (millis < 1000) {
+          return options?.restless
+            ? Effect.yieldNow
+            : Effect.andThen(Queue.offer(rest, undefined), clock.sleep(duration));
+        }
+        if (millis === 60_000) {
+          return Effect.andThen(Queue.offer(minute, undefined), clock.sleep(duration));
+        }
+        return clock.sleep(duration);
+      },
     };
+    return {
+      clock: watched,
+      waitForMinute: Queue.take(minute),
+      waitForRest: Queue.take(rest),
+    };
+  });
+
+it.effect.each([1024 + 32, 1024 - 32])(
+  "keeps the reserve when inserts leave %i pages between scheduled batches",
+  (remaining) =>
+    Effect.gen(function* () {
+      const { clock, waitForMinute, waitForRest } = yield* watchMaintenanceSleeps();
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // The compaction loop and the reclaim loop.
+        yield* waitForMinute;
+        yield* waitForMinute;
+        yield* sql`CREATE TABLE churn (body BLOB)`;
+        yield* sql`INSERT INTO churn VALUES (zeroblob(5242880))`;
+        yield* sql`DELETE FROM churn`;
+        const free = yield* freePages;
+        yield* TestClock.adjust("1 minute");
+        // Wait for batch 1 and its async WAL stat to finish before inserting mid-pass.
+        yield* waitForRest;
+        const afterBatch = yield* freePages;
+        assert.equal(afterBatch, free - 4);
+        yield* sql`
+          INSERT INTO churn SELECT zeroblob(${afterBatch - remaining} * page_size) FROM pragma_page_size
+        `;
+        assert.equal(yield* freePages, remaining);
+        yield* TestClock.adjust("1 second");
+        yield* waitForMinute;
+        assert.equal(yield* freePages, Math.min(remaining, 1024));
+      }).pipe(Effect.provide(storageLayer(false)), Effect.provideService(Clock.Clock, clock));
+    }),
+);
+
+it.effect("waits longer between passes that reach the page limit, until one does not", () =>
+  Effect.gen(function* () {
+    // Rests inside a pass take no time.
+    const { clock, waitForMinute } = yield* watchMaintenanceSleeps({ restless: true });
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       // The compaction loop and the reclaim loop.
-      yield* Queue.take(waiting);
-      yield* Queue.take(waiting);
+      yield* waitForMinute;
+      yield* waitForMinute;
       const leaveFreePages = Effect.gen(function* () {
         yield* sql`CREATE TABLE discarded (value BLOB)`;
-        yield* sql`INSERT INTO discarded VALUES (zeroblob(14680064))`;
+        yield* sql`INSERT INTO discarded VALUES (zeroblob(18874368))`;
         yield* sql`DROP TABLE discarded`;
       });
       const freedEachMinute = Effect.fnUntraced(function* (minutes: number) {
@@ -115,20 +162,21 @@ it.effect("waits longer between passes that reach the page limit, until one does
         for (let minute = 0; minute < minutes; minute++) {
           const before = yield* freePages;
           yield* TestClock.adjust("1 minute");
-          yield* Queue.take(waiting);
+          yield* waitForMinute;
           freed.push(before - (yield* freePages));
         }
         return freed;
       });
       yield* leaveFreePages;
       const free = yield* freePages;
-      const rest = free - 3 * 1024;
+      const rest = free - 4 * 1024;
       assert.isAbove(rest, 0);
       assert.isBelow(rest, 1024);
       assert.deepEqual(yield* freedEachMinute(11), [1024, 0, 1024, 0, 0, 0, 1024, 0, 0, 0, rest]);
+      assert.equal(yield* freePages, 1024);
       yield* leaveFreePages;
       assert.deepEqual(yield* freedEachMinute(1), [1024]);
-    }).pipe(Effect.provide(storageLayer(false)), Effect.provideService(Clock.Clock, restless));
+    }).pipe(Effect.provide(storageLayer(false)), Effect.provideService(Clock.Clock, clock));
   }),
 );
 
@@ -137,9 +185,10 @@ it.effect("ends a pass on a slow disk after its time budget", () =>
     const sql = yield* SqlClient.SqlClient;
     const storage = yield* DatabaseStorage.DatabaseStorage;
     yield* sql`CREATE TABLE discarded (value BLOB)`;
-    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(10485760))`;
     yield* sql`DROP TABLE discarded`;
     const before = yield* freePages;
+    assert.isAbove(before, 2048);
     let nanos = 0n;
     yield* storage.reclaim.pipe(
       Effect.provideService(Clock.Clock, {
@@ -175,7 +224,7 @@ it.effect("stops shrinking while the WAL is over its limit, then carries on", ()
       const sql = yield* SqlClient.SqlClient;
       const storage = yield* DatabaseStorage.DatabaseStorage;
       yield* sql`CREATE TABLE discarded (value BLOB)`;
-      yield* sql`INSERT INTO discarded VALUES (zeroblob(1048576))`;
+      yield* sql`INSERT INTO discarded VALUES (zeroblob(5242880))`;
       yield* sql`DROP TABLE discarded`;
       const reclaim = storage.reclaim.pipe(
         Effect.provideService(Clock.Clock, {
@@ -188,7 +237,7 @@ it.effect("stops shrinking while the WAL is over its limit, then carries on", ()
       assert.equal(before - (yield* freePages), 4);
       walBytes = Sqlite.WAL_SIZE_LIMIT_BYTES;
       yield* reclaim;
-      assert.equal(yield* freePages, 0);
+      assert.equal(yield* freePages, 1024);
     }).pipe(
       Effect.provide(
         DatabaseStorage.layer.pipe(
