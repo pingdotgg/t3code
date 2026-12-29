@@ -157,6 +157,7 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
     if (char === "σ" || char === "ς") {
       return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : [char, "Σ"];
     }
+    if (char === "е" || char === "ё") return ["е", "Е", "ё", "Ё"];
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     // A plain letter also matches its accented forms, as Turkish "İ" for "i".
     const accented = /^[a-z]$/.test(char) ? (accentedForms.get(char) ?? []) : [];
@@ -199,11 +200,22 @@ function accentInsensitiveGlob(token: string): string {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
     if (char === "σ" || char === "ς") return "[σςΣ]";
+    if (char === "е" || char === "ё") return "[еЕёЁ]";
     const upper = char.toUpperCase();
     if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
     return /[*?[]/.test(char) ? `[${char}]` : char;
   });
   return `*${pattern.join("")}*`;
+}
+
+// SQLite keeps е and ё distinct. Expand at most three letters and let messageMatcher check the rest.
+function russianSpellings(phrase: string): string {
+  const [first = "", ...parts] = phrase.split(/[её]/);
+  let forms = [first];
+  for (const part of parts) {
+    forms = forms.flatMap((prefix) => [prefix + "е" + part, prefix + "ё" + part]);
+  }
+  return forms.length === 1 ? phrase : `(${forms.join(" OR ")})`;
 }
 
 /**
@@ -237,8 +249,20 @@ function buildMessageSearch(
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const indexedMatch = () => {
+    const phrase = near === null ? phrases : `NEAR(${phrases}, ${near})`;
+    const count = phrase.match(/[её]/g)?.length ?? 0;
+    if (count === 0) return phrase;
+    if (count <= 3) return russianSpellings(phrase);
+    return long
+      .map((token) => {
+        const fourth = Array.from(token.matchAll(/[её]/g))[3];
+        return russianSpellings(quoted([token.slice(0, fourth?.index)]));
+      })
+      .join(" AND ");
+  };
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    match: indexed ? indexedMatch() : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
