@@ -12,7 +12,7 @@ import {
   hasNotificationSound,
   playNotificationSound,
 } from "~/threadNotifications";
-import { useThreadPopoutStore } from "~/threadPopoutStore";
+import { focusedThreadPopout } from "~/threadPopoutStore";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";
@@ -22,22 +22,9 @@ import type { MessageResolver } from "~/i18n/messages";
 const RUN_POLL_MS = 5_000;
 const UNSEEN_RUN_MS = 60_000;
 
-function isFocusedDocument(doc: Document): boolean {
-  return doc.visibilityState === "visible" && doc.hasFocus();
-}
-
 function focusedAppDocument(): Document | null {
-  if (isFocusedDocument(document)) return document;
-  for (const popout of useThreadPopoutStore.getState().popouts) {
-    if (popout.window.closed) continue;
-    try {
-      const popoutDocument = popout.window.document;
-      if (isFocusedDocument(popoutDocument)) return popoutDocument;
-    } catch {
-      // A closing pop-out window cannot be inspected.
-    }
-  }
-  return null;
+  if (document.visibilityState === "visible" && document.hasFocus()) return document;
+  return focusedThreadPopout()?.window.document ?? null;
 }
 
 // The detail panel marks the guide tab it has on screen.

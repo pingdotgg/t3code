@@ -48,7 +48,12 @@ import {
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
-import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
+import {
+  focusedThreadPopout,
+  isThreadPoppedOut,
+  isThreadPopoutFocused,
+  revealThreadPopout,
+} from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -320,12 +325,18 @@ export function startThreadNotifications(
         to: "/$environmentId/$threadId",
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
+    const revealMainWindow = () => {
+      window.focus();
+      void window.desktopBridge?.revealWindow().catch(() => undefined);
+    };
+    const mainFocused = document.visibilityState === "visible" && document.hasFocus();
+    const appFocused = mainFocused || focusedThreadPopout() !== undefined;
     if (
       inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      // The main window has only a placeholder for a popped-out thread.
-      (!isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
+      appFocused &&
+      // The main window has only a placeholder for a popped-out thread, and is not the active
+      // window while a pop-out has focus.
+      (!mainFocused || !isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
@@ -353,6 +364,7 @@ export function startThreadNotifications(
           onClick: () => {
             toastManager.close(toastId);
             if (revealThreadPopout(threadRef)) return;
+            if (!document.hasFocus()) revealMainWindow();
             openThread();
           },
         },
@@ -362,7 +374,7 @@ export function startThreadNotifications(
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
+      appFocused ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
@@ -383,8 +395,7 @@ export function startThreadNotifications(
         notification.close();
         forgetNotification(tag, notification);
         if (revealThreadPopout(threadRef)) return;
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        revealMainWindow();
         openThread();
       });
     } catch {
