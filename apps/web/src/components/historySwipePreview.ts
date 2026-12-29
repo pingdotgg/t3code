@@ -3,6 +3,8 @@ import { hasPendingHistoryMove, type HistoryDirection } from "../navigationHisto
 
 const conversation =
   'main[data-slot="sidebar-inset"]:not([inert]) [data-chat-column]:not([inert]) [data-workspace-area="conversation"]';
+const popup =
+  '[data-slot$="-popup"], [data-slot$="-backdrop"], [role="dialog"], [role="alertdialog"]';
 const readPane = () => document.querySelector<HTMLElement>(conversation);
 
 function readRect() {
@@ -16,13 +18,33 @@ function readRect() {
   return height > 0 && width > 0 ? { x, y, width: Math.round(width), height } : null;
 }
 
+type PaneRect = NonNullable<ReturnType<typeof readRect>>;
+
+function popupOverlaps({ x, y, width, height }: PaneRect) {
+  for (const element of document.querySelectorAll<HTMLElement>(popup)) {
+    if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    if (left < x + width && right > x && top < y + height && bottom > y) return true;
+  }
+  return false;
+}
+
+const containsPopup = (node: Node) =>
+  node instanceof Element && (node.matches(popup) || node.querySelector(popup) !== null);
+const popupChanged = (records: MutationRecord[]) =>
+  records.some(({ type, target, addedNodes, removedNodes }) =>
+    type === "attributes"
+      ? containsPopup(target)
+      : Array.from(addedNodes).some(containsPopup) || Array.from(removedNodes).some(containsPopup),
+  );
+
 export function createHistorySwipePreview(router: AnyRouter) {
   const bridge = window.desktopBridge;
   if (!bridge?.captureHistoryPane || !window.navigation) return;
   const capture = bridge.captureHistoryPane;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const snapshots = new Map<string, { image: HTMLImageElement; size: string }>();
-  const sizeKey = ({ x, y, width, height }: NonNullable<ReturnType<typeof readRect>>) =>
+  const sizeKey = ({ x, y, width, height }: PaneRect) =>
     `${x},${y}/${width}x${height}/${document.documentElement.classList.contains("dark")}`;
   let timer: number;
   let generation = 0;
@@ -31,35 +53,67 @@ export function createHistorySwipePreview(router: AnyRouter) {
   let dismiss = () => {};
   const canCapture = () =>
     !lifetime.signal.aborted && !overlay && !document.hidden && !reducedMotion.matches;
+  const readRenderedEntry = () => {
+    // The browser can commit a history entry before the router replaces the old conversation.
+    const key = router.state.resolvedLocation?.state.__TSR_key;
+    const state = window.history.state as { __TSR_key?: string } | null;
+    return key && !router.state.isLoading && key === state?.__TSR_key
+      ? window.navigation.currentEntry
+      : null;
+  };
 
   async function save(version: number) {
-    const entry = window.navigation.currentEntry;
+    const entry = readRenderedEntry();
     const rect = readRect();
-    if (!entry || !rect || !canCapture()) return;
-    const size = sizeKey(rect);
-    const src = await capture([rect.x, rect.y, rect.width, rect.height]);
-    if (!src) return;
-    const image = new Image();
-    image.src = src;
-    await image.decode();
-    const after = readRect();
-    if (
-      version !== generation ||
-      !canCapture() ||
-      window.navigation.currentEntry !== entry ||
-      !after ||
-      sizeKey(after) !== size
-    )
+    if (!entry || !rect || !canCapture()) {
+      popupObserver.disconnect();
       return;
-    snapshots.delete(entry.key);
-    snapshots.set(entry.key, { image, size });
-    if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
+    }
+    // Popups render in portals outside the conversation. Watch only while capturing or blocked.
+    popupObserver.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["data-open", "data-closed", "hidden"],
+    });
+    if (popupOverlaps(rect)) return;
+    const size = sizeKey(rect);
+    try {
+      const src = await capture([rect.x, rect.y, rect.width, rect.height]);
+      if (!src) return;
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      if (popupChanged(popupObserver.takeRecords())) schedule();
+      const after = readRect();
+      if (
+        version !== generation ||
+        !canCapture() ||
+        readRenderedEntry() !== entry ||
+        !after ||
+        sizeKey(after) !== size ||
+        popupOverlaps(after)
+      )
+        return;
+      snapshots.delete(entry.key);
+      snapshots.set(entry.key, { image, size });
+      if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
+    } finally {
+      if (version === generation && !popupOverlaps(rect)) popupObserver.disconnect();
+    }
   }
 
   const schedule = () => {
     const version = ++generation;
     clearTimeout(timer);
     timer = window.setTimeout(() => void save(version).catch(() => undefined), 180);
+  };
+  const popupObserver = new MutationObserver((records) => {
+    if (popupChanged(records)) schedule();
+  });
+  const stopCapture = () => {
+    generation += 1;
+    clearTimeout(timer);
+    popupObserver.disconnect();
   };
   const invalidate = () => {
     const entry = window.navigation.currentEntry;
@@ -86,9 +140,10 @@ export function createHistorySwipePreview(router: AnyRouter) {
     }
     schedule();
   };
-  const unsubscribe = router.subscribe("onRendered", onRender);
+  const unsubscribe = router.subscribe("onResolved", onRender);
   const cancel = () => dismiss();
   const signal = lifetime.signal;
+  window.navigation.addEventListener("currententrychange", stopCapture, { signal });
   document.addEventListener("scroll", onScroll, { capture: true, signal });
   window.addEventListener("blur", cancel, { signal });
   window.addEventListener(
@@ -105,7 +160,7 @@ export function createHistorySwipePreview(router: AnyRouter) {
     start(direction: HistoryDirection) {
       dismiss();
       if (hasPendingHistoryMove()) return null;
-      const entry = window.navigation.currentEntry;
+      const entry = readRenderedEntry();
       const rect = readRect();
       if (!entry || !rect || reducedMotion.matches) return null;
       const sign = direction === "back" ? 1 : -1;
@@ -158,7 +213,7 @@ export function createHistorySwipePreview(router: AnyRouter) {
       lifetime.abort();
       observer.disconnect();
       dismiss();
-      clearTimeout(timer);
+      stopCapture();
       unsubscribe();
     },
   };
