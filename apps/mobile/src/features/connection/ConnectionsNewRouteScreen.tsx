@@ -16,7 +16,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { Linking, Pressable, StyleSheet, type TextInputInstance, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -115,6 +115,7 @@ function PairingForm({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
   const mountedRef = useRef(true);
+  const codeInputRef = useRef<TextInputInstance>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
   useEffect(() => {
     mountedRef.current = true;
@@ -299,9 +300,14 @@ function PairingForm({
                 placeholder="192.168.1.100:3773"
                 value={hostInput}
                 onChangeText={handleHostChange}
+                onSubmitEditing={() => {
+                  if (codeInput.trim().length === 0) codeInputRef.current?.focus();
+                  else if (!connectDisabled) void handleSubmit();
+                }}
               />
               <View className="ml-4 border-t border-border-subtle" />
               <PairingInputRow
+                ref={codeInputRef}
                 label={gt({ context: "pairing code field" })`Code`}
                 placeholder={gt`Pairing code`}
                 returnKeyType="go"

@@ -1775,18 +1775,27 @@ index 5d76f4497f913f17a6cdc9bb960e27db8483a457..985e210388c9e4816b695920f789d56f
 -  case clear
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce305db8b2 100644
+index 2c888df47875060857e816a82afd7b2c9efb8ae3..6bbf21f94f371497ea1ec4549a235f86e4ea7add 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-@@ -32,6 +32,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+@@ -18,6 +18,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+   private var lastChange: TextInputChange
+   private var listeners: [UUID: any Callback<TextInputChange, Void>] = [:]
+   private var layoutListeners: [UUID: any Callback<(), Void>] = [:]
++  private var returnListeners: [UUID: any Callback<(), Void>] = [:]
+   private var selectionListeners: [UUID: any Callback<TextInputChange, Void>] = [:]
+ 
+   init(view: InputView, multiline: Bool) throws {
+@@ -32,6 +33,8 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
        return self?.shouldChangeText(in: range, replacement: replacement) ?? true
      }
      view.observeChanges { [weak self] in self?.didChange() }
++    (view as? SingleLineTextInputView)?.onReturn = { [weak self] in self?.didReturn() }
 +    TextInputTheme.track(view)
    }
  
    var text: String {
-@@ -55,6 +56,11 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+@@ -55,6 +58,11 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
      }
    }
  
@@ -1798,6 +1807,33 @@ index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce
    var isFocused: Bool {
      return view.isFirstResponder
    }
+@@ -178,6 +186,26 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     return ListenerSubscription(remove: remove)
+   }
+ 
++  func addOnReturnListener(listener: any Callback<(), Void>) throws -> ListenerSubscription {
++    let id = UUID()
++    returnListeners[id] = listener
++    let remove: any Callback<(), Void> = .native { [weak self] in
++      self?.returnListeners.removeValue(forKey: id)
++    }
++    return ListenerSubscription(remove: remove)
++  }
++
++  private func didReturn() {
++    let currentListeners = Array(returnListeners.values)
++    for listener in currentListeners {
++      do {
++        try listener.callSync()
++      } catch {
++        UIErrorHandler.report(error)
++      }
++    }
++  }
++
+   private func contentSizeChanged() {
+     invalidateLayout()
+     let currentListeners = Array(layoutListeners.values)
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 index b71f9da1fab742becc9363b053d78a4cc332ef4b..f1419f62c623635b114091286023e4b92fc2bb61 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
@@ -1887,10 +1923,18 @@ index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..264a024d7ff85b4bf40fe63b5009293f
 +  }
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..0abe47c2e8b109190163c2eeeac65d9ddfdc9b38 100644
+index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..6441ee5492d97ebd65644b28921d103460dad6ce 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-@@ -10,6 +10,19 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+@@ -3,6 +3,7 @@ internal import UIKit
+ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDelegate {
+   var contentInsets: UIEdgeInsets = .zero
+   var onBeforeTextChange: ((NSRange, String) -> Bool)?
++  var onReturn: (() -> Void)?
+   private var onChange: (() -> Void)?
+ 
+   var inputText: String {
+@@ -10,6 +11,19 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
      set { text = newValue }
    }
  
@@ -1910,7 +1954,7 @@ index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..0abe47c2e8b109190163c2eeeac65d9d
    func observeChanges(_ listener: @escaping () -> Void) {
      onChange = listener
      delegate = self
-@@ -19,6 +32,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+@@ -19,10 +33,34 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
  
    func updatePlaceholder() {}
  
@@ -1935,6 +1979,15 @@ index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..0abe47c2e8b109190163c2eeeac65d9d
 +
    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
      return onBeforeTextChange?(range, string) ?? true
+   }
+ 
++  func textFieldShouldReturn(_ textField: UITextField) -> Bool {
++    onReturn?()
++    return true
++  }
++
+   func textFieldDidChangeSelection(_ textField: UITextField) {
+     onChange?()
    }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
 index 5ec28f7ce6ce1ab21e2208aa744e2957ee88e4ae..e730602e99fe13628eba0b320cb144658d82b075 100644
@@ -3770,7 +3823,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..25b0edf1bfaf5483f687ba67de640cee48e3918f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,6 +1,5 @@
@@ -3780,7 +3833,25 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
  import android.text.InputType
  import android.view.Gravity
  import android.view.inputmethod.InputMethodManager
-@@ -67,6 +66,14 @@ private constructor(
+@@ -22,6 +21,7 @@ private constructor(
+   private val textListeners = mutableSetOf<Callback<(TextInputChange) -> Unit>>()
+   private val selectionListeners = mutableSetOf<Callback<(TextInputChange) -> Unit>>()
+   private val layoutListeners = mutableSetOf<Callback<() -> Unit>>()
++  private val returnListeners = mutableSetOf<Callback<() -> Unit>>()
+ 
+   init {
+     nativeState.bind(this)
+@@ -40,6 +40,9 @@ private constructor(
+       }
+     }
+     editor.onNativeChange = ::didChange
++    if (!multiline) {
++      editor.onReturn = { for (listener in returnListeners.toList()) listener.callOnUI() }
++    }
+   }
+ 
+   override val text: String
+@@ -67,6 +70,14 @@ private constructor(
        contentSizeChanged()
      }
  
@@ -3795,7 +3866,17 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
    override val isFocused: Boolean
      get() = editor.hasFocus()
  
-@@ -162,7 +169,6 @@ private constructor(
+@@ -146,6 +157,9 @@ private constructor(
+     listener: Callback<() -> Unit>
+   ): ListenerSubscription = subscribe(layoutListeners, listener)
+ 
++  override fun addOnReturnListener(listener: Callback<() -> Unit>): ListenerSubscription =
++    subscribe(returnListeners, listener)
++
+   private fun <T : Function<*>> subscribe(
+     listeners: MutableSet<Callback<T>>,
+     listener: Callback<T>,
+@@ -162,7 +176,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)
@@ -3825,10 +3906,10 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9fd70b29fa 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..eec87c561df59a4cc99a463d5096c1b4348487c5 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-@@ -1,6 +1,8 @@
+@@ -1,24 +1,49 @@
  package com.margelo.nitro.renderer
  
  import android.content.Context
@@ -3837,7 +3918,10 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
  import android.text.Editable
  import android.text.Selection
  import android.text.SpannableStringBuilder
-@@ -10,6 +12,23 @@ import android.view.inputmethod.EditorInfo
+ import android.text.TextWatcher
++import android.view.KeyEvent
+ import android.view.inputmethod.BaseInputConnection
+ import android.view.inputmethod.EditorInfo
  import android.view.inputmethod.InputConnection
  import android.widget.EditText
  import android.widget.TextView
@@ -3861,7 +3945,8 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
  
  internal class NativeTextInputView(context: Context) : EditText(context) {
    var decideEdit: ((String, String) -> String)? = null
-@@ -17,8 +36,12 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+   var onNativeChange: (() -> Unit)? = null
++  var onReturn: (() -> Unit)? = null
    var applyingText = false
    private var mutationDepth = 0
    private var compositionStart: String? = null
@@ -3874,7 +3959,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
      val factory =
        object : Editable.Factory() {
          override fun newEditable(source: CharSequence): Editable =
-@@ -34,6 +57,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+@@ -34,6 +59,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
          override fun afterTextChanged(s: Editable?) = changed()
        }
      )
@@ -3929,6 +4014,34 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
    }
  
    val markedRange: TextRange?
+@@ -104,6 +177,27 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+     }
+   }
+ 
++  // Android turns every keyboard action into an Enter key, so Next and Previous move focus here,
++  // before they could count as Return.
++  override fun onEditorAction(actionCode: Int) {
++    val direction =
++      when (actionCode) {
++        EditorInfo.IME_ACTION_NEXT -> FOCUS_DOWN
++        EditorInfo.IME_ACTION_PREVIOUS -> FOCUS_UP
++        else -> null
++      }
++    if (onReturn == null || direction == null) super.onEditorAction(actionCode)
++    else focusSearch(direction)?.requestFocus(direction)
++  }
++
++  // Only the key up is safe: moving focus on the key down would send the key up to the next field,
++  // which then passes focus on.
++  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++    val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
++    if (isReturn && event.hasNoModifiers()) onReturn?.invoke()
++    return super.onKeyUp(keyCode, event)
++  }
++
+   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+     val connection = super.onCreateInputConnection(outAttrs) ?: return null
+     return TextInputConnection(connection, this)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt b/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
 index 1fdd6db1f29c8de284a8b6a234690ba7922e2989..63141b2e9c039e45c2d4406aa65458eb96c9c33d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
@@ -4967,7 +5080,7 @@ index f8a0a8a809e097f5128d62ba8028b76bc4da1185..9a2ca14e6b3b20c69132731c19a1ac10
      static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void(jni::alias_ref<JOptional<jni::JDouble>> /* size */)>("setEstimatedItemSize");
      __method(_javaPart, CxxPart::getClass(), size);
 diff --git a/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp b/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
-index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..21ebaf447c501e1a78771b8d3192015ea3f71848 100644
+index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..4f53ca2ae57741feeb71a1eca1b7ed014c36370e 100644
 --- a/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
 +++ b/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
 @@ -34,6 +34,7 @@ namespace margelo::nitro::renderer {
@@ -4978,7 +5091,15 @@ index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..21ebaf447c501e1a78771b8d3192015e
        clazz.registerHybridProperty("isFocused", &JHybridTextInputSpec::getIsFocused);
        clazz.registerHybridMethod("setText", &JHybridTextInputSpec::setText);
        clazz.registerHybridMethod("setOnBeforeTextChange", &JHybridTextInputSpec::setOnBeforeTextChange);
-@@ -107,6 +108,15 @@ namespace margelo::nitro::renderer {
+@@ -42,6 +43,7 @@ namespace margelo::nitro::renderer {
+       clazz.registerHybridMethod("addOnTextChangedListener", &JHybridTextInputSpec::addOnTextChangedListener);
+       clazz.registerHybridMethod("addOnSelectionChangedListener", &JHybridTextInputSpec::addOnSelectionChangedListener);
+       clazz.registerHybridMethod("addOnLayoutInvalidatedListener", &JHybridTextInputSpec::addOnLayoutInvalidatedListener);
++      clazz.registerHybridMethod("addOnReturnListener", &JHybridTextInputSpec::addOnReturnListener);
+     });
+     return hybridClass;
+   }
+@@ -107,6 +109,15 @@ namespace margelo::nitro::renderer {
      static const auto __method = CxxPart::getClass()->getMethod<void(jni::alias_ref<JOptional<jni::JString>> /* placeholder */)>("setPlaceholder");
      __method(_javaPart, placeholder);
    }
@@ -4994,6 +5115,17 @@ index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..21ebaf447c501e1a78771b8d3192015e
    jboolean JHybridTextInputSpec::getIsFocused() {
      static const auto __method = CxxPart::getClass()->getMethod<jboolean()>("isFocused");
      auto __result = __method(_javaPart);
+@@ -147,5 +158,10 @@ namespace margelo::nitro::renderer {
+     auto __result = __method(_javaPart, listener);
+     return __result;
+   }
++  jni::local_ref<JListenerSubscription> JHybridTextInputSpec::addOnReturnListener(const jni::local_ref<JCallback<margelo::nitro::renderer::JCallback_void::JavaPart>>& listener) {
++    static const auto __method = CxxPart::getClass()->getMethod<jni::local_ref<JListenerSubscription>(jni::alias_ref<JCallback<margelo::nitro::renderer::JCallback_void::JavaPart>> /* listener */)>("addOnReturnListener");
++    auto __result = __method(_javaPart, listener);
++    return __result;
++  }
+ 
+ } // namespace margelo::nitro::renderer
 diff --git a/nitrogen/generated/android/c++/JListItemDescriptor.cpp b/nitrogen/generated/android/c++/JListItemDescriptor.cpp
 index 09610fe17d5190d73f596ec1cace5e7eae64ef71..64263cbb32370d00b39930b1a6750229bd40f5d8 100644
 --- a/nitrogen/generated/android/c++/JListItemDescriptor.cpp
@@ -5118,7 +5250,7 @@ index ee5257696e9f0cf75f1dd1689cdbb641d74c3a62..72a9ec2676e9dacc3de601827a5b644d
      void setAnchorItemId(const jni::local_ref<JOptional<jni::JString>>& id, const jni::local_ref<JOptional<jni::JDouble>>& alignment);
      void setContentPadding(const jni::local_ref<JEdgeInsets>& padding);
 diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
-index 7e893f6faf7fda0ea6e1111d6ec00a85e6ce62df..3ac6c6d11d69242990dd3ea8b0879de2cdb05430 100644
+index 7e893f6faf7fda0ea6e1111d6ec00a85e6ce62df..02e78f4dca1ac5d8030e210553f7e8cd7dde6d92 100644
 --- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
 +++ b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
 @@ -74,6 +74,8 @@ namespace margelo::nitro::renderer {
@@ -5130,6 +5262,14 @@ index 7e893f6faf7fda0ea6e1111d6ec00a85e6ce62df..3ac6c6d11d69242990dd3ea8b0879de2
      jboolean getIsFocused();
  
    public:
+@@ -85,6 +87,7 @@ namespace margelo::nitro::renderer {
+     jni::local_ref<JListenerSubscription> addOnTextChangedListener(const jni::local_ref<JCallback<margelo::nitro::renderer::JCallback_void_TextInputChange::JavaPart>>& listener);
+     jni::local_ref<JListenerSubscription> addOnSelectionChangedListener(const jni::local_ref<JCallback<margelo::nitro::renderer::JCallback_void_TextInputChange::JavaPart>>& listener);
+     jni::local_ref<JListenerSubscription> addOnLayoutInvalidatedListener(const jni::local_ref<JCallback<margelo::nitro::renderer::JCallback_void::JavaPart>>& listener);
++    jni::local_ref<JListenerSubscription> addOnReturnListener(const jni::local_ref<JCallback<margelo::nitro::renderer::JCallback_void::JavaPart>>& listener);
+ 
+   public:
+     // Constructor and static members
 diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JListItemDescriptor.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JListItemDescriptor.hpp
 index 9e6393f15bac4d47af736d879d91400012919676..be8ba009d00f6ba700438a169001b8d217c62d27 100644
 --- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JListItemDescriptor.hpp
@@ -5269,7 +5409,7 @@ index bf481fd029efe2585e53b966fee390c605ed65aa..1f891d832ac10ffb143372e693fc9e61
    @Keep
    abstract fun setEstimatedItemSize(size: Double?): Unit
 diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
-index 5a566ca0c4102987a1bb235c965637a6d89f499b..73eb8f856e9f48d139b9eb513683cf61cf4ab594 100644
+index 5a566ca0c4102987a1bb235c965637a6d89f499b..05afa578738ce405830950d6198ebed37517ae5d 100644
 --- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
 +++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
 @@ -49,6 +49,12 @@ abstract class HybridTextInputSpec: HybridViewSpec() {
@@ -5285,6 +5425,17 @@ index 5a566ca0c4102987a1bb235c965637a6d89f499b..73eb8f856e9f48d139b9eb513683cf61
    @get:DoNotStrip
    @get:Keep
    abstract val isFocused: Boolean
+@@ -82,6 +88,10 @@ abstract class HybridTextInputSpec: HybridViewSpec() {
+   @Keep
+   abstract fun addOnLayoutInvalidatedListener(listener: Callback<() -> Unit>): ListenerSubscription
+ 
++  @DoNotStrip
++  @Keep
++  abstract fun addOnReturnListener(listener: Callback<() -> Unit>): ListenerSubscription
++
+   // Default implementation of `HybridObject.toString()`
+   override fun toString(): String {
+     return "[HybridObject TextInput]"
 diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/ListItemDescriptor.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/ListItemDescriptor.kt
 index f3b1880f0cdfb6f86e1dea72759f69e926657a27..bbdcbf5d35857d0230ea7c7153b256ca2c739727 100644
 --- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/ListItemDescriptor.kt
@@ -5437,7 +5588,7 @@ index 6ea9e3d220d52a871d534875294e5b88720f3417..77edbb772af6763f64f46f1752b96519
        clazz.registerHybridMethod("setAnchorItemId", &HybridListViewSpecSwift::setAnchorItemId);
        clazz.registerHybridMethod("setContentPadding", &HybridListViewSpecSwift::setContentPadding);
 diff --git a/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp b/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
-index 5c8f57255d5afa82c11588c7691a86f55368720c..db69234b51c7ac39603119b526943131f7955cf6 100644
+index 5c8f57255d5afa82c11588c7691a86f55368720c..ae3e843ff800741fce8e56b859c1a4886aa57701 100644
 --- a/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
 +++ b/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
 @@ -42,6 +42,14 @@ namespace margelo::nitro::renderer {
@@ -5455,7 +5606,26 @@ index 5c8f57255d5afa82c11588c7691a86f55368720c..db69234b51c7ac39603119b526943131
    bool HybridTextInputSpecSwift::getIsFocused() {
      return _swiftPart.getIsFocused();
    }
-@@ -121,6 +129,7 @@ namespace margelo::nitro::renderer {
+@@ -114,6 +122,18 @@ namespace margelo::nitro::renderer {
+     return std::move(__result.value());
+   }
+ 
++  ::NitroUIRenderer::ListenerSubscription HybridTextInputSpecSwift::addOnReturnListener(const Callback<void()>& listener) {
++    auto __result = ([&](const void* listener) {
++      return receiveSwiftResult<::NitroUIRenderer::ListenerSubscription>([&](const void* __onResult) {
++        return _swiftPart.addOnReturnListener(listener, __onResult);
++      });
++    })(std::addressof(listener));
++    if (__result.hasError()) [[unlikely]] {
++      std::rethrow_exception(__result.error());
++    }
++    return std::move(__result.value());
++  }
++
+   const std::shared_ptr<const HybridClass>& HybridTextInputSpecSwift::Class::get() {
+     static const auto hybridClass = HybridClass::create<Class>([](HybridClass& clazz) {
+       clazz.registerHybridProperty("multiline", &HybridTextInputSpecSwift::getMultiline);
+@@ -121,6 +141,7 @@ namespace margelo::nitro::renderer {
        clazz.registerHybridProperty("selectedTextRange", &HybridTextInputSpecSwift::getSelectedTextRange);
        clazz.registerHybridProperty("markedTextRange", &HybridTextInputSpecSwift::getMarkedTextRange);
        clazz.registerHybridProperty("placeholder", &HybridTextInputSpecSwift::getPlaceholder, &HybridTextInputSpecSwift::setPlaceholder);
@@ -5463,6 +5633,14 @@ index 5c8f57255d5afa82c11588c7691a86f55368720c..db69234b51c7ac39603119b526943131
        clazz.registerHybridProperty("isFocused", &HybridTextInputSpecSwift::getIsFocused);
        clazz.registerHybridMethod("setText", &HybridTextInputSpecSwift::setText);
        clazz.registerHybridMethod("setOnBeforeTextChange", &HybridTextInputSpecSwift::setOnBeforeTextChange);
+@@ -129,6 +150,7 @@ namespace margelo::nitro::renderer {
+       clazz.registerHybridMethod("addOnTextChangedListener", &HybridTextInputSpecSwift::addOnTextChangedListener);
+       clazz.registerHybridMethod("addOnSelectionChangedListener", &HybridTextInputSpecSwift::addOnSelectionChangedListener);
+       clazz.registerHybridMethod("addOnLayoutInvalidatedListener", &HybridTextInputSpecSwift::addOnLayoutInvalidatedListener);
++      clazz.registerHybridMethod("addOnReturnListener", &HybridTextInputSpecSwift::addOnReturnListener);
+     });
+     return hybridClass;
+   }
 diff --git a/nitrogen/generated/apple/c++/ListItemDescriptor-Swift.cpp b/nitrogen/generated/apple/c++/ListItemDescriptor-Swift.cpp
 index 6ea9143bd67e2e24131c46ceba49121a0ed97c22..55aaca66eca8c62d87c0d8d25bc2116b061c0eb5 100644
 --- a/nitrogen/generated/apple/c++/ListItemDescriptor-Swift.cpp
@@ -5516,7 +5694,7 @@ index 6785d2c68123f0746e3b332f39f96153b1e08ffb..256d0a3518c64556ef88788ac829924c
      void setAnchorItemId(const swift::Optional<swift::String>& id, const swift::Optional<double>& alignment);
      void setContentPadding(const ::NitroUIRenderer::EdgeInsets& padding);
 diff --git a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
-index 97b51892f34917eca50a0eb576f33f654c3cd04a..e56168ba91437efc1a2dfe3fd3a017a6c17de96f 100644
+index 97b51892f34917eca50a0eb576f33f654c3cd04a..c358dfbbf979be071effd4e571cf1577313d051f 100644
 --- a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
 +++ b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
 @@ -62,6 +62,8 @@ namespace margelo::nitro::renderer {
@@ -5528,6 +5706,14 @@ index 97b51892f34917eca50a0eb576f33f654c3cd04a..e56168ba91437efc1a2dfe3fd3a017a6
      bool getIsFocused();
      // Methods
      void setText(const swift::String& text);
+@@ -71,6 +73,7 @@ namespace margelo::nitro::renderer {
+     ::NitroUIRenderer::ListenerSubscription addOnTextChangedListener(const Callback<void(const ::NitroUIRenderer::TextInputChange&)>& listener);
+     ::NitroUIRenderer::ListenerSubscription addOnSelectionChangedListener(const Callback<void(const ::NitroUIRenderer::TextInputChange&)>& listener);
+     ::NitroUIRenderer::ListenerSubscription addOnLayoutInvalidatedListener(const Callback<void()>& listener);
++    ::NitroUIRenderer::ListenerSubscription addOnReturnListener(const Callback<void()>& listener);
+ 
+   protected:
+     const std::shared_ptr<const HybridClass>& getHybridClass() override {
 diff --git a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/NitroUIRenderer-Swift-Cxx-Umbrella.hpp b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/NitroUIRenderer-Swift-Cxx-Umbrella.hpp
 index 9091acbcb3ab25bfdfd70b15d13cd2059f6a8346..7013b88cc787f27877b2ee4ac41c59074cfc1ac6 100644
 --- a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/NitroUIRenderer-Swift-Cxx-Umbrella.hpp
@@ -5669,7 +5855,7 @@ index 544162e378a64bc08b72984b1e3a916e15048950..4710ed74d47540c02bd0190d5c290729
      do {
        try __implementation.setEstimatedItemSize(size: size)
 diff --git a/nitrogen/generated/apple/swift/HybridTextInputSpec.swift b/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
-index 20ea9a695dd49b31ff1304e0dc5d862fb608f55a..c6ff9abf1717c91f2880d123f9c71b11d8f4cf81 100644
+index 20ea9a695dd49b31ff1304e0dc5d862fb608f55a..1a8c338a6ad6efef7545d4e58df59f1f54ee0731 100644
 --- a/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
 +++ b/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
 @@ -18,6 +18,7 @@ public protocol HybridTextInputSpec_protocol: HybridTextInputSpec_base, HybridOb
@@ -5680,8 +5866,16 @@ index 20ea9a695dd49b31ff1304e0dc5d862fb608f55a..c6ff9abf1717c91f2880d123f9c71b11
    var isFocused: Bool { get }
  
    // Methods
+@@ -28,6 +29,7 @@ public protocol HybridTextInputSpec_protocol: HybridTextInputSpec_base, HybridOb
+   func addOnTextChangedListener(listener: any Callback<(/* change */ TextInputChange), Void>) throws -> ListenerSubscription
+   func addOnSelectionChangedListener(listener: any Callback<(/* change */ TextInputChange), Void>) throws -> ListenerSubscription
+   func addOnLayoutInvalidatedListener(listener: any Callback<(), Void>) throws -> ListenerSubscription
++  func addOnReturnListener(listener: any Callback<(), Void>) throws -> ListenerSubscription
+ 
+   // Static Properties
+ 
 diff --git a/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift b/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
-index f60cd1d0798a5fccabdc1138824ba82ed17e982e..d88ec075408364e19ea86fb59f0b70c364b478d0 100644
+index f60cd1d0798a5fccabdc1138824ba82ed17e982e..ce042ad75a007ed9f7b46ca502da169a753531de 100644
 --- a/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
 +++ b/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
 @@ -160,6 +160,15 @@ public final class HybridTextInputSpec_cxx: HybridViewSpec_cxx {
@@ -5700,6 +5894,23 @@ index f60cd1d0798a5fccabdc1138824ba82ed17e982e..d88ec075408364e19ea86fb59f0b70c3
    public final func getIsFocused() -> Bool {
      let value = __implementation.isFocused
      return value
+@@ -238,4 +247,16 @@ public final class HybridTextInputSpec_cxx: HybridViewSpec_cxx {
+       return bridge.Result_void.withError(error.toCpp())
+     }
+   }
++
++  public final func addOnReturnListener(listener: UnsafeRawPointer, __onResult: UnsafeRawPointer) -> bridge.Result_void {
++    do {
++      let value = try __implementation.addOnReturnListener(listener: listener.load(as: margelo.nitro.renderer.swift_bridge.Callback_void.self))
++      withUnsafePointer(to: value) { pointer in
++        margelo.nitro.SwiftResultConsumer.consume(__onResult, UnsafeRawPointer(pointer))
++      }
++      return bridge.Result_void.withValue()
++    } catch {
++      return bridge.Result_void.withError(error.toCpp())
++    }
++  }
+ }
 diff --git a/nitrogen/generated/apple/swift/ListItemDescriptor.swift b/nitrogen/generated/apple/swift/ListItemDescriptor.swift
 index 0f374b6eb7eee64fa08051bc4699fbb04eb4a9c7..9fc452f95243d0edc1baa858b2bfeaf7671aba40 100644
 --- a/nitrogen/generated/apple/swift/ListItemDescriptor.swift
@@ -7456,6 +7667,42 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
      },
    },
  );
+diff --git a/src/components/TextInput/TextInput.tsx b/src/components/TextInput/TextInput.tsx
+index 1e1005aa5d60255c736777a30169685cbea355da..3ea94353c3828a62ddf0afe5889e8365f0aeb649 100644
+--- a/src/components/TextInput/TextInput.tsx
++++ b/src/components/TextInput/TextInput.tsx
+@@ -12,8 +12,9 @@ import type { TextInputProps } from './TextInputProps'
+  * @see {@linkcode TextInputProps}
+  */
+ export function TextInput(props: TextInputProps) {
+-  const { defaultValue, multiline = false, placeholder, onBeforeTextChange, onTextChanged, onSelectionChanged, ref, layout, ...viewProps } = props
++  const { defaultValue, multiline = false, placeholder, onBeforeTextChange, onTextChanged, onSelectionChanged, onReturn, ref, layout, ...viewProps } = props
+   const observesSelection = onSelectionChanged !== undefined
++  const observesReturn = onReturn !== undefined
+   const inputRef = useRef<NativeTextInput | null>(null)
+   const initialText = useRef(defaultValue ?? '')
+   const initialMultiline = useRef(multiline)
+@@ -64,6 +65,20 @@ export function TextInput(props: TextInputProps) {
+     return subscription.remove
+   }, [observesSelection])
+ 
++  useLayoutEffect(() => {
++    if (observesReturn === false) {
++      return
++    }
++    const input = inputRef.current
++    if (input === null) {
++      return
++    }
++    const subscription = input.addOnReturnListener(() => {
++      committedProps.current.onReturn?.()
++    })
++    return subscription.remove
++  }, [observesReturn])
++
+   useImperativeHandle(ref, () => {
+     const input = inputRef.current
+     if (input === null) {
 diff --git a/src/components/TextInput/TextInputHost.ts b/src/components/TextInput/TextInputHost.ts
 index d44d3f763202b060c5a53898610f5d56f80f4ff4..000baa40e3306d4c0e0ebde2f1cbc4490cd15ecd 100644
 --- a/src/components/TextInput/TextInputHost.ts
@@ -7478,10 +7725,10 @@ index d44d3f763202b060c5a53898610f5d56f80f4ff4..000baa40e3306d4c0e0ebde2f1cbc449
 +  },
  })
 diff --git a/src/components/TextInput/TextInputProps.ts b/src/components/TextInput/TextInputProps.ts
-index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..db3187fe44ec0dcd67a129af0ccd5b48a7e4cedb 100644
+index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..b0c77a199c98f3d8f75693ac786e47e1918321fd 100644
 --- a/src/components/TextInput/TextInputProps.ts
 +++ b/src/components/TextInput/TextInputProps.ts
-@@ -10,6 +10,8 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
+@@ -10,10 +10,14 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
    multiline?: boolean
    /** The text displayed while empty. */
    placeholder?: string
@@ -7490,6 +7737,12 @@ index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..db3187fe44ec0dcd67a129af0ccd5b48
    /** Reports native text or marked-text changes, including provisional keyboard input. */
    onTextChanged?: (change: TextInputChange) => void
    /** Reports native selection or marked-text changes, including changes without a text edit. */
+   onSelectionChanged?: (change: TextInputChange) => void
++  /** Called when Return is pressed in a single-line input. */
++  onReturn?: () => void
+   /** The initial text. Later changes are ignored. @default '' */
+   defaultValue?: string
+   /**
 diff --git a/src/components/View.ts b/src/components/View.ts
 index 3a1dff45ef8eff8859fcd5bfb534b8e36ba716d5..424a201c8b3c5b00a1bd030318ab943c53653bb8 100644
 --- a/src/components/View.ts
@@ -7606,7 +7859,7 @@ index 0fbe8682a74ac1b2aa90807dd65cbaacaf3426b9..2a6c13955c644c3598f3e362b8807731
  
    /** Aligns the snapshot identifier inside the padded viewport until the user drags. Defaults to its leading edge. */
 diff --git a/src/specs/TextInput/TextInput.nitro.ts b/src/specs/TextInput/TextInput.nitro.ts
-index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..0d058137633da16a4f0653b11f1821e427857f8d 100644
+index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..7b06051deaab381db7c667a4c268274c9579c1fd 100644
 --- a/src/specs/TextInput/TextInput.nitro.ts
 +++ b/src/specs/TextInput/TextInput.nitro.ts
 @@ -22,6 +22,11 @@ export declare class TextInput extends View {
@@ -7621,6 +7874,13 @@ index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..0d058137633da16a4f0653b11f1821e4
    /** Whether this input is the first responder. */
    readonly isFocused: boolean
  
+@@ -56,4 +61,6 @@ export declare class TextInput extends View {
+    * @internal
+    */
+   addOnLayoutInvalidatedListener(listener: () => void): ListenerSubscription
++  /** Observes the Return key of a single-line input. Remove the subscription when observation ends. */
++  addOnReturnListener(listener: () => void): ListenerSubscription
+ }
 diff --git a/src/types/ReactRoot.ts b/src/types/ReactRoot.ts
 index fc727f6f58749db4c83bafbd057e0d0f61c53d35..eda375bad04b76489a092e46f533c1002bd52ec0 100644
 --- a/src/types/ReactRoot.ts
