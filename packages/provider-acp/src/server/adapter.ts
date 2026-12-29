@@ -297,6 +297,12 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
   "compaction_summary_chunk",
 ]);
 
+/** A model can loop on spaces and newlines after its reply, which must not keep the prompt alive. */
+const isBlankReplyChunk = (update: EffectAcpSchema.SessionUpdate) =>
+  update.sessionUpdate === "agent_message_chunk" &&
+  update.content.type === "text" &&
+  !/\S/.test(update.content.text);
+
 const NATIVE_GOAL_TERMINAL_MARKER = /<!--\s*GOAL_(?:COMPLETE|CANCELLED)\s*-->/;
 
 export interface AcpAdapterRuntimeInput {
@@ -4096,7 +4102,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
             if (
               notification !== undefined &&
-              !ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)
+              (!ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate) ||
+                isBlankReplyChunk(notification.update))
             ) {
               return;
             }
