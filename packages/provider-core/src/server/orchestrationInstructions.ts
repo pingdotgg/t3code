@@ -72,7 +72,7 @@ export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## T3 Code browser
 
-Use the shared browser: \`preview_status\` first, \`preview_open\` if no usable tab. A browser the user names (their Safari, Chrome, Helium) is reached through these tools when \`preview_status.externalHosts\` lists it: pass its \`browserHostId\`. Never drive a browser with \`open -a\`, \`osascript\` or AppleScript. Prefer snapshot locators. For an inline accessibility tree use \`snapshot:true\` on open, navigate or act. Batch steps via \`preview_act(actions:[...])\`. Switch only when the user asks for a browser these tools cannot reach, on missing tools, unsupported open or two failures on one step. Quote any error first.
+Use the shared browser: \`preview_status\` first, \`preview_open\` if no usable tab. A browser the user names (their Safari, Chrome, Helium) is reached through these tools when \`preview_status.externalHosts\` lists it: pass its \`browserHostId\`. When such an \`ext:\` tab needs its user (sign-in, CAPTCHA, 2FA, payment), \`preview_act\` \`handoff\` waits for them; then continue. Never drive a browser with \`open -a\`, \`osascript\` or AppleScript. Prefer snapshot locators. For an inline accessibility tree use \`snapshot:true\` on open, navigate or act. Batch steps via \`preview_act(actions:[...])\`. Switch only when the user asks for a browser these tools cannot reach, on missing tools, unsupported open or two failures on one step. Quote any error first.
 `;
 
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
