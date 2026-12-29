@@ -56,19 +56,24 @@ export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }
 
+const HIDDEN_MODEL_PREFIX = "model\u0000:";
+
 /** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
 export function draftPromptPreview(
   prompt: string,
   labelFor: Parameters<typeof replaceComposerContextReferences>[1],
 ): string {
   const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
-  // Quotes expand last, so a model mention inside one stays literal.
+  // Only the user's own text names models: chip labels hide `model:` from the scan, and quotes expand after it.
+  const prose = replaceComposerContextReferences(prompt, (reference) =>
+    labelFor(reference).replaceAll("model:", HIDDEN_MODEL_PREFIX),
+  );
   return firstLine(
     assistantCitationsToPlainText(
       composerModelMentionsToPlainText(
-        firstLine(composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor))),
+        firstLine(composerFileLinksToPlainText(prose)),
         (_source, { model }) => model,
-      ),
+      ).replaceAll(HIDDEN_MODEL_PREFIX, "model:"),
     ),
   );
 }
