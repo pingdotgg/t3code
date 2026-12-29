@@ -54,6 +54,7 @@ import {
   copilotInference,
   copilotModel,
   decodeCompanyModelSettings,
+  lacksToolSearch,
   withCompanyOptions,
   companyAutoTier,
   type CompanyModelSettings,
@@ -120,6 +121,9 @@ const MAX_HELD_NOTICES = 10;
 
 const BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. It returns at once, and you are woken when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
+
+const DEFERRED_TOOLS_INSTRUCTIONS =
+  "Only the core T3 tools and `tool_search` are listed at first. When you need a T3 tool that is not listed (such as `link_pull_request`, `t3_background_wait`, `preview_*`, `html_preview`, `request_secret` or `t3_thread_*`), call the `t3-code` server's `tool_search` with its name, then call the tool by name. A T3 tool is unavailable only when `tool_search` does not find it.";
 
 const RESUME_PROMPT = "Continue from where you left off.";
 
@@ -286,6 +290,7 @@ interface ThreadState {
     agent: string | undefined | null;
   };
   policy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  modelSelection: ModelSelection;
   turn: ActiveTurn | null;
   wake: CopilotWake | null;
   /** Work T3 gave up on is still winding down; its output belongs to no run. */
@@ -449,7 +454,10 @@ const callFailure = (cause: unknown) =>
 
 type McpServers = NonNullable<NonNullable<CopilotSessionOptions["mcp"]>["servers"]>;
 
-function mcpServers(session: McpProviderSession.McpProviderSessionConfig): McpServers {
+function mcpServers(
+  session: McpProviderSession.McpProviderSessionConfig,
+  deferT3Tools: boolean,
+): McpServers {
   return Object.fromEntries([
     ...(session.tools?.servers ?? []).map((server): [string, McpServers[string]] => [
       server.name,
@@ -473,7 +481,10 @@ function mcpServers(session: McpProviderSession.McpProviderSessionConfig): McpSe
       {
         type: "http",
         url: session.endpoint,
-        headers: { Authorization: session.authorizationHeader },
+        headers: {
+          Authorization: session.authorizationHeader,
+          ...(deferT3Tools ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" } : {}),
+        },
         tools: ["*"],
       },
     ],
@@ -485,6 +496,7 @@ interface SessionConfig {
   readonly trusted: boolean;
   readonly systemMessage: string;
   readonly mcp: McpProviderSession.McpProviderSessionConfig | undefined;
+  readonly deferT3Tools: boolean;
   readonly extraRoots: ReadonlyArray<string>;
   readonly user: CopilotUserSettings;
 }
@@ -492,13 +504,22 @@ interface SessionConfig {
 const disabledServers = (mcp: SessionConfig["mcp"]) => mcp?.tools?.disabledAgentMcpServers ?? [];
 
 /** Everything Copilot reads only while loading a session. */
-const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }: SessionConfig) =>
+const sessionConfigKey = ({
+  cwd,
+  trusted,
+  extraRoots,
+  systemMessage,
+  mcp,
+  deferT3Tools,
+  user,
+}: SessionConfig) =>
   JSON.stringify([
     cwd,
     trusted,
     extraRoots,
     systemMessage,
     user,
+    deferT3Tools,
     mcp?.endpoint,
     mcp?.authorizationHeader,
     mcp?.tools?.fingerprint,
@@ -2235,7 +2256,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ),
           },
           mcp: {
-            servers: config.mcp === undefined ? {} : mcpServers(config.mcp),
+            servers: config.mcp === undefined ? {} : mcpServers(config.mcp, config.deferT3Tools),
             disabledServers: [...disabledServers(config.mcp), ...withheldServers],
           },
           skills: {
@@ -2296,6 +2317,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
       ) {
         state.policy = policy;
+        state.modelSelection = selection;
         const threadCwd = policy.cwd ?? cwd;
         const mcp = yield* McpProviderSession.withCommandsOnFirstUse(
           yield* mcpSessions.read(state.appThreadId),
@@ -2305,11 +2327,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           Effect.map((settings) => settings.agentFeedback.mode),
           Effect.orElseSucceed(() => "off" as const),
         );
+        const deferT3Tools = mcp !== undefined && lacksToolSearch(selection);
         const config: SessionConfig = {
           cwd: threadCwd,
           trusted: policy.runtimeMode === "full-access",
           extraRoots: policy.workspace?.extraRoots ?? [],
           mcp,
+          deferT3Tools,
           user: copilotUserSettings(
             yield* copilotCall("user.settings.get", () => client.settings()),
           ),
@@ -2319,6 +2343,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               mcp?.capabilities?.has("device") === true,
               mcp?.capabilities?.has("preview") === true,
             ),
+            deferT3Tools ? DEFERRED_TOOLS_INSTRUCTIONS : undefined,
             mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
             buildRuntimeInstructions({
               harness: "GitHub Copilot CLI",
@@ -2552,6 +2577,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             companyRules: Deferred.makeUnsafe(),
             applied: { model: "", permissionMode: "", agentMode: "", agent: null },
             policy: input.runtimePolicy,
+            modelSelection: input.modelSelection,
             turn: null,
             wake: null,
             discarding: null,
@@ -3278,7 +3304,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 yield* stopBackgroundWork(state);
                 state.context = undefined;
                 if (state.created) {
-                  const session = yield* load(state, input.modelSelection, state.policy);
+                  const session = yield* load(state, state.modelSelection, state.policy);
                   const history = yield* copilotCall("session.events", () => session.events());
                   const { id: providerThreadId, forkedFrom } = state.providerThread;
                   const eventId =

@@ -31,6 +31,13 @@ export const COPILOT_FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
 export const copilotModel = (selection: ModelSelection) =>
   selection.model === "default" ? COPILOT_AUTO_MODEL : selection.model;
 
+/**
+ * Copilot leaves its own tool search off for these models and lists every tool up front. Its
+ * catalog does not say so; the `surface` of its `session.tool_baseline` event ends in `none`.
+ */
+export const lacksToolSearch = (selection: ModelSelection) =>
+  /^(?:gemini|mai)-/u.test(selection.model);
+
 const contextTier = (selection: ModelSelection, model: CopilotModel | undefined) =>
   getModelSelectionStringOptionValue(selection, "contextWindow") ??
   (model !== undefined && promptBudgets(model).longIsFree ? "long_context" : "default");

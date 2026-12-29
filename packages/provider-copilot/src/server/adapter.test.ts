@@ -785,6 +785,39 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("follows the thread's model when it holds T3 tools back", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          yield* (yield* McpProviderSessions.McpProviderSessions).set({
+            environmentId: EnvironmentId.make("environment:copilot-test"),
+            threadId: harness.defaultThreadId,
+            providerSessionId: "mcp-session",
+            providerInstanceId: MODEL.instanceId,
+            endpoint: "http://127.0.0.1:3773/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+          });
+          const holdsBack = () => {
+            const { mcp, systemMessage } = copilot.session.options;
+            return {
+              header: JSON.stringify(mcp?.servers?.["t3-code"]).includes(MCP_TOOL_EXPOSURE_HEADER),
+              instructions: JSON.stringify(systemMessage).includes("`tool_search`"),
+            };
+          };
+          yield* thread.turn("Hello", { modelSelection: { ...MODEL, model: "claude-haiku-5.5" } });
+          assert.deepEqual(holdsBack(), { header: false, instructions: false });
+
+          yield* thread.turn("Hello", { modelSelection: { ...MODEL, model: "mai-code-2" } });
+          assert.deepEqual(holdsBack(), { header: true, instructions: true });
+
+          const { session } = copilot;
+          yield* thread.rollback();
+          assert.strictEqual(copilot.session, session);
+        }),
+      ),
+    );
+
     it.effect.each([
       { mode: "approval-required", trusted: false, blocked: true, call: "withholdAgentServers" },
       { mode: "auto", trusted: true, blocked: true, call: "allowProjectCommands:planted" },
