@@ -33,17 +33,20 @@ function bare(word: string): string {
 /** Dictionary terms, word by word. A term of several words protects each; one letter, none. */
 export class ProtectedTerms {
   private readonly words: ReadonlySet<string>;
+  private readonly labels = new Set<string>();
   constructor(terms: Iterable<string> = []) {
     const words = new Set<string>();
     for (const term of terms)
       for (const word of term.split(/\p{White_Space}+/u)) {
         const value = bare(word);
         if (chars(value).length >= 2) words.add(value);
+        else if (value && word === term) this.labels.add(value);
       }
     this.words = words;
   }
-  contains(word: string): boolean {
-    return this.words.has(bare(word));
+  contains(word: string, includeLabels = false): boolean {
+    const value = bare(word);
+    return this.words.has(value) || (includeLabels && this.labels.has(value));
   }
 }
 
@@ -381,6 +384,146 @@ const sameWord = (a: string, b: string) =>
 const sameWords = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left.every((a, k) => sameWord(a, right[k]!));
 
+const CORRECTION_START = 11;
+const CORRECTION_CONTINUE = 12;
+const CUE_START = 13;
+const CUE_CONTINUE = 14;
+
+const WEEKDAY = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/;
+const NUMERAL = /^\d+(?:\.\d+)*$/;
+const PREPOSITION = /^(?:at|on|to|from|by|for|in)$/i;
+
+function sameValueKind(left: string, right: string) {
+  return (
+    (NUMERAL.test(left) && NUMERAL.test(right)) ||
+    (WEEKDAY.test(left) && WEEKDAY.test(right)) ||
+    (number([left]) !== undefined && number([right]) !== undefined) ||
+    (left === "true" && right === "false") ||
+    (left === "false" && right === "true")
+  );
+}
+
+// Find a repeated phrase with one changed value, e.g. "on the staging server,
+// sorry, on the main server". Keep the common prefix on the left so safety
+// compares the values (3.10 with 3.11, not 3.10 with Python).
+function substitution(words: ReadonlyArray<string>, cue: number) {
+  const width = Math.min(4, cue, words.length - cue - 1);
+  for (let n = width; n >= 2; n--) {
+    const left = cue - n;
+    const right = cue + 1;
+    let offset = 0;
+    while (offset < n && sameWord(words[left + offset]!, words[right + offset]!)) offset++;
+    if (offset === 0 || offset === n) continue;
+    if (n - offset === 1 || (n - offset === 2 && sameWord(words[cue - 1]!, words[cue + n]!)))
+      return { from: left + offset, to: right + offset };
+  }
+  return { from: cue - 1, to: cue + 1 };
+}
+
+function isLabelEdit(words: ReadonlyArray<string>, from: number, to: number) {
+  return (
+    /^[A-Z],?$/.test(words[from]!) &&
+    /^[A-Z][.!?]?$/.test(words[to]!) &&
+    (to === words.length - 1 || endsTerminal(words[to]!)) &&
+    /^(?:do|use|choose|select|pick|run|try|option|plan|tab|version|branch|file|case|step)$/i.test(
+      words[from - 1] ?? "",
+    )
+  );
+}
+
+// "No" outside a correction is protected negation. Without a matching label
+// require both a model-predicted cue and two values of the same kind.
+function correctionNo(
+  words: ReadonlyArray<string>,
+  cue: number,
+  from: number,
+  to: number,
+  predicted: boolean,
+) {
+  // In "for A, no, for B, yes", no is an answer.
+  const last = words[to + (cue - 1 - from)]!;
+  if (!words[cue - 1]!.endsWith(",") || last.endsWith(",")) return false;
+  const paired = sameValueKind(norm(words[from]!), norm(words[to]!));
+  const repeated = to > cue + 1;
+  const prep = PREPOSITION.test(words[from - 1] ?? "");
+  if (prep && from === 1) return false;
+  if (predicted && words[cue]!.endsWith(",")) return repeated || paired;
+  return repeated && prep && paired;
+}
+
+// The model can include the verb in a correction or leave a duplicated label.
+// Adjust the proposed deletion before applying the same vetoes as other edits.
+function alignCorrections(words: ReadonlyArray<string>, states: number[], terms: ProtectedTerms) {
+  const confirmedNo = new Set<number>();
+  let quote: string | undefined;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    const inside = quote !== undefined;
+    if (!inside) {
+      const open = word.match(/^["“‘'`]/)?.[0];
+      quote = open === "“" ? "”" : open === "‘" ? "’" : open;
+    }
+    if (quote) {
+      if (states[i] !== 0) {
+        let start = i;
+        while (start > 0 && states[start - 1] !== 0) start--;
+        let end = i + 1;
+        while (end < words.length && states[end] !== 0) end++;
+        states.fill(0, start, end);
+      }
+      if ((inside || word.length > 1) && trimEndChars(word, ",.!?;:").endsWith(quote))
+        quote = undefined;
+      continue;
+    }
+    if (i < 2 || i + 1 >= words.length || !/^(?:sorry|no),?$/i.test(word)) continue;
+    const predicted = states[i] === CUE_START;
+    if (!predicted && states[i] !== 0) continue;
+    const { from, to } = substitution(words, i);
+    const old = words[from]!;
+    const replacement = words[to]!;
+    if (
+      states[to] !== 0 ||
+      !/^[a-z0-9]+(?:\.[0-9]+)*,?$/i.test(old) ||
+      !/^[a-z0-9]+(?:\.[0-9]+)*[.!?,]?$/i.test(replacement) ||
+      isNegation(norm(replacement))
+    )
+      continue;
+    const no = norm(word) === "no";
+    if (no) {
+      if (!correctionNo(words, i, from, to, predicted)) continue;
+    } else if (!(predicted && to > i + 1) && !isLabelEdit(words, from, to)) continue;
+    let begin = from;
+    if (predicted) {
+      begin = i - 1;
+      while (begin > 0 && states[begin] === CORRECTION_CONTINUE) begin--;
+      if (
+        states[begin] !== CORRECTION_START ||
+        begin > from ||
+        words.slice(begin, i).some(endsTerminal)
+      )
+        continue;
+    }
+    if (
+      words
+        .slice(from, to)
+        .some(
+          (w, k) =>
+            terms.contains(w, true) || endsTerminal(w) || (from + k !== i && isNegation(norm(w))),
+        )
+    )
+      continue;
+    if (states.slice(i + 1, to).some((s) => s !== 0)) continue;
+    if (!predicted && states.slice(from, i).some((s) => s !== 0)) continue;
+    states.fill(0, begin, from);
+    states[from] = CORRECTION_START;
+    states.fill(CORRECTION_CONTINUE, from + 1, i);
+    states[i] = CUE_START;
+    states.fill(CUE_CONTINUE, i + 1, to);
+    if (no) confirmedNo.add(i);
+  }
+  return confirmedNo;
+}
+
 /** Positions in `start..end` covered by a stacked or suffix exact repeat of `words[end..]`. */
 function repeatedMask(
   words: ReadonlyArray<string>,
@@ -428,18 +571,27 @@ function repeatedMask(
   return mask;
 }
 
+const actionOf = (state: number): Action =>
+  state === 0
+    ? "keep"
+    : state <= 2
+      ? "opener"
+      : state <= 6
+        ? "filler"
+        : state <= 10
+          ? "restart"
+          : "correction";
+
 /**
  * Permanent vetoes. A proposed deletion run comes back whole when it would lose a protected
  * word without a matching replacement, cross a sentence end without an exact repeat, or is
  * grammatical context. `paired` marks structural reparandum+cue states only. An all-delete
- * line is restored. Returns how many words were restored.
+ * line is restored.
  */
-export function enforce(
-  words: ReadonlyArray<string>,
-  actions: Action[],
-  paired: ReadonlyArray<boolean>,
-  terms: ProtectedTerms,
-): number {
+export function enforce(words: ReadonlyArray<string>, states: number[], terms: ProtectedTerms) {
+  const confirmedNo = alignCorrections(words, states, terms);
+  const actions = states.map(actionOf);
+  const paired = states.map((state) => state >= CORRECTION_START);
   let restored = 0;
   let start = 0;
   while (start < actions.length) {
@@ -483,7 +635,11 @@ export function enforce(
         idiomaticLaLa(words, i) ||
         (!repeated[i - start] &&
           isProtected(words[i]!, terms) &&
-          !(spanPaired && paired[i] && pairedReplacementAllows(words, start, end, i, terms)));
+          !(
+            spanPaired &&
+            paired[i] &&
+            (confirmedNo.has(i) || pairedReplacementAllows(words, start, end, i, terms))
+          ));
     }
     if (veto) {
       actions.fill("keep", start, end);
@@ -502,5 +658,5 @@ export function enforce(
     restored += actions.length;
     actions.fill("keep");
   }
-  return restored;
+  return { actions, restored };
 }
