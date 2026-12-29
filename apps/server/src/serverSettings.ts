@@ -26,7 +26,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import { SpeechCustomWords } from "@t3tools/contracts/speech";
+import { MAX_SPEECH_CUSTOM_WORDS, SpeechCustomWords } from "@t3tools/contracts/speech";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -63,6 +63,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { vocabularyKey } from "@t3tools/shared/speech";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -867,27 +868,33 @@ function dictionaryOwners(file: unknown) {
   ];
 }
 
-/** Keeps the words the schema accepts after the ones before them, so the first spelling wins. */
+/** Keeps the words the schema accepts. The first spelling wins, as in dictation. */
 function cleanDictionary(raw: ReadonlyArray<unknown>, skippedWords: string[]): CleanedDictionary {
   const kept: Array<SpeechCustomWords[number]> = [];
-  const accept = (word: unknown) => {
-    const words: unknown = [...kept, word];
-    return isSpeechCustomWords(words) ? words.at(-1) : undefined;
+  const seen = new Set<string>();
+  // Checks one word at a time: checking the whole list for each spelling is quadratic.
+  const accept = (spelling: unknown, word: unknown) => {
+    const words: unknown = [word];
+    if (typeof spelling === "string" && isSpeechCustomWords(words)) {
+      const key = vocabularyKey(spelling);
+      if (!seen.has(key)) {
+        seen.add(key);
+        return words[0];
+      }
+    }
+    skippedWords.push(
+      typeof spelling === "string" ? JSON.stringify(spelling) : "(entry without a word)",
+    );
+    return undefined;
   };
-  const skip = (word: unknown) =>
-    skippedWords.push(typeof word === "string" ? JSON.stringify(word) : "(entry without a word)");
   for (const entry of raw) {
     const { term, aliases = [] } = isPlainRecord(entry) ? entry : {};
-    let word = accept({ term, aliases: [] });
-    if (word === undefined) {
-      skip(term);
-      continue;
-    }
-    if (!Array.isArray(aliases)) skip(aliases);
+    const isFull = kept.length >= MAX_SPEECH_CUSTOM_WORDS;
+    let word = accept(term, isFull ? undefined : { term, aliases: [] });
+    if (word === undefined) continue;
+    if (!Array.isArray(aliases)) accept(aliases, undefined);
     for (const alias of Array.isArray(aliases) ? aliases : []) {
-      const extended = accept({ term, aliases: [...word.aliases, alias] });
-      if (extended === undefined) skip(alias);
-      else word = extended;
+      word = accept(alias, { term, aliases: [...word.aliases, alias] }) ?? word;
     }
     kept.push(word);
   }
@@ -1451,9 +1458,6 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("skipped invalid dictionary words in settings.json", {
           path: settingsPath,
           skippedCount: file.skippedWords.length,
-          words: file.skippedWords
-            .slice(0, 20)
-            .map((word) => (word.length > 128 ? `${word.slice(0, 125)}...` : word)),
         });
       }
     }

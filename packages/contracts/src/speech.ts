@@ -141,13 +141,14 @@ export const SpeechModelId = Schema.String.check(Schema.isMinLength(1), Schema.i
 export type SpeechModelId = typeof SpeechModelId.Type;
 
 const SpeechCustomWord = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50));
+export const MAX_SPEECH_CUSTOM_WORDS = 100;
 export const SpeechCustomWords = Schema.Array(
   Schema.Struct({
     term: SpeechCustomWord,
     aliases: Schema.Array(SpeechCustomWord).check(Schema.isMaxLength(8)),
   }),
 ).check(
-  Schema.isMaxLength(100),
+  Schema.isMaxLength(MAX_SPEECH_CUSTOM_WORDS),
   Schema.makeFilter((entries) => {
     const spellings = entries.flatMap(({ term, aliases }) => [term, ...aliases]);
     const keys = spellings.map((spelling) => spelling.trim().normalize("NFC").toLocaleLowerCase());
