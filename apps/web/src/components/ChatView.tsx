@@ -1524,12 +1524,6 @@ export default function ChatView(props: ChatViewProps) {
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
     ) ?? null;
-  const hasSecuredKeys = useComposerDraftStore(
-    (store) =>
-      pastedSecretReferenceFiles(
-        store.getComposerDraft(draftId ?? composerDraftTarget)?.prompt ?? "",
-      ).length > 0,
-  );
   const onMoveThreadStable = useStableCallback(() => {
     if (activeThreadShell) {
       openThreadHandoffDialog(
@@ -1542,7 +1536,6 @@ export default function ChatView(props: ChatViewProps) {
   });
   const onMoveThread =
     canMoveThreads &&
-    !hasSecuredKeys &&
     isServerThread &&
     activeThreadShell !== null &&
     threadOffersMachineSwitch(activeThreadShell, activeEnvironment?.serverConfig)
@@ -1621,6 +1614,11 @@ export default function ChatView(props: ChatViewProps) {
   const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
     attachmentEnvironmentConfig,
     Option.getOrNull(usePreparedConnection(environmentId)),
+  );
+  const hasSecuredKeys = useComposerDraftStore(
+    (store) =>
+      draftId !== null &&
+      pastedSecretReferenceFiles(store.getComposerDraft(draftId)?.prompt ?? "").length > 0,
   );
   const workspaceLocked =
     Boolean(activeThread) &&
@@ -3244,7 +3242,7 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell, hasSecuredKeys);
+  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
   const codexCliNotice = useCodexCliNotice({
     environmentId,
     provider: activeProviderStatus,

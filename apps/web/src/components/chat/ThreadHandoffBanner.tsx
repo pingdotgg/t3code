@@ -82,8 +82,6 @@ export function ThreadHandoffFollower({
  */
 export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
-  /** The unsent draft names keys saved on this machine, so it cannot follow the thread. */
-  hasSecuredKeys: boolean,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const navigate = useNavigate();
@@ -226,7 +224,7 @@ export function useThreadHandoffBannerItem(
         icon: <TriangleAlertIcon />,
         title: gt`Could not move to ${{ machine }}`,
         description: handoff.lastError,
-        ...(canMove && !(handoff.waitForPrompt && hasSecuredKeys)
+        ...(canMove
           ? {
               actions: (
                 <Button

@@ -88,6 +88,11 @@ function ThreadHandoffDialog({
   const hostLabel = useEnvironmentLabel(threadRef.environmentId);
   const shell = useThreadShell(threadRef);
   const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
+  const draftBlocker = useComposerDraftStore((store) =>
+    waitForPrompt
+      ? machineSwitchDraftBlocker(store.getComposerDraft(threadRef)?.prompt ?? "", m)
+      : null,
+  );
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: threadRef.environmentId,
@@ -273,6 +278,11 @@ function ThreadHandoffDialog({
               <StillWorking />
             </p>
           ) : null}
+          {draftBlocker !== null ? (
+            <p role="alert" className="mt-3 text-destructive text-sm">
+              {draftBlocker}
+            </p>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -287,6 +297,7 @@ function ThreadHandoffDialog({
             disabled={
               !connected.includes(threadRef.environmentId) ||
               waitsForWork ||
+              draftBlocker !== null ||
               chosen === undefined ||
               (needsProject && !project.projectId && !project.clone)
             }
