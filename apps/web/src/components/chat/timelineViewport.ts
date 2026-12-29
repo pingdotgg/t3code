@@ -262,7 +262,7 @@ export function attachTimelineViewport(
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
   view.addEventListener("touchend", releaseTouch, true);
   view.addEventListener("touchcancel", releaseTouch, true);
-  view.addEventListener("blur", releaseMouse, true);
+  view.addEventListener("blur", releaseMouse);
   view.addEventListener("pointerup", releaseMouse, true);
   view.addEventListener("pointerdown", cancelMiddleScroll, true);
   view.addEventListener("pointercancel", cancelMiddleScroll, true);
@@ -302,7 +302,7 @@ export function attachTimelineViewport(
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
       view.removeEventListener("touchend", releaseTouch, true);
       view.removeEventListener("touchcancel", releaseTouch, true);
-      view.removeEventListener("blur", releaseMouse, true);
+      view.removeEventListener("blur", releaseMouse);
       view.removeEventListener("pointerup", releaseMouse, true);
       view.removeEventListener("pointerdown", cancelMiddleScroll, true);
       view.removeEventListener("pointercancel", cancelMiddleScroll, true);

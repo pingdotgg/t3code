@@ -686,10 +686,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
     const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
-      if (replacesHistory) {
-        snapshotGeneration += 1;
-        dropHeldPage();
-      }
+      if (replacesHistory) snapshotGeneration += 1;
       const history =
         options?.history !== undefined
           ? options.history.loading
@@ -698,6 +695,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           : options?.resetHistory === true
             ? EMPTY_THREAD_HISTORY_META
             : previous.history;
+      if (replacesHistory) dropHeldPage();
       // An error from before the first load is over once the thread loads.
       const error = Option.isNone(previous.data) ? Option.none<ThreadSyncError>() : previous.error;
       return {
@@ -1756,7 +1754,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       : latest.history,
             }))
           : Effect.void,
-    ).pipe(Effect.ensuring(Effect.sync(releaseAhead)));
+    );
   });
 
   // A cached item can stay running after the server finished it, and no event will ever

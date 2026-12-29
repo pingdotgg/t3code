@@ -1294,14 +1294,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const historyError = historyControls?.error ?? null;
   const historyGapsSignature =
     historyControls?.gaps?.map((gap) => `${gap.seamItemId}:${gap.ordinal}`).join(",") ?? "";
+  const nextHoldAtRef = useRef(0);
   const holdEarlierHistory = useStableCallback(() => {
-    if (
-      historyControls?.hasMoreHistory &&
-      !historyControls.loading &&
-      historyControls.error === null
-    ) {
-      historyControls.onHoldEarlier?.();
-    }
+    if (!historyHasMore || historyLoading || historyError !== null) return;
+    // A fast failure must not turn one trackpad gesture into a request per frame.
+    const now = performance.now();
+    if (now < nextHoldAtRef.current) return;
+    nextHoldAtRef.current = now + 1_000;
+    historyControls?.onHoldEarlier?.();
   });
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
@@ -1327,6 +1327,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }) => {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
+        nextHoldAtRef.current = 0;
         cancelAutoLoadSettleFrame();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",

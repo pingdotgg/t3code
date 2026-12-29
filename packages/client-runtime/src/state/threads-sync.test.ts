@@ -358,6 +358,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       return Context.get(context, EnvironmentThreads.EnvironmentThreads);
     }),
     backgroundSaves,
+    prepared,
     inputs,
     observed,
     latest,
@@ -370,7 +371,6 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastAcceptCompactTurnItems,
     supervisorState,
     supervisorSession,
-    prepared,
     savedThreads,
     removedThreads,
     wakeups,
