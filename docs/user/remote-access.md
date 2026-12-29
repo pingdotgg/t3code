@@ -79,6 +79,10 @@ In the desktop app, open **Settings → Environments → Add environment → SSH
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `t3 auth session revoke <id>`.
 - If you open the T3 Code app on the host itself while a server started over SSH uses the host's default T3 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer T3 Code version is left running, and the app explains how to stop it.
 
+### Open remote projects in Winc
+
+Install [Winc](https://winc.si) on the desktop, turn on its **SSH Remote** module, and choose **Winc** from **Open in editor** while connected to an SSH environment. T3 Code detects `winc` on `PATH`, the macOS `winc.app` bundle, Winc's standard Windows installer directories (`%LOCALAPPDATA%\Programs\winc` and `%ProgramFiles%\winc`), or the standard Linux binary directories. It then launches your local Winc with the remote SSH target. If you use a portable ZIP or AppImage that is not on `PATH`, add its `winc` launcher to `PATH` first. Winc handles the SSH connection, credentials, and its remote server. This requires the desktop app; web and mobile clients cannot launch a desktop editor.
+
 ## Browser on a remote environment
 
 Browser tabs belong to the host environment so you and your agents share them from any device.

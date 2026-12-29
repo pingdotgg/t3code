@@ -1,4 +1,4 @@
-import type { EDITORS } from "@t3tools/contracts/editor";
+import type { EDITORS, RemoteEditorLaunchInput } from "@t3tools/contracts/editor";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -31,6 +31,7 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
   zed: ["Zed", "Zed Preview", "Zed Nightly", "Zed Dev"],
+  winc: ["winc", "Winc"],
 };
 
 // Prefix-only matches could select Insiders when resolving stable VS Code.
@@ -103,6 +104,170 @@ const resolveJetBrainsWindowsLauncher = Effect.fn("editor.resolveJetBrainsWindow
   },
 );
 
+const WINC_MAX_AUTHORITY_BYTES = 200;
+const WINC_SSH_NAME_PATTERN = /^[A-Za-z0-9._@-]+$/u;
+const WINC_USERNAME_PATTERN = /^[A-Za-z0-9._-]+$/u;
+const WINC_IPV6_ZONE_PATTERN = /^[A-Za-z0-9._-]+$/u;
+const WINC_PORT_PATTERN = /^[1-9][0-9]{0,4}$/u;
+const WINC_DRIVE_PATH_PATTERN = /^[A-Za-z]:(?:[\\/]|$)/u;
+const WINC_UNC_PATH_PATTERN = /^(?:\\\\|\/\/)/u;
+const WINC_WINDOWS_LAUNCHER_ARGS = ["--launcher"] as const;
+
+const isWincSshName = (value: string): boolean =>
+  value.length > 0 && !value.startsWith("-") && WINC_SSH_NAME_PATTERN.test(value);
+
+const isWincIpv6 = (value: string): boolean => {
+  const zoneSeparator = value.indexOf("%");
+  const address = zoneSeparator === -1 ? value : value.slice(0, zoneSeparator);
+  const zone = zoneSeparator === -1 ? undefined : value.slice(zoneSeparator + 1);
+  if (!address.includes(":") || (zone !== undefined && !WINC_IPV6_ZONE_PATTERN.test(zone))) {
+    return false;
+  }
+  try {
+    return new URL(`http://[${address}]`).protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+
+// Matches Winc's Target::new split: only a colon after the last closing bracket can be a port.
+const splitWincTarget = (value: string) => {
+  const bracketEnd = value.lastIndexOf("]") + 1;
+  const rest = value.slice(bracketEnd);
+  const portSeparator = rest.indexOf(":");
+  if (portSeparator === -1) return { host: value, port: undefined };
+  return {
+    host: value.slice(0, bracketEnd + portSeparator),
+    port: rest.slice(portSeparator + 1),
+  };
+};
+
+const isWincSshHost = (value: string): boolean => {
+  const bracket = value.indexOf("[");
+  if (bracket === -1) return isWincSshName(value);
+  const user = value.slice(0, bracket);
+  const address = value.slice(bracket + 1);
+  return (
+    (user === "" || (user.endsWith("@") && isWincSshName(user))) &&
+    address.endsWith("]") &&
+    isWincIpv6(address.slice(0, -1))
+  );
+};
+
+const isWincSshTarget = (value: string): boolean => {
+  const { host, port } = splitWincTarget(value);
+  return (
+    isWincSshHost(host) &&
+    (port === undefined || (WINC_PORT_PATTERN.test(port) && Number(port) <= 65_535))
+  );
+};
+
+const normalizeWincAuthority = (rawHost: string, rawUsername?: string): string | undefined => {
+  const host = rawHost.trim();
+  const username = rawUsername?.trim();
+  if (
+    host.length === 0 ||
+    (username !== undefined &&
+      (username.includes("@") ||
+        !WINC_USERNAME_PATTERN.test(username) ||
+        !isWincSshName(username) ||
+        host.includes("@")))
+  ) {
+    return undefined;
+  }
+  // Winc's ssh URL parser decodes %25 before Target::new validates the authority.
+  const decodedHost = host.replaceAll("%25", "%");
+  const normalizedHost = isWincIpv6(decodedHost) ? `[${decodedHost}]` : decodedHost;
+  const authority = username === undefined ? normalizedHost : `${username}@${normalizedHost}`;
+  if (
+    new TextEncoder().encode(authority).length > WINC_MAX_AUTHORITY_BYTES ||
+    !isWincSshTarget(authority)
+  ) {
+    return undefined;
+  }
+  return authority.replaceAll("%", "%25");
+};
+
+const toWincRemotePath = (absolutePath: string): string | undefined => {
+  if (WINC_DRIVE_PATH_PATTERN.test(absolutePath)) {
+    return `/${absolutePath[0]!.toUpperCase()}:${absolutePath.slice(2).replaceAll("\\", "/")}`;
+  }
+  if (WINC_UNC_PATH_PATTERN.test(absolutePath)) {
+    const [server = "", share = "", ...rest] = absolutePath
+      .slice(2)
+      .replaceAll("\\", "/")
+      .split("/");
+    if (
+      server.length === 0 ||
+      share.length === 0 ||
+      server === "." ||
+      server === ".." ||
+      server === "?" ||
+      share === "." ||
+      share === ".."
+    ) {
+      return undefined;
+    }
+    return ["", "UNC", server, share, ...rest.filter((segment) => segment.length > 0)].join("/");
+  }
+  return absolutePath.startsWith("/") ? absolutePath : `/${absolutePath}`;
+};
+
+// Match Winc's own URL path encoder: only unreserved URL characters and `/` stay literal.
+const encodeWincPath = (path: string): string => {
+  let encoded = "";
+  for (const byte of new TextEncoder().encode(path)) {
+    const isUnreserved =
+      (byte >= 0x30 && byte <= 0x39) ||
+      (byte >= 0x41 && byte <= 0x5a) ||
+      (byte >= 0x61 && byte <= 0x7a) ||
+      byte === 0x2f ||
+      byte === 0x2d ||
+      byte === 0x2e ||
+      byte === 0x5f ||
+      byte === 0x7e;
+    encoded += isUnreserved
+      ? String.fromCharCode(byte)
+      : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return encoded;
+};
+
+export function buildWincSshTarget(
+  input: Pick<RemoteEditorLaunchInput, "host" | "username" | "absolutePath" | "position">,
+): string | undefined {
+  if (input.absolutePath.length === 0 || input.absolutePath.includes("\0")) return undefined;
+  const authority = normalizeWincAuthority(input.host, input.username);
+  const remotePath = toWincRemotePath(input.absolutePath);
+  if (authority === undefined || remotePath === undefined) return undefined;
+  const line = input.position?.line;
+  const column = input.position?.column;
+  if (line !== undefined && (!Number.isInteger(line) || line < 1)) return undefined;
+  if (column !== undefined && (!Number.isInteger(column) || column < 1)) return undefined;
+  const suffix = line === undefined ? "" : column === undefined ? `:${line}` : `:${line}:${column}`;
+  return `ssh://${authority}${encodeWincPath(remotePath)}${suffix}`;
+}
+
+const resolveWincWindowsLauncher = Effect.fn("editor.resolveWincWindowsLauncher")(function* (
+  command: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const resolved = yield* resolveCommandPath(command, { env });
+  if (resolved === null) return Option.none();
+  if (!/\.(?:cmd|bat)$/iu.test(resolved)) {
+    return Option.some({ command: resolved, baseArgs: WINC_WINDOWS_LAUNCHER_ARGS });
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const executable = path.resolve(path.dirname(resolved), "..", "winc.exe");
+  const exists = yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false));
+  return Option.some(
+    exists
+      ? { command: executable, baseArgs: WINC_WINDOWS_LAUNCHER_ARGS }
+      : { command: resolved, baseArgs: [] },
+  );
+});
+
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
   editor: Editor,
   env: NodeJS.ProcessEnv,
@@ -142,6 +307,11 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
       }
+      if (platform === "win32" && editor.id === "winc") {
+        const launcher = yield* resolveWincWindowsLauncher(command, env);
+        if (Option.isSome(launcher)) return launcher;
+        continue;
+      }
       if (platform === "win32" && editor.launchStyle === "line-column") {
         const launcher = yield* resolveJetBrainsWindowsLauncher(command, env);
         if (launcher !== null) return Option.some({ command: launcher, baseArgs });
@@ -174,8 +344,14 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
-          ...(jetbrains || editor.id === "zed"
-            ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
+          ...(jetbrains || editor.id === "zed" || editor.id === "winc"
+            ? [
+                path.join(
+                  contents,
+                  "MacOS",
+                  editor.id === "winc" ? "winc" : editor.id === "zed" ? "cli" : command,
+                ),
+              ]
             : [
                 path.join(contents, "Resources/app/bin", command),
                 path.join(contents, "Resources/app/bin/code"),
@@ -207,7 +383,14 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         (root): root is string => !!root,
       ),
     ];
-    if (jetbrains) {
+    if (editor.id === "winc") {
+      for (const root of roots) {
+        for (const name of names) {
+          candidates.push(path.join(root, name, "winc.exe"));
+          candidates.push(path.join(root, name, "bin", "winc.cmd"));
+        }
+      }
+    } else if (jetbrains) {
       if (env.LOCALAPPDATA) {
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
         candidates.push(path.join(toolbox.dir, `${command}.cmd`));
@@ -306,12 +489,15 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         rejected.add(resolved);
         continue;
       }
+      const resolvedCommand = resolved === matches[0] ? candidate : resolved;
       return Option.some({
-        command: resolved === matches[0] ? candidate : resolved,
+        command: resolvedCommand,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(resolved)))
-            ? []
-            : baseArgs,
+          editor.id === "winc" && platform === "win32" && /\.exe$/iu.test(resolvedCommand)
+            ? WINC_WINDOWS_LAUNCHER_ARGS
+            : editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(resolved)))
+              ? []
+              : baseArgs,
       });
     }
   }

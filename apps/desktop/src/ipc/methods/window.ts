@@ -1,4 +1,9 @@
-import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
+import {
+  EDITORS,
+  EditorId,
+  REMOTE_CAPABLE_EDITOR_IDS,
+  RemoteEditorLaunchInput,
+} from "@t3tools/contracts/editor";
 import {
   ContextMenuItemSchema,
   ContextMenuSource,
@@ -49,6 +54,7 @@ import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
+import { launchRemoteEditor } from "../../editor/DesktopRemoteEditor.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
@@ -455,6 +461,15 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openExternal")(function* (url) {
     const shell = yield* ElectronShell.ElectronShell;
     return yield* shell.openExternal(url);
+  }),
+});
+
+export const openRemoteEditor = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.OPEN_REMOTE_EDITOR_CHANNEL,
+  payload: RemoteEditorLaunchInput,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.openRemoteEditor")(function* (input) {
+    return yield* launchRemoteEditor(input).pipe(Effect.catchCause(() => Effect.succeed(false)));
   }),
 });
 

@@ -9,13 +9,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render as renderUi } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import type { RemoteOpenState } from "../../remoteOpen";
+import { toastManager } from "../ui/toast";
 
 const state = vi.hoisted(() => ({
   allowed: new Set<string>(),
   remote: { mode: "local-exec" } as RemoteOpenState,
   clientEditors: ["vscode"] as readonly EditorId[],
   run: vi.fn(),
-  openUrl: vi.fn(),
+  openRemoteTarget: vi.fn(),
   setPreferred: vi.fn(),
   markHintSeen: vi.fn(),
   listeners: new Set<() => void>(),
@@ -76,7 +77,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   useRemoteOpenState: () => state.remote,
   useRemoteCapableEditors: () => state.clientEditors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
-  openRemoteEditorUrl: state.openUrl,
+  openRemoteEditorTarget: state.openRemoteTarget,
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
@@ -95,7 +96,7 @@ async function setup() {
   state.remote = { mode: "local-exec" };
   state.clientEditors = editors;
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  state.openUrl.mockReset().mockResolvedValue(true);
+  state.openRemoteTarget.mockReset().mockResolvedValue(true);
   state.setPreferred.mockReset();
   state.markHintSeen.mockReset();
   state.listeners.clear();
@@ -201,6 +202,74 @@ describe("host editor access", () => {
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+  });
+});
+
+describe("remote Winc", () => {
+  it("opens the remote project through the desktop target", async () => {
+    await using fixture = await setup();
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+    };
+    state.clientEditors = ["winc"];
+    const { renderPicker, primaryButton, click } = fixture;
+
+    await renderPicker(["winc"]);
+    await click(primaryButton());
+
+    expect(state.openRemoteTarget).toHaveBeenCalledWith({
+      editor: "winc",
+      host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+      absolutePath: "/work/project",
+      isFile: false,
+    });
+    expect(state.markHintSeen).toHaveBeenCalled();
+    expect(state.setPreferred).toHaveBeenCalledWith("winc");
+  });
+
+  it("shows an error when remote Winc cannot launch", async () => {
+    await using fixture = await setup();
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+    };
+    state.clientEditors = ["winc"];
+    state.openRemoteTarget.mockResolvedValueOnce(false);
+    const addToast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    const { renderPicker, primaryButton, click } = fixture;
+
+    await renderPicker(["winc"]);
+    await click(primaryButton());
+
+    expect(addToast).toHaveBeenCalledWith({
+      type: "error",
+      title: "Could not open in Winc",
+      description: "/work/project",
+    });
+    expect(state.markHintSeen).not.toHaveBeenCalled();
+    addToast.mockRestore();
+  });
+
+  it("opens remote Winc through the favorite-editor shortcut", async () => {
+    await using fixture = await setup();
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+    };
+    state.clientEditors = ["winc"];
+    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
+
+    await act(async () => screen.rerender(<FavoriteEditorFallback openInCwd="/work/project" />));
+    const event = await pressOpenFavorite();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(state.openRemoteTarget).toHaveBeenCalledWith({
+      editor: "winc",
+      host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+      absolutePath: "/work/project",
+      isFile: false,
+    });
   });
 });
 

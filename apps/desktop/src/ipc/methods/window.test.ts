@@ -2,13 +2,17 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { buildWincSshTarget } from "@t3tools/shared/editor";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -36,6 +40,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
+  openRemoteEditor,
   pickFolder,
   probeRemoteEditors,
   readMedia,
@@ -506,12 +511,16 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-editors-" });
-      for (const app of ["Cursor", "Visual Studio Code", "WebStorm"]) {
+      for (const app of ["Cursor", "Visual Studio Code", "WebStorm", "winc"]) {
         const executable = path.join(
           home,
           "Applications",
           `${app}.app`,
-          app === "WebStorm" ? "Contents/MacOS/webstorm" : "Contents/Resources/app/bin/code",
+          app === "WebStorm"
+            ? "Contents/MacOS/webstorm"
+            : app === "winc"
+              ? "Contents/MacOS/winc"
+              : "Contents/Resources/app/bin/code",
         );
         yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
         yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -527,5 +536,172 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "cursor");
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");
+      assert.include(editors, "winc");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const makeRemoteEditorSpawner = (spawned: ChildProcess.StandardCommand[]) =>
+  ChildProcessSpawner.make((command) => {
+    if (command._tag === "StandardCommand") spawned.push(command);
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        stdout: Stream.empty,
+        stderr: Stream.empty,
+        all: Stream.empty,
+        stdin: Sink.drain,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+      }),
+    );
+  });
+
+it.effect("launches remote Winc through the desktop IPC", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-winc-" });
+    const bin = path.join(home, "bin");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    const winc = path.join(bin, "winc");
+    yield* fs.writeFileString(winc, "#!/bin/sh\n");
+    yield* fs.chmod(winc, 0o755);
+    const env = { HOME: home, PATH: bin };
+    const spawned: ChildProcess.StandardCommand[] = [];
+    const spawner = makeRemoteEditorSpawner(spawned);
+
+    const launched = yield* openRemoteEditor
+      .handler({
+        editor: "winc",
+        host: "oci-vibe",
+        username: "ubuntu",
+        absolutePath: "/home/ubuntu/workspace/t3code",
+        position: { line: 12, column: 5 },
+      })
+      .pipe(
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+    assert.isTrue(launched);
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0]!.command, "winc");
+    assert.deepEqual(spawned[0]!.args, ["ssh://ubuntu@oci-vibe/home/ubuntu/workspace/t3code:12:5"]);
+    assert.isTrue(spawned[0]!.options.windowsHide);
+
+    const rejected = yield* openRemoteEditor
+      .handler({
+        editor: "vscode",
+        host: "oci-vibe",
+        absolutePath: "/home/ubuntu/workspace/t3code",
+      })
+      .pipe(
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+    assert.isFalse(rejected);
+    assert.equal(spawned.length, 1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+describe("buildWincSshTarget", () => {
+  it("encodes Windows remote paths, IPv6 hosts, ports, and positions", () => {
+    assert.equal(
+      buildWincSshTarget({
+        host: "devbox:2222",
+        username: "me",
+        absolutePath: "C:\\Users\\me\\a b.ts",
+        position: { line: 12, column: 5 },
+      }),
+      "ssh://me@devbox:2222/C%3A/Users/me/a%20b.ts:12:5",
+    );
+    assert.equal(
+      buildWincSshTarget({
+        host: "fe80::1%eth0",
+        absolutePath: "/srv/a:b#c",
+      }),
+      "ssh://[fe80::1%25eth0]/srv/a%3Ab%23c",
+    );
+    assert.equal(
+      buildWincSshTarget({
+        host: "::ffff:192.0.2.1",
+        absolutePath: "/srv/project",
+      }),
+      "ssh://[::ffff:192.0.2.1]/srv/project",
+    );
+    assert.equal(
+      buildWincSshTarget({
+        host: "123:22",
+        absolutePath: "/srv/project",
+      }),
+      "ssh://123:22/srv/project",
+    );
+    assert.equal(
+      buildWincSshTarget({
+        host: "user@[::1]:2222",
+        absolutePath: "//files/team/a b.ts",
+      }),
+      "ssh://user@[::1]:2222/UNC/files/team/a%20b.ts",
+    );
+    assert.equal(
+      buildWincSshTarget({
+        host: "devbox:65535",
+        absolutePath: "\\\\files\\team\\a.ts",
+      }),
+      "ssh://devbox:65535/UNC/files/team/a.ts",
+    );
+  });
+
+  it("rejects invalid hosts, usernames, and Windows device paths", () => {
+    assert.isUndefined(
+      buildWincSshTarget({
+        host: "-oProxyCommand=calc",
+        absolutePath: "/srv/project",
+      }),
+    );
+    assert.isUndefined(
+      buildWincSshTarget({
+        host: "devbox",
+        username: "-oProxyCommand=calc",
+        absolutePath: "/srv/project",
+      }),
+    );
+    assert.isUndefined(
+      buildWincSshTarget({
+        host: "devbox",
+        absolutePath: "\\\\?\\C:\\Users\\me\\project",
+      }),
+    );
+    for (const host of [
+      "devbox:abc",
+      "devbox:0",
+      "devbox:022",
+      "devbox:65536",
+      "[::1]:",
+      "[::1]:99999",
+      "[::1]22",
+      "[::1",
+      "[cafe]",
+      "x[::1]",
+      "foo%bar",
+      "a".repeat(201),
+    ]) {
+      assert.isUndefined(buildWincSshTarget({ host, absolutePath: "/srv/project" }), host);
+    }
+    for (const absolutePath of [
+      "//?/C:/Users/me/project",
+      "//./PIPE/foo",
+      "//../share/project",
+      "\\\\?\\UNC\\server\\share\\project",
+      "\\\\server",
+    ]) {
+      assert.isUndefined(buildWincSshTarget({ host: "devbox", absolutePath }), absolutePath);
+    }
+  });
+});

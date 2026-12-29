@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, EditorId } from "@t3tools/contracts/editor";
-import { T, useGT, useMessages } from "gt-react";
+import { EditorId, remoteLaunchKindForEditor } from "@t3tools/contracts/editor";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
@@ -12,7 +12,7 @@ import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
-  openRemoteEditorUrl,
+  openRemoteEditorTarget,
   useRemoteCapableEditors,
   useRemoteOpenHint,
   useRemoteOpenState,
@@ -23,6 +23,7 @@ import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 import { Group, GroupSeparator } from "../ui/group";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
@@ -108,17 +109,25 @@ export const OpenInPicker = memo(function OpenInPicker({
     if (!editor || isEditorUnavailable(editor)) return false;
     if (remote.mode === "remote-unavailable") return false;
     if (remote.mode === "remote-links") {
-      const url = buildRemoteOpenUrl({
+      const launchKind = remoteLaunchKindForEditor(editor);
+      if (launchKind === undefined) return false;
+      const opened = await openRemoteEditorTarget({
         editor,
-        ...remote.host,
+        host: remote.host,
         absolutePath: openInCwd,
         isFile: openInCwdIsFile,
       });
-      if (url === undefined) return false;
-      // Only record hint-seen/preferred when the shell actually accepted
-      // the URL (an older desktop build can refuse the editor scheme).
-      const opened = await openRemoteEditorUrl(url);
-      if (!opened) return false;
+      if (!opened) {
+        if (launchKind === "desktop") {
+          const label = editorLabelForPlatform(editor, navigator.platform, messages);
+          toastManager.add({
+            type: "error",
+            title: messages(msg`Could not open in ${{ editor: label }}`),
+            description: openInCwd,
+          });
+        }
+        return false;
+      }
       markRemoteHintSeen();
       setPreferredEditor(editor);
       return true;

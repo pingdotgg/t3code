@@ -35,6 +35,21 @@
       ]
     },
     {
+      "bundles": ["desktop", "web"],
+      "license": "GPL-3.0-or-later",
+      "name": "Winc app logo",
+      "sourceUrl": "https://github.com/DEEIX-AI/winc/blob/61474450034cfaf8ebfa6b7f98eb01d110af77c8/crates/winc-app/assets/icon.svg",
+      "generatedNotices": [
+        {
+          "licenseId": "GPL-3.0-or-later",
+          "copyrights": ["Copyright 2026 Chenyme and DEEIX AI"],
+          "preamble": [
+            "The Winc app logo in apps/web/src/components/Icons.tsx is copied from DEEIX-AI/winc and used under the GNU General Public License, version 3 or later."
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["assets", "desktop", "web"],
       "license": "CC0-1.0",
       "name": "Notification Sound 1 by deadrobotmusic",

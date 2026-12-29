@@ -11,6 +11,7 @@ type EditorDefinition = {
   readonly baseArgs?: readonly string[];
   readonly launchStyle: EditorLaunchStyle;
   readonly remoteScheme?: string;
+  readonly remoteLaunch?: "desktop";
   readonly jetbrainsProductCode?: string;
 };
 
@@ -147,10 +148,32 @@ export const EDITORS = [
   },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
+  {
+    id: "winc",
+    label: "Winc",
+    commands: ["winc"],
+    launchStyle: "direct-path",
+    remoteLaunch: "desktop",
+  },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
 export type EditorId = typeof EditorId.Type;
+
+export const EditorPosition = Schema.Struct({
+  line: Schema.optional(PositiveInt),
+  column: Schema.optional(PositiveInt),
+});
+export type EditorPosition = typeof EditorPosition.Type;
+
+export const RemoteEditorLaunchInput = Schema.Struct({
+  editor: EditorId,
+  host: TrimmedNonEmptyString,
+  username: Schema.optionalKey(TrimmedNonEmptyString),
+  absolutePath: Schema.NonEmptyString,
+  position: Schema.optionalKey(EditorPosition),
+});
+export type RemoteEditorLaunchInput = typeof RemoteEditorLaunchInput.Type;
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
@@ -160,12 +183,7 @@ export const LaunchEditorInput = Schema.Struct({
   cwd: Schema.NonEmptyString,
   editor: EditorId,
   /** When present, cwd is an exact path; {} opens it without a position. Omit for diagnostic suffix parsing. */
-  position: Schema.optional(
-    Schema.Struct({
-      line: Schema.optional(PositiveInt),
-      column: Schema.optional(PositiveInt),
-    }),
-  ),
+  position: Schema.optional(EditorPosition),
   /** Workspace the target belongs to; JetBrains IDEs open positioned files in this project. */
   projectRoot: Schema.optional(TrimmedNonEmptyString),
   /** Only for file-manager; requires the server's shellRevealInFileManager capability. */
@@ -177,12 +195,22 @@ const remoteSchemeOf = (editor: EditorDefinition): string | undefined =>
   editor.remoteScheme ?? (editor.jetbrainsProductCode === undefined ? undefined : "jetbrains");
 
 export const REMOTE_CAPABLE_EDITOR_IDS: ReadonlyArray<EditorId> = EDITORS.flatMap((editor) =>
-  remoteSchemeOf(editor) !== undefined ? [editor.id] : [],
+  remoteSchemeOf(editor) !== undefined ||
+  ("remoteLaunch" in editor && editor.remoteLaunch === "desktop")
+    ? [editor.id]
+    : [],
 );
 
 export const remoteSchemeForEditor = (id: EditorId): string | undefined => {
   const editor = EDITORS.find((candidate) => candidate.id === id);
   return editor === undefined ? undefined : remoteSchemeOf(editor);
+};
+
+export const remoteLaunchKindForEditor = (id: EditorId): "url" | "desktop" | undefined => {
+  const editor = EDITORS.find((candidate) => candidate.id === id);
+  if (editor === undefined) return undefined;
+  if ("remoteLaunch" in editor && editor.remoteLaunch === "desktop") return "desktop";
+  return remoteSchemeOf(editor) === undefined ? undefined : "url";
 };
 
 // `goto` editors share VS Code's `file:line:col` addressing, so their remote schemes also open

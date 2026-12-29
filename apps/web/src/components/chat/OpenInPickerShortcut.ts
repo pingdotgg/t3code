@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, type EditorId } from "@t3tools/contracts/editor";
+import { remoteLaunchKindForEditor, type EditorId } from "@t3tools/contracts/editor";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
@@ -10,10 +10,15 @@ import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 
 import { announce } from "../../lib/announce";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
+import {
+  openRemoteEditorTarget,
+  useRemoteCapableEditors,
+  useRemoteOpenState,
+} from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { toastManager } from "../ui/toast";
 
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
 export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
@@ -48,12 +53,14 @@ export function useOpenFavoriteEditorShortcut({
   keybindings,
   availableEditors,
   openInCwd,
+  openInCwdIsFile = false,
 }: {
   enabled: boolean;
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
+  openInCwdIsFile?: boolean;
 }) {
   const m = useMessages();
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
@@ -81,14 +88,25 @@ export function useOpenFavoriteEditorShortcut({
       event.preventDefault();
       const label = editorLabelForPlatform(preferredEditor, navigator.platform, m);
       if (remote.mode === "remote-links") {
-        const url = buildRemoteOpenUrl({
+        const launchKind = remoteLaunchKindForEditor(preferredEditor);
+        if (launchKind === undefined) return;
+        void openRemoteEditorTarget({
           editor: preferredEditor,
-          ...remote.host,
+          host: remote.host,
           absolutePath: openInCwd,
-        });
-        if (url === undefined) return;
-        void openRemoteEditorUrl(url).then((opened) => {
-          if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
+          isFile: openInCwdIsFile,
+        }).then((opened) => {
+          if (opened) {
+            announce(m(msg`Opened in ${{ editor: label }}`));
+            return;
+          }
+          if (launchKind === "desktop") {
+            toastManager.add({
+              type: "error",
+              title: m(msg`Could not open in ${{ editor: label }}`),
+              description: openInCwd,
+            });
+          }
         });
         return;
       }
@@ -112,6 +130,7 @@ export function useOpenFavoriteEditorShortcut({
     environmentId,
     keybindings,
     openInCwd,
+    openInCwdIsFile,
     openInEditorMutation,
     preferredEditor,
     remote,

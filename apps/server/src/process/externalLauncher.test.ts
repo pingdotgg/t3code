@@ -483,6 +483,46 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("opens folders and positioned files in Winc", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-project-" });
+    const executable = path.join(binDir, "winc");
+    yield* fileSystem.writeFileString(executable, "#!/bin/sh\n");
+    yield* fileSystem.chmod(executable, 0o755);
+    const file = path.join(project, "file.ts");
+    yield* fileSystem.writeFileString(file, "export {};\n");
+
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({ editor: "winc", cwd: project });
+      yield* launcher.launchEditor({
+        editor: "winc",
+        cwd: file,
+        position: { line: 5, column: 3 },
+      });
+      yield* launcher.launchEditor({ editor: "winc", cwd: file, position: {} });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { PATH: binDir, DISPLAY: ":0" },
+          onSpawn: (command) => spawned.push(command),
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, { PATH: binDir, DISPLAY: ":0" }),
+    );
+
+    assert.deepEqual(
+      spawned.map((command) => command.args),
+      [[project], [`${file}:5:3`], [file]],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 // Windows drive letters cannot resolve the POSIX editor stub.
 it.effect.skipIf(windowsHost)(
   "a Linux editor launch without a display takes the desktop session's display from the systemd user manager",
@@ -1474,6 +1514,43 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("discovers and launches Winc from its macOS app bundle", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-winc-" });
+    const executable = path.join(home, "Applications/winc.app/Contents/MacOS/winc");
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "winc");
+      yield* launcher.launchEditor({
+        editor: "winc",
+        cwd: "/workspace/file.ts",
+        position: { line: 12, column: 4 },
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { HOME: home, PATH: path.join(home, "empty") },
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
+
+    assert.ok(spawned);
+    assert.equal(spawned.command, executable);
+    assert.deepEqual(spawned.args, ["/workspace/file.ts:12:4"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1763,6 +1840,100 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
     assert.deepEqual(
       Option.map(resolved, ({ command }) => command),
       Option.some(path.join(bin, "idea64.exe")),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("opens Windows Winc through the install-root executable with --launcher", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-winc-win-" });
+    const install = path.join(home, "Programs", "winc");
+    const bin = path.join(install, "bin");
+    const executable = path.join(install, "winc.exe");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(executable, "");
+    yield* fs.writeFileString(path.join(bin, "winc.cmd"), "@echo off\r\n");
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({
+        editor: "winc",
+        cwd: "C:\\workspace\\file.ts",
+        position: { line: 7, column: 2 },
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "win32",
+          env: {
+            LOCALAPPDATA: home,
+            PATH: bin,
+            PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          },
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
+    assert.ok(spawned);
+    assert.equal(spawned.command, executable);
+    assert.deepEqual(spawned.args, ["--launcher", "C:\\workspace\\file.ts:7:2"]);
+    assert.isFalse(spawned.options.shell);
+    assert.isTrue(spawned.options.windowsHide);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("hides the Windows Winc .cmd fallback when no install-root executable exists", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-winc-win-cmd-" });
+    const bin = path.join(home, "bin");
+    const command = path.join(bin, "winc.cmd");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(command, "@echo off\r\n");
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({ editor: "winc", cwd: "C:\\workspace\\file.ts" });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "win32",
+          env: { PATH: bin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+          onSpawn: (child) => {
+            spawned = child;
+          },
+        }),
+      ),
+    );
+    assert.ok(spawned);
+    assert.include(spawned.command, command);
+    assert.isTrue(spawned.options.shell);
+    assert.isTrue(spawned.options.windowsHide);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("discovers Winc in its standard Windows installer directory without PATH", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-winc-win-install-" });
+    const executable = path.join(home, "Programs", "winc", "winc.exe");
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "");
+    const editor = EDITORS.find((editor) => editor.id === "winc")!;
+    const resolved = yield* resolveEditorCommand(editor, {
+      LOCALAPPDATA: home,
+      PATH: "",
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+    assert.deepEqual(
+      resolved,
+      Option.some({ command: executable, baseArgs: ["--launcher"] as const }),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

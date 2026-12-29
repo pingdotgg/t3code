@@ -1,6 +1,6 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t3tools/contracts/editor";
+import { EDITORS, type EditorId } from "@t3tools/contracts/editor";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
@@ -13,7 +13,7 @@ import { useFileCopy } from "./components/files/useFileCopy";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
-  openRemoteEditorUrl,
+  openRemoteEditorTarget,
   useRemoteCapableEditors,
   useRemoteOpenResolution,
 } from "./remoteOpen";
@@ -164,13 +164,13 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
     if (remoteHost !== null) {
-      const url = buildRemoteOpenUrl({
+      const opened = await openRemoteEditorTarget({
         editor,
-        ...remoteHost,
+        host: remoteHost,
         absolutePath,
         isFile: target.isDirectory !== true,
       });
-      if (url !== undefined && (await openRemoteEditorUrl(url))) return;
+      if (opened) return;
       toastManager.add({
         type: "error",
         title: editorFailureTitle(editor),

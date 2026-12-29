@@ -1324,6 +1324,7 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
       waitForExit: launch.waitForExit ?? false,
       options: {
         detached: launch.detached ?? true,
+        windowsHide: true,
         shell: spawnCommand.shell,
         env: yield* readGraphicalSessionEnv(),
         stdin: "ignore",

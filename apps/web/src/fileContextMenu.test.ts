@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useFileContextMenu } from "./fileContextMenu";
@@ -12,8 +13,9 @@ const state = vi.hoisted(() => ({
     environment: { platform: { os: "linux" } },
   },
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+  clientEditors: ["vscode"] as readonly EditorId[],
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
-  openRemoteEditorUrl: vi.fn(async (_url: string) => true),
+  openRemoteEditorTarget: vi.fn(async () => true),
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -34,8 +36,8 @@ vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInE
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
-  useRemoteCapableEditors: () => ["vscode"],
-  openRemoteEditorUrl: state.openRemoteEditorUrl,
+  useRemoteCapableEditors: () => state.clientEditors,
+  openRemoteEditorTarget: state.openRemoteEditorTarget,
 }));
 
 const BASE_TARGET = {
@@ -60,12 +62,13 @@ describe("useFileContextMenu", () => {
   });
 
   it("opens files over SSH remote links instead of on the server host", async () => {
+    state.clientEditors = ["vscode"];
     state.remoteOpen = {
       state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "me" } },
       isResolved: true,
     };
     state.openInEditor.mockClear();
-    state.openRemoteEditorUrl.mockClear();
+    state.openRemoteEditorTarget.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
     expect(menu.buildItems(BASE_TARGET)).toEqual([
@@ -79,10 +82,55 @@ describe("useFileContextMenu", () => {
     await menu.activate("editor:vscode", BASE_TARGET);
     await menu.activate("editor:vscode", { ...BASE_TARGET, filePath: "src", isDirectory: true });
     expect(state.openInEditor).not.toHaveBeenCalled();
-    expect(state.openRemoteEditorUrl.mock.calls).toEqual([
-      ["vscode://vscode-remote/ssh-remote+me%40box/workspace/project/src/index.ts:1:1"],
-      ["vscode://vscode-remote/ssh-remote+me%40box/workspace/project/src?windowId=_blank"],
+    expect(state.openRemoteEditorTarget.mock.calls).toEqual([
+      [
+        {
+          editor: "vscode",
+          host: { kind: "ssh-alias", host: "box", username: "me" },
+          absolutePath: "/workspace/project/src/index.ts",
+          isFile: true,
+        },
+      ],
+      [
+        {
+          editor: "vscode",
+          host: { kind: "ssh-alias", host: "box", username: "me" },
+          absolutePath: "/workspace/project/src",
+          isFile: false,
+        },
+      ],
     ]);
+  });
+
+  it("offers remote Winc through the desktop target", async () => {
+    state.clientEditors = ["winc"];
+    state.remoteOpen = {
+      state: {
+        mode: "remote-links",
+        host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+      },
+      isResolved: true,
+    };
+    state.openInEditor.mockClear();
+    state.openRemoteEditorTarget.mockClear().mockResolvedValue(true);
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    expect(menu.buildItems(BASE_TARGET)).toEqual([
+      {
+        id: "open-with",
+        label: "Open with",
+        children: [{ id: "editor:winc", label: "Winc" }],
+      },
+    ]);
+    await menu.activate("editor:winc", BASE_TARGET);
+
+    expect(state.openInEditor).not.toHaveBeenCalled();
+    expect(state.openRemoteEditorTarget).toHaveBeenCalledWith({
+      editor: "winc",
+      host: { kind: "ssh-alias", host: "oci-vibe", username: "ubuntu" },
+      absolutePath: "/workspace/project/src/index.ts",
+      isFile: true,
+    });
   });
 
   it("opens files on the server host when remote open is local-exec", async () => {

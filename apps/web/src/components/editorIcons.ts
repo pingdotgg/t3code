@@ -14,6 +14,7 @@ import {
   VisualStudioCode,
   VisualStudioCodeInsiders,
   VSCodium,
+  WincIcon,
   Zed,
 } from "./Icons";
 import {
@@ -143,6 +144,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: WebStormIcon,
       value: "webstorm",
+      kind: "brand",
+    },
+    {
+      Icon: WincIcon,
+      value: "winc",
       kind: "brand",
     },
     {

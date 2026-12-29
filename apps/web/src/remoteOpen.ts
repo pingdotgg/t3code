@@ -5,8 +5,12 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  buildRemoteOpenUrl,
   REMOTE_CAPABLE_EDITOR_IDS,
+  remoteLaunchKindForEditor,
+  type EditorPosition,
   type EditorId,
+  type RemoteEditorLaunchInput,
   type RemoteOpenTarget,
 } from "@t3tools/contracts/editor";
 import * as Option from "effect/Option";
@@ -187,7 +191,7 @@ export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */
-export async function openRemoteEditorUrl(url: string): Promise<boolean> {
+async function openRemoteEditorUrl(url: string): Promise<boolean> {
   const bridge = window.desktopBridge;
   if (bridge !== undefined) {
     try {
@@ -198,6 +202,51 @@ export async function openRemoteEditorUrl(url: string): Promise<boolean> {
   }
   window.location.assign(url);
   return true;
+}
+
+interface RemoteEditorOpenRequest {
+  readonly editor: EditorId;
+  readonly host: RemoteOpenHost;
+  readonly absolutePath: string;
+  readonly isFile?: boolean;
+  readonly position?: EditorPosition;
+}
+
+async function openDesktopRemoteEditor(input: RemoteEditorLaunchInput): Promise<boolean> {
+  const bridge = window.desktopBridge;
+  if (bridge?.openRemoteEditor === undefined) return false;
+  try {
+    return await bridge.openRemoteEditor(input);
+  } catch {
+    return false;
+  }
+}
+
+export async function openRemoteEditorTarget(request: RemoteEditorOpenRequest): Promise<boolean> {
+  const host = request.host.host;
+  const username = request.host.username;
+  if (remoteLaunchKindForEditor(request.editor) === "desktop") {
+    // Winc's SSH CLI treats a target without a position as a folder, so file opens need `:1`.
+    const position =
+      request.isFile === true && request.position?.line === undefined
+        ? { ...request.position, line: 1 }
+        : request.position;
+    return openDesktopRemoteEditor({
+      editor: request.editor,
+      host,
+      ...(username === undefined ? {} : { username }),
+      absolutePath: request.absolutePath,
+      ...(position === undefined ? {} : { position }),
+    });
+  }
+  const url = buildRemoteOpenUrl({
+    editor: request.editor,
+    host,
+    ...(username === undefined ? {} : { username }),
+    absolutePath: request.absolutePath,
+    ...(request.isFile === undefined ? {} : { isFile: request.isFile }),
+  });
+  return url === undefined ? false : openRemoteEditorUrl(url);
 }
 
 const REMOTE_OPEN_HINT_KEY = "t3code:remote-open-hint-seen";
