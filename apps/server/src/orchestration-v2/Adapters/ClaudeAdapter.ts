@@ -9172,35 +9172,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        // Once a post-rollback turn writes to the transcript or compacts, the pinned head is
-        // obsolete. Persist the cleared head immediately so a mid-turn server restart cannot
-        // leave the thread pinned to a pre-turn or pre-compaction message.
-        const clearPinnedConversationHead = Effect.fnUntraced(function* (
-          context: ActiveClaudeTurnContext,
-        ) {
-          if (context.input.providerThread.nativeConversationHeadRef === null) return;
-          const clearedInputThread: OrchestrationV2ProviderThread = {
-            ...context.input.providerThread,
-            nativeConversationHeadRef: null,
-          };
-          context.input = {
-            ...context.input,
-            providerThread: clearedInputThread,
-          };
-          const remembered = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
-            context.nativeThreadId,
-          );
-          const baseThread =
-            remembered !== undefined && remembered.id === clearedInputThread.id
-              ? { ...remembered, nativeConversationHeadRef: null }
-              : clearedInputThread;
-          yield* emitProviderThreadRoster({
-            nativeThreadId: context.nativeThreadId,
-            providerThread: baseThread,
-            status: "active",
-          });
-        });
-
         const trackClaudeGoal = Effect.fnUntraced(function* (input: {
           readonly nativeThreadId: string;
           readonly context: ActiveClaudeTurnContext;
@@ -13649,6 +13620,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
+        // Once a post-rollback turn begins generating, writes to the transcript, or compacts,
+        // the pinned head is obsolete. Persist the cleared head immediately so a mid-turn server
+        // restart cannot leave the thread pinned to a pre-turn or pre-compaction message.
+        const clearPinnedConversationHead = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+        ) {
+          if (context.input.providerThread.nativeConversationHeadRef === null) return false;
+          context.input = {
+            ...context.input,
+            providerThread: {
+              ...context.input.providerThread,
+              nativeConversationHeadRef: null,
+            },
+          };
+          yield* emitRosterUpdate(context.nativeThreadId, context);
+          return true;
+        });
+
         const findWorkflowMemberToolCall = Effect.fnUntraced(function* (toolUseId: string) {
           for (const member of (yield* Ref.get(workflowMemberStates)).values()) {
             const toolCall = member.toolCalls.get(toolUseId);
@@ -14443,6 +14432,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const event = message.event;
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
+              if (input.replayed !== true) {
+                yield* clearPinnedConversationHead(context);
+              }
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
@@ -14842,9 +14834,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           // Every trigger discards the conversation, so reset whatever the trigger is.
           if (message.type === "conversation_reset") {
-            if (input.replayed !== true) {
-              yield* clearPinnedConversationHead(context);
-            }
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
@@ -14905,9 +14894,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // A failed or interrupted attempt leaves the retained context in place.
             adoptedCompactions.delete(context.nativeThreadId);
-            if (input.replayed !== true) {
-              yield* clearPinnedConversationHead(context);
-            }
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
@@ -14921,10 +14907,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 budget.committed.bytes -= compacted.bytes;
               }
               budget.compacting = null;
-              yield* persistAttachmentBudget(context.nativeThreadId);
             }
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
+            const clearedHead =
+              input.replayed !== true && (yield* clearPinnedConversationHead(context));
+            if (budget !== undefined && !clearedHead) {
+              yield* persistAttachmentBudget(context.nativeThreadId);
+            }
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             const postTokens = message.compact_metadata.post_tokens;
             const afterTokenCount =
