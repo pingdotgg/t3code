@@ -1,9 +1,9 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   PullRequestOperationError,
   type PullRequestDiffResult,
   type PullRequestSubmitReviewInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
