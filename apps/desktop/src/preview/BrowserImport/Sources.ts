@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/contracts/browserImport";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compareEntryNames, directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -452,28 +452,44 @@ const listSafariProfiles = Effect.fnUntraced(function* (
   return profiles;
 });
 
-const filterProfilesWithCookieDatabase = Effect.fnUntraced(function* (
+const CHROMIUM_INTERNAL_PROFILE_DIRS = new Set(["guest profile", "system profile"]);
+
+const isChromiumUserProfileDirectory = (directory: string): boolean =>
+  isSafeProfileDirectory(directory) &&
+  !CHROMIUM_INTERNAL_PROFILE_DIRS.has(directory.trim().toLowerCase());
+
+const chromiumProfileCollator = new Intl.Collator("en", { numeric: true });
+
+const compareChromiumProfileDirectory = (a: string, b: string): number => {
+  if (a === b) return 0;
+  if (a === "Default") return -1;
+  if (b === "Default") return 1;
+  const order = chromiumProfileCollator.compare(a, b);
+  return order !== 0 ? order : a < b ? -1 : 1;
+};
+
+const deduplicateProfilesByDirectory = (
+  profiles: ReadonlyArray<BrowserImportSourceProfile>,
+): ReadonlyArray<BrowserImportSourceProfile> => {
+  const seen = new Set<string>();
+  return profiles.filter((profile) => {
+    const key = profile.directory.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+const filterProfilesWithCookieDatabase = (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
   profiles: ReadonlyArray<BrowserImportSourceProfile>,
-): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
-  const found = yield* Effect.forEach(profiles, (profile) =>
+) =>
+  Effect.filter(profiles, (profile) =>
     resolveCookieDatabase(definition, context, profile.directory).pipe(
-      Effect.map((database) => (database === undefined ? undefined : profile)),
+      Effect.map((database) => database !== undefined),
     ),
   );
-  return found.filter((profile) => profile !== undefined);
-});
-
-const compareChromiumProfiles = (
-  a: BrowserImportSourceProfile,
-  b: BrowserImportSourceProfile,
-): number => {
-  if (a.directory === b.directory) return 0;
-  if (a.directory === "Default") return -1;
-  if (b.directory === "Default") return 1;
-  return a.directory < b.directory ? -1 : 1;
-};
 
 const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   definition: BrowserImportSourceDefinition,
@@ -503,7 +519,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     const fallbackDirectory =
       context.platform === "linux" ? root : context.path.join(root, "Profiles");
     const scanned = yield* fileSystem.readDirectoryEntries(fallbackDirectory).pipe(
-      Effect.map((entries) => directoryCandidateNames(entries.toSorted(compareEntryNames))),
+      Effect.map((entries) => directoryCandidateNames(entries).toSorted()),
       Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     );
     const fallbackProfiles = scanned.map((entry) => ({
@@ -522,33 +538,38 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     Effect.flatMap(decodeLocalState),
     Effect.map((state) => Object.entries(state.profile?.info_cache ?? {})),
     // Browser metadata is user-writable; reject traversal segments before resolving cookie database paths.
-    Effect.map((entries) => entries.filter(([directory]) => isSafeProfileDirectory(directory))),
     Effect.map((entries) =>
-      entries.map(([directory, info]) => ({
-        directory,
-        name: info.name?.trim() || directory.trim(),
-      })),
+      entries
+        .filter(([directory]) => isChromiumUserProfileDirectory(directory))
+        .map(([directory, info]) => ({
+          directory,
+          name: info.name?.trim() || directory.trim(),
+        })),
     ),
     Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
   );
-
-  const entries = yield* fileSystem.readDirectoryEntries(root).pipe(
-    Effect.map(directoryCandidateNames),
-    Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-  );
-  const candidates = new Map<string, BrowserImportSourceProfile>();
-  for (const profile of declared) {
-    candidates.set(profile.directory, profile);
-  }
-  for (const directory of entries.filter(isSafeProfileDirectory)) {
-    if (!candidates.has(directory)) {
-      candidates.set(directory, { directory, name: directory.trim() });
+  if (declared.length > 0) {
+    const withDatabase = deduplicateProfilesByDirectory(
+      yield* filterProfilesWithCookieDatabase(definition, context, declared),
+    );
+    if (withDatabase.length > 0) {
+      return yield* withCookieCounts(definition, context, withDatabase);
     }
   }
+
+  const scanned = yield* fileSystem.readDirectoryEntries(root).pipe(
+    Effect.map((entries) =>
+      directoryCandidateNames(entries)
+        .filter(isChromiumUserProfileDirectory)
+        .toSorted(compareChromiumProfileDirectory),
+    ),
+    Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+  );
+  const fallbackProfiles = scanned.map((directory) => ({ directory, name: directory.trim() }));
   const withDatabase = yield* filterProfilesWithCookieDatabase(
     definition,
     context,
-    [...candidates.values()].toSorted(compareChromiumProfiles),
+    fallbackProfiles,
   );
   return yield* withCookieCounts(definition, context, withDatabase);
 });
