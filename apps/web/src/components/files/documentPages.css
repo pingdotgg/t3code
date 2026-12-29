@@ -88,6 +88,10 @@ li[data-odf-suffix]::marker {
   content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
     attr(data-odf-suffix) " ";
 }
+/* Chromium's counter() ignores an item's own number, so set the counter from it. */
+li[data-odf-suffix][value] {
+  counter-set: list-item attr(value type(<integer>));
+}
 li[data-odf-format] {
   --odf-counter: decimal;
 }
