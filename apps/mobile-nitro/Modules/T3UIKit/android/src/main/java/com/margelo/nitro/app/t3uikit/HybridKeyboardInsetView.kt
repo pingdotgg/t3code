@@ -277,9 +277,7 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
     viewsAt(x, y).any { it is EditText && (it.canScrollVertically(1) || it.canScrollVertically(-1)) }
 
   private fun isEmptyAt(x: Float, y: Float): Boolean =
-    viewsAt(x, y).none { view ->
-      view.isClickable || view is EditText || (view.tag as? ViewState)?.takesGestures == true
-    }
+    viewsAt(x, y).none { it.isClickable || it is EditText }
 
   /** The views under a point, outermost first. */
   private fun viewsAt(x: Float, y: Float): List<View> {
