@@ -28,13 +28,17 @@
   }
 
   /* An editor is marked on its root, because it redraws text elements whose attributes change. Only
-     its editable text opts out, so chips and the code block frame keep the forced palette. */
+     its text blocks opt out, so chips and the code block frame keep the forced palette. The root
+     itself is not editable during dictation, which must not change this. */
   .ProseMirror[data-broadcast-highlight] {
     forced-color-adjust: auto;
   }
 
   .ProseMirror[data-broadcast-highlight]
-    :is(p, pre, :is(p, pre) *):not([contenteditable="false"], [contenteditable="false"] *) {
+    :is(p, pre, h1, h2, h3, h4, h5, h6, :is(p, pre, h1, h2, h3, h4, h5, h6) *):not(
+      [contenteditable="false"],
+      .ProseMirror [contenteditable="false"] *
+    ) {
     forced-color-adjust: none;
     /* Syntax colors are inline styles. */
     color: CanvasText !important;
