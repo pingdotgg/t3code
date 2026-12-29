@@ -4581,14 +4581,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!dataTransferHasComposerMention(event.dataTransfer.types)) return;
     event.stopPropagation();
     const nextTarget = event.relatedTarget;
-    const viewNode = view.document.defaultView?.Node;
-    if (
-      (nextTarget instanceof Node ||
-        (typeof viewNode === "function" && nextTarget instanceof viewNode)) &&
-      event.currentTarget.contains(nextTarget)
-    ) {
+    if (nextTarget && "nodeType" in nextTarget && event.currentTarget.contains(nextTarget as Node))
       return;
-    }
     setIsDragOverComposer(false);
   };
 
@@ -4599,32 +4593,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const onWindowDragEnd = () => {
       setIsDragOverComposer(false);
     };
-    const listened = new Set<Window>();
-    const syncTargets = () => {
-      const next = new Set<Window>([window, view]);
-      for (const popout of useThreadPopoutStore.getState().popouts) {
-        next.add(popout.window);
-      }
-      for (const target of listened) {
-        if (!next.has(target)) {
-          target.removeEventListener("dragend", onWindowDragEnd);
-          listened.delete(target);
-        }
-      }
-      for (const target of next) {
-        if (!listened.has(target)) {
-          target.addEventListener("dragend", onWindowDragEnd);
-          listened.add(target);
-        }
-      }
+    let targets = new Set<Window>();
+    const clear = () => {
+      for (const target of targets) target.removeEventListener("dragend", onWindowDragEnd);
     };
-    syncTargets();
-    const unsubscribe = useThreadPopoutStore.subscribe(syncTargets);
+    const sync = () => {
+      clear();
+      const { popouts } = useThreadPopoutStore.getState();
+      targets = new Set([window, view, ...popouts.map((popout) => popout.window)]);
+      for (const target of targets) target.addEventListener("dragend", onWindowDragEnd);
+    };
+    sync();
+    const unsubscribe = useThreadPopoutStore.subscribe((next, prev) => {
+      if (next.popouts !== prev.popouts) sync();
+    });
     return () => {
       unsubscribe();
-      for (const target of listened) {
-        target.removeEventListener("dragend", onWindowDragEnd);
-      }
+      clear();
     };
   }, [isDragOverComposer, view]);
   const handleInterruptPrimaryAction = () => {
