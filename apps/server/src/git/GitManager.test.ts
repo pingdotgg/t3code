@@ -5568,15 +5568,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     const cwd = yield* makeTempDir("t3code-git-manager-");
     yield* initRepo(cwd);
     const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    const authenticatedPushes: string[] = [];
     // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
     const server = NodeHttp.createServer((request, response) => {
-      const push = request.url?.startsWith("/fork/web.git/");
+      const path = request.url ?? "";
+      const push = path.startsWith("/fork/web.git/");
       const login = push ? "publisher" : accepted;
       if (request.headers.authorization !== "Basic " + btoa(login + ":secret")) {
         response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
         return;
       }
       if (push) {
+        authenticatedPushes.push(path);
         // Advertise the existing commit so a real push authenticates without uploading a pack.
         const packet = (line: string) => (line.length + 4).toString(16).padStart(4, "0") + line;
         response.setHeader("Content-Type", "application/x-git-receive-pack-advertisement");
@@ -5589,7 +5592,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         return;
       }
       response.end(
-        request.url?.endsWith("/HEAD")
+        path.endsWith("/HEAD")
           ? "ref: refs/heads/feature\n"
           : `${head}\trefs/heads/feature\n${head}\trefs/pull/81/head\n`,
       );
@@ -5609,14 +5612,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     const helper = (login: string) => `!f() { echo username=${login}; echo password=secret; }; f`;
     yield* runGit(cwd, ["config", "credential.helper", ""]);
     yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal")]);
-    return { cwd, url, helper, head };
+    return { cwd, url, helper, head, authenticatedPushes };
   });
 
   it.effect(
     "uses the remote login for worktrees, fetch and pull, and the push URL's login for push",
     () =>
       Effect.gen(function* () {
-        const { cwd, url, helper, head } = yield* authenticatedRemote("work");
+        const { cwd, url, helper, head, authenticatedPushes } = yield* authenticatedRemote("work");
         const git = yield* GitVcsDriver.GitVcsDriver;
         const pushUrl = url.replace("/acme/", "/fork/");
         yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
@@ -5647,6 +5650,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
         expect((yield* runGit(cwd, ["rev-parse", "origin/feature"])).stdout.trim()).toBe(head);
         yield* git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+        expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
         expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
           helper("personal"),
         );
@@ -5657,7 +5661,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "pushes to a direct path and authenticates a direct URL after pushInsteadOf rewrites it",
     () =>
       Effect.gen(function* () {
-        const { cwd, url, helper, head } = yield* authenticatedRemote("work");
+        const { cwd, url, helper, head, authenticatedPushes } = yield* authenticatedRemote("work");
         const git = yield* GitVcsDriver.GitVcsDriver;
         const destination = yield* createBareRemote();
         const pushUrl = url.replace("/acme/", "/fork/");
@@ -5677,7 +5681,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ).toBe(head);
 
         yield* runGit(cwd, ["config", `url.${pushUrl}.pushInsteadOf`, url]);
+        expect(authenticatedPushes).toHaveLength(0);
         yield* git.pushCurrentBranch(cwd, "main", { remoteName: url });
+        expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
       }),
   );
 
@@ -5685,7 +5691,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "aborts a push when the selected login lookup fails even if native Git could publish",
     () =>
       Effect.gen(function* () {
-        const { cwd, url, helper } = yield* authenticatedRemote("work");
+        const { cwd, url, helper, authenticatedPushes } = yield* authenticatedRemote("work");
         const git = yield* GitVcsDriver.GitVcsDriver;
         yield* runGit(cwd, [
           "remote",
@@ -5703,6 +5709,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         expect(error.reason).toBe("authentication_failed");
         expect(error.detail).toContain("Nothing was pushed");
+        expect(authenticatedPushes).toHaveLength(0);
       }),
   );
 
