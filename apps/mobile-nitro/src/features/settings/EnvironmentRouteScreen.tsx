@@ -104,7 +104,8 @@ function Route(props: {
     );
     setBusy(null);
     if (result._tag === "Success") {
-      setDraft(null);
+      // An address typed while this one was saved is kept.
+      setDraft((current) => (current === draft ? null : current));
       if (navigation.isFocused()) navigation.goBack();
     } else if (!isAtomCommandInterrupted(result)) {
       void showReason(mNow(msg("Address not saved")), failureText(result));
@@ -142,11 +143,17 @@ function Route(props: {
       destructive: true,
     });
     if (!confirmed) return;
-    const result = await runAtomCommand(appAtomRegistry, environmentCatalog.removeRoute, {
-      environmentId,
-      routeId,
-    });
-    if (result._tag === "Success" && navigation.isFocused()) navigation.goBack();
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      environmentCatalog.removeRoute,
+      { environmentId, routeId },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") {
+      if (navigation.isFocused()) navigation.goBack();
+    } else if (!isAtomCommandInterrupted(result)) {
+      void showReason(mNow(msg("Could not remove the route")), failureText(result));
+    }
   };
 
   // The order without dragging, for screen readers.
