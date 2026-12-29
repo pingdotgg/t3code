@@ -1042,7 +1042,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
     const selected =
-      mcpCapabilities?.acp === true && acpServers.length > 0
+      // MCP over ACP names no session, so an agent several clients share cannot say whose it wants.
+      options.connect === undefined && mcpCapabilities?.acp === true && acpServers.length > 0
         ? acpServers
         : mcpCapabilities?.http === true && httpServers.length > 0
           ? httpServers

@@ -255,6 +255,34 @@ describe("makeSharedAcpProcesses", () => {
   );
 
   it.effect.each([
+    { answer: "failure", late: { error: { code: -32603, message: "closed" } } },
+    { answer: "success", late: { result: {} } },
+  ])("keeps a reopened session after the late $answer of an abandoned attempt", ({ late }) =>
+    Effect.gen(function* () {
+      const { agents, connect } = yield* setup((message, count) =>
+        message.method === "session/resume" ? undefined : answerLikeAnAgent(message, count),
+      );
+      const other = yield* connect("other");
+      yield* other.runtime.start();
+      const agent = agents[0]!;
+      const abandoned = yield* connect("a", "saved");
+      yield* abandoned.runtime.start().pipe(Effect.forkChild({ startImmediately: true }));
+      const first = yield* agent.next("session/resume");
+      yield* abandoned.close;
+      const again = yield* connect("a", "saved");
+      const started = yield* again.runtime
+        .start()
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const second = yield* agent.next("session/resume");
+      yield* agent.say({ id: first.id, ...late });
+      yield* agent.say({ id: second.id, result: {} });
+      yield* Fiber.join(started);
+      yield* agent.say(chunk("saved", "mine"));
+      expect(yield* Queue.take(again.updates)).toBe("saved:mine");
+    }),
+  );
+
+  it.effect.each([
     { answer: "no answer", error: undefined },
     { answer: "a refusal", error: { code: -32603, message: "busy" } },
   ])("ends the process when closing a session gets $answer", ({ error }) =>
