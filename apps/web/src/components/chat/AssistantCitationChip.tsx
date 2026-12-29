@@ -488,10 +488,9 @@ export function AssistantCitationChip({
               finalFocus={
                 commentEditor.onRestoreFocus
                   ? () => {
-                      const ownerDocument = commentPopupRef.current?.ownerDocument ?? view.document;
-                      const activeElement = ownerDocument.activeElement;
+                      const { activeElement, body } = view.document;
                       if (
-                        activeElement === ownerDocument.body ||
+                        activeElement === body ||
                         (activeElement !== null && commentPopupRef.current?.contains(activeElement))
                       ) {
                         commentEditor.onRestoreFocus?.();
