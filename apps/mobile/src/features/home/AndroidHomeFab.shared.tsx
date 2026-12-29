@@ -7,6 +7,7 @@ export function AndroidHomeFabLayout(props: {
   readonly paneWidth?: number;
   readonly disabled?: boolean;
   readonly reserveSafeAreaBottom?: boolean;
+  readonly visibleWithKeyboard?: boolean;
 }) {
   return <>{props.children}</>;
 }
