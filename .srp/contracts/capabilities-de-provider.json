@@ -1,0 +1,18 @@
+{
+  "compatibility": "unknown",
+  "consumers": [
+    "urn:srp:srp.example.org:component:t3code/server",
+    "urn:srp:srp.example.org:component:t3code/client-runtime"
+  ],
+  "identity": "urn:srp:srp.example.org:contract:t3code/capabilities-de-provider",
+  "operations": [
+    "declarar-capabilities",
+    "permission-modes-nativos",
+    "fork-rollback-steering-subagents"
+  ],
+  "x-paths": [
+    "packages/provider-copilot/"
+  ],
+  "provider": "urn:srp:srp.example.org:component:t3code/provider-adapters",
+  "version": "0.1.0"
+}

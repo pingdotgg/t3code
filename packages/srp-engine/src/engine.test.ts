@@ -59,10 +59,12 @@ describe("srp-engine", () => {
       compatibility: string;
       consumers: string[];
       provenance: { source: string };
+      "x-paths": string[];
     };
     expect(contract.compatibility).toBe("unknown");
     expect(contract.consumers.length).toBeGreaterThan(0);
     expect(contract.provenance.source).toBe("packages/contracts/package.json");
+    expect(contract["x-paths"]).toEqual(["packages/contracts/"]);
     expect(proposal.unknowns.length).toBeGreaterThan(0);
     expect(proposal.evidence.agentDocs).toContain("AGENTS.md");
   });

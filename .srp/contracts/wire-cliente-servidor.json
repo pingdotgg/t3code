@@ -1,0 +1,19 @@
+{
+  "compatibility": "unknown",
+  "consumers": [
+    "urn:srp:srp.example.org:component:t3code/server",
+    "urn:srp:srp.example.org:component:t3code/client-runtime",
+    "urn:srp:srp.example.org:component:t3code/clients"
+  ],
+  "identity": "urn:srp:srp.example.org:contract:t3code/wire-cliente-servidor",
+  "operations": [
+    "rpc-autenticado",
+    "subscriptions-de-estado",
+    "autorizacao-por-metodo"
+  ],
+  "x-paths": [
+    "packages/contracts/"
+  ],
+  "provider": "urn:srp:srp.example.org:component:t3code/contracts",
+  "version": "0.1.0"
+}

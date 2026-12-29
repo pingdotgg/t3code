@@ -1,0 +1,18 @@
+{
+  "compatibility": "unknown",
+  "consumers": [
+    "urn:srp:srp.example.org:component:t3code/client-runtime",
+    "urn:srp:srp.example.org:component:t3code/clients"
+  ],
+  "identity": "urn:srp:srp.example.org:contract:t3code/eventos-retidos",
+  "operations": [
+    "event-log-janela-limitada",
+    "projecoes-persistidas",
+    "decodificar-historico-apos-upgrade"
+  ],
+  "x-paths": [
+    "packages/contracts/src/orchestrationV2.ts"
+  ],
+  "provider": "urn:srp:srp.example.org:component:t3code/server",
+  "version": "0.1.0"
+}

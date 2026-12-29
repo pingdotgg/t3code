@@ -289,7 +289,7 @@ export const readSrp = (root: string): SrpReadResult => {
     consumers: asStringArray(record["consumers"]),
     compatibility:
       typeof record["compatibility"] === "string" ? record["compatibility"] : "unknown",
-    paths: asStringArray(record["paths"]),
+    paths: asStringArray(record["x-paths"] ?? record["paths"]),
     file: typeof record["__file"] === "string" ? record["__file"] : "",
   }));
 
@@ -727,7 +727,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
       provider: componentId(component),
       consumers,
       compatibility: "unknown",
-      paths: [`${component.path}/`],
+      "x-paths": [`${component.path}/`],
       generated_by: SRP_GENERATED_BY,
       provenance: {
         source: component.source,
