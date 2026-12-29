@@ -107,6 +107,8 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
   const dragging = connectionRoutes(entry).some(
     ({ target }) => connectionRouteId(target) === draggedRoute,
   );
+  // The dragged route went away, so its drag never ends. It must not lock the page if it comes back.
+  if (draggedRoute !== null && !dragging) setDraggedRoute(null);
   const saveName = async () => {
     const draft = environmentDraftAtom(environmentId, "name");
     const name = appAtomRegistry.get(draft);
