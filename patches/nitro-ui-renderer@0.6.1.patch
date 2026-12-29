@@ -826,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ada52a95a3 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8129d70984753f0889cd937b3c540f515e78b60a 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -1050,7 +1050,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +216,460 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,20 +216,464 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1069,8 +1069,9 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
      }
 +    setNeedsLayout()
      layoutIfNeeded()
-   }
- 
++    if crossAxisChanged { noteWhereResizeLeft() }
++  }
++
 +  /// A chat-style list: it opens at its end, follows new content while resting there, and keeps
 +  /// the first visible row still otherwise, including when history is prepended above it.
 +  public var anchorsToEnd = false {
@@ -1194,18 +1195,32 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
 +  /// Where the list was before its width first changed, until the reader moves it. At another width a
 +  /// different row can reach the hold line, or the offset can pass the end, so holding that row on the
 +  /// way back lands somewhere else. iOS resizes the app for its snapshot each time it is left.
-+  private var placeBeforeResize: (width: CGFloat, itemId: String, offsetFromEnd: CGFloat)?
++  /// `left` is where the last resize left that row: VoiceOver and keyboard scrolling begin no drag.
++  private var placeBeforeResize: (width: CGFloat, itemId: String, offsetFromEnd: CGFloat, left: CGFloat?)?
 +
 +  /// A chat's offset follows its bottom inset (the composer, which is a different height in another
 +  /// posture), so its place is measured from there.
 +  private var endInset: CGFloat { anchorsToEnd ? adjustedContentInset.bottom : 0 }
 +
++  private func offsetFromEnd(ofRow itemId: String) -> CGFloat? {
++    diffableDataSource.indexPath(for: itemId)
++      .flatMap { collectionViewLayout.layoutAttributesForItem(at: $0)?.frame }
++      .map { startEdge($0) - position + endInset }
++  }
++
 +  private func notePlaceBeforeResize() {
-+    guard placeBeforeResize == nil, !isPinnedToEnd, anchorId == nil, !isReordering,
-+      let place = heldPosition() else { return }
-+    placeBeforeResize = (crossAxisSize, place.itemId, place.offsetFromViewport + endInset)
++    if let saved = placeBeforeResize, let left = saved.left, let now = offsetFromEnd(ofRow: saved.itemId),
++      abs(now - left) < 1 { return }
++    placeBeforeResize = nil
++    guard !isPinnedToEnd, anchorId == nil, !isReordering, let place = heldPosition() else { return }
++    placeBeforeResize = (crossAxisSize, place.itemId, place.offsetFromViewport + endInset, nil)
 +    // A glide that carried on at the other width would leave no place to come back to.
 +    if isDecelerating { setContentOffset(contentOffset, animated: false) }
++  }
++
++  private func noteWhereResizeLeft() {
++    guard let saved = placeBeforeResize else { return }
++    placeBeforeResize?.left = offsetFromEnd(ofRow: saved.itemId)
 +  }
 +
 +  /// The offset that puts the list back where it was, once its width is what it was.
@@ -1506,11 +1521,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
 +      width: measuredSizes[itemId]?.width ?? item?.width.map { CGFloat($0) } ?? estimatedItemSize,
 +      height: item?.height.map { CGFloat($0) } ?? crossAxisSize
 +    )
-+  }
-+
+   }
+ 
    func updateContentLayout(crossAxisChanged: Bool) {
-     if crossAxisChanged {
-       for visibleCell in visibleCells {
+@@ -196,28 +682,25 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          guard let cell = visibleCell as? NativeListCell, let itemId = cell.itemId else { continue }
          bind(cell, itemId: itemId)
        }
@@ -1519,9 +1533,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
      }
 +    if isUpdating { setNeedsLayout() }
      layoutIfNeeded()
++    if crossAxisChanged { noteWhereResizeLeft() }
    }
  
-@@ -205,19 +677,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+   func contentSizeChanged(in cell: NativeListCell, from previousSize: CGSize, to size: CGSize) {
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1548,7 +1563,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
      }
    }
  
-@@ -227,9 +694,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +710,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1562,7 +1577,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..631dfa6cdf8dd453e913dbd79bae20ad
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +738,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +754,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -3094,7 +3109,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b50014dc577a 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..83d5d5381c3362ee7706371cdcb8e6de35030b77 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,64 @@
@@ -3174,7 +3189,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -52,21 +94,172 @@ class HybridListView private constructor(
+@@ -52,21 +94,174 @@ class HybridListView private constructor(
    private var nextCellId = 0
    private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
@@ -3275,6 +3290,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +
 +  override fun scrollToEnd(animated: Boolean) {
 +    if (horizontal || items.isEmpty()) return
++    placeBeforeResize = null
 +    anchorId = null
 +    anchorPosition = RecyclerView.NO_POSITION
 +    pinnedToEnd = true
@@ -3341,6 +3357,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 -      override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
 +      override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
          updateScrollOffset(dx, dy)
++        if (dy != 0 && !isApplying) placeBeforeResize = null
 +        if (_anchorsToEnd && dy != 0) {
 +          val dist = computeDistanceFromEndPx()
 +          val moving = userDragging || recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE
@@ -3350,7 +3367,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      })
      recyclerView.clipToPadding = false
-@@ -94,6 +287,122 @@ class HybridListView private constructor(
+@@ -94,6 +289,122 @@ class HybridListView private constructor(
      onScroll = callback
    }
  
@@ -3473,7 +3490,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    /** How far the row's leading edge sits before the padded leading edge of the viewport, in pixels. */
    private fun startDistance(cell: View): Long {
      if (horizontal == false) return recyclerView.paddingTop.toLong() - cell.top
-@@ -173,7 +482,9 @@ class HybridListView private constructor(
+@@ -173,7 +484,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -3484,7 +3501,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -200,6 +511,8 @@ class HybridListView private constructor(
+@@ -200,6 +513,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3493,7 +3510,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      scheduleApply()
      return control
    }
-@@ -213,6 +526,8 @@ class HybridListView private constructor(
+@@ -213,6 +528,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -3502,7 +3519,15 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      scheduleApply()
    }
  
-@@ -260,6 +575,7 @@ class HybridListView private constructor(
+@@ -220,6 +537,7 @@ class HybridListView private constructor(
+ 
+   override fun setAnchorItemId(id: String?, alignment: Double?) {
+     anchorAlignment = alignment ?: 0.0
++    if (id != null) placeBeforeResize = null
+     anchorId = id
+     updateAnchorPosition()
+     scheduleApply()
+@@ -260,6 +578,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -3510,7 +3535,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -282,6 +598,7 @@ class HybridListView private constructor(
+@@ -282,6 +601,7 @@ class HybridListView private constructor(
      snapshotGeneration += 1
      pendingSnapshot = null
      snapshotCompletion = null
@@ -3518,7 +3543,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      cellRenderer = null
      anchorId = null
      anchorPosition = RecyclerView.NO_POSITION
-@@ -308,25 +625,32 @@ class HybridListView private constructor(
+@@ -308,25 +628,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -3560,9 +3585,13 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +659,69 @@ class HybridListView private constructor(
+@@ -334,25 +661,75 @@ class HybridListView private constructor(
+       }
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
++      if (crossAxisChanged && placeBeforeResize == null) {
++        placeBeforeResize = rowToHold()?.let { appliedCrossAxisSize to it }
++      }
        appliedCrossAxisSize = crossAxisSize
 -      val snapshot = pendingSnapshot
 -      pendingSnapshot = null
@@ -3596,6 +3625,8 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +      } else if (shouldPinToEnd) {
 +        layoutManager.scrollToPositionWithOffset(items.lastIndex, -1_000_000)
 +        needsContentLayout = true
++      } else if (crossAxisChanged) {
++        returnToPlaceBeforeResize(crossAxisSize)
        }
 +      val laysOutContent =
 +        needsContentLayout || hasAnchor || (refreshLayout ?: recyclerView).isLayoutRequested
@@ -3637,7 +3668,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +729,7 @@ class HybridListView private constructor(
+@@ -360,6 +737,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3645,7 +3676,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      } finally {
        isApplying = false
-@@ -369,6 +739,7 @@ class HybridListView private constructor(
+@@ -369,6 +747,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3653,7 +3684,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +751,46 @@ class HybridListView private constructor(
+@@ -380,14 +759,62 @@ class HybridListView private constructor(
      }
    }
  
@@ -3674,6 +3705,22 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +      return HeldRow(item.descriptor.id, position, cell.top - recyclerView.paddingTop)
 +    }
 +    return null
++  }
++
++  /**
++   * Where a chat was before its width first changed, until it is scrolled. LinearLayoutManager keeps
++   * the first row's pixel offset, and once that row rewraps shorter another row takes its place, so
++   * the way back to the old width starts from that row.
++   */
++  private var placeBeforeResize: Pair<Double, HeldRow>? = null
++
++  private fun returnToPlaceBeforeResize(width: Double) {
++    val (savedWidth, held) = placeBeforeResize ?: return
++    if (savedWidth != width) return
++    placeBeforeResize = null
++    val position = if (items.getOrNull(held.position)?.descriptor?.id == held.id) held.position
++    else items.indexOfFirst { it.descriptor.id == held.id }
++    if (position != -1) layoutManager.scrollToPositionWithOffset(position, held.offset)
 +  }
 +
 +  private fun keepInPlace(held: HeldRow) {
@@ -3701,7 +3748,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +804,8 @@ class HybridListView private constructor(
+@@ -401,7 +828,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3711,7 +3758,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +832,13 @@ class HybridListView private constructor(
+@@ -428,9 +856,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3725,7 +3772,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +904,52 @@ class HybridListView private constructor(
+@@ -496,6 +928,52 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3778,7 +3825,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +997,12 @@ class HybridListView private constructor(
+@@ -543,9 +1021,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3792,7 +3839,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +1011,23 @@ class HybridListView private constructor(
+@@ -554,12 +1035,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
