@@ -44,7 +44,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { withTurnStartLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartLeases } from "../workspace/workspaceLease.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -4762,7 +4762,9 @@ it.effect.each<{
               }).pipe(
                 Effect.tap(() => TestClock.adjust("5 minutes")),
                 Effect.tap(() =>
-                  withTurnStartLease("/repo", Effect.succeed("checkout free")).pipe(
+                  withTurnStartLeases(["/repo"], (exclusively) =>
+                    exclusively(() => Effect.succeed("checkout free")),
+                  ).pipe(
                     Effect.timeoutOption("3 seconds"),
                     TestClock.withLive,
                     Effect.map((lease) => providerCalls.push(Option.getOrNull(lease))),
