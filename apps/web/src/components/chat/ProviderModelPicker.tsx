@@ -197,6 +197,47 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     setPreparation("idle");
   }
 
+  const preparePicker = () => {
+    const {
+      activeInstanceId: instanceId,
+      model,
+      modelOptionsByInstance: options,
+      environmentId,
+      lockedProvider,
+    } = props;
+    startTransition(() =>
+      setPreparation({ instanceId, model, options, environmentId, lockedProvider }),
+    );
+  };
+  const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "done";
+  const prepareWhileIdle = useEffectEvent(() => {
+    if (canPrepare && preparation === "idle") preparePicker();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a mouse can cross from the editor to a press without hovering over the trigger for a frame
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    const form = trigger?.form;
+    const view = form?.ownerDocument.defaultView;
+    if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
+    let idle: number | undefined;
+    const leave = () => {
+      if (idle !== undefined) view.cancelIdleCallback(idle);
+      setPreparation("idle");
+    };
+    const enter = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.buttons !== 0) return;
+      if (isElementOfAnyWindow(event.target) && trigger.contains(event.target)) return;
+      idle = view.requestIdleCallback(() => prepareWhileIdle());
+      form.addEventListener("pointerleave", leave, { once: true });
+    };
+    form.addEventListener("pointerover", enter, { once: true });
+    return () => {
+      if (idle !== undefined) view.cancelIdleCallback(idle);
+      form.removeEventListener("pointerover", enter);
+      form.removeEventListener("pointerleave", leave);
+    };
+  }, [canPrepare]);
+
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
 
@@ -419,23 +460,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       <PopoverTrigger
         onPointerEnter={(event) => {
           if (
-            docked &&
-            !isMenuOpen &&
-            !props.disabled &&
+            canPrepare &&
             preparation === "idle" &&
             event.buttons === 0 &&
             event.pointerType === "mouse"
           ) {
-            const {
-              activeInstanceId: instanceId,
-              model,
-              modelOptionsByInstance: options,
-              environmentId,
-              lockedProvider,
-            } = props;
-            startTransition(() =>
-              setPreparation({ instanceId, model, options, environmentId, lockedProvider }),
-            );
+            preparePicker();
           }
         }}
         onPointerLeave={() => {

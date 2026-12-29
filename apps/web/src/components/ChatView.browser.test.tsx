@@ -1877,14 +1877,16 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   const search = page.getByPlaceholder("Search models...");
   const beforeFocus = document.activeElement;
   const beforeOverflow = document.body.style.overflow;
-  await userEvent.hover(trigger);
-  await expect.element(search).toBeInTheDocument();
-  await expect.element(search).not.toBeVisible();
-  expect(isModelPickerOpen()).toBe(false);
-  expect(document.activeElement).toBe(beforeFocus);
-  expect(document.body.style.overflow).toBe(beforeOverflow);
-  await commands.resetPointer();
-  await expect.element(search).not.toBeInTheDocument();
+  for (const target of [page.getByTestId("composer-editor").element(), trigger]) {
+    await userEvent.hover(target);
+    await expect.element(search).toBeInTheDocument();
+    await expect.element(search).not.toBeVisible();
+    expect(isModelPickerOpen()).toBe(false);
+    expect(document.activeElement).toBe(beforeFocus);
+    expect(document.body.style.overflow).toBe(beforeOverflow);
+    await commands.resetPointer();
+    await expect.element(search).not.toBeInTheDocument();
+  }
   await userEvent.hover(trigger);
   await expect.element(search).toBeInTheDocument();
   const preparedInput = search.element();
