@@ -401,8 +401,9 @@ export const make = Effect.fn("CuaDriver.make")(function* (
     lastFailure: Effect.sync(() => Option.fromNullishOr(lastFailure)),
     status: readStatus,
     ensureInstalled: Effect.fn("CuaDriver.ensureInstalled")(function* (options) {
+      let install: CuaInstallStatus | undefined;
       if (options?.reinstall === true) {
-        yield* Effect.acquireUseRelease(
+        install = yield* Effect.acquireUseRelease(
           Effect.sync(() => {
             reinstallingCount += 1;
           }),
@@ -424,7 +425,7 @@ export const make = Effect.fn("CuaDriver.make")(function* (
                 Effect.andThen(
                   installControls !== undefined
                     ? installControls.ensureInstalled(options)
-                    : Effect.void,
+                    : Effect.undefined,
                 ),
               ),
           () =>
@@ -433,13 +434,15 @@ export const make = Effect.fn("CuaDriver.make")(function* (
             }),
         );
       } else if (installControls !== undefined) {
-        yield* installControls.ensureInstalled(options);
+        install = yield* installControls.ensureInstalled(options);
       }
       if (yield* enabled) {
         yield* acquire.pipe(Effect.ignore);
       }
       notifyStatus();
-      return yield* readStatus;
+      const status = yield* readStatus;
+      // A failed reinstall leaves the old driver installed and running, which would read as success.
+      return install?.state === "error" ? { ...status, install } : status;
     }),
     onStatusChange: (listener) => {
       statusListeners.add(listener);

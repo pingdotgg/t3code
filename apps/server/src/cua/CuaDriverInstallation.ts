@@ -283,8 +283,20 @@ export const make = Effect.fn("CuaDriverInstallation.make")(function* (options: 
         }
       }
       const destination = path.join(installRoot, release.version);
-      yield* fs.remove(destination, { recursive: true, force: true });
-      yield* fs.rename(unpacked, destination);
+      const previous = path.join(staging, "previous");
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const replaces = yield* fs.exists(destination);
+          if (replaces) yield* fs.rename(destination, previous);
+          yield* fs
+            .rename(unpacked, destination)
+            .pipe(
+              Effect.tapError(() =>
+                replaces ? Effect.ignore(fs.rename(previous, destination)) : Effect.void,
+              ),
+            );
+        }),
+      );
       const stagingName = path.basename(staging);
       for (const name of yield* fs.readDirectory(installRoot)) {
         if (name !== release.version && name !== stagingName) {
