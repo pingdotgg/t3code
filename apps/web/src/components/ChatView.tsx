@@ -4526,7 +4526,13 @@ export default function ChatView(props: ChatViewProps) {
                       onOpenThread={onOpenRelatedThreadStable}
                     />
                     <div className="relative">
-                      <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                      <ComposerSurface.Shell
+                        contextRow={showComposerContextStrip}
+                        data-persistent-context-row={
+                          (showComposerContextStrip && settings.persistComposerContextStrip) ||
+                          undefined
+                        }
+                      >
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
@@ -4821,10 +4827,7 @@ export default function ChatView(props: ChatViewProps) {
                         </div>
                       ) : null}
                     </div>
-                    <div
-                      aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-                    />
+                    <div aria-hidden className="h-(--workspace-bottom-inset)" />
                   </div>
                 </div>
               </div>

@@ -296,7 +296,15 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   return (
     // Keep room for undo and updates at the minimum sidebar width.
-    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
+    <SidebarMenu
+      className={cn(
+        "flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6",
+        // The two button rows have the same padding, plus the composer's 1px frame.
+        // Ignore the draft-only context row so the sidebar stays put on first send.
+        !isOnUtilityPage &&
+          "md:mb-[calc(var(--workspace-bottom-inset)+1px)] md:group-has-data-persistent-context-row/sidebar-wrapper:mb-[calc(var(--workspace-bottom-inset)-0.75rem)]",
+      )}
+    >
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>

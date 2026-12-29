@@ -178,10 +178,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-gutter: 0.75rem;
   --workspace-gutter-start: calc(env(safe-area-inset-left) + var(--workspace-gutter));
   --workspace-gutter-end: calc(env(safe-area-inset-right) + var(--workspace-gutter));
+  --workspace-bottom-inset: calc(env(safe-area-inset-bottom) + 1rem);
 
   @variant sm {
     --workspace-gutter: 1.25rem;
+    --workspace-bottom-inset: calc(env(safe-area-inset-bottom) + 1.25rem);
     --workspace-titlebar-control-size: 1.75rem;
+  }
+
+  @variant md {
+    /* Match THREAD_DETAILS_CARD_GAP even when the interface font size changes. */
+    --workspace-bottom-inset: calc(env(safe-area-inset-bottom) + 12px);
   }
 
   @variant dark {

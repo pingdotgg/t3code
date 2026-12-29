@@ -199,11 +199,7 @@ export function IssueCommentComposer({
           </form>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
-      {/* The chat composer's bottom inset, so the two cards line up side by side. */}
-      <div
-        aria-hidden
-        className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-      />
+      <div aria-hidden className="h-(--workspace-bottom-inset)" />
     </div>
   );
 }
