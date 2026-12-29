@@ -296,6 +296,8 @@ export const ProviderAdapterEvent = Schema.Union([
     reason: Schema.optional(Schema.String),
     /** An answer-only interrupt leaves background agents reporting to this run. */
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
+    /** The turn ended on tool calls the provider blocked without asking the user. */
+    permissionDenied: Schema.optional(Schema.Literal(true)),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
@@ -700,6 +702,16 @@ export interface ProviderAdapterTurnInput {
    * fails, fail the start without sending the prompt.
    */
   readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
+  /**
+   * Set when `message` carries pending context and the user's own text probably names a grouped
+   * command such as `/git/hello`. An adapter whose provider has that command now sends this text
+   * with no files instead, marks its provider turn `contextDeferred`, and runs `onSend` in place of
+   * `onPromptOffer`. Otherwise it sends `message` as usual.
+   */
+  readonly bareCommand?: {
+    readonly text: string;
+    readonly onSend: Effect.Effect<void>;
+  };
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -792,6 +804,8 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterRollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** Whether files are restored next, which background work left running could overwrite. */
+  readonly restoreFiles?: boolean;
 }
 
 export interface ProviderAdapterForkThreadInput {
@@ -933,6 +947,10 @@ export interface ProviderAdapterSessionRuntime {
     providerThread: OrchestrationV2ProviderThread,
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
+  /** Snapshot of which native tasks may still be running after Stop, excluding reports in flight. */
+  readonly backgroundTaskProbeAfterStop?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<(nativeTaskId: string) => boolean>;
   /** Work ended but its wake turn has not started; the stored roster still lists it as running. */
   readonly owesBackgroundWake?: (
     providerThread: OrchestrationV2ProviderThread,
@@ -1042,6 +1060,10 @@ export interface ProviderAdapterSessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<ProviderAdapterPreparedCompaction | null, ProviderAdapterError, Scope.Scope>;
+  /** The source still owns work that switching to a copy would end. The caller keeps the copy. */
+  readonly preparedCompactionBlocked?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<boolean>;
   /**
    * Called only while no turn runs on the provider thread. Adds what the source session gained
    * after the cut to the copy and returns the same provider thread on the copy, or null when the
@@ -1071,6 +1093,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
+  /** Like `reportsSteerAcceptance`, but only for steers sent with `requeuedIfUnread`. */
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -1198,11 +1222,24 @@ export class ProviderAdapter extends Context.Service<
     /**
      * True when `steerTurn` on the provider thread's running turn would decline this text, so
      * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
+     * `text` is the expanded prompt `steerTurn` would receive, not the stored message.
      */
     readonly needsOwnTurn?: (input: {
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /**
+     * The steers the provider's own record shows it read. A server that stopped before it stored
+     * the acknowledgement would otherwise send them again.
+     */
+    readonly readSteers?: (input: {
+      readonly cwd: string | null;
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly steers: ReadonlyArray<{
+        readonly providerTurnId: ProviderTurnId;
+        readonly messageId: MessageId;
+      }>;
+    }) => Effect.Effect<ReadonlyArray<MessageId>>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
