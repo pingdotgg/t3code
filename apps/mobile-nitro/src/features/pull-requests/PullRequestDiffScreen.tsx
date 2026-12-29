@@ -175,8 +175,7 @@ export function PullRequestDiffScreen() {
   const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
   const targetId = target?.id ?? null;
   // Keep the opened file expanded if its Viewed response arrives after the first native draw.
-  if (targetPath === null && revealedTargetId !== null) setRevealedTargetId(null);
-  else if (targetId !== null && targetId !== revealedTargetId) {
+  if (targetId !== null && targetId !== revealedTargetId) {
     setRevealedTargetId(targetId);
     setFolds((current) => withFileDiffFold(current, targetId, false));
   }
