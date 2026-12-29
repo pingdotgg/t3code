@@ -12,6 +12,8 @@ Split view is available on desktop and web when the window is at least 1024px wi
 
 Once three columns are open, opening another one replaces the rightmost column.
 
+In a thread pop-out window, the header button opens other threads beside the pop-out's own thread, in that window. A thread shows in one window at a time, so the list leaves out threads the main window or another pop-out shows, and opening a thread in the main window closes its column in the pop-out. Closing the pop-out's own column closes the window and returns its thread to the main window. Columns in a pop-out close with it, and can't be dragged.
+
 ## Working in a column
 
 - Click into a column to work there. Typing, sending, and keyboard shortcuts, including the panel shortcuts, act on the column you last clicked or focused.
@@ -29,6 +31,7 @@ For contributors changing this feature.
 
 - **Boundaries.** Web and desktop only. No server, contract, or mobile changes. State is per browser in `localStorage` (`t3code:split-view:v1`) via `apps/web/src/splitViewStore.ts`, holding scoped thread keys and column shares.
 - **Layout.** `WorkspaceSplitHost` renders every pane; a thread pane is a hosted `ThreadRouteView` with a full `ChatView`. A target opens in at most one pane, so a thread never mounts twice, and its panel state (keyed by thread) is that pane's state.
+- **Pop-outs.** Each thread pop-out has its own layout (`createPopoutSplitViewStore`), provided through `SplitViewStoreContext`. Only the main window's layout is persisted and synced with the URL. The one-mount rule holds across windows: a pop-out's picker skips threads shown elsewhere, and a pop-out drops a pane whose thread the main window's layout takes. Pane drag measures the main window's host, so it is off in pop-outs.
 - **Focus.** Only the focused pane's `ChatView` takes window-level shortcuts, paste-to-focus, focus restore, and the shared composer handle the command palette writes to; the others treat themselves as background (`unfocusedSplitPane` in `ChatView`). In a split, each pane mounts only its own thread's terminal drawer, so one terminal never mounts in two panes.
 - **Fit.** `SplitThreadRow` measures its width and shows only the panes that fit (`fittingPaneCount`), keeping the rest stored. While the main view's right panel is open it marks itself with `data-split-right-panel-open` and its column claims more room.
 - **Title bar.** While columns are open, `SplitViewActiveContext` pins the main view's window-corner controls to its own column instead of the window, where they would cover the rightmost column.

@@ -19,6 +19,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   flattenSplitPanes,
   paneCurrentTarget,
@@ -304,4 +305,68 @@ it("keeps every split pane header control clickable instead of in the window dra
         ];
   });
   expect(blocked).toEqual([]);
+});
+
+it("opens a picked thread as a split pane inside a thread pop-out, not in the main window", async () => {
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([main, side]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  resetSplitViewStoreForTests();
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true }))
+    .toBeVisible();
+
+  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  expect(await openThreadPopout(mainRef, () => import("../threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(mainRef)!;
+  using _closePopout = { [Symbol.dispose]: () => closeThreadPopout(mainRef) };
+  popoutWindow.resizeTo(1400, 900);
+  const popout = popoutWindow.document;
+  const mainColumnsBefore = useSplitViewStore.getState().columns;
+
+  const splitButton = await vi.waitFor(() => {
+    const button = popout.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open in split view"]',
+    );
+    expect(button).not.toBeNull();
+    return button!;
+  });
+  splitButton.click();
+  const option = await vi.waitFor(() => {
+    const match = [...popout.querySelectorAll<HTMLElement>('[role="option"]')].find((element) =>
+      element.textContent?.includes(side.title),
+    );
+    expect(match).toBeDefined();
+    return match!;
+  });
+  option.click();
+
+  await vi.waitFor(() => {
+    expect(popout.querySelector(`[aria-label="Message ${side.title}"]`)).not.toBeNull();
+    expect(popout.querySelector(`[aria-label="Message ${main.title}"]`)).not.toBeNull();
+  });
+  expect(useSplitViewStore.getState().columns).toBe(mainColumnsBefore);
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${main.id}`);
+
+  // A thread shows in one window: opening it in the main window takes it out of the pop-out.
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: side.id },
+  });
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true }))
+    .toBeVisible();
+  await vi.waitFor(() =>
+    expect(popout.querySelector(`[aria-label="Message ${side.title}"]`)).toBeNull(),
+  );
+  expect(threadPopoutWindow(mainRef)).toBe(popoutWindow);
+  expect(popout.querySelector(`[aria-label="Message ${main.title}"]`)).not.toBeNull();
 });

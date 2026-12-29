@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { observeResize } from "../../lib/observeResize";
@@ -18,6 +19,7 @@ import {
   paneCurrentTarget,
   resizeRatios,
   selectFocusedPane,
+  isMainSplitLayout,
   useSplitViewStore,
   type SplitColumn,
   type WorkspacePane,
@@ -30,6 +32,7 @@ import { hrefToPaneTarget, paneTargetKey, paneTargetToHref, type PaneTarget } fr
 import { PaneSwitcherStrip } from "./PaneSwitcherStrip";
 import { SplitDropOverlay } from "./SplitDropOverlay";
 import { SplitPaneDivider } from "./SplitPaneDivider";
+import { useSplitViewStoreApi } from "./splitViewContext";
 import { WorkspacePaneFrame } from "./WorkspacePaneFrame";
 
 function buildRouteHref(pathname: string, searchStr: string): string {
@@ -60,10 +63,13 @@ export function WorkspaceSplitHost({
   const isIntermediate = !isWide && isAtLeastTablet;
   const isNarrow = !isAtLeastTablet;
 
-  const columns = useSplitViewStore((state) => state.columns);
-  const storedColumnRatios = useSplitViewStore((state) => state.columnRatios);
-  const focusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
-  const maximizedPaneId = useSplitViewStore((state) => state.maximizedPaneId);
+  const layout = useSplitViewStoreApi();
+  // A thread pop-out's layout is its own: the URL is the main window's.
+  const routed = isMainSplitLayout(layout);
+  const columns = useStore(layout, (state) => state.columns);
+  const storedColumnRatios = useStore(layout, (state) => state.columnRatios);
+  const focusedPaneId = useStore(layout, (state) => state.focusedPaneId);
+  const maximizedPaneId = useStore(layout, (state) => state.maximizedPaneId);
 
   const [hostElement, setHostElement] = useState<HTMLDivElement | null>(null);
   const [hostSize, setHostSize] = useState<{
@@ -92,7 +98,7 @@ export function WorkspaceSplitHost({
   const previousEnvScopeRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scopes split-view persistence per connected environment on environment switch
   useEffect(() => {
-    if (primaryEnvironmentId === null) return;
+    if (!routed || primaryEnvironmentId === null) return;
     const scopeKey = `env:${primaryEnvironmentId}`;
     if (previousEnvScopeRef.current === null) {
       previousEnvScopeRef.current = scopeKey;
@@ -108,7 +114,7 @@ export function WorkspaceSplitHost({
       previousEnvScopeRef.current = scopeKey;
       configureSplitViewPersistence({ environmentScopeKey: scopeKey });
     }
-  }, [defaultEnvironmentId, location.pathname, location.searchStr, primaryEnvironmentId]);
+  }, [defaultEnvironmentId, location.pathname, location.searchStr, primaryEnvironmentId, routed]);
 
   const routeHref = buildRouteHref(location.pathname, location.searchStr);
   const lastSyncedHrefRef = useRef<string | null>(null);
@@ -117,7 +123,7 @@ export function WorkspaceSplitHost({
   // Direction 1: External router navigation -> focused pane (or focus existing pane).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes external router navigations into the focused split pane
   useEffect(() => {
-    if (selfNavigatingCountRef.current > 0) return;
+    if (!routed || selfNavigatingCountRef.current > 0) return;
     const store = useSplitViewStore.getState();
     // Cold restart on `/` with stored panes restores the focused pane's canonical URL once.
     if (location.pathname === "/" && store.hydratedFromStorage && store.columns.length > 0) {
@@ -159,7 +165,7 @@ export function WorkspaceSplitHost({
 
     lastSyncedHrefRef.current = canonicalRouteHref;
     store.syncFromRoute(parsedTarget);
-  }, [defaultEnvironmentId, location.pathname, routeHref, router]);
+  }, [defaultEnvironmentId, location.pathname, routeHref, routed, router]);
 
   const allPanes = flattenSplitPanes(columns);
   const totalPanes = countSplitPanes(columns);
@@ -170,7 +176,9 @@ export function WorkspaceSplitHost({
   // In single-pane mode, never render a stale prior-route target for one frame before the
   // route->store effect commits, or a stale missing draft/thread would mount and redirect to `/`.
   const parsedRouteTarget =
-    location.pathname === "/" ? null : hrefToPaneTarget(routeHref, { defaultEnvironmentId });
+    !routed || location.pathname === "/"
+      ? null
+      : hrefToPaneTarget(routeHref, { defaultEnvironmentId });
   const isUnsplitModalRoute =
     parsedRouteTarget !== null &&
     isAppModalPage(location.pathname) &&
@@ -198,7 +206,7 @@ export function WorkspaceSplitHost({
   // Direction 2: Focused pane change / per-pane navigation -> router URL (`replace: true`).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps browser URL synced to the focused pane's canonical route
   useEffect(() => {
-    if (background || focusedTargetHref === null) return;
+    if (!routed || background || focusedTargetHref === null) return;
     // The address turns to Settings a commit before the page does. Over a page no pane shows, this
     // host first mounts in that commit, and would put its own pane's address back.
     if (isUnsplitModalRoute) return;
@@ -220,7 +228,15 @@ export function WorkspaceSplitHost({
     void router.navigate({ href: focusedTargetHref, replace: true }).finally(() => {
       selfNavigatingCountRef.current = Math.max(0, selfNavigatingCountRef.current - 1);
     });
-  }, [background, defaultEnvironmentId, focusedTargetHref, isUnsplitModalRoute, routeHref, router]);
+  }, [
+    background,
+    defaultEnvironmentId,
+    focusedTargetHref,
+    isUnsplitModalRoute,
+    routeHref,
+    routed,
+    router,
+  ]);
 
   // The first Code thread pane's right panel decides how many columns fit.
   const primaryCodePaneId =
@@ -325,10 +341,8 @@ export function WorkspaceSplitHost({
           <PaneSwitcherStrip
             panes={allPanes}
             focusedPaneId={focusedPane?.id ?? ""}
-            onFocusPane={(paneId) =>
-              useSplitViewStore.getState().focusPane(paneId, { announce: true })
-            }
-            onClosePane={(paneId) => useSplitViewStore.getState().closePane(paneId)}
+            onFocusPane={(paneId) => layout.getState().focusPane(paneId, { announce: true })}
+            onClosePane={(paneId) => layout.getState().closePane(paneId)}
           />
         ) : null}
 
@@ -352,16 +366,16 @@ export function WorkspaceSplitHost({
                       columnDragStart.current = splitRatios;
                     }}
                     onResize={(delta) =>
-                      useSplitViewStore
+                      layout
                         .getState()
                         .setColumnRatios(resizeRatios(columnDragStart.current, colIndex - 1, delta))
                     }
                     onStep={(delta) =>
-                      useSplitViewStore
+                      layout
                         .getState()
                         .setColumnRatios(resizeRatios(splitRatios, colIndex - 1, delta))
                     }
-                    onReset={() => useSplitViewStore.getState().setColumnRatios([])}
+                    onReset={() => layout.getState().setColumnRatios([])}
                   />
                 ) : null}
 
@@ -392,19 +406,19 @@ export function WorkspaceSplitHost({
                             }}
                             onResize={(delta) => {
                               const base = rowDragStart.current.get(column.id) ?? rowRatios;
-                              useSplitViewStore
+                              layout
                                 .getState()
                                 .setRowRatios(column.id, resizeRatios(base, rowIndex - 1, delta));
                             }}
                             onStep={(delta) =>
-                              useSplitViewStore
+                              layout
                                 .getState()
                                 .setRowRatios(
                                   column.id,
                                   resizeRatios(rowRatios, rowIndex - 1, delta),
                                 )
                             }
-                            onReset={() => useSplitViewStore.getState().setRowRatios(column.id, [])}
+                            onReset={() => layout.getState().setRowRatios(column.id, [])}
                           />
                         ) : null}
 
@@ -432,39 +446,31 @@ export function WorkspaceSplitHost({
                             overflowPanes={rowIndex === 0 ? overflowPanes : []}
                             background={background}
                             customBody={customBody}
-                            onFocus={() => useSplitViewStore.getState().focusPane(pane.id)}
+                            onFocus={() => layout.getState().focusPane(pane.id)}
                             onNavigateInPane={(nextTarget) =>
-                              useSplitViewStore.getState().navigatePane(pane.id, nextTarget)
+                              layout.getState().navigatePane(pane.id, nextTarget)
                             }
                             onGoBack={() => {
-                              useSplitViewStore.getState().goBack(pane.id);
+                              layout.getState().goBack(pane.id);
                             }}
                             onGoForward={() => {
-                              useSplitViewStore.getState().goForward(pane.id);
+                              layout.getState().goForward(pane.id);
                             }}
-                            onClose={() => useSplitViewStore.getState().closePane(pane.id)}
-                            onToggleMaximize={() =>
-                              useSplitViewStore.getState().toggleMaximize(pane.id)
-                            }
-                            onSwapWithPrimary={() =>
-                              useSplitViewStore.getState().swapWithPrimary(pane.id)
-                            }
+                            onClose={() => layout.getState().closePane(pane.id)}
+                            onToggleMaximize={() => layout.getState().toggleMaximize(pane.id)}
+                            onSwapWithPrimary={() => layout.getState().swapWithPrimary(pane.id)}
                             onMoveLeft={() => {
-                              useSplitViewStore.getState().focusPane(pane.id);
-                              useSplitViewStore.getState().shiftFocusedPane("left");
+                              layout.getState().focusPane(pane.id);
+                              layout.getState().shiftFocusedPane("left");
                             }}
                             onMoveRight={() => {
-                              useSplitViewStore.getState().focusPane(pane.id);
-                              useSplitViewStore.getState().shiftFocusedPane("right");
+                              layout.getState().focusPane(pane.id);
+                              layout.getState().shiftFocusedPane("right");
                             }}
-                            onBalanceAll={() => useSplitViewStore.getState().balanceAll()}
-                            onCloseOthers={() =>
-                              useSplitViewStore.getState().closeOtherPanes(pane.id)
-                            }
+                            onBalanceAll={() => layout.getState().balanceAll()}
+                            onCloseOthers={() => layout.getState().closeOtherPanes(pane.id)}
                             onSelectOverflowPane={(hiddenPaneId) =>
-                              useSplitViewStore
-                                .getState()
-                                .focusPane(hiddenPaneId, { announce: true })
+                              layout.getState().focusPane(hiddenPaneId, { announce: true })
                             }
                           />
                         </div>
@@ -476,7 +482,9 @@ export function WorkspaceSplitHost({
             );
           })}
         </div>
-        {isWide ? <SplitDropOverlay hostElement={hostElement} totalPanes={totalPanes} /> : null}
+        {isWide && routed ? (
+          <SplitDropOverlay hostElement={hostElement} totalPanes={totalPanes} />
+        ) : null}
       </div>
     </SidebarInset>
   );

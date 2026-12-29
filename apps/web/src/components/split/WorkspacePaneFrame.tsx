@@ -18,6 +18,7 @@ import {
   canPaneGoBack,
   canPaneGoForward,
   paneCurrentTarget,
+  isMainSplitLayout,
   type WorkspacePane,
 } from "../../splitViewStore";
 import { Button } from "../ui/button";
@@ -27,7 +28,7 @@ import { PaneContentRenderer } from "./PaneContentRenderer";
 import { PaneTargetIcon, usePaneTargetTitle } from "./paneDisplay";
 import type { PaneTarget } from "./paneTargets";
 import { SplitViewButton } from "./SplitViewButton";
-import { WorkspacePaneContext } from "./splitViewContext";
+import { useSplitViewStoreApi, WorkspacePaneContext } from "./splitViewContext";
 import { splitDragSourceProps } from "./useSplitDrag";
 
 function OverflowPaneMenuItem({
@@ -111,6 +112,8 @@ export function WorkspacePaneFrame({
   const gt = useGT();
   const target = paneCurrentTarget(pane);
   const title = usePaneTargetTitle(target ?? { kind: "settings", section: "general" });
+  // Dragging measures and changes the main window's layout, so a thread pop-out's panes stay put.
+  const draggable = isMainSplitLayout(useSplitViewStoreApi());
   if (target === null) return null;
 
   const isSplit = totalPanes > 1;
@@ -179,20 +182,22 @@ export function WorkspacePaneFrame({
           ) : null}
 
           <div className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
-            <span
-              role="button"
-              tabIndex={-1}
-              aria-label={gt`Drag pane ${{ title }}`}
-              data-pane-drag-handle=""
-              data-pane-no-focus=""
-              {...splitDragSourceProps(
-                { kind: "pane", paneId: pane.id, target, title },
-                { requireSidebarExit: false },
-              )}
-              className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center text-muted-foreground/70 hover:text-foreground active:cursor-grabbing"
-            >
-              <GripVerticalIcon aria-hidden className="size-3.5" />
-            </span>
+            {draggable ? (
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={gt`Drag pane ${{ title }}`}
+                data-pane-drag-handle=""
+                data-pane-no-focus=""
+                {...splitDragSourceProps(
+                  { kind: "pane", paneId: pane.id, target, title },
+                  { requireSidebarExit: false },
+                )}
+                className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center text-muted-foreground/70 hover:text-foreground active:cursor-grabbing"
+              >
+                <GripVerticalIcon aria-hidden className="size-3.5" />
+              </span>
+            ) : null}
 
             <div className="flex shrink-0 items-center">
               <SharedTooltipTrigger

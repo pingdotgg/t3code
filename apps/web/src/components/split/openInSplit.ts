@@ -14,6 +14,7 @@ import {
   MIN_PANE_HEIGHT_PX,
   useSplitViewStore,
   type SplitDropPosition,
+  type SplitViewStore,
 } from "../../splitViewStore";
 import { toastManager } from "../ui/toast";
 import { paneTargetKey, type PaneTarget } from "./paneTargets";
@@ -23,10 +24,10 @@ const SPLIT_INTERMEDIATE_QUERY = "(min-width: 768px)";
 
 export type SplitViewportMode = "split" | "switcher" | "narrow";
 
-function readSplitViewportMode(): SplitViewportMode {
-  if (typeof window === "undefined") return "split";
-  if (window.matchMedia(SPLIT_WIDE_QUERY).matches) return "split";
-  if (window.matchMedia(SPLIT_INTERMEDIATE_QUERY).matches) return "switcher";
+function readSplitViewportMode(view: Window | undefined = globalThis.window): SplitViewportMode {
+  if (view === undefined) return "split";
+  if (view.matchMedia(SPLIT_WIDE_QUERY).matches) return "split";
+  if (view.matchMedia(SPLIT_INTERMEDIATE_QUERY).matches) return "switcher";
   return "narrow";
 }
 
@@ -44,7 +45,8 @@ function readSplitHostHeight(): number | null {
 
 /**
  * Opens any PaneTarget beside the focused pane (or adds it to the Pane Switcher Strip at
- * 768-1023px). Deduplicates if already open by focusing the existing pane.
+ * 768-1023px). Deduplicates if already open by focusing the existing pane. `layout` and `view`
+ * default to the main window's; a thread pop-out passes its own.
  */
 export function openTargetBeside(
   target: PaneTarget,
@@ -52,11 +54,13 @@ export function openTargetBeside(
     readonly anchorPaneId?: string;
     readonly position?: SplitDropPosition;
     readonly title?: string;
+    readonly layout?: SplitViewStore;
+    readonly view?: Window;
   },
 ): boolean {
-  const mode = readSplitViewportMode();
+  const mode = readSplitViewportMode(options?.view);
   if (mode === "narrow") return false;
-  const store = useSplitViewStore.getState();
+  const store = (options?.layout ?? useSplitViewStore).getState();
   const key = paneTargetKey(target);
   const existing = findPaneByTargetKey(store.columns, key);
   if (existing !== null) {
@@ -71,7 +75,8 @@ export function openTargetBeside(
     );
     return false;
   }
-  store.openBeside(target, options);
+  const { layout: _layout, view: _view, ...openOptions } = options ?? {};
+  store.openBeside(target, openOptions);
   if (mode === "switcher") {
     void getMessages().then((m) =>
       toastManager.add({

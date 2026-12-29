@@ -37,7 +37,12 @@ import { titleRegenerationToast } from "../components/threadTitleRegenerationToa
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { popOutThread } from "../threadPopoutActions";
-import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import {
+  closeThreadPopout,
+  focusedThreadPopout,
+  isThreadPoppedOut,
+  threadPopoutsSupported,
+} from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -166,6 +171,7 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const splitInMainWindow = !wasPoppedOut && focusedThreadPopout() === undefined;
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -174,17 +180,20 @@ export function useThreadActionMenu(input: {
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
-        canOpenInSplit: canOpenInSplitViewport() && isSplitPaneThread(thread),
-        splitMenuItems: isSplitPaneThread(thread)
-          ? buildSplitContextMenuItems(
-              {
-                kind: "thread",
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-              },
-              { includeIcons: true },
-            )
-          : [],
+        // These act on the main window's layout, where a popped-out thread shows only its
+        // placeholder. A pop-out's own panes open from its split view button.
+        canOpenInSplit: splitInMainWindow && canOpenInSplitViewport() && isSplitPaneThread(thread),
+        splitMenuItems:
+          splitInMainWindow && isSplitPaneThread(thread)
+            ? buildSplitContextMenuItems(
+                {
+                  kind: "thread",
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                },
+                { includeIcons: true },
+              )
+            : [],
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,

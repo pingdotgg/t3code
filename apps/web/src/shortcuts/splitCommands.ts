@@ -8,12 +8,45 @@ import {
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { requestOpenSplitPicker } from "../components/split/SplitViewButton";
 import { focusSidebarSearch } from "../sidebarModeStore";
-import { countSplitPanes, useSplitViewStore } from "../splitViewStore";
-import { type CommandScopeOptions, registerCommands } from "./dispatcher";
+import { countSplitPanes, type SplitViewStore, useSplitViewStore } from "../splitViewStore";
+import { type CommandHandlers, type CommandScopeOptions, registerCommands } from "./dispatcher";
 
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
+}
+
+/**
+ * The split view keys for one window's layout. `openPicker` gets the focused pane, which the
+ * picker anchors to.
+ */
+function splitLayoutCommands(
+  layout: SplitViewStore,
+  openPicker: (focusedPaneId: string) => void,
+): CommandHandlers {
+  const run = (action: (state: ReturnType<SplitViewStore["getState"]>) => void) => {
+    return (event: KeyboardEvent) => {
+      consume(event);
+      if (event.repeat) return;
+      action(layout.getState());
+    };
+  };
+  return {
+    "split.openPicker": run((state) => openPicker(state.focusedPaneId)),
+    "split.focusLeft": run((state) => state.focusDirection("left")),
+    "split.focusRight": run((state) => state.focusDirection("right")),
+    "split.focusUp": run((state) => state.focusDirection("up")),
+    "split.focusDown": run((state) => state.focusDirection("down")),
+    "split.moveLeft": run((state) => state.shiftFocusedPane("left")),
+    "split.moveRight": run((state) => state.shiftFocusedPane("right")),
+    "split.toggleMaximize": run((state) => state.toggleMaximize()),
+    "split.closePane": run((state) => state.closePane(state.focusedPaneId)),
+    "split.balance": run((state) => state.balanceAll()),
+  };
+}
+
+function splitViewActive(layout: SplitViewStore) {
+  return () => ({ splitViewActive: countSplitPanes(layout.getState().columns) > 1 });
 }
 
 /** Registers The Hub's sidebar search and universal split view keybindings. */
@@ -32,67 +65,22 @@ export function installSplitCommands(
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         focusSidebarSearch({ openSidebar: true });
       },
-      "split.openPicker": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        const focusedPaneId = useSplitViewStore.getState().focusedPaneId;
+      ...splitLayoutCommands(useSplitViewStore, (focusedPaneId) => {
         if (!requestOpenSplitPicker(focusedPaneId) && isCommandPaletteMounted()) {
           dispatchCommandPalette({ _tag: "OpenSplitPicker" });
         }
-      },
-      "split.focusLeft": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().focusDirection("left");
-      },
-      "split.focusRight": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().focusDirection("right");
-      },
-      "split.focusUp": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().focusDirection("up");
-      },
-      "split.focusDown": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().focusDirection("down");
-      },
-      "split.moveLeft": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().shiftFocusedPane("left");
-      },
-      "split.moveRight": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().shiftFocusedPane("right");
-      },
-      "split.toggleMaximize": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().toggleMaximize();
-      },
-      "split.closePane": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        const state = useSplitViewStore.getState();
-        state.closePane(state.focusedPaneId);
-      },
-      "split.balance": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        useSplitViewStore.getState().balanceAll();
-      },
-    },
-    {
-      ...options,
-      when: canRun,
-      context: () => ({
-        splitViewActive: countSplitPanes(useSplitViewStore.getState().columns) > 1,
       }),
     },
+    { ...options, when: canRun, context: splitViewActive(useSplitViewStore) },
+  );
+}
+
+/** Registers the split view keys of a thread pop-out, which act on its own layout. */
+export function installPopoutSplitCommands(view: Window, layout: SplitViewStore): () => void {
+  return registerCommands(
+    splitLayoutCommands(layout, (focusedPaneId) => {
+      requestOpenSplitPicker(focusedPaneId, view);
+    }),
+    { view, context: splitViewActive(layout) },
   );
 }
