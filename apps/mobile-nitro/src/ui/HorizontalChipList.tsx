@@ -1,15 +1,8 @@
-import {
-  type ComponentProps,
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
+import { type ComponentProps, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { List, ListDataSource, type ListRenderers, View } from "nitro-ui-renderer";
 
 type HorizontalChipRows = {
-  chip: { readonly chipKey: string; readonly gap: number };
+  chip: { readonly node: ReactNode; readonly gap: number };
 };
 
 export interface HorizontalChipItem {
@@ -17,23 +10,24 @@ export interface HorizontalChipItem {
   readonly node: ReactNode;
 }
 
-const ChipNodesContext = createContext<ReadonlyMap<string, ReactNode>>(new Map());
-
-function ChipCell(props: HorizontalChipRows["chip"]) {
-  const nodes = useContext(ChipNodesContext);
-  const node = nodes.get(props.chipKey);
-  if (node === undefined) return null;
-  return <View layout={{ paddingRight: props.gap, justifyContent: "center" }}>{node}</View>;
-}
-
 const chipRenderers: ListRenderers<HorizontalChipRows> = {
-  chip: ({ item }) => <ChipCell chipKey={item.data.chipKey} gap={item.data.gap} />,
+  chip: ({ item }) => (
+    <View layout={{ paddingRight: item.data.gap, justifyContent: "center" }}>{item.data.node}</View>
+  ),
 };
+
+function buildChipRows(items: ReadonlyArray<HorizontalChipItem>, gap: number) {
+  return items.map((item, index) => ({
+    type: "chip" as const,
+    key: item.key,
+    data: { node: item.node, gap: index === items.length - 1 ? 0 : gap },
+  }));
+}
 
 /**
  * A sideways-scrolling native List of keyed nodes. Uses a horizontal List because Starlight
- * constrains ScrollViewContent to the viewport width, and delivers node updates through context
- * so scroll position is preserved when item contents change.
+ * constrains ScrollViewContent to the viewport width, and defers container height shrinks by one
+ * frame so taller departing cells unmount before the list clips them.
  */
 export function HorizontalChipList(props: {
   readonly items: ReadonlyArray<HorizontalChipItem>;
@@ -43,44 +37,60 @@ export function HorizontalChipList(props: {
   readonly layout: ComponentProps<typeof List>["layout"];
 }) {
   const { items, gap } = props;
-  const nodes = new Map(items.map(({ key, node }) => [key, node]));
-  const keysSignature = items.map(({ key }) => key).join("\0");
+  const targetHeight = typeof props.layout?.height === "number" ? props.layout.height : undefined;
+  const [renderedHeight, setRenderedHeight] = useState(targetHeight);
+  if (
+    targetHeight !== renderedHeight &&
+    (targetHeight === undefined || renderedHeight === undefined || targetHeight > renderedHeight)
+  ) {
+    setRenderedHeight(targetHeight);
+  }
+  const effectiveHeight =
+    targetHeight !== undefined && renderedHeight !== undefined && targetHeight < renderedHeight
+      ? renderedHeight
+      : targetHeight;
 
-  const [rows] = useState(
-    () =>
-      new ListDataSource<HorizontalChipRows>({
-        isContentEqualByType: {
-          chip: (left, right) =>
-            left.data.chipKey === right.data.chipKey && left.data.gap === right.data.gap,
-        },
-      }),
-  );
-
-  // Only replace list items when keys/order/gap change; content updates flow via context so
-  // native horizontal scroll position is preserved across updates.
   useEffect(() => {
-    const keys = keysSignature === "" ? [] : keysSignature.split("\0");
-    rows.replaceData(
-      keys.map((chipKey, index) => ({
-        type: "chip",
-        key: chipKey,
-        data: { chipKey, gap: index === keys.length - 1 ? 0 : gap },
-      })),
-    );
-  }, [gap, keysSignature, rows]);
+    if (
+      targetHeight === undefined ||
+      renderedHeight === undefined ||
+      targetHeight >= renderedHeight
+    ) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => setRenderedHeight(targetHeight));
+    return () => cancelAnimationFrame(frame);
+  }, [renderedHeight, targetHeight]);
+
+  const [rows] = useState(() => {
+    const source = new ListDataSource<HorizontalChipRows>({
+      isContentEqualByType: {
+        chip: (left, right) =>
+          left.data.node === right.data.node && left.data.gap === right.data.gap,
+      },
+    });
+    source.replaceData(buildChipRows(items, gap));
+    return source;
+  });
+
+  useLayoutEffect(() => {
+    rows.replaceData(buildChipRows(items, gap));
+  }, [gap, items, rows]);
 
   return (
-    <ChipNodesContext.Provider value={nodes}>
-      <List
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        dataSource={rows}
-        renderers={chipRenderers}
-        estimatedItemSize={props.estimatedItemSize}
-        contentPadding={props.contentPadding}
-        // List's default flex: 1 would override a fixed height inside a column.
-        layout={{ flex: undefined, ...props.layout }}
-      />
-    </ChipNodesContext.Provider>
+    <List
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      dataSource={rows}
+      renderers={chipRenderers}
+      estimatedItemSize={props.estimatedItemSize}
+      contentPadding={props.contentPadding}
+      // List's default flex: 1 would override a fixed height inside a column.
+      layout={{
+        flex: undefined,
+        ...props.layout,
+        ...(effectiveHeight === undefined ? {} : { height: effectiveHeight }),
+      }}
+    />
   );
 }
