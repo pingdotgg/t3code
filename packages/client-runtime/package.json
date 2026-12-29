@@ -120,6 +120,7 @@
     "./scheduled-task-send-mode": "./src/scheduledTaskSendMode.ts",
     "./scheduled-task-templates": "./src/scheduledTaskTemplates.ts",
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
+    "./tracked-folders": "./src/trackedFolders.ts",
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",
     "./scheduled-task-worktree": "./src/scheduledTaskWorktree.ts",
     "./connection": "./src/connection/index.ts",

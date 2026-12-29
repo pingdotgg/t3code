@@ -26,6 +26,7 @@ import {
   getCloneDestinationForPickedFolder,
   getDefaultCloneUrl,
   githubIncompleteOwnerRepositoryMessage,
+  projectPathWhitespaceMessage,
 } from "@t3tools/client-runtime/operations/projects";
 import {
   hasTrailingPathSeparator,
@@ -3066,6 +3067,15 @@ const submitPath = (raw: string, environmentId: EnvironmentId | null) =>
     const m = messagesFor($.reads.i18n.locale);
     const input = browseInputOf($.props, $.model, $.queries.configs);
     const mode = $.model.inputMode;
+    // Saving trims the path, so a folder whose name ends in whitespace would name its sibling.
+    if (hasUnrepresentableProjectPathWhitespace(raw, input.platform, input.cwd)) {
+      return mode === "clone-destination"
+        ? $.send(
+            Toast.Owner,
+            errorToast("palette-clone", m(msg("Clone failed")), m(projectPathWhitespaceMessage)),
+          )
+        : $.evolve({ error: m(projectPathWhitespaceMessage) });
+    }
     if (mode === "workspace-folder") {
       return $.combine(
         submitWorkspaceFolder(resolveProjectPathForDispatch(raw, input.cwd, input.platform)),
@@ -3480,7 +3490,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       const m = messagesFor($.reads.i18n.locale);
       if ($.model.inputMode === "workspace-folder") {
         return environmentId === $.model.workspaceFolder?.thread.environmentId
-          ? $.combine(submitWorkspaceFolder(path))
+          ? $.combine(submitPath(path, environmentId))
           : $.evolve({ error: m(msg("Choose a folder on the thread's machine.")) });
       }
       const input = browseInputOf($.props, $.model, $.queries.configs);
@@ -3493,11 +3503,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             errorToast(
               "palette-picked-folder",
               m(msg("Failed to add project")),
-              m(
-                msg(
-                  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
-                ),
-              ),
+              m(projectPathWhitespaceMessage),
             ),
           );
         }
