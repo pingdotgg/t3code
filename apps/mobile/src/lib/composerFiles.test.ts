@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { recordRoundTrip } from "@t3tools/client-runtime/clock";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "@t3tools/client-runtime/clock";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
@@ -241,18 +240,47 @@ describe("composer file attachments", () => {
       },
     );
 
-    it("sends a photo as WebP over a slow link, unless resizing is off", async () => {
+    it.each([
+      ["photo", "photo"],
+      ["a".repeat(251), "a".repeat(250)],
+      ["a".repeat(249) + "📷", "a".repeat(249)],
+    ])(
+      "keeps a valid WebP name on a slow link unless resizing is off (case %#)",
+      async (stem, expected) => {
+        const name = stem + ".jpg";
+        native.saved = { uri: "file:///cache/photo.webp", base64: "UklGRg==" };
+        mocks.pickMedia.mockResolvedValue({
+          canceled: false,
+          assets: [{ ...photo, fileName: name, mimeType: "image/jpeg" }],
+        });
+        using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+        const shrunk = await pickComposerImages({ existingCount: 0 });
+        const kept = await pickComposerImages({ existingCount: 0, resizeImages: false });
+        expect(shrunk.images).toMatchObject([{ name: expected + ".webp", mimeType: "image/webp" }]);
+        expect(kept.images).toMatchObject([{ name, mimeType: "image/jpeg" }]);
+      },
+    );
+
+    it("keeps animated WebP bytes and converts still WebP over a slow link", async () => {
+      const header = Buffer.alloc(30);
+      header.write("RIFF", 0);
+      header.write("WEBPVP8X", 8);
+      header.writeUInt32LE(10, 16);
+      header[20] = 2;
+      imageFiles.set(photo.uri, header.toString("base64"));
       native.saved = { uri: "file:///cache/photo.webp", base64: "UklGRg==" };
       mocks.pickMedia.mockResolvedValue({
         canceled: false,
-        assets: [{ ...photo, fileName: "photo.jpg", mimeType: "image/jpeg" }],
+        assets: [{ ...photo, fileName: "photo.webp", mimeType: "image/webp" }],
       });
-      recordRoundTrip(EnvironmentId.make("slow"), 700);
+      using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+      const kept = await pickComposerImages({ existingCount: 0 });
+      expect(kept.images[0]?.sizeBytes).toBe(header.length);
+      expect(mocks.copy).toHaveBeenCalledWith(photo.uri, expect.any(String));
+      header[20] = 0;
+      imageFiles.set(photo.uri, header.toString("base64"));
       const shrunk = await pickComposerImages({ existingCount: 0 });
-      const kept = await pickComposerImages({ existingCount: 0, resizeImages: false });
-      recordRoundTrip(EnvironmentId.make("slow"), 0);
-      expect(shrunk.images).toMatchObject([{ name: "photo.webp", mimeType: "image/webp" }]);
-      expect(kept.images).toMatchObject([{ name: "photo.jpg", mimeType: "image/jpeg" }]);
+      expect(shrunk.images[0]?.sizeBytes).toBe(4);
     });
 
     it.each([{ extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG }])(

@@ -1,7 +1,4 @@
-import {
-  assetImageCacheKey,
-  previewQuery,
-} from "@t3tools/client-runtime/state/asset-image-cache-key";
+import { assetImageCacheKey, pngQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetUrlState } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -131,7 +128,7 @@ export function useAssetImageLoader(
   // renders them again when it comes back, which takes a loader before the view asks for one.
   useInspectorPane();
   const asset = state?._tag === "Success" ? state : null;
-  const query = asset ? previewQuery(environmentId, asset.url) : "";
+  const query = asset ? pngQuery(environmentId, asset.url) : "";
   const key =
     asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
   const uri = asset && asset.url + query;

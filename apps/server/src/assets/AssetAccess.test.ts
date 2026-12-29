@@ -2047,7 +2047,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   );
 
   it.effect(
-    "revalidates file-preview CSS dependencies by content hash through the signed asset route",
+    "revalidates CSS and converted PNG dependencies through the signed file-preview route",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -2121,6 +2121,27 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           );
           expect(updatedByMtime.status).toBe(200);
           expect(yield* Effect.promise(() => updatedByMtime.text())).toBe("body{color:tan}");
+
+          const pngPath = path.join(workspaceRoot, "plot.png");
+          const pngUrl = new URL("plot.png?preview", cssUrl);
+          const black =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+          const white =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==";
+          yield* fs.writeFile(pngPath, Buffer.from(black, "base64"));
+          const preview = yield* Effect.promise(() => handler(new Request(pngUrl)));
+          expect(preview.status).toBe(200);
+          expect(preview.headers.get("content-type")).toBe("image/webp");
+          expect(preview.headers.get("cache-control")).toBe("private, no-cache");
+          const etag = preview.headers.get("etag")!;
+          const reload = () => handler(new Request(pngUrl, { headers: { "if-none-match": etag } }));
+          const cached = yield* Effect.promise(reload);
+          expect(cached.status).toBe(304);
+          expect(cached.headers.get("cache-control")).toBe("private, no-cache");
+          yield* fs.writeFile(pngPath, Buffer.from(white, "base64"));
+          const edited = yield* Effect.promise(reload);
+          expect(edited.status).toBe(200);
+          expect(edited.headers.get("etag")).not.toBe(etag);
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

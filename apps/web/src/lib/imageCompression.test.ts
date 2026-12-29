@@ -1,4 +1,5 @@
 import * as NodeZlib from "node:zlib";
+import * as Clock from "@t3tools/client-runtime/clock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -215,6 +216,22 @@ describe("compressImageForStash", () => {
     expect(result).toEqual({ ok: false, reason: "too-large" });
     expect(bitmapSpy).not.toHaveBeenCalled();
   });
+});
+
+it("compresses still WebP on a slow link without flattening animated WebP", async () => {
+  stubCanvasPipeline(() => 120_000);
+  const bytes = new Uint8Array(500_000);
+  bytes.set(new TextEncoder().encode("RIFF"));
+  bytes.set(new TextEncoder().encode("WEBPVP8X"), 8);
+  bytes[16] = 10;
+  const webp = () => new File([bytes], "photo.webp", { type: "image/webp" });
+  using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+  const still = await prepareImageForAttachment(webp(), 10_000_000);
+  expect(still.ok && still.file.size).toBe(120_000);
+  bytes[20] = 2;
+  const animated = webp();
+  const kept = await prepareImageForAttachment(animated, 10_000_000);
+  expect(kept.ok && kept.file).toBe(animated);
 });
 
 describe("HEIC attachment preparation", () => {

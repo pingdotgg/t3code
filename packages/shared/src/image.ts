@@ -64,6 +64,15 @@ export function imageMimeType(attachment: {
       ) ?? null);
 }
 
+/** A single-frame encoder would discard an animation. Only extended WebP has this flag. */
+export async function canShrinkPhoto(type: string, read: () => Promise<Uint8Array | null>) {
+  if (type !== "image/webp") return type !== "image/gif";
+  const bytes = await read().catch(() => null);
+  if (!bytes || bytes.length < 21) return false;
+  const chunk = String.fromCharCode(...bytes.subarray(12, 16));
+  return chunk === "VP8 " || chunk === "VP8L" || (chunk === "VP8X" && !(bytes[20]! & 2));
+}
+
 // Providers reject an image whose declared type disagrees with its bytes, and the image stays in thread history.
 export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
   const startsWith = (signature: readonly number[], offset = 0) =>

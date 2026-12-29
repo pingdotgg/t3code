@@ -1,5 +1,5 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { previewQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import { pngQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type {
   AssetImageDimensions,
@@ -261,9 +261,7 @@ export function ChatMarkdownImage(props: {
   const src = props.src ?? loadedSrc;
   const asset = props.actionsSource.asset;
   const previewSrc =
-    asset && src
-      ? src.replace(/^[^#]+/, (url) => url + previewQuery(asset.environmentId, url))
-      : src;
+    asset && src ? src.replace(/^[^#]+/, (url) => url + pngQuery(asset.environmentId, url)) : src;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.

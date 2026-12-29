@@ -881,8 +881,9 @@ export const layerAssetRoute = HttpRouter.add(
       const digest = yield* Digest.Digest;
       const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
       const etag = `W/"b-${hash.slice(0, 32)}"`;
+      const mutable = "renderIntent" in original && original.renderIntent === "file-preview";
       const headers = {
-        "cache-control": "private, max-age=3600",
+        "cache-control": mutable ? "private, no-cache" : "private, max-age=3600",
         "x-content-type-options": "nosniff",
         etag,
       };

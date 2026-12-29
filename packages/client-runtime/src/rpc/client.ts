@@ -385,9 +385,8 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 openingSession === undefined
                   ? Effect.void
                   : SubscriptionRef.changes(supervisor.session).pipe(
-                      Stream.filter((live) => Option.getOrNull(live) === session),
-                      Stream.runHead,
-                      Effect.asVoid,
+                      Stream.takeUntil((live) => Option.getOrNull(live) === session),
+                      Stream.runDrain,
                     );
               let expectedFailureRetries = 0;
               // Not reset by a first value: a stream can emit before every chunk failure.
@@ -407,10 +406,11 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         input,
                         Stream.suspend(() => method(input)),
                       ).pipe(
-                        Stream.onFirst(() => {
-                          expectedFailureRetries = 0;
-                          return awaitActive;
-                        }),
+                        Stream.onFirst(() =>
+                          Effect.map(awaitActive, () => {
+                            expectedFailureRetries = 0;
+                          }),
+                        ),
                       );
                       const completedStream =
                         options?.onComplete === undefined

@@ -25,10 +25,11 @@ import {
   resolveOwnedComposerAttachmentFileUri,
   isDocumentPickerCacheFile,
 } from "./composerAttachmentFiles";
-import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { canShrinkPhoto, imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
+  readLocalImageHeaderBytes,
   fitComposerImage,
   fitComposerImageFile,
   renderPhoto,
@@ -635,9 +636,10 @@ async function prepareComposerMedia(
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
     const format = resizeImages !== false && linkLooksSlow() ? "webp" : "jpeg";
+    const header = () => readLocalImageHeaderBytes(asset.uri, 21);
     const originalMimeType =
-      (format === "jpeg" || mimeType === "image/gif") &&
       mimeType !== undefined &&
+      (format === "jpeg" || !(await canShrinkPhoto(mimeType, header))) &&
       isProviderSendTurnSupportedImageMimeType(mimeType) &&
       sourceBytes !== null &&
       sourceBytes > 0 &&
@@ -663,10 +665,12 @@ async function prepareComposerMedia(
         const rendered = await renderPhotoFile(asset.uri, format, {
           resize: resizeImages,
         });
+        const extension = format === "webp" ? ".webp" : ".jpg";
+        const stem = name.replace(/\.[^.]+$/, "").slice(0, 255 - extension.length);
         image = {
           sizeBytes: rendered.sizeBytes,
           mimeType: `image/${format}`,
-          name: name.replace(/(\.[^.]+)?$/, format === "webp" ? ".webp" : ".jpg"),
+          name: stem.replace(/\p{Surrogate}$/u, "") + extension,
           uri: rendered.uri,
         };
       }

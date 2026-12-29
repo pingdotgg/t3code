@@ -41,6 +41,6 @@ export function assetImageCacheKey(
 }
 
 /** Use the same suffix on the inline URL and its cache key. Downloads keep the original. */
-export function previewQuery(environmentId: EnvironmentId, url: string): string {
+export function pngQuery(environmentId: EnvironmentId, url: string): string {
   return /\.png$/i.test(url) && linkLooksSlow(environmentId) ? "?preview" : "";
 }

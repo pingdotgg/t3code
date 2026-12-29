@@ -26,13 +26,13 @@ function decodeBase64HeaderBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+export async function readLocalImageHeaderBytes(uri: string, limit?: number) {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
     const reader = new File(uri).open(FileMode.ReadOnly);
     try {
-      const bytes = new Uint8Array(IMAGE_DIMENSIONS_HEADER_READ_BYTES);
+      const bytes = new Uint8Array(limit ?? IMAGE_DIMENSIONS_HEADER_READ_BYTES);
       let total = 0;
       while (total < bytes.byteLength) {
         const chunk = await reader.readBytes(bytes.byteLength - total);

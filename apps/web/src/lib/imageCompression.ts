@@ -4,7 +4,7 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
-import { isHeicImage } from "@t3tools/shared/image";
+import { canShrinkPhoto, imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
@@ -682,9 +682,13 @@ export async function prepareImageForAttachment(
   options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
-  if (resize && maxBytes > SLOW_LINK_IMAGE_BYTES && linkLooksSlow() && file.type !== "image/gif") {
-    const small = await prepareImageForAttachment(file, SLOW_LINK_IMAGE_BYTES, options);
-    if (small.ok) return small;
+  if (resize && maxBytes > SLOW_LINK_IMAGE_BYTES && linkLooksSlow()) {
+    const type = imageMimeType({ name: file.name, mimeType: file.type });
+    const header = async () => new Uint8Array(await file.slice(0, 21).arrayBuffer());
+    if (await canShrinkPhoto(type ?? file.type, header)) {
+      const small = await prepareImageForAttachment(file, SLOW_LINK_IMAGE_BYTES, options);
+      if (small.ok) return small;
+    }
   }
   if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
   const prepared = await prepareHeicImage(file, resize).image;
