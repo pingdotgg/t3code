@@ -47,6 +47,7 @@ import {
   flushComposerDrafts,
   forgetNewChatTarget,
   moveComposerDraft,
+  readComposerDraft,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -318,6 +319,21 @@ export function beginNewChat(): void {
       projectId: seed?.projectId ?? null,
     }),
   });
+}
+
+/** Makes an earlier draft current again; false once its thread exists. */
+export function resumeNewChat(draft: NewChatDraft): boolean {
+  const { environmentId, threadId } = draft;
+  if (
+    environmentId !== null &&
+    appAtomRegistry.get(creationStartedAtom({ environmentId, threadId }))
+  )
+    return false;
+  if (appAtomRegistry.get(newChatDraftAtom)?.threadId === threadId) return true;
+  // An empty draft is not saved, so what the composer held stands in.
+  const saved = readComposerDraft(`${environmentId}:${threadId}`).newChat;
+  appAtomRegistry.set(newChatDraftAtom, saved ?? draft);
+  return true;
 }
 
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */

@@ -547,6 +547,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     statusLabel: String,
     elapsedText: String,
     retryable: Bool,
+    onOpen: any Callback<(), Void>,
     onCancel: any Callback<(), Void>,
     onStop: any Callback<(), Void>,
     onRetry: any Callback<(), Void>
@@ -564,6 +565,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
           statusLabel: statusLabel,
           elapsedText: elapsedText,
           retryable: retryable,
+          onOpen: onOpen,
           onCancel: onCancel,
           onStop: onStop,
           onRetry: onRetry)

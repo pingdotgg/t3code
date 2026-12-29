@@ -21,6 +21,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Base64
 import android.util.TypedValue
@@ -1492,6 +1493,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     statusLabel: String,
     elapsedText: String,
     retryable: Boolean,
+    onOpen: Callback<() -> Unit>,
     onCancel: Callback<() -> Unit>,
     onStop: Callback<() -> Unit>,
     onRetry: Callback<() -> Unit>,
@@ -1526,6 +1528,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         )
         decor.addView(this, params)
         voicePillView = this
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+          liftVoicePill()
+          insets
+        }
       }
       (pill.layoutParams as? FrameLayout.LayoutParams)?.let {
         val bottom = voicePillBottom(decor, dp)
@@ -1534,6 +1540,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           pill.layoutParams = it
         }
       }
+      liftVoicePill()
 
       pill.removeAllViews()
       pill.setPadding(dp(10), 0, dp(8), 0)
@@ -1552,13 +1559,25 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       pill.addView(pillButton("ic_pierre_x", muted, activity.getString(android.R.string.cancel)) { onCancel.callAndForget() })
 
       val titleView = TextView(activity).apply {
-        text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
+        text = if (isRecording) label else statusLabel
         setTextColor(if (isError) danger else fg)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         maxWidth = dp(180)
         isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+        setOnClickListener { onOpen.callAndForget() }
       }
-      pill.addView(titleView)
+      pill.addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+      // On its own, so a long thread title cannot push the time out.
+      if (isRecording) {
+        pill.addView(TextView(activity).apply {
+          text = " · $elapsedText"
+          setTextColor(fg)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+          isSingleLine = true
+        })
+      }
 
       if (isRecording) {
         pill.addView(pillButton("ic_pierre_check", fg, activity.getString(android.R.string.ok)) { onStop.callAndForget() })
@@ -1645,6 +1664,21 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var fabLifter: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
     private var voicePillView: LinearLayout? = null
+
+    /** Raises the dictation pill from its resting place above the visible composer and the keyboard. */
+    fun liftVoicePill() {
+      val pill = voicePillView ?: return
+      val decor = pill.parent as? ViewGroup ?: return
+      val density = pill.resources.displayMetrics.density
+      val gap = (8 * density).toInt()
+      // A composer already rides the keyboard, frame by frame; the root insets jump to its end.
+      val covered = KeyboardInsetHostView.composerTop(decor)?.let { decor.height - it }
+        ?: ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom
+        ?: 0
+      val rest = (pill.layoutParams as FrameLayout.LayoutParams).bottomMargin
+      pill.translationY = -max(0, covered + gap - rest).toFloat()
+    }
+
     private var enabledHardwareCommands: Set<String> = emptySet()
     private var hardwareCommandCallback: Callback<(command: String) -> Unit>? = null
     var composeTabCallback: Callback<() -> Unit>? = null

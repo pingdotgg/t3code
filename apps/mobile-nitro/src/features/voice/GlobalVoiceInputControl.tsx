@@ -50,6 +50,7 @@ export function GlobalVoiceInputControl() {
       statusLabel,
       elapsedText,
       retryable,
+      onOpen: () => session.openDraft(),
       onCancel: () => session.cancel(),
       onStop: () => session.stop(),
       onRetry: () => {

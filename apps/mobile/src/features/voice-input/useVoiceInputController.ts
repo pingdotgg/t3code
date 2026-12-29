@@ -27,6 +27,8 @@ export function useVoiceInputController(input: {
   readonly readSelection?: () => ComposerEditorSelection;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
+  /** Runs while the screen is focused, also when `hidden`; returns its cleanup. */
+  readonly onScreenFocus?: () => () => void;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
   readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
@@ -46,13 +48,17 @@ export function useVoiceInputController(input: {
     };
   }, []);
 
+  const { onScreenFocus } = input;
   useFocusEffect(
     useCallback(() => {
-      const ownerKey = input.ownerKey;
-      if (!ownerKey || input.hidden) return;
-      session.setOwnerFocused(ownerKey, true);
-      return () => session.setOwnerFocused(ownerKey, false);
-    }, [input.hidden, input.ownerKey, session]),
+      const release = onScreenFocus?.();
+      const ownerKey = input.hidden ? null : input.ownerKey;
+      if (ownerKey) session.setOwnerFocused(ownerKey, true);
+      return () => {
+        if (ownerKey) session.setOwnerFocused(ownerKey, false);
+        release?.();
+      };
+    }, [input.hidden, input.ownerKey, onScreenFocus, session]),
   );
 
   const start = useCallback(() => {

@@ -127,6 +127,8 @@ const appleTranscriber: VoiceTranscriber = {
 export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label: string;
+  /** Brings the draft being dictated into back on screen. */
+  readonly open: () => void;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
@@ -265,6 +267,10 @@ class GlobalVoiceSession {
     if (ownerKey !== undefined && ownerKey !== null && this.target?.ownerKey !== ownerKey) return;
     this.setPendingSend(null);
     this.controller?.cancel();
+  }
+
+  openDraft(): void {
+    this.target?.open();
   }
 
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {

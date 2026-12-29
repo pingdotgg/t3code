@@ -671,6 +671,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
+          newChat={draft}
           bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}

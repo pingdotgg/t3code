@@ -7,6 +7,7 @@ import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
+import { createVoicePillClearance } from "../voice-input/voicePillClearance";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -115,6 +116,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
 const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
+const NO_MODEL_EDITOR_INSET = 16;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -206,6 +208,13 @@ export function NewTaskDraftScreen(props: {
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
   const isFocused = useIsFocused();
+  const [voicePillClearance] = useState(createVoicePillClearance);
+  const showsNoModelEditor = isFocused && !flow.selectedModel;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app-wide dictation pill to stay above this screen's own editor
+  useEffect(
+    () => (showsNoModelEditor ? voicePillClearance.show() : undefined),
+    [showsNoModelEditor, voicePillClearance],
+  );
   const goBack = useWorkspaceBackNavigation();
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
@@ -1111,7 +1120,11 @@ export function NewTaskDraftScreen(props: {
     return (
       <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
-          <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
+          <View
+            pointerEvents="box-none"
+            className="flex-1 justify-end gap-3"
+            style={{ padding: NO_MODEL_EDITOR_INSET }}
+          >
             {environmentControl}
             <Text className="text-foreground-muted">
               {environmentConnected && selectedEnvironmentServerConfig ? (
@@ -1126,14 +1139,22 @@ export function NewTaskDraftScreen(props: {
                 </T>
               )}
             </Text>
-            <ComposerEditor
-              draftKey={flow.draftKey}
-              value={flow.prompt}
-              onChangeText={flow.setPrompt}
-              placeholder={gt`Ask anything`}
-              multiline
-              style={{ minHeight: 64 }}
-            />
+            <View
+              onLayout={(event) =>
+                voicePillClearance.report({
+                  height: event.nativeEvent.layout.height + NO_MODEL_EDITOR_INSET,
+                })
+              }
+            >
+              <ComposerEditor
+                draftKey={flow.draftKey}
+                value={flow.prompt}
+                onChangeText={flow.setPrompt}
+                placeholder={gt`Ask anything`}
+                multiline
+                style={{ minHeight: 64 }}
+              />
+            </View>
           </View>
         </KeyboardStickyView>
       </ThreadScreenFallback>

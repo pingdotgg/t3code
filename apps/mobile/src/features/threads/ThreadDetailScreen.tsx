@@ -236,6 +236,7 @@ import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
+  CONTROL_OVERLAY_OFFSET,
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
 } from "./floating-working-control";
@@ -270,6 +271,10 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+import {
+  createVoicePillClearance,
+  type VoicePillClearance,
+} from "../voice-input/voicePillClearance";
 import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
@@ -399,8 +404,17 @@ const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animate
 
 // A child, so focus and app state changes do not re-render the thread body.
 // The native stack keeps covered screens mounted, so gate on focus too.
-function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }) {
+function ThreadViewEffects(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly voicePillClearance: VoicePillClearance;
+}) {
   const screenIsFocused = useIsFocused();
+  const { voicePillClearance } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app-wide dictation pill which screen's composer to stay above
+  useEffect(
+    () => (screenIsFocused ? voicePillClearance.show() : undefined),
+    [screenIsFocused, voicePillClearance],
+  );
   const appIsActive = useAppActive();
   const threadRef = screenIsFocused && appIsActive ? props.threadRef : null;
   const config = useEnvironmentServerConfig(threadRef?.environmentId ?? null);
@@ -1395,7 +1409,12 @@ function ThreadDetailBody(
   // so typing in the composer does not re-render the screen.
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
+  const [voicePillClearance] = useState(createVoicePillClearance);
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
+    voicePillClearance.report({
+      height: controlInsets.bottom + event.nativeEvent.layout.height,
+      keyboardOverlap: composerKeyboardOffset,
+    });
     if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
     if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;
@@ -1758,6 +1777,11 @@ function ThreadDetailBody(
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const controlRow = showFloatingStatus || showScrollToEndButton ? CONTROL_OVERLAY_OFFSET : 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the app-wide dictation pill sits outside this tree, and the row shows without a composer layout
+  useEffect(() => {
+    voicePillClearance.report({ controlRow, lift: floatingControlLift });
+  }, [controlRow, floatingControlLift, voicePillClearance]);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -1907,7 +1931,10 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
+      <ThreadViewEffects
+        threadRef={props.selectedThreadDetailRef}
+        voicePillClearance={voicePillClearance}
+      />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(

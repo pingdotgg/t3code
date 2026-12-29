@@ -60,6 +60,8 @@ export function IssueCommentComposer(props: {
   /** Resolves true once the comment is posted, which clears the draft. */
   readonly onSubmit: (body: string, audience?: IssueCommentAudience) => Promise<boolean>;
   readonly onHeightChange: (height: number) => void;
+  /** Runs while the screen is focused; returns its cleanup. */
+  readonly onScreenFocus: () => () => void;
   readonly onFocusChange: (focused: boolean) => void;
 }) {
   const m = useMessages();
@@ -92,6 +94,7 @@ export function IssueCommentComposer(props: {
     selection,
     disabled: props.blocked !== null,
     hidden: props.blocked !== null,
+    onScreenFocus: props.onScreenFocus,
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
