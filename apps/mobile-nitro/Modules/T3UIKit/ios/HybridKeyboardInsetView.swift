@@ -139,7 +139,10 @@ final class KeyboardInsetHostView: UIView {
       child.transform = contentTransform
     }
     if let raised, let content, content.maxY - rise > contentBottom {
-      let visible = CGRect(x: 0, y: 0, width: raised.bounds.width, height: contentBottom + rise)
+      // The mask is in the child's coordinates, so take off where the child starts.
+      let childTop = raised.center.y - raised.bounds.height / 2
+      let visible = CGRect(
+        x: 0, y: 0, width: raised.bounds.width, height: max(0, contentBottom + rise - childTop))
       if let mask = raised.mask {
         mask.frame = visible
       } else {
