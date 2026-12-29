@@ -4700,7 +4700,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual(capabilities.inheritedOptions, parent.options ?? []);
             assert.deepEqual(
               capabilities.providers[0]?.models.find(({ id }) => id === "config-fast")?.options,
-              [{ id: "serviceTier", values: ["default", "priority"], default: "default" }],
+              [
+                {
+                  id: "serviceTier",
+                  values: ["default", "priority"],
+                  // Only a child that inherits the unset tier runs on the configured one.
+                  default:
+                    parent.model === "config-fast" && parent.options === undefined
+                      ? "priority"
+                      : "default",
+                },
+              ],
             );
             yield* service.delegateTask(scope, {
               task: "Review the change.",

@@ -431,16 +431,16 @@ const launchesThread = McpToolAccess.startsThreads(
                 (settings) => resolveProjectSettings(settings, projectId, project).settings,
               ),
             );
+      // The thread runs in this folder, whose own provider config can add models and options.
+      const cwd =
+        workspaceStrategy?.type === "existing_worktree"
+          ? workspaceStrategy.worktreePath
+          : project?.workspaceRoot;
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
         const { instanceId, model } = requestedSelection;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        // The thread runs in this folder, whose own provider config can add models and options.
-        const cwd =
-          workspaceStrategy?.type === "existing_worktree"
-            ? workspaceStrategy.worktreePath
-            : project?.workspaceRoot;
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,
         ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
@@ -470,21 +470,13 @@ const launchesThread = McpToolAccess.startsThreads(
             requestedSelection.options === undefined && projectSettings !== undefined
               ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
               : undefined;
-          const chosenOptions =
-            savedOptions ??
-            (yield* OrchestrationMcp.validateModelOptions(
-              provider,
-              model,
-              requestedSelection.options,
-              optionCatalogModel,
-            ));
-          const options = OrchestrationMcp.isAgentCaller(scope)
-            ? OrchestrationMcp.withoutUnrequestedFastTier(
-                chosenOptions,
-                (OrchestrationMcp.advertisedModel(provider, model) ?? optionCatalogModel)
-                  ?.capabilities?.optionDescriptors,
-              )
-            : chosenOptions;
+          if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };
+          const options = yield* OrchestrationMcp.validateModelOptions(
+            provider,
+            model,
+            requestedSelection.options,
+            optionCatalogModel,
+          );
           return options === undefined || options === requestedSelection.options
             ? requestedSelection
             : { ...requestedSelection, options };
@@ -552,7 +544,7 @@ const launchesThread = McpToolAccess.startsThreads(
           Effect.flatMap((registry) => registry.getProviders),
         ),
       };
-      const modelSelection =
+      const resolvedSelection =
         launchedModel ??
         validatedModelSelection ??
         caller?.modelSelection ??
@@ -574,12 +566,31 @@ const launchesThread = McpToolAccess.startsThreads(
             }).selection
           : null) ??
         undefined;
-      if (modelSelection === undefined)
+      if (resolvedSelection === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      let modelSelection = resolvedSelection;
+      // A caller's own selection is inherited as it is, like a delegated task's.
+      if (
+        !replaying &&
+        OrchestrationMcp.isAgentCaller(scope) &&
+        (validatedModelSelection !== undefined || caller === undefined)
+      ) {
+        const { instanceId, model } = resolvedSelection;
+        const provider = OrchestrationMcp.withWorkspaceModels(
+          yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+          cwd,
+        ).find((candidate) => candidate.instanceId === instanceId);
+        const options = OrchestrationMcp.withoutUnrequestedFastTier(
+          resolvedSelection.options,
+          provider &&
+            OrchestrationMcp.advertisedModel(provider, model)?.capabilities?.optionDescriptors,
+        );
+        if (options !== undefined) modelSelection = { ...resolvedSelection, options };
+      }
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(

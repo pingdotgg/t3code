@@ -3449,7 +3449,6 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const fastNeedsChoice = isAgentCaller(scope);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
@@ -3592,6 +3591,12 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
+              // A child on the caller's own model inherits an unset tier, so the configured one runs.
+              const inheritsConfiguredTier =
+                inherited !== undefined &&
+                selectsModel(inherited, provider, model.slug) &&
+                !inherited.options?.some(({ id }) => id === STANDARD_SERVICE_TIER.id);
+              const fastNeedsChoice = isAgentCaller(scope) && !inheritsConfiguredTier;
               return {
                 id: model.slug,
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
