@@ -153,7 +153,8 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
+    const { primaryBackendStartup, databaseMigrationProgress, quitting } =
+      yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -249,7 +250,48 @@ export const layer = Layer.effect(
       },
     );
 
-    const primary = yield* DesktopBackendManager.makeBackendInstance({
+    let timedOutWslPid: number | undefined;
+    const handlePrimaryStartupFailure = Effect.fn("desktop.backendPool.primaryStartupFailed")(
+      function* (failure: DesktopBackendManager.BackendStartupFailure, failedRuns: number) {
+        const config = yield* primary.currentConfig;
+        const isWsl = Option.isSome(config) && config.value.runningDistro !== undefined;
+        // Refusals carry their own remedy, and a window that already used WSL cannot switch endpoints.
+        if (!isWsl || primaryWasReady || failure.kind !== "generic") {
+          yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure });
+          return;
+        }
+        // A live backend may be on a slow cold boot, so it gets a second readiness window.
+        const livePid = Option.getOrUndefined((yield* primary.snapshot).activePid);
+        const retryWsl =
+          livePid === undefined
+            ? failedRuns < DesktopBackendManager.STARTUP_FAILURE_RESTART_ATTEMPTS
+            : livePid !== timedOutWslPid;
+        if (retryWsl) {
+          timedOutWslPid = livePid;
+          yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure });
+          return;
+        }
+        reloadMainOnReady = true;
+        yield* logBackendPoolWarning("primary WSL backend failed to start; using Windows", {
+          reason: failure.reason,
+        });
+        yield* electronDialog.showErrorBox(
+          m(msg("WSL backend couldn't start")),
+          `${failure.reason}\n\n${m(msg("T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
+        );
+        yield* appSettings.useWindowsForLaunch;
+        // After an exit the scheduled restart picks up Windows; an unreachable backend never exits.
+        if (livePid === undefined) return;
+        // Forked: the run being stopped is the one reporting this failure.
+        yield* primary.stop().pipe(
+          Effect.andThen(Ref.get(quitting)),
+          Effect.flatMap((isQuitting) => (isQuitting ? Effect.void : primary.start)),
+          Effect.forkIn(layerScope, { startImmediately: true }),
+        );
+      },
+    );
+
+    const primary: DesktopBackendInstance = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
       // Resolve lazily: startup loads persisted settings after pool initialization.
       label: configuration.resolvePrimaryLabel,
@@ -277,8 +319,7 @@ export const layer = Layer.effect(
             }),
           ),
         ),
-      onStartupFailure: (failure) =>
-        SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
+      onStartupFailure: handlePrimaryStartupFailure,
       onMigrationProgress: (progress) => Ref.set(databaseMigrationProgress, progress),
       onShutdown: () =>
         FiberHandle.clear(updateMarkerWait).pipe(

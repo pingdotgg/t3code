@@ -65,7 +65,7 @@ export const BACKEND_QUIT_STOP_TIMEOUT = Duration.sum(
 const DEFAULT_BACKEND_OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
 const BACKEND_READINESS_PATH = "/.well-known/t3/environment";
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
-const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
+export const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
 const { logWarning: logBackendProcessWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-process");
@@ -294,7 +294,11 @@ export interface BackendInstanceSpec {
     run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
   ) => Effect.Effect<void>;
   /** Reports refusals immediately, as well as repeated crashes and readiness timeouts. */
-  readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
+  readonly onStartupFailure?: (
+    failure: BackendStartupFailure,
+    /** Runs that ended since the last readiness. Failed preflights are not runs. */
+    failedRuns: number,
+  ) => Effect.Effect<void>;
   readonly onMigrationProgress?: (
     progress: DatabaseMigrationProgress | null,
   ) => Effect.Effect<void>;
@@ -852,13 +856,16 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
+  const failedRuns = yield* Ref.make(0);
   const migrationProgress = yield* Ref.make<DatabaseMigrationProgress | null>(null);
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
   const makeOutputDecoders = () => ({ stdout: new TextDecoder(), stderr: new TextDecoder() });
   let outputDecoders = makeOutputDecoders();
   const reportStartupFailure = (reason: string, kind: BackendStartupFailure["kind"] = "generic") =>
-    Ref.get(outputTail).pipe(
-      Effect.flatMap((output) => spec.onStartupFailure?.({ reason, kind, output }) ?? Effect.void),
+    Effect.all([Ref.get(outputTail), Ref.get(failedRuns)]).pipe(
+      Effect.flatMap(
+        ([output, runs]) => spec.onStartupFailure?.({ reason, kind, output }, runs) ?? Effect.void,
+      ),
     );
 
   const { logWarning: logInstanceWarning, logError: logInstanceError } =
@@ -1122,6 +1129,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     }
                     return;
                   }
+                  if (!stopRequested) yield* Ref.update(failedRuns, (runs) => runs + 1);
                   yield* scheduleRestart(reason, exitCode);
                 }
               }),
@@ -1182,6 +1190,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     return false;
                   }
 
+                  yield* Ref.set(failedRuns, 0);
                   yield* Ref.set(migrationProgress, null);
                   yield* spec.onMigrationProgress?.(null) ?? Effect.void;
                   yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
