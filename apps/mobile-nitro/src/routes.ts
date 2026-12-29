@@ -324,6 +324,8 @@ export type DetailRoutes = AddProjectRoutes & {
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
+export type WritingInstructions = "sourceControlWritingStyle" | "reviewGuideInstructions";
+
 export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
@@ -392,6 +394,8 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  /** A long text of the Source control page, for everything the Settings filter selects. */
+  WritingInstructions: { readonly setting: WritingInstructions };
   /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
   TextSetting: {
     readonly setting: TextSettingKey;
@@ -401,10 +405,20 @@ export type SettingsRoutes = {
       readonly tried: boolean;
     };
   };
+  /** One forge for every environment the Settings filter selects. */
+  SourceControlHost: { readonly kind: SourceControlProviderKind };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;
   };
+  /** One of a forge's tokens or fields, over its page. Null adds a token. */
+  SourceControlCredential: {
+    readonly environmentId: EnvironmentId;
+    readonly kind: SourceControlProviderKind;
+    readonly credentialId: string | null;
+  };
+  /** One tracker for every environment the Settings filter selects. */
+  IssueTrackerOverview: { readonly tracker: string; readonly name: string };
   IssueTracker: {
     readonly environmentId: EnvironmentId;
     readonly tracker: string;
