@@ -777,13 +777,13 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         assert.deepEqual(yield* threadIds("переплетное"), [threadId]);
         assert.deepEqual(yield* threadIds("ее дело"), [threadId]);
-        // Splitting tokens with four+ е/ё into FTS5 chunks must not let partial hits exhaust
-        // either MESSAGE_CANDIDATE_LIMIT (10,000) or MESSAGE_HIT_LIMIT (2,000).
+        // Splitting tokens or dropping NEAR for 4+ е/ё must not let partial or non-adjacent hits
+        // exhaust either MESSAGE_CANDIDATE_LIMIT (10,000) or MESSAGE_HIT_LIMIT (2,000).
         const crowded = ThreadId.make("thread:crowded-russian");
         yield* Effect.forEach(
           [
             thread(crowded, project),
-            message(crowded, "older-exact", "user", "Найти пересечение здесь"),
+            message(crowded, "older-exact", "user", "Найти пересечение здесь, перемён нет"),
           ],
           projections.apply,
           { discard: true },
@@ -794,10 +794,12 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             message_id, thread_id, role, streaming, created_at, updated_at, payload_json
           )
           SELECT 'prefix-crowd-' || i, ${drafts}, 'user', 0,
-            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"Линии пересечены и учение"}'
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+            '{"text":"Линии пересечены и учение, перемен в этом длинном сообщении пока ещё нет"}'
           FROM n
         `;
         assert.deepEqual(yield* threadIds("пересечение"), [crowded]);
+        assert.deepEqual(yield* threadIds('"перемен нет"'), [crowded]);
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
