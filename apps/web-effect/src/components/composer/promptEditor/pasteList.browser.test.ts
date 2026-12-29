@@ -12,6 +12,7 @@ const stateFor = (value: string): PromptEditorState => ({
   draftKey: "paste-list",
   value,
   cursor: value.length,
+  editSeq: 0,
   disabled: false,
   richText: true,
   skills: [],

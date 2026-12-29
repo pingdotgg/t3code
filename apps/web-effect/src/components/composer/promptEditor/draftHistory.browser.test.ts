@@ -2,12 +2,13 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import { userEvent } from "vite-plus/test/browser";
 
-import { createPromptEditor, type PromptEditorState } from "./core.ts";
+import { createPromptEditor, type PromptEditorEvent, type PromptEditorState } from "./core.ts";
 
 const stateFor = (draftKey: string, value: string): PromptEditorState => ({
   draftKey,
   value,
   cursor: value.length,
+  editSeq: 0,
   disabled: false,
   richText: true,
   skills: [],
@@ -28,9 +29,18 @@ const undoKeys = navigator.platform.includes("Mac") ? "{Meta>}z{/Meta}" : "{Cont
 const mounted = (draftKey: string, value: string) => {
   const host = document.createElement("div");
   document.body.append(host);
-  const controller = createPromptEditor(host, stateFor(draftKey, value), () => undefined);
+  let lastReport = 0;
+  const controller = createPromptEditor(
+    host,
+    stateFor(draftKey, value),
+    (event: PromptEditorEvent) => {
+      if (event._tag === "Edited") lastReport = event.seq;
+    },
+  );
   return {
     controller,
+    /** The number of the editor's last edit report, which a composer render carries back. */
+    lastReport: () => lastReport,
     type: async (text: string) => {
       controller.focusAt(null);
       await userEvent.keyboard(text);
@@ -112,6 +122,26 @@ it("an unfocused composer ignores the page's shared undo, as apps/web", async ()
     assert.strictEqual(editor.controller.current().value, "draft");
   } finally {
     other.remove();
+    editor.remove();
+  }
+});
+
+it("shows the composer's rewrite of the draft to a value the editor reported before", async () => {
+  const editor = mounted("thread-e-rewrite", "");
+  try {
+    await editor.type("a");
+    const first = editor.lastReport();
+    await editor.type("b");
+    // A late echo of the first key leaves the second one in place.
+    editor.controller.update({ ...stateFor("thread-e-rewrite", "a"), editSeq: first });
+    assert.strictEqual(editor.controller.current().value, "ab");
+    // The composer took both keys, then put the draft back to "a", as an undo from elsewhere does.
+    editor.controller.update({
+      ...stateFor("thread-e-rewrite", "a"),
+      editSeq: editor.lastReport(),
+    });
+    assert.strictEqual(editor.controller.current().value, "a");
+  } finally {
     editor.remove();
   }
 });

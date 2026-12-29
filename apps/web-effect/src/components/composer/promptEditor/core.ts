@@ -123,7 +123,7 @@ import { copiedContextFragment, type CopyContext, planComposerPaste } from "../c
 import { citationBeforeCaret, citationCommentAnchorId } from "./citationAnchor.ts";
 import { fillPendingSecretRequest } from "../../thread/secretRequestFill.ts";
 import type { DetectedKey } from "../pendingKeys.ts";
-import { reconcileControlledValue, type PromptSnapshot } from "./controlledValue.ts";
+import { showsControlledValue } from "./controlledValue.ts";
 import { markdownMathRanges } from "../../../lib/wordsMarkdown.ts";
 import {
   chipView,
@@ -145,6 +145,8 @@ export interface PromptEditorState {
   readonly value: string;
   /** The caret as an offset into `value`; null puts it at the end. */
   readonly cursor: number | null;
+  /** The number of the last `Edited` report the composer took when it rendered `value`. */
+  readonly editSeq: number;
   readonly disabled: boolean;
   readonly richText: boolean;
   readonly skills: ReadonlyArray<PromptEditorSkill>;
@@ -177,6 +179,8 @@ export interface PromptEditorState {
 export type PromptEditorEvent =
   | {
       readonly _tag: "Edited";
+      /** Increasing across every editor on the page, so a remounted editor never reuses one. */
+      readonly seq: number;
       readonly value: string;
       readonly cursor: number;
       /** Where a selection running on from the caret ends; the caret when nothing is selected. */
@@ -243,6 +247,8 @@ export interface PromptEditorController {
   readonly focusAt: (cursor: number | null) => void;
   /** The text and caret the editor shows now, which reports may not have delivered yet. */
   readonly current: () => { readonly value: string; readonly cursor: number };
+  /** Reports what the editor shows as an edit, as text typed before it loaded. */
+  readonly reportShown: () => void;
   readonly destroy: () => void;
 }
 
@@ -960,10 +966,12 @@ function revealCaretInEditor(editor: Editor): void {
   else if (caret.top < top) scroller.scrollTop -= top - caret.top;
 }
 
+let lastEditSeq = 0;
+
 /**
  * apps/web's ComposerPromptEditorTiptap without React: a Tiptap editor whose document is the
  * draft's Markdown. It reports each edit as the draft text and caret, and takes the draft back
- * from `update`, ignoring values it reported itself.
+ * from `update`, ignoring renders older than its latest report.
  */
 export function createPromptEditor(
   host: HTMLElement,
@@ -1006,8 +1014,7 @@ export function createPromptEditor(
   };
   let appliedCodeLanguage = initial.codeLanguage?.seq ?? 0;
 
-  // The latest value the view showed back, then those it has not yet; older ones are stale.
-  let reported: Array<PromptSnapshot> = [];
+  let latestReport = 0;
   let snapshot = {
     value: initial.value,
     cursor: initial.cursor ?? initial.value.length,
@@ -1045,6 +1052,11 @@ export function createPromptEditor(
 
   let lastReportedTransaction: Transaction | null = null;
 
+  const emitEdited = (textChanged: boolean) => {
+    latestReport = ++lastEditSeq;
+    emit({ _tag: "Edited", seq: latestReport, ...snapshot, textChanged });
+  };
+
   const report = (current: Editor, transaction: Transaction) => {
     if (applying || transaction.getMeta(SILENT_SELECTION_META)) return;
     // Tiptap fires both onUpdate and onSelectionUpdate for one typing transaction.
@@ -1064,9 +1076,7 @@ export function createPromptEditor(
     }
     const textChanged = map.value !== snapshot.value;
     snapshot = { value: map.value, cursor, selectionEnd };
-    reported.push(snapshot);
-    if (reported.length > 64) reported = reported.slice(-64);
-    emit({ _tag: "Edited", value: map.value, cursor, selectionEnd, textChanged });
+    emitEdited(textChanged);
   };
 
   /** `newLineAt` inserts on a fresh line created at that block boundary, in the same undo step. */
@@ -1858,12 +1868,15 @@ export function createPromptEditor(
       // Each draft keeps its own undo, so it neither reaches into nor loses another's.
       saveHistory();
       draftKey = next.draftKey;
-      reported = [];
       show(next.value, cursor, true);
-    } else {
-      const step = reconcileControlledValue(reported, snapshot, { value: next.value, cursor });
-      reported = [...step.reported];
-      if (step.show) show(next.value, cursor, false);
+    } else if (
+      showsControlledValue(latestReport, snapshot, {
+        value: next.value,
+        cursor,
+        editSeq: next.editSeq,
+      })
+    ) {
+      show(next.value, cursor, false);
     }
     const chipInputs = (value: PromptEditorState) =>
       JSON.stringify([value.skills, value.models, value.records, value.locale]);
@@ -1893,6 +1906,7 @@ export function createPromptEditor(
   return {
     update,
     current: () => snapshot,
+    reportShown: () => emitEdited(true),
     focusAt: (cursor) => {
       // view.focus() writes the selection at once; bare DOM focus waits and can misplace a caret.
       editor.view.focus();

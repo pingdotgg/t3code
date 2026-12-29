@@ -5,20 +5,16 @@ export interface PromptSnapshot {
 }
 
 /**
- * Decides what the editor does with a draft the composer renders. The composer renders each edit
- * the editor reported, but later than it happened, so a report shown back is no change, even an
- * older one, and any other value is a rewrite the editor shows. The latest report shown back stays:
- * the composer can render it again (a send key does) before the edits that followed it.
+ * Whether the editor shows a draft the composer renders. The editor numbers its edit reports in
+ * order, and a render carries the number of the last one the composer took. A render behind the
+ * editor's latest report is stale, a late echo whose later reports will each replace the draft;
+ * otherwise the composer holds every edit, so a draft other than the shown one is its rewrite.
  */
-export function reconcileControlledValue(
-  reported: ReadonlyArray<PromptSnapshot>,
+export function showsControlledValue(
+  latestReport: number,
   shown: PromptSnapshot,
-  next: PromptSnapshot,
-): { readonly reported: ReadonlyArray<PromptSnapshot>; readonly show: boolean } {
-  const echoed = reported.findIndex(
-    (entry) => entry.value === next.value && entry.cursor === next.cursor,
-  );
-  if (echoed >= 0) return { reported: reported.slice(echoed), show: false };
-  if (next.value === shown.value && next.cursor === shown.cursor) return { reported, show: false };
-  return { reported: [], show: true };
+  next: PromptSnapshot & { readonly editSeq: number },
+): boolean {
+  if (next.editSeq < latestReport) return false;
+  return next.value !== shown.value || next.cursor !== shown.cursor;
 }

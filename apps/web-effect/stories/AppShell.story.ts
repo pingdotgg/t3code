@@ -21,6 +21,7 @@ import { MountPromptEditor } from "../src/components/composer/promptEditor/Promp
 import type { PromptEditorEvent } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
 import { project, thread, WORKSPACE_FILES } from "../testkit/FakeServer.ts";
+import { nextEditReport } from "../testkit/ComposerHost.ts";
 import { makePlayApp, PlayServers, type PlayAppOptions } from "../testkit/PlayApp.ts";
 
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -54,6 +55,7 @@ const twoMachines = (url: string): PlayAppOptions => ({
 
 const edited = (value: string): PromptEditorEvent => ({
   _tag: "Edited",
+  seq: nextEditReport(),
   value,
   cursor: value.length,
   textChanged: true,

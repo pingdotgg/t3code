@@ -7,6 +7,7 @@ const stateFor = (value: string): PromptEditorState => ({
   draftKey: "code-language",
   value,
   cursor: value.length,
+  editSeq: 0,
   disabled: false,
   richText: true,
   skills: [],

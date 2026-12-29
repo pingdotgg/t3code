@@ -27,6 +27,8 @@ const PromptEditorArgs = {
   draftKey: Schema.NullOr(Schema.String),
   value: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
+  /** The number of the last edit report the composer took. */
+  editSeq: Schema.Number,
   disabled: Schema.Boolean,
   richText: Schema.Boolean,
   autoFocus: Schema.Boolean,
@@ -95,6 +97,7 @@ const stateOf = (args: Args): PromptEditorState => ({
   draftKey: args.draftKey,
   value: args.value,
   cursor: args.cursor,
+  editSeq: args.editSeq,
   disabled: args.disabled,
   richText: args.richText,
   skills: args.skills,
@@ -221,15 +224,7 @@ export const MountPromptEditor = Mount.makeStream(
             typed.length > 0 ? { ...state, value: typed, cursor: typed.length } : state,
             emit,
           );
-          if (typed.length > 0) {
-            emit({
-              _tag: "Edited",
-              value: typed,
-              cursor: typed.length,
-              selectionEnd: typed.length,
-              textChanged: true,
-            });
-          }
+          if (typed.length > 0) controller.reportShown();
           // apps/web's editor takes focus as it mounts only when nothing else holds it, or it was
           // already in the prompt: focus that moved to a menu or a field while it loaded stays.
           const active = host.ownerDocument.activeElement;

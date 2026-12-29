@@ -53,7 +53,9 @@ import {
   draftComposerProps,
   edited,
   editorChips,
+  editorEditSeq,
   editorValue,
+  nextEditReport,
   expectDraft,
   laptopHolding,
   onThisComputer,
@@ -114,6 +116,7 @@ const playComposerLinkedTo = (threads: ReadonlyArray<OrchestrationV2ThreadShell>
 
 const caretAt = (value: string, cursor: number, selectionEnd?: number): PromptEditorEvent => ({
   _tag: "Edited",
+  seq: nextEditReport(),
   value,
   cursor,
   textChanged: false,
@@ -719,10 +722,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      yield* play.mounted(MountPromptEditor, edited("work on @lap"));
+      const typed = edited("work on @lap");
+      yield* play.mounted(MountPromptEditor, typed);
       yield* play.click(HtmlLocator.role("option", { name: /Laptop/ }));
       const record = environmentContextRecord(LAPTOP, "Laptop");
       assert.strictEqual(yield* editorValue, `work on ${formatComposerContextReference(record)} `);
+      // The pick carries the number of the edit it followed, so the editor shows it.
+      assert.strictEqual(yield* editorEditSeq, typed.seq);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       const [sent] = (yield* PlayServers).primary.commands.messages();
       assert.deepInclude(sent?.context?.records[0], { kind: "environment", environmentId: LAPTOP });

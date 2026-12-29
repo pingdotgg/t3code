@@ -92,9 +92,14 @@ export const HostedComposer = Html.component({
   })
   .pipe(Component.provide([Confirmations.layer]));
 
+let lastEditReport = 0;
+/** The next number for an edit report, which the editor raises with each one. */
+export const nextEditReport = () => ++lastEditReport;
+
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
-export const edited = (value: string): PromptEditorEvent => ({
+export const edited = (value: string): Extract<PromptEditorEvent, { _tag: "Edited" }> => ({
   _tag: "Edited",
+  seq: nextEditReport(),
   value,
   cursor: value.length,
   textChanged: true,
@@ -160,6 +165,12 @@ export const editorChips = Effect.map(TestHost.TestHost, (test) => {
 export const editorValue = Effect.map(TestHost.TestHost, (test) => {
   const editor = test.host.mounts().find((entry) => entry.mount.name === "t3/ComposerPromptEditor");
   return (editor?.mount.args as { readonly value: string } | undefined)?.value ?? "";
+});
+
+/** The number of the last edit report the composer took, which it hands its prompt editor. */
+export const editorEditSeq = Effect.map(TestHost.TestHost, (test) => {
+  const editor = test.host.mounts().find((entry) => entry.mount.name === "t3/ComposerPromptEditor");
+  return (editor?.mount.args as { readonly editSeq: number } | undefined)?.editSeq ?? 0;
 });
 
 /** The code block language the composer last handed its prompt editor to apply. */
