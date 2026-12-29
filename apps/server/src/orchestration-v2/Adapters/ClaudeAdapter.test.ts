@@ -8289,6 +8289,38 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("offers a prompt suggestion when a finished delegated task wakes a user's thread", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ promptSuggestions: Effect.succeed(true) });
+      const asked = yield* h.startTurn("Delegate a review, then ask me to approve the findings.");
+      yield* h.finishTurn("The review is running.");
+
+      const wake = yield* h.buildTurnInput("Delegated task finished.", {
+        createdBy: "agent",
+        creationSource: "server",
+        providerTurnOrdinal: 2,
+      });
+      yield* h.runtime.startTurn({
+        ...wake,
+        message: {
+          ...wake.message,
+          delegatedCompletion: {
+            parentRunId: asked.runId,
+            generation: 1,
+            taskIds: [NodeId.make("node-delegated-review")],
+          },
+        },
+      });
+      yield* h.finishTurn("I recommend three changes. Do you approve them?");
+      yield* h.claude.emitAndWait(F.promptSuggestion("accept all"));
+
+      assert.deepEqual(
+        h.harness.eventsOf("prompt_suggestion.updated").map((e) => [e.runId, e.text]),
+        [[wake.runId, "accept all"]],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
     "asks Claude for prompt suggestions only on user-driven threads (%s)",
     (lineage) =>
