@@ -18,73 +18,81 @@ import kotlin.math.abs
  * Keeps a sheet as tall as the page it scrolls, up to [maxHeight], as the page loads and changes. A
  * page without a scroll view keeps the height the sheet opened with.
  *
- * A sheet with room above it rides on the keyboard whole. Its page must not pad itself for the
- * keyboard too: that can be more than the page is tall, and a list without room drops the row being
- * typed in, which closes the keyboard again.
+ * Material pads a sheet by the height of the keyboard, which can be more than a short page is tall. The
+ * sheet grows by the same amount, so the page keeps its height and moves up whole. A page without room
+ * drops the row being typed in, and that closes the keyboard again.
  */
 internal class SheetContentFit(
   private val sheet: View,
   private val behavior: BottomSheetBehavior<*>,
   private val maxHeight: Int,
   private val openHeight: Int,
-) : ViewTreeObserver.OnGlobalLayoutListener, View.OnAttachStateChangeListener {
+) : ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
   private var page: ViewGroup? = null
-  // What the sheet shows under the page. Kept from the page's first layout: after the sheet changes
-  // height, React lays the page out a frame later, and the space between them means nothing until then.
+  // What is under the page, besides the sheet's padding. Kept from the page's first layout: after the
+  // sheet changes height, React lays the page out a frame later, and the space between them means
+  // nothing until then.
   private var below = 0
-  /** The sheet's height without the keyboard, once its page fits. */
+  /** The height of the sheet without its padding, or `null` when the page is taller than the sheet. */
   private var fitted: Int? = null
-  private var keyboard = 0
-  /** The part of the sheet behind the keyboard. */
-  private var lift = 0
-  private val content: View? = (sheet as? ViewGroup)?.getChildAt(0)
 
   init {
     sheet.addOnAttachStateChangeListener(this)
     if (sheet.isAttachedToWindow) onViewAttachedToWindow(sheet)
-    if (content != null) rideKeyboard(content)
+    (sheet as? ViewGroup)?.getChildAt(0)?.let(::rideKeyboard)
   }
 
   private fun rideKeyboard(content: View) {
     val ime = WindowInsetsCompat.Type.ime()
+    var resting = sheet.paddingBottom
     var riding = false
+    var keyboard = 0
+    var rise = 0
+    // The page is above the keyboard already, so it must not make room for it too.
     fun forPage(insets: WindowInsetsCompat) =
       if (riding) WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).build() else insets
+    // Runs after Material has padded the sheet, its parent.
     ViewCompat.setOnApplyWindowInsetsListener(content) { _, insets ->
-      keyboard = insets.getInsets(ime).bottom
-      lift = liftFor(keyboard)
-      if (keyboard > 0) riding = lift > 0
-      if (content.paddingBottom != lift) {
-        content.setPadding(0, 0, 0, lift)
-        fitted?.let { resize(minOf(maxHeight, it + lift)) }
+      val shown = insets.getInsets(ime).bottom
+      if (shown == 0) {
+        resting = sheet.paddingBottom
+      } else {
+        riding = fitted != null
+        rise = heightWith(sheet.paddingBottom) - heightWith(resting)
       }
+      keyboard = shown
+      resize()
       forPage(insets)
     }
+    var tallest = 0
     ViewCompat.setWindowInsetsAnimationCallback(
       content,
       object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-        // The sheet already has its final height, so it moves by what the keyboard has yet to travel.
+        // The sheet has its final height from the start, so it moves by what the keyboard has yet to.
         override fun onProgress(
           insets: WindowInsetsCompat,
           runningAnimations: MutableList<WindowInsetsAnimationCompat>,
         ): WindowInsetsCompat {
-          if (riding) sheet.translationY = (lift - insets.getInsets(ime).bottom).toFloat()
+          val shown = insets.getInsets(ime).bottom
+          tallest = maxOf(tallest, shown, keyboard)
+          if (riding && tallest > 0) {
+            sheet.translationY = rise * ((if (keyboard > 0) 1f else 0f) - shown.toFloat() / tallest)
+          }
           return forPage(insets)
         }
 
         override fun onEnd(animation: WindowInsetsAnimationCompat) {
           sheet.translationY = 0f
+          tallest = keyboard
         }
       },
     )
   }
 
-  private fun liftFor(keyboard: Int): Int {
-    val height = fitted ?: return 0
-    return if (height + keyboard <= maxHeight) keyboard else 0
-  }
+  private fun heightWith(padding: Int) = minOf(maxHeight, (fitted ?: maxHeight) + padding)
 
-  private fun resize(height: Int) {
+  private fun resize() {
+    val height = heightWith(sheet.paddingBottom)
     // Content that does not fit opens at the sheet's usual height, and a drag up shows more of it.
     val peek = if (height < maxHeight) height else openHeight
     if (abs(sheet.layoutParams.height - height) <= 1 && behavior.peekHeight == peek) return
@@ -94,33 +102,31 @@ internal class SheetContentFit(
   }
 
   override fun onViewAttachedToWindow(view: View) {
-    view.viewTreeObserver.addOnGlobalLayoutListener(this)
+    view.viewTreeObserver.addOnPreDrawListener(this)
   }
 
   override fun onViewDetachedFromWindow(view: View) {
-    view.viewTreeObserver.removeOnGlobalLayoutListener(this)
+    view.viewTreeObserver.removeOnPreDrawListener(this)
   }
 
-  override fun onGlobalLayout() {
-    if (behavior.state == BottomSheetBehavior.STATE_DRAGGING || behavior.state == BottomSheetBehavior.STATE_HIDDEN) return
+  // Not a layout listener: a list whose rows change lays them out without a layout pass of the window.
+  override fun onPreDraw(): Boolean {
+    if (behavior.state != BottomSheetBehavior.STATE_DRAGGING && behavior.state != BottomSheetBehavior.STATE_HIDDEN) {
+      fit()
+    }
+    return true
+  }
+
+  private fun fit() {
     val found = findPage(sheet as? ViewGroup ?: return) ?: return
     val bounds = Rect(0, 0, found.width, found.height)
     sheet.offsetDescendantRectToMyCoords(found, bounds)
     if (found !== page) {
       page = found
-      below = (sheet.height - lift - bounds.bottom).coerceAtLeast(navigationBarOverlap())
+      below = (sheet.height - sheet.paddingBottom - bounds.bottom).coerceAtLeast(0)
     }
-    val height = contentHeight(found)
-    fitted = height?.let { bounds.top + it + below }?.takeIf { it < maxHeight }
-    if (keyboard > 0 && lift == 0 && liftFor(keyboard) > 0) content?.let(ViewCompat::requestApplyInsets)
-    resize(minOf(maxHeight, (fitted ?: maxHeight) + lift))
-  }
-
-  /** How far a navigation bar with buttons covers the page past its own bottom padding. */
-  private fun navigationBarOverlap(): Int {
-    val insets = ViewCompat.getRootWindowInsets(sheet) ?: return 0
-    val bar = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-    return (bar - (PAGE_BOTTOM_PADDING_DP * sheet.resources.displayMetrics.density).toInt()).coerceAtLeast(0)
+    fitted = contentHeight(found)?.let { bounds.top + it + below }?.takeIf { it < maxHeight }
+    resize()
   }
 
   /** The vertical scroll view of the screen in front, which a stack adds last. */
@@ -148,9 +154,5 @@ internal class SheetContentFit(
     val first = rows.getChildAt(0) ?: return null
     val last = rows.getChildAt(rows.childCount - 1) ?: return null
     return rows.getDecoratedBottom(last) - rows.getDecoratedTop(first) + padding
-  }
-
-  private companion object {
-    const val PAGE_BOTTOM_PADDING_DP = 24
   }
 }
