@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import type * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
-import { runPromptOrigin } from "../../runOrigin.ts";
+import { hasPersonBehind } from "../../runOrigin.ts";
 
 type ExternalHost = Effect.Success<
   ReturnType<PreviewAutomationBroker.PreviewAutomationBroker["Service"]["listExternalHosts"]>
@@ -123,9 +123,9 @@ const useBuiltin = `pass browserHostId="${BUILTIN_BROWSER_HOST_ID}" to preview_o
 
 /**
  * Whether this call may reach the user's own browser, with their signed-in sessions. A turn in a
- * thread of this environment may, including one an agent started: not an outside client, a thread
- * a linked environment started, a workflow, or a scheduled run. Anything unreadable counts as not
- * allowed.
+ * thread of this environment may when a person is behind it, including one their agent started or
+ * steered: not an outside client, a thread a linked environment started, a workflow, a scheduled
+ * run, or a turn any of those started. Anything unreadable counts as not allowed.
  */
 export const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAccess")(
   function* (scope: McpInvocationContext.McpThreadInvocationScope) {
@@ -136,9 +136,7 @@ export const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAc
     if (
       shell === null ||
       shell.activeRunId === null ||
-      shell.workflowRun !== undefined ||
-      (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true) ||
-      ((yield* runPromptOrigin(threadId, shell.activeRunId)) ?? "scheduled") === "scheduled"
+      !(yield* hasPersonBehind(threadId, shell.activeRunId))
     ) {
       return undefined;
     }

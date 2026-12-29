@@ -21,6 +21,7 @@ import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdap
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { hasPersonBehind } from "../../runOrigin.ts";
 import { layer as layerHandlers, normalizeAnswerKeys, queueEntry } from "./handlers.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -164,10 +165,13 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
       return messages.find((message) => message.id === "waiting")!.text;
     });
 
+    expect(yield* hasPersonBehind(threadId, queuedRunId)).toBe(true);
     // The machine is a word of the old sentence, so it stays out.
     expect(yield* edit("Run the tests")).toBe(`Run the tests\n\n${build} ${tests}`);
     expect(yield* edit(`Fix ${tests} first`)).toBe(`Fix ${tests} first\n\n${build}`);
     expect(yield* edit(`${build}, then ${tests}`)).toBe(`${build}, then ${tests}`);
+    // The words are the agent's now, so the turn no longer passes for the person's.
+    expect(yield* hasPersonBehind(threadId, queuedRunId)).toBe(false);
     // An empty edit stays refused instead of sending the links alone.
     expect(yield* edit(" ")).toBe(`${build}, then ${tests}`);
     // Compaction runs only when the command is the whole text.

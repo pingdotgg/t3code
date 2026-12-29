@@ -162,9 +162,12 @@ model.
 - **The user's own browser serves only this environment's threads.** A paired browser carries the
   user's signed-in sessions and may run on another machine, so full access to this environment's
   OS user does not imply it. A preview call reaches one only from a turn in a thread of this
-  environment, including subagents and turns another agent started: never from an outside MCP
-  client, a thread a linked environment started (unless adopted), a workflow, or a scheduled run,
-  and never when that cannot be read. Such a turn in a thread bound to the user's browser is refused
+  environment with a person behind it, including subagents and turns their agent started: never from
+  an outside MCP client, a thread a linked environment started (unless adopted), a workflow, or a
+  scheduled run, and never when that cannot be read. Nor from a turn one of those started or
+  steered in another thread, until the user writes there: every message names the thread that sent
+  it, so [`runOrigin.ts`](../../apps/server/src/mcp/runOrigin.ts) follows the senders back instead
+  of anything being stamped at launch. Such a turn in a thread bound to the user's browser is refused
   rather than moved to the built-in preview without saying so, and it cannot change where the
   thread's later calls go. The check runs on every call in
   [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes

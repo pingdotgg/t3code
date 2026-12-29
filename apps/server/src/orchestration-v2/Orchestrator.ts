@@ -571,6 +571,11 @@ export type QueuedRunEditCommand = Extract<
 > & {
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
+  /** The agent whose words the message becomes, so its turn never passes for the user's. */
+  readonly rewrittenBy?: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "senderThreadId" | "linkedSender"
+  >;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "queued-run.edit" }>
@@ -15669,6 +15674,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: withoutGuestAttribution({
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...command.rewrittenBy,
         text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -15685,6 +15691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: withoutGuestAttribution({
           ...queuedTurnItem,
+          ...command.rewrittenBy,
           text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),
