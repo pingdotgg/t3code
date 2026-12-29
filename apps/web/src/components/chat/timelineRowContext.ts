@@ -26,7 +26,7 @@ import { createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
-import { type ChatFileAttachment } from "../../types";
+import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
@@ -90,6 +90,8 @@ export interface TimelineRowSharedState {
    * loads it through its own route.
    */
   renderHtmlRender: ((row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode) | undefined;
+  renderTurnFooter: ((summary: TurnDiffSummary) => ReactNode) | undefined;
+  turnDiffSummaryByRunId: ReadonlyMap<RunId, TurnDiffSummary>;
   /** Unset, expanded rows read detail and command output from the environment. */
   turnItemSource: TurnItemSource | undefined;
   subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;

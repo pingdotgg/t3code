@@ -7,8 +7,6 @@ import { makeConsent } from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
-import { isHostedStaticApp } from "../hostedPairing";
-
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
@@ -75,9 +73,6 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
   };
 }
 
-let desktopRelayTelemetry: boolean | null = null;
-let serverRelayTelemetry: boolean | null = null;
-
 // This device's telemetry choice. Unknown until it loads, and nothing is sent until then.
 let clientTelemetryTier: TelemetryTier | null = null;
 
@@ -89,8 +84,7 @@ export const relayTracingConsent = makeConsent(
     relayTelemetryEnabled() === true,
 );
 
-export function setServerRelayTelemetry(allowed: boolean | null): void {
-  serverRelayTelemetry = allowed;
+export function setServerRelayTelemetry(_allowed: boolean | null): void {
   relayTracingConsent.update();
 }
 

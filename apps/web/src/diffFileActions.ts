@@ -131,7 +131,9 @@ export function openDiffFilePrimaryAction({
   if (!workspaceFilePath) return;
 
   if (threadRef) {
-    useRightPanelStore.getState().openFile(threadRef, projectPanelPath(workspaceFilePath));
+    useRightPanelStore
+      .getState()
+      .openFile(threadRef, projectPanelPath(workspaceFilePath), undefined, "diff");
     return;
   }
 

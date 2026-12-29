@@ -31,8 +31,15 @@ describe("openDiffFilePrimaryAction", () => {
     ).toMatchObject({
       isOpen: true,
       activeSurfaceId: "file:Dockerfile",
+      surfaces: [expect.objectContaining({ tabMode: "diff" })],
     });
     expect(openInEditor).not.toHaveBeenCalled();
+
+    useRightPanelStore.getState().openFile(THREAD_REF, "Dockerfile");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF)
+        .surfaces[0],
+    ).not.toHaveProperty("tabMode", "diff");
   });
 
   it("opens a file outside the thread's folder by its exact name in the editor", () => {

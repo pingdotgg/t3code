@@ -39,7 +39,7 @@ export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code" | "artifacts";
 
-export type FileTabMode = "preview" | "kept";
+export type FileTabMode = "preview" | "kept" | "diff";
 
 export interface DeviceTabTarget {
   hostId: string;
@@ -73,7 +73,7 @@ export type RightPanelSurface =
       relativePath: string;
       revealLine: number | null;
       revealRequestId: number;
-      tabMode?: "preview";
+      tabMode?: "preview" | "diff";
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
@@ -400,7 +400,7 @@ const fileSurface = (
   relativePath,
   revealLine,
   revealRequestId,
-  ...(tabMode === "preview" ? { tabMode: "preview" } : {}),
+  ...(tabMode && tabMode !== "kept" ? { tabMode } : {}),
 });
 
 const attachmentSurface = (attachment: ChatFileAttachment): RightPanelSurface => ({
@@ -1393,7 +1393,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               relativePath,
               normalizeRevealLine(line),
               nextFileRevealRequestId(),
-              preview ? "preview" : "kept",
+              tabMode === "preview" && !preview ? "kept" : tabMode,
             );
             const previewIndex = preview
               ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)

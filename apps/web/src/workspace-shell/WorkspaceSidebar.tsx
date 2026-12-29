@@ -1,3 +1,4 @@
+/* oxlint-disable shadcn/no-arbitrary-values, shadcn/no-raw-colors, t3code/no-manual-memo, t3code/no-native-title-tooltip, t3code/no-untranslated-copy -- fork-only workspace-shell stays isolated from upstream i18n and UI rules */
 import { useMemo, useState } from "react";
 import {
   AlertCircleIcon,
@@ -34,6 +35,11 @@ import {
   dropDraggedTabOnSubWorkspace,
   useWorkspaceDockTransferStore,
 } from "./workspaceDockTransfer";
+import {
+  requestFocusAgentThread,
+  resolveSubWorkspaceThreadKeys,
+  useWorkspaceActiveAgentStore,
+} from "./workspaceActiveAgent";
 import { useWorkspaceRegistryStore } from "./workspaceRegistryStore";
 
 export function WorkspaceSidebar() {
@@ -50,34 +56,27 @@ export function WorkspaceSidebar() {
   } = useWorkspaceActions();
 
   const reorderProjects = useWorkspaceRegistryStore((s) => s.reorderProjects);
-  const collapsedProjectKeys = useWorkspaceRegistryStore(
-    (s) => s.collapsedProjectKeys,
-  );
-  const toggleProjectCollapsed = useWorkspaceRegistryStore(
-    (s) => s.toggleProjectCollapsed,
-  );
+  const collapsedProjectKeys = useWorkspaceRegistryStore((s) => s.collapsedProjectKeys);
+  const toggleProjectCollapsed = useWorkspaceRegistryStore((s) => s.toggleProjectCollapsed);
 
-  const subWorkspacesByWorktreeKey = useWorkspaceRegistryStore(
-    (s) => s.subWorkspacesByWorktreeKey,
-  );
+  const subWorkspacesByWorktreeKey = useWorkspaceRegistryStore((s) => s.subWorkspacesByWorktreeKey);
   const activeSubWorkspaceByWorktreeKey = useWorkspaceRegistryStore(
     (s) => s.activeSubWorkspaceByWorktreeKey,
   );
   const addSubWorkspace = useWorkspaceRegistryStore((s) => s.addSubWorkspace);
-  const renameSubWorkspace = useWorkspaceRegistryStore(
-    (s) => s.renameSubWorkspace,
-  );
-  const removeSubWorkspace = useWorkspaceRegistryStore(
-    (s) => s.removeSubWorkspace,
-  );
-  const setActiveSubWorkspace = useWorkspaceRegistryStore(
-    (s) => s.setActiveSubWorkspace,
-  );
+  const renameSubWorkspace = useWorkspaceRegistryStore((s) => s.renameSubWorkspace);
+  const removeSubWorkspace = useWorkspaceRegistryStore((s) => s.removeSubWorkspace);
+  const setActiveSubWorkspace = useWorkspaceRegistryStore((s) => s.setActiveSubWorkspace);
   const draggingDockTab = useWorkspaceDockTransferStore((s) => s.draggingTab);
+  const layoutThreadKeysByLayoutKey = useWorkspaceActiveAgentStore(
+    (s) => s.layoutThreadKeysByLayoutKey,
+  );
+  const clearLayoutThreadKeys = useWorkspaceActiveAgentStore((s) => s.clearLayoutThreadKeys);
 
   const [query, setQuery] = useState("");
-  const [createDialogProject, setCreateDialogProject] =
-    useState<ProjectWorkspaceGroup | null>(null);
+  const [createDialogProject, setCreateDialogProject] = useState<ProjectWorkspaceGroup | null>(
+    null,
+  );
   const [addingSubForKey, setAddingSubForKey] = useState<string | null>(null);
   const [newSubName, setNewSubName] = useState("");
   const [renamingSub, setRenamingSub] = useState<{
@@ -85,9 +84,7 @@ export function WorkspaceSidebar() {
     subId: string;
   } | null>(null);
   const [renameSubDraft, setRenameSubDraft] = useState("");
-  const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(
-    null,
-  );
+  const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
   const [projectDropTarget, setProjectDropTarget] = useState<{
     key: string;
     edge: "before" | "after";
@@ -103,9 +100,7 @@ export function WorkspaceSidebar() {
     if (!normalizedQuery) return groups;
     const result: ProjectWorkspaceGroup[] = [];
     for (const group of groups) {
-      const projectMatches = group.projectName
-        .toLowerCase()
-        .includes(normalizedQuery);
+      const projectMatches = group.projectName.toLowerCase().includes(normalizedQuery);
       const matchingWorkspaces = projectMatches
         ? group.workspaces
         : group.workspaces.filter((ws) => {
@@ -113,12 +108,8 @@ export function WorkspaceSidebar() {
             return (
               ws.label.toLowerCase().includes(normalizedQuery) ||
               (ws.branch?.toLowerCase().includes(normalizedQuery) ?? false) ||
-              (ws.linkedIssue?.displayKey
-                .toLowerCase()
-                .includes(normalizedQuery) ??
-                false) ||
-              (ws.linkedIssue?.title.toLowerCase().includes(normalizedQuery) ??
-                false) ||
+              (ws.linkedIssue?.displayKey.toLowerCase().includes(normalizedQuery) ?? false) ||
+              (ws.linkedIssue?.title.toLowerCase().includes(normalizedQuery) ?? false) ||
               subs.some((s) => s.name.toLowerCase().includes(normalizedQuery))
             );
           });
@@ -129,8 +120,38 @@ export function WorkspaceSidebar() {
     return result;
   }, [groups, normalizedQuery, subWorkspacesByWorktreeKey]);
 
-  const selectWorkspace = (ws: WorktreeWorkspace, subId: string | null = null) => {
+  const pickPriorityThread = (ws: WorktreeWorkspace, subId: string | null) => {
+    const layoutKeys = resolveSubWorkspaceThreadKeys(ws.key, subId, layoutThreadKeysByLayoutKey);
+    const candidates =
+      layoutKeys.length > 0
+        ? (() => {
+            const keySet = new Set(layoutKeys);
+            return ws.threads.filter((t) => keySet.has(t.key));
+          })()
+        : subId === null
+          ? ws.threads
+          : [];
+    return (
+      candidates.find((t) => t.needsAttention) ??
+      candidates.find((t) => t.hasFailed) ??
+      candidates.find((t) => t.hasUnseenCompletion) ??
+      null
+    );
+  };
+
+  const selectWorkspace = (
+    ws: WorktreeWorkspace,
+    subId: string | null = null,
+    explicitTarget?: {
+      readonly id: WorktreeWorkspace["threads"][number]["id"];
+      readonly title: string;
+    },
+  ) => {
     setActiveSubWorkspace(ws.key, subId);
+    const priority = explicitTarget ?? pickPriorityThread(ws, subId);
+    if (priority) {
+      requestFocusAgentThread(ws.key, subId, priority.id, priority.title);
+    }
     const firstThread = ws.threads[0];
     if (firstThread) {
       openThread(firstThread.ref);
@@ -150,11 +171,7 @@ export function WorkspaceSidebar() {
 
   const commitRenameSubWorkspace = () => {
     if (renamingSub && renameSubDraft.trim()) {
-      renameSubWorkspace(
-        renamingSub.worktreeKey,
-        renamingSub.subId,
-        renameSubDraft.trim(),
-      );
+      renameSubWorkspace(renamingSub.worktreeKey, renamingSub.subId, renameSubDraft.trim());
     }
     setRenamingSub(null);
     setRenameSubDraft("");
@@ -170,8 +187,7 @@ export function WorkspaceSidebar() {
     const toIdx = groups.findIndex((g) => g.key === targetKey);
     if (fromIdx === -1 || toIdx === -1) return true;
     return (
-      (edge === "after" && toIdx === fromIdx - 1) ||
-      (edge === "before" && toIdx === fromIdx + 1)
+      (edge === "after" && toIdx === fromIdx - 1) || (edge === "before" && toIdx === fromIdx + 1)
     );
   };
 
@@ -264,10 +280,7 @@ export function WorkspaceSidebar() {
               const isCollapsed = Boolean(collapsedProjectKeys?.[group.key]);
               const isCreating = creatingProjectKey === group.key;
               const canDragReorder = normalizedQuery.length === 0;
-              const dropEdge =
-                projectDropTarget?.key === group.key
-                  ? projectDropTarget.edge
-                  : null;
+              const dropEdge = projectDropTarget?.key === group.key ? projectDropTarget.edge : null;
               return (
                 <div
                   key={group.key}
@@ -277,19 +290,14 @@ export function WorkspaceSidebar() {
                     e.dataTransfer.dropEffect = "move";
                     const rect = e.currentTarget.getBoundingClientRect();
                     const edge: "before" | "after" =
-                      e.clientY < rect.top + rect.height / 2
-                        ? "before"
-                        : "after";
+                      e.clientY < rect.top + rect.height / 2 ? "before" : "after";
                     if (isProjectDropNoOp(draggedProjectKey, group.key, edge)) {
                       if (projectDropTarget !== null) {
                         setProjectDropTarget(null);
                       }
                       return;
                     }
-                    if (
-                      projectDropTarget?.key !== group.key ||
-                      projectDropTarget.edge !== edge
-                    ) {
+                    if (projectDropTarget?.key !== group.key || projectDropTarget.edge !== edge) {
                       setProjectDropTarget({ key: group.key, edge });
                     }
                   }}
@@ -298,9 +306,7 @@ export function WorkspaceSidebar() {
                     e.preventDefault();
                     const rect = e.currentTarget.getBoundingClientRect();
                     const edge: "before" | "after" =
-                      e.clientY < rect.top + rect.height / 2
-                        ? "before"
-                        : "after";
+                      e.clientY < rect.top + rect.height / 2 ? "before" : "after";
                     handleProjectDrop(group.key, edge);
                   }}
                   className={cn(
@@ -369,15 +375,11 @@ export function WorkspaceSidebar() {
                   {!isCollapsed && (
                     <div className="ml-2 flex flex-col gap-0.5 border-l border-border/50 pl-2">
                       {group.workspaces.map((ws) => {
-                        const isWorkspaceSelected =
-                          activeWorkspace?.key === ws.key;
-                        const activeSubId =
-                          activeSubWorkspaceByWorktreeKey?.[ws.key] ?? null;
-                        const isRootSelected =
-                          isWorkspaceSelected && activeSubId === null;
+                        const isWorkspaceSelected = activeWorkspace?.key === ws.key;
+                        const activeSubId = activeSubWorkspaceByWorktreeKey?.[ws.key] ?? null;
+                        const isRootSelected = isWorkspaceSelected && activeSubId === null;
                         const isRemoving = removingWorkspaceKey === ws.key;
-                        const showBranchSubtitle =
-                          Boolean(ws.branch) && ws.branch !== ws.label;
+                        const showBranchSubtitle = Boolean(ws.branch) && ws.branch !== ws.label;
                         const subs = subWorkspacesByWorktreeKey?.[ws.key] ?? [];
                         const isAddingSub = addingSubForKey === ws.key;
                         const canDropTabOnRoot = canAcceptTabDrop(ws.key, null);
@@ -406,9 +408,7 @@ export function WorkspaceSidebar() {
                               }}
                               onDragLeave={(e) => {
                                 if (
-                                  !e.currentTarget.contains(
-                                    e.relatedTarget as Node | null,
-                                  ) &&
+                                  !e.currentTarget.contains(e.relatedTarget as Node | null) &&
                                   tabDropTarget?.worktreeKey === ws.key &&
                                   tabDropTarget.subId === null
                                 ) {
@@ -429,8 +429,7 @@ export function WorkspaceSidebar() {
                                   : "text-foreground/80 hover:bg-accent/50",
                                 isRootTabDropHovered
                                   ? "bg-primary/15 text-foreground ring-1 ring-primary"
-                                  : canDropTabOnRoot &&
-                                    "ring-1 ring-primary/35",
+                                  : canDropTabOnRoot && "ring-1 ring-primary/35",
                               )}
                             >
                               <button
@@ -462,12 +461,35 @@ export function WorkspaceSidebar() {
                                 {ws.activeCount > 0 && (
                                   <span
                                     title={`${ws.activeCount} running`}
-                                    className="size-2 animate-pulse rounded-full bg-emerald-500"
+                                    aria-label={`${ws.activeCount} running`}
+                                    className="size-2 animate-pulse rounded-full bg-sky-500"
+                                  />
+                                )}
+                                {ws.completedCount > 0 && (
+                                  <span
+                                    title={`${ws.completedCount} finished`}
+                                    aria-label={`${ws.completedCount} finished`}
+                                    className={cn(
+                                      "inline-flex items-center justify-center rounded-full bg-emerald-500 text-white",
+                                      ws.completedCount > 1
+                                        ? "h-3.5 min-w-3.5 px-1 text-[9px] font-semibold tabular-nums"
+                                        : "size-2",
+                                    )}
+                                  >
+                                    {ws.completedCount > 1 ? ws.completedCount : null}
+                                  </span>
+                                )}
+                                {ws.failedCount > 0 && (
+                                  <span
+                                    title={`${ws.failedCount} failed`}
+                                    aria-label={`${ws.failedCount} failed`}
+                                    className="size-2 rounded-full bg-red-500"
                                   />
                                 )}
                                 {ws.needsAttentionCount > 0 && (
                                   <span
                                     title={`${ws.needsAttentionCount} waiting for input`}
+                                    aria-label={`${ws.needsAttentionCount} waiting for input`}
                                     className="text-amber-500"
                                   >
                                     <AlertCircleIcon className="size-3" />
@@ -529,19 +551,35 @@ export function WorkspaceSidebar() {
                               <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-border/40 pl-2">
                                 {subs.map((sub) => {
                                   const isSubSelected =
-                                    isWorkspaceSelected &&
-                                    activeSubId === sub.id;
+                                    isWorkspaceSelected && activeSubId === sub.id;
                                   const isEditing =
                                     renamingSub?.worktreeKey === ws.key &&
                                     renamingSub.subId === sub.id;
-                                  const canDropTabOnSub = canAcceptTabDrop(
-                                    ws.key,
-                                    sub.id,
-                                  );
+                                  const canDropTabOnSub = canAcceptTabDrop(ws.key, sub.id);
                                   const isSubTabDropHovered =
                                     canDropTabOnSub &&
                                     tabDropTarget?.worktreeKey === ws.key &&
                                     tabDropTarget.subId === sub.id;
+                                  const subThreadKeySet = new Set(
+                                    resolveSubWorkspaceThreadKeys(
+                                      ws.key,
+                                      sub.id,
+                                      layoutThreadKeysByLayoutKey,
+                                    ),
+                                  );
+                                  let subActiveCount = 0;
+                                  let subCompletedCount = 0;
+                                  let subFailedCount = 0;
+                                  let subNeedsAttentionCount = 0;
+                                  if (subThreadKeySet.size > 0) {
+                                    for (const t of ws.threads) {
+                                      if (!subThreadKeySet.has(t.key)) continue;
+                                      if (t.isWorking) subActiveCount += 1;
+                                      if (t.hasUnseenCompletion) subCompletedCount += 1;
+                                      if (t.hasFailed) subFailedCount += 1;
+                                      if (t.needsAttention) subNeedsAttentionCount += 1;
+                                    }
+                                  }
 
                                   return (
                                     <div
@@ -552,8 +590,7 @@ export function WorkspaceSidebar() {
                                         e.stopPropagation();
                                         e.dataTransfer.dropEffect = "move";
                                         if (
-                                          tabDropTarget?.worktreeKey !==
-                                            ws.key ||
+                                          tabDropTarget?.worktreeKey !== ws.key ||
                                           tabDropTarget.subId !== sub.id
                                         ) {
                                           setTabDropTarget({
@@ -567,8 +604,7 @@ export function WorkspaceSidebar() {
                                           !e.currentTarget.contains(
                                             e.relatedTarget as Node | null,
                                           ) &&
-                                          tabDropTarget?.worktreeKey ===
-                                            ws.key &&
+                                          tabDropTarget?.worktreeKey === ws.key &&
                                           tabDropTarget.subId === sub.id
                                         ) {
                                           setTabDropTarget(null);
@@ -579,10 +615,7 @@ export function WorkspaceSidebar() {
                                         e.preventDefault();
                                         e.stopPropagation();
                                         setTabDropTarget(null);
-                                        dropDraggedTabOnSubWorkspace(
-                                          ws.key,
-                                          sub.id,
-                                        );
+                                        dropDraggedTabOnSubWorkspace(ws.key, sub.id);
                                       }}
                                       className={cn(
                                         "group/sub flex items-center gap-1.5 rounded px-1.5 py-1 text-[11px] transition",
@@ -591,8 +624,7 @@ export function WorkspaceSidebar() {
                                           : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                                         isSubTabDropHovered
                                           ? "bg-primary/15 text-foreground ring-1 ring-primary"
-                                          : canDropTabOnSub &&
-                                            "ring-1 ring-primary/35",
+                                          : canDropTabOnSub && "ring-1 ring-primary/35",
                                       )}
                                     >
                                       {isEditing ? (
@@ -600,9 +632,7 @@ export function WorkspaceSidebar() {
                                           type="text"
                                           autoFocus
                                           value={renameSubDraft}
-                                          onChange={(e) =>
-                                            setRenameSubDraft(e.target.value)
-                                          }
+                                          onChange={(e) => setRenameSubDraft(e.target.value)}
                                           onBlur={commitRenameSubWorkspace}
                                           onKeyDown={(e) => {
                                             if (e.key === "Enter") {
@@ -617,55 +647,82 @@ export function WorkspaceSidebar() {
                                       ) : (
                                         <button
                                           type="button"
-                                          onClick={() =>
-                                            selectWorkspace(ws, sub.id)
-                                          }
+                                          onClick={() => selectWorkspace(ws, sub.id)}
                                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                                         >
                                           <LayersIcon className="size-3 shrink-0 opacity-70" />
-                                          <span className="truncate">
-                                            {sub.name}
-                                          </span>
+                                          <span className="truncate">{sub.name}</span>
                                         </button>
                                       )}
 
                                       {!isEditing && (
-                                        <div className="hidden shrink-0 items-center gap-0.5 group-hover/sub:flex">
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setRenamingSub({
-                                                worktreeKey: ws.key,
-                                                subId: sub.id,
-                                              });
-                                              setRenameSubDraft(sub.name);
-                                            }}
-                                            title={`Rename ${sub.name}`}
-                                            className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                                          >
-                                            <PencilIcon className="size-2.5" />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              clearPendingTransferredPanels(
-                                                buildWorkspaceLayoutKey(
+                                        <div className="flex shrink-0 items-center gap-1">
+                                          <div className="flex shrink-0 items-center gap-1 group-hover/sub:hidden">
+                                            {subActiveCount > 0 && (
+                                              <span
+                                                title={`${subActiveCount} running`}
+                                                aria-label={`${subActiveCount} running`}
+                                                className="size-1.5 animate-pulse rounded-full bg-sky-500"
+                                              />
+                                            )}
+                                            {subCompletedCount > 0 && (
+                                              <span
+                                                title={`${subCompletedCount} finished`}
+                                                aria-label={`${subCompletedCount} finished`}
+                                                className="size-1.5 rounded-full bg-emerald-500"
+                                              />
+                                            )}
+                                            {subFailedCount > 0 && (
+                                              <span
+                                                title={`${subFailedCount} failed`}
+                                                aria-label={`${subFailedCount} failed`}
+                                                className="size-1.5 rounded-full bg-red-500"
+                                              />
+                                            )}
+                                            {subNeedsAttentionCount > 0 && (
+                                              <span
+                                                title={`${subNeedsAttentionCount} waiting for input`}
+                                                aria-label={`${subNeedsAttentionCount} waiting for input`}
+                                                className="text-amber-500"
+                                              >
+                                                <AlertCircleIcon className="size-2.5" />
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="hidden shrink-0 items-center gap-0.5 group-hover/sub:flex">
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setRenamingSub({
+                                                  worktreeKey: ws.key,
+                                                  subId: sub.id,
+                                                });
+                                                setRenameSubDraft(sub.name);
+                                              }}
+                                              title={`Rename ${sub.name}`}
+                                              className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                                            >
+                                              <PencilIcon className="size-2.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                const subLayoutKey = buildWorkspaceLayoutKey(
                                                   ws.key,
                                                   sub.id,
-                                                ),
-                                              );
-                                              removeSubWorkspace(
-                                                ws.key,
-                                                sub.id,
-                                              );
-                                            }}
-                                            title={`Remove sub-workspace ${sub.name}`}
-                                            className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                                          >
-                                            <Trash2Icon className="size-2.5" />
-                                          </button>
+                                                );
+                                                clearPendingTransferredPanels(subLayoutKey);
+                                                clearLayoutThreadKeys(subLayoutKey);
+                                                removeSubWorkspace(ws.key, sub.id);
+                                              }}
+                                              title={`Remove sub-workspace ${sub.name}`}
+                                              className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                                            >
+                                              <Trash2Icon className="size-2.5" />
+                                            </button>
+                                          </div>
                                         </div>
                                       )}
                                     </div>
@@ -679,9 +736,7 @@ export function WorkspaceSidebar() {
                                       type="text"
                                       autoFocus
                                       value={newSubName}
-                                      onChange={(e) =>
-                                        setNewSubName(e.target.value)
-                                      }
+                                      onChange={(e) => setNewSubName(e.target.value)}
                                       placeholder="Sub-workspace name..."
                                       onBlur={() => commitAddSubWorkspace(ws)}
                                       onKeyDown={(e) => {
@@ -717,10 +772,7 @@ export function WorkspaceSidebar() {
       {/* Create Worktree Workspace modal */}
       <CreateWorktreeDialog
         project={createDialogProject}
-        isCreating={
-          createDialogProject !== null &&
-          creatingProjectKey === createDialogProject.key
-        }
+        isCreating={createDialogProject !== null && creatingProjectKey === createDialogProject.key}
         onClose={() => setCreateDialogProject(null)}
         onSubmit={async (payload) => {
           if (!createDialogProject) return false;

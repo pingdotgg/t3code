@@ -7,7 +7,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { SideThreadOpenTarget } from "@t3tools/contracts/settings";
 
+import type { ReactNode } from "react";
 import type { ToolCallDiffTarget } from "../diffPanelStore";
+import type { TurnDiffSummary } from "../types";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
@@ -32,6 +34,7 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
+  readonly renderTurnFooter?: (summary: TurnDiffSummary) => ReactNode;
 }
 
 /**

@@ -4412,6 +4412,9 @@ export default function ChatView(props: ChatViewProps) {
                   )}
                   runningRunId={activeRunningTurnId}
                   turnDiffSummaries={turnDiffSummaries}
+                  {...(parentPanel?.renderTurnFooter
+                    ? { renderTurnFooter: parentPanel.renderTurnFooter }
+                    : {})}
                   activeThreadEnvironmentId={
                     displayedThreadRef?.environmentId ?? activeThread.environmentId
                   }

@@ -128,13 +128,16 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </div>
         ) : null}
         {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className="mt-1.5"
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
-          />
+          <>
+            <AssistantTurnFooter message={row.message} />
+            <AssistantMessageMeta
+              className="mt-1.5"
+              projectedItem={row.projectedItem}
+              message={row.message}
+              showCopyButton={row.showAssistantCopyButton}
+              copyStreaming={row.assistantCopyStreaming}
+            />
+          </>
         ) : null}
       </div>
     </>
@@ -254,6 +257,7 @@ export function AssistantMetaTimelineRow({
 }) {
   return (
     <div className="px-1">
+      <AssistantTurnFooter message={row.message} />
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}
@@ -264,6 +268,14 @@ export function AssistantMetaTimelineRow({
       />
     </div>
   );
+}
+
+function AssistantTurnFooter({ message }: { message: ChatMessage }) {
+  const ctx = use(TimelineRowCtx);
+  if (!ctx.renderTurnFooter || message.runId === null) return null;
+  const summary = ctx.turnDiffSummaryByRunId.get(message.runId);
+  if (!summary) return null;
+  return ctx.renderTurnFooter(summary);
 }
 
 function AssistantMessageMeta({

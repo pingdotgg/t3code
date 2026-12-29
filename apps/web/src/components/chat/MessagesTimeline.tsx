@@ -57,6 +57,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
+const EMPTY_TURN_DIFF_SUMMARIES_BY_RUN_ID: ReadonlyMap<RunId, TurnDiffSummary> = new Map();
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
@@ -334,6 +335,7 @@ interface MessagesTimelineProps {
     intent?: SideThreadOpenIntent,
   ) => void;
   renderHtmlRender?: TimelineRowSharedState["renderHtmlRender"];
+  renderTurnFooter?: TimelineRowSharedState["renderTurnFooter"];
   turnItemSource?: TimelineRowSharedState["turnItemSource"];
   /**
    * The thread this one is a subagent or side chat of; `open` is absent when it cannot be
@@ -472,6 +474,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenThread,
   subagentRequests,
   renderHtmlRender,
+  renderTurnFooter,
   turnItemSource,
   parentThreadLink = null,
   workflowOpening = null,
@@ -1563,6 +1566,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onOpenThread,
     subagentRequests,
     renderHtmlRender,
+    renderTurnFooter,
+    turnDiffSummaryByRunId:
+      renderTurnFooter && turnDiffSummaries.length > 0
+        ? new Map(turnDiffSummaries.map((summary) => [summary.runId, summary] as const))
+        : EMPTY_TURN_DIFF_SUMMARIES_BY_RUN_ID,
     turnItemSource,
     workflowOpening,
     onForkFromRun,

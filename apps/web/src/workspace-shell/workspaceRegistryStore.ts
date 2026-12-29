@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 export interface PersistedWorkspaceIssueLink {
   readonly tracker: string;
@@ -36,14 +36,9 @@ interface WorkspaceRegistryState {
   readonly selectedWorkspaceKey: string | null;
   readonly projectOrder: ReadonlyArray<string>;
   readonly collapsedProjectKeys: Record<string, true>;
-  readonly subWorkspacesByWorktreeKey: Record<
-    string,
-    ReadonlyArray<PersistedSubWorkspace>
-  >;
+  readonly subWorkspacesByWorktreeKey: Record<string, ReadonlyArray<PersistedSubWorkspace>>;
   readonly activeSubWorkspaceByWorktreeKey: Record<string, string | null>;
-  registerWorktree: (
-    entry: Omit<PersistedWorktreeEntry, "key" | "createdAt">,
-  ) => string;
+  registerWorktree: (entry: Omit<PersistedWorktreeEntry, "key" | "createdAt">) => string;
   consumePendingInitialPrompt: (key: string) => string | null;
   removeWorktreeEntry: (key: string) => void;
   setSelectedWorkspaceKey: (key: string | null) => void;
@@ -124,10 +119,10 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
         set((state) => {
           const nextWorktrees = { ...state.worktrees };
           delete nextWorktrees[key];
-          const nextSubs = { ...(state.subWorkspacesByWorktreeKey ?? {}) };
+          const nextSubs = { ...state.subWorkspacesByWorktreeKey };
           delete nextSubs[key];
           const nextActiveSubs = {
-            ...(state.activeSubWorkspaceByWorktreeKey ?? {}),
+            ...state.activeSubWorkspaceByWorktreeKey,
           };
           delete nextActiveSubs[key];
           return {
@@ -139,16 +134,14 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
             subWorkspacesByWorktreeKey: nextSubs,
             activeSubWorkspaceByWorktreeKey: nextActiveSubs,
             selectedWorkspaceKey:
-              state.selectedWorkspaceKey === key
-                ? null
-                : state.selectedWorkspaceKey,
+              state.selectedWorkspaceKey === key ? null : state.selectedWorkspaceKey,
           };
         }),
       setSelectedWorkspaceKey: (key) => set({ selectedWorkspaceKey: key }),
       reorderProjects: (orderedKeys) => set({ projectOrder: [...orderedKeys] }),
       toggleProjectCollapsed: (projectKey) =>
         set((state) => {
-          const next = { ...(state.collapsedProjectKeys ?? {}) };
+          const next = { ...state.collapsedProjectKeys };
           if (next[projectKey]) {
             delete next[projectKey];
           } else {
@@ -163,7 +156,7 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
           const existing = state.subWorkspacesByWorktreeKey?.[worktreeKey] ?? [];
           return {
             subWorkspacesByWorktreeKey: {
-              ...(state.subWorkspacesByWorktreeKey ?? {}),
+              ...state.subWorkspacesByWorktreeKey,
               [worktreeKey]: [
                 ...existing,
                 {
@@ -174,7 +167,7 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
               ],
             },
             activeSubWorkspaceByWorktreeKey: {
-              ...(state.activeSubWorkspaceByWorktreeKey ?? {}),
+              ...state.activeSubWorkspaceByWorktreeKey,
               [worktreeKey]: id,
             },
             selectedWorkspaceKey: worktreeKey,
@@ -189,7 +182,7 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
           const existing = state.subWorkspacesByWorktreeKey?.[worktreeKey] ?? [];
           return {
             subWorkspacesByWorktreeKey: {
-              ...(state.subWorkspacesByWorktreeKey ?? {}),
+              ...state.subWorkspacesByWorktreeKey,
               [worktreeKey]: existing.map((item) =>
                 item.id === subId ? { ...item, name: trimmed } : item,
               ),
@@ -201,15 +194,14 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
         set((state) => {
           const existing = state.subWorkspacesByWorktreeKey?.[worktreeKey] ?? [];
           const nextList = existing.filter((item) => item.id !== subId);
-          const currentActive =
-            state.activeSubWorkspaceByWorktreeKey?.[worktreeKey] ?? null;
+          const currentActive = state.activeSubWorkspaceByWorktreeKey?.[worktreeKey] ?? null;
           return {
             subWorkspacesByWorktreeKey: {
-              ...(state.subWorkspacesByWorktreeKey ?? {}),
+              ...state.subWorkspacesByWorktreeKey,
               [worktreeKey]: nextList,
             },
             activeSubWorkspaceByWorktreeKey: {
-              ...(state.activeSubWorkspaceByWorktreeKey ?? {}),
+              ...state.activeSubWorkspaceByWorktreeKey,
               [worktreeKey]: currentActive === subId ? null : currentActive,
             },
           };
@@ -218,7 +210,7 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
       setActiveSubWorkspace: (worktreeKey, subId) =>
         set((state) => ({
           activeSubWorkspaceByWorktreeKey: {
-            ...(state.activeSubWorkspaceByWorktreeKey ?? {}),
+            ...state.activeSubWorkspaceByWorktreeKey,
             [worktreeKey]: subId,
           },
           selectedWorkspaceKey: worktreeKey,

@@ -1,3 +1,4 @@
+/* oxlint-disable react/immutability, react/memo-dependencies, react/refs, shadcn/no-unknown-classes, t3code/no-manual-memo, t3code/no-unreasoned-state-sync, t3code/no-untranslated-copy -- fork-only workspace-shell stays isolated from upstream i18n and UI rules */
 import {
   createContext,
   useCallback,
@@ -38,6 +39,12 @@ import {
   useWorkspaceDockTransferStore,
 } from "./workspaceDockTransfer";
 import {
+  consumePendingFocusAgentThread,
+  readSavedLayoutThreadKeys,
+  registerActiveDockFocusHandler,
+  useWorkspaceActiveAgentStore,
+} from "./workspaceActiveAgent";
+import {
   createGroupRightHeaderActions,
   createWorkspaceWatermark,
   DOCK_COMPONENTS,
@@ -53,20 +60,57 @@ function loadSavedLayout(workspaceKey: string): SerializedDockview | null {
   try {
     const raw = window.localStorage.getItem(DOCK_STORAGE_PREFIX + workspaceKey);
     if (!raw) return null;
-    return JSON.parse(raw) as SerializedDockview;
+    const parsed = JSON.parse(raw) as SerializedDockview;
+    if (parsed?.panels && typeof parsed.panels === "object") {
+      for (const panel of Object.values(parsed.panels)) {
+        if (panel && typeof panel === "object") {
+          if (panel.contentComponent === "preview") {
+            panel.renderer = "always";
+          } else if ("renderer" in panel) {
+            delete panel.renderer;
+          }
+        }
+      }
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
+function extractLayoutThreadKeys(api: DockviewApi): ReadonlyArray<string> {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const panel of api.panels) {
+    const p = panel.params as Partial<DockPaneParams> | undefined;
+    if (
+      (p?.kind === "agent" || p?.kind === "side-chat") &&
+      p.environmentId &&
+      p.threadId &&
+      !p.draftId
+    ) {
+      const key = scopedThreadKey(scopeThreadRef(p.environmentId, p.threadId));
+      if (!seen.has(key)) {
+        seen.add(key);
+        keys.push(key);
+      }
+    }
+  }
+  return keys;
+}
+
 function saveLayout(workspaceKey: string, api: DockviewApi): void {
   try {
+    useWorkspaceActiveAgentStore
+      .getState()
+      .setLayoutThreadKeys(workspaceKey, extractLayoutThreadKeys(api));
     const json = api.toJSON();
     // Strip non-serializable callback functions and one-shot commands before persisting.
     for (const panel of Object.values(json.panels)) {
       if (panel.params && typeof panel.params === "object") {
         const {
           onOpenFile: _f,
+          onOpenFileDiff: _fd,
           onOpenDiff: _d,
           onOpenTerminal: _t,
           initialCommand: _ic,
@@ -75,10 +119,7 @@ function saveLayout(workspaceKey: string, api: DockviewApi): void {
         panel.params = serializable;
       }
     }
-    window.localStorage.setItem(
-      DOCK_STORAGE_PREFIX + workspaceKey,
-      JSON.stringify(json),
-    );
+    window.localStorage.setItem(DOCK_STORAGE_PREFIX + workspaceKey, JSON.stringify(json));
   } catch {
     // Ignore storage quota / serialization errors.
   }
@@ -110,8 +151,7 @@ export interface WorkspaceDockController {
   focusAgentThread: (threadId: ThreadId, title: string) => void;
 }
 
-const WorkspaceDockControllerContext =
-  createContext<WorkspaceDockController | null>(null);
+const WorkspaceDockControllerContext = createContext<WorkspaceDockController | null>(null);
 
 export function useWorkspaceDockController(): WorkspaceDockController | null {
   return useContext(WorkspaceDockControllerContext);
@@ -125,13 +165,9 @@ export function WorkspaceDockProvider({
   children: ReactNode;
 }) {
   const activeSubId = useWorkspaceRegistryStore((s) =>
-    workspace
-      ? (s.activeSubWorkspaceByWorktreeKey?.[workspace.key] ?? null)
-      : null,
+    workspace ? (s.activeSubWorkspaceByWorktreeKey?.[workspace.key] ?? null) : null,
   );
-  const layoutKey = workspace
-    ? buildWorkspaceLayoutKey(workspace.key, activeSubId)
-    : null;
+  const layoutKey = workspace ? buildWorkspaceLayoutKey(workspace.key, activeSubId) : null;
 
   const apiRef = useRef<DockviewApi | null>(null);
   const layoutDisposableRef = useRef<{ dispose: () => void } | null>(null);
@@ -153,6 +189,19 @@ export function WorkspaceDockProvider({
         const key = layoutKeyRef.current;
         if (key) saveLayout(key, api);
       };
+      const syncActiveAgentFromPanel = (panel: (typeof api.panels)[number] | undefined) => {
+        const ws = workspaceRef.current;
+        if (!ws || !panel) return;
+        const p = panel.params as Partial<DockPaneParams> | undefined;
+        if ((p?.kind === "agent" || p?.kind === "side-chat") && p.environmentId && p.threadId) {
+          useWorkspaceActiveAgentStore.getState().setActiveAgent(ws.key, {
+            panelId: panel.id,
+            environmentId: p.environmentId,
+            threadId: p.threadId,
+            ...(p.draftId ? { draftId: p.draftId } : {}),
+          });
+        }
+      };
       const watchPanelTitle = (panel: (typeof api.panels)[number]) => {
         disposables.push(panel.api.onDidTitleChange(persistNow));
       };
@@ -161,6 +210,9 @@ export function WorkspaceDockProvider({
       }
       disposables.push(api.onDidAddPanel(watchPanelTitle));
       disposables.push(api.onDidLayoutChange(persistNow));
+      disposables.push(
+        api.onDidActivePanelChange((event) => syncActiveAgentFromPanel(event.panel)),
+      );
       disposables.push(
         api.onWillDragPanel((event) => {
           const ws = workspaceRef.current;
@@ -173,6 +225,7 @@ export function WorkspaceDockProvider({
           });
         }),
       );
+      syncActiveAgentFromPanel(api.activePanel);
       layoutDisposableRef.current = {
         dispose: () => {
           for (const d of disposables) d.dispose();
@@ -183,19 +236,31 @@ export function WorkspaceDockProvider({
 
   const resolveWorkspaceThreadContext = useCallback(
     (ws: WorktreeWorkspace): { threadId: ThreadId; draftId?: DraftId } => {
-      const existingServer = ws.threads[0]?.id;
-      if (existingServer) return { threadId: existingServer };
+      // Prefer the currently active / most-recently-focused Agent tab in this workspace
+      // so File/Diff/Terminal tabs bind to the chat the user is actually working in.
+      const activeAgent = useWorkspaceActiveAgentStore.getState().activeAgentByWorktreeKey[ws.key];
+      if (activeAgent) {
+        return {
+          threadId: activeAgent.threadId,
+          ...(activeAgent.draftId ? { draftId: activeAgent.draftId } : {}),
+        };
+      }
 
-      // Reuse an existing draft panel in this Dockview if one is open
       const api = apiRef.current;
       if (api) {
         for (const panel of api.panels) {
           const params = panel.params as Partial<DockPaneParams> | undefined;
-          if (params?.draftId && params?.threadId) {
-            return { threadId: params.threadId, draftId: params.draftId };
+          if ((params?.kind === "agent" || params?.kind === "side-chat") && params.threadId) {
+            return {
+              threadId: params.threadId,
+              ...(params.draftId ? { draftId: params.draftId } : {}),
+            };
           }
         }
       }
+
+      const existingServer = ws.threads[0]?.id;
+      if (existingServer) return { threadId: existingServer };
 
       // Otherwise create a real draft bound to this worktree so DiffPanel / PreviewPanel resolve cwd
       const draft = createStandaloneWorkspaceDraft(ws);
@@ -206,14 +271,20 @@ export function WorkspaceDockProvider({
 
   const attachCallbacks = useCallback(
     (
-      base: Omit<DockPaneParams, "onOpenFile" | "onOpenDiff" | "onOpenTerminal">,
+      base: Omit<DockPaneParams, "onOpenFile" | "onOpenFileDiff" | "onOpenDiff" | "onOpenTerminal">,
       openFile: (relativePath: string) => void,
-      openTab: (kind: Exclude<DockPaneKind, "file" | "file-diff">) => void,
+      openFileDiff: (relativePath: string) => void,
+      openTab: (
+        kind: Exclude<DockPaneKind, "file" | "file-diff">,
+        options?: { initialCommand?: string },
+      ) => void,
     ): DockPaneParams => ({
       ...base,
       onOpenFile: openFile,
+      onOpenFileDiff: openFileDiff,
       onOpenDiff: () => openTab("diff"),
-      onOpenTerminal: () => openTab("terminal"),
+      onOpenTerminal: (initialCommand?: string) =>
+        openTab("terminal", initialCommand ? { initialCommand } : undefined),
     }),
     [],
   );
@@ -291,6 +362,7 @@ export function WorkspaceDockProvider({
             relativePath,
           },
           (p) => openFileTab(p, groupId),
+          (p) => openFileDiffTab(p, groupId),
           () => {},
         ),
         ...(groupId ? { position: { referenceGroup: groupId } } : {}),
@@ -350,7 +422,8 @@ export function WorkspaceDockProvider({
               draftId: draft.draftId,
             },
             (p) => openFileTab(p, options?.groupId),
-            (k) => openTab(k),
+            (p) => openFileDiffTab(p, options?.groupId),
+            (k, opts) => openTab(k, opts),
           ),
           ...(position ? { position } : {}),
         });
@@ -379,12 +452,11 @@ export function WorkspaceDockProvider({
               threadId: ctx.threadId,
               ...(ctx.draftId ? { draftId: ctx.draftId } : {}),
               terminalId: uniqueTermId,
-              ...(options?.initialCommand
-                ? { initialCommand: options.initialCommand }
-                : {}),
+              ...(options?.initialCommand ? { initialCommand: options.initialCommand } : {}),
             },
             (p) => openFileTab(p, options?.groupId),
-            (k) => openTab(k),
+            (p) => openFileDiffTab(p, options?.groupId),
+            (k, opts) => openTab(k, opts),
           ),
           ...(position ? { position } : {}),
         });
@@ -419,6 +491,7 @@ export function WorkspaceDockProvider({
       api.addPanel<DockPaneParams>({
         id,
         component: kind,
+        ...(kind === "preview" ? { renderer: "always" as const } : {}),
         title: options?.title ?? titleMap[kind],
         params: attachCallbacks(
           {
@@ -434,12 +507,13 @@ export function WorkspaceDockProvider({
             ...(ctx.draftId ? { draftId: ctx.draftId } : {}),
           },
           (p) => openFileTab(p, options?.groupId),
-          (k) => openTab(k),
+          (p) => openFileDiffTab(p, options?.groupId),
+          (k, opts) => openTab(k, opts),
         ),
         ...(position ? { position } : {}),
       });
     },
-    [attachCallbacks, openFileTab, registerLiveApi, resolveWorkspaceThreadContext],
+    [attachCallbacks, openFileDiffTab, openFileTab, registerLiveApi, resolveWorkspaceThreadContext],
   );
 
   const focusAgentThread = useCallback(
@@ -472,11 +546,12 @@ export function WorkspaceDockProvider({
             threadId,
           },
           (p) => openFileTab(p),
-          (k) => openTab(k),
+          (p) => openFileDiffTab(p),
+          (k, opts) => openTab(k, opts),
         ),
       });
     },
-    [attachCallbacks, openFileTab, openTab],
+    [attachCallbacks, openFileDiffTab, openFileTab, openTab],
   );
 
   const movePanelToSubWorkspace = useCallback(
@@ -494,6 +569,7 @@ export function WorkspaceDockProvider({
 
       const {
         onOpenFile: _f,
+        onOpenFileDiff: _fd,
         onOpenDiff: _d,
         onOpenTerminal: _t,
         initialCommand: _ic,
@@ -507,6 +583,23 @@ export function WorkspaceDockProvider({
         title: panel.title ?? panel.id,
         params: serializableParams,
       });
+      if (
+        (rawParams.kind === "agent" || rawParams.kind === "side-chat") &&
+        rawParams.environmentId &&
+        rawParams.threadId &&
+        !rawParams.draftId
+      ) {
+        const movedKey = scopedThreadKey(
+          scopeThreadRef(rawParams.environmentId, rawParams.threadId),
+        );
+        const store = useWorkspaceActiveAgentStore.getState();
+        const existing =
+          store.layoutThreadKeysByLayoutKey[targetLayoutKey] ??
+          readSavedLayoutThreadKeys(targetLayoutKey);
+        if (!existing.includes(movedKey)) {
+          store.setLayoutThreadKeys(targetLayoutKey, [...existing, movedKey]);
+        }
+      }
 
       panel.api.close();
       return true;
@@ -573,8 +666,10 @@ export function WorkspaceDockProvider({
             panel.api.updateParameters({
               ...healed,
               onOpenFile: (fp: string) => openFileTab(fp),
+              onOpenFileDiff: (fp: string) => openFileDiffTab(fp),
               onOpenDiff: () => openTab("diff"),
-              onOpenTerminal: () => openTab("terminal"),
+              onOpenTerminal: (initialCommand?: string) =>
+                openTab("terminal", initialCommand ? { initialCommand } : undefined),
             });
           }
           restored = api.panels.length > 0;
@@ -605,7 +700,8 @@ export function WorkspaceDockProvider({
                   threadId: thread.id,
                 },
                 (p) => openFileTab(p),
-                (k) => openTab(k),
+                (p) => openFileDiffTab(p),
+                (k, opts) => openTab(k, opts),
               ),
             });
           }
@@ -613,9 +709,7 @@ export function WorkspaceDockProvider({
           // Brand new worktree / sub-workspace: seed with a ready-to-use Agent draft
           // (carrying any pending issue prompt from the Create Worktree modal)
           const initialPrompt = !activeSubIdRef.current
-            ? useWorkspaceRegistryStore
-                .getState()
-                .consumePendingInitialPrompt(ws.key)
+            ? useWorkspaceRegistryStore.getState().consumePendingInitialPrompt(ws.key)
             : null;
           openTab("agent", { api, initialPrompt });
         }
@@ -652,6 +746,7 @@ export function WorkspaceDockProvider({
           api.addPanel<DockPaneParams>({
             id: transferred.id,
             component: transferred.component,
+            ...(transferred.component === "preview" ? { renderer: "always" as const } : {}),
             title: transferred.title,
             params: attachCallbacks(
               {
@@ -660,14 +755,50 @@ export function WorkspaceDockProvider({
                 ...(healed.draftId ? { draftId: healed.draftId } : {}),
               },
               (fp) => openFileTab(fp),
-              (k) => openTab(k),
+              (fp) => openFileDiffTab(fp),
+              (k, opts) => openTab(k, opts),
             ),
           });
         }
         saveLayout(key, api);
       }
+
+      const pendingFocus = consumePendingFocusAgentThread(key);
+      if (pendingFocus) {
+        const existingPanel = api.panels.find((panel) => {
+          const p = panel.params as Partial<DockPaneParams> | undefined;
+          return (
+            (p?.kind === "agent" || p?.kind === "side-chat") && p.threadId === pendingFocus.threadId
+          );
+        });
+        if (existingPanel) {
+          existingPanel.api.setActive();
+        } else {
+          focusAgentThread(pendingFocus.threadId, pendingFocus.title);
+        }
+      }
+
+      // Sync layout thread membership and initial active agent target immediately.
+      useWorkspaceActiveAgentStore
+        .getState()
+        .setLayoutThreadKeys(key, extractLayoutThreadKeys(api));
+      const initialActive = api.activePanel;
+      const initialParams = initialActive?.params as Partial<DockPaneParams> | undefined;
+      if (
+        initialActive &&
+        (initialParams?.kind === "agent" || initialParams?.kind === "side-chat") &&
+        initialParams.environmentId &&
+        initialParams.threadId
+      ) {
+        useWorkspaceActiveAgentStore.getState().setActiveAgent(ws.key, {
+          panelId: initialActive.id,
+          environmentId: initialParams.environmentId,
+          threadId: initialParams.threadId,
+          ...(initialParams.draftId ? { draftId: initialParams.draftId } : {}),
+        });
+      }
     },
-    [attachCallbacks, openFileTab, openTab, registerLiveApi],
+    [attachCallbacks, focusAgentThread, openFileDiffTab, openFileTab, openTab, registerLiveApi],
   );
 
   // Intercept upstream rightPanelStore.openFile() calls (e.g. clicking a file in DiffPanel)
@@ -694,14 +825,15 @@ export function WorkspaceDockProvider({
         const surface = selectActiveRightPanelSurface(state.byThreadKey, ref);
         if (surface?.kind === "file") {
           useRightPanelStore.getState().close(ref);
-          openFileDiffTab(surface.relativePath);
+          const openTabForFile = surface.tabMode === "diff" ? openFileDiffTab : openFileTab;
+          openTabForFile(surface.relativePath);
           break;
         }
       }
     };
 
     return useRightPanelStore.subscribe(checkAndRedirect);
-  }, [openFileDiffTab]);
+  }, [openFileDiffTab, openFileTab]);
 
   // Sync active dock context and move handler for sidebar drops and tab context menus.
   useEffect(() => {
@@ -719,6 +851,10 @@ export function WorkspaceDockProvider({
       activeSubId,
       movePanelToSubWorkspace,
     );
+    const unregisterFocus = registerActiveDockFocusHandler(
+      buildWorkspaceLayoutKey(workspace.key, activeSubId),
+      focusAgentThread,
+    );
     const clearDrag = () => {
       if (useWorkspaceDockTransferStore.getState().draggingTab !== null) {
         useWorkspaceDockTransferStore.getState().setDraggingTab(null);
@@ -727,10 +863,11 @@ export function WorkspaceDockProvider({
     window.addEventListener("dragend", clearDrag);
     return () => {
       unregister();
+      unregisterFocus();
       window.removeEventListener("dragend", clearDrag);
       clearDrag();
     };
-  }, [workspace, activeSubId, movePanelToSubWorkspace]);
+  }, [workspace, activeSubId, focusAgentThread, movePanelToSubWorkspace]);
 
   // Dispose layout listener only when WorkspaceDockProvider itself unmounts.
   useEffect(() => {

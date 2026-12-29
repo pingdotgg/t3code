@@ -1,3 +1,4 @@
+/* oxlint-disable react/preserve-manual-memoization, react/set-state-in-effect, t3code/no-manual-memo, t3code/no-unreasoned-state-sync, t3code/no-untranslated-copy -- fork-only workspace-shell stays isolated from upstream i18n and UI rules */
 /**
  * Single boundary adapter between the Orca-style `workspace-shell` and upstream T3 Code.
  *
@@ -6,6 +7,7 @@
  */
 import { useAtomValue } from "@effect/atom-react";
 import { parseDiffFromFile } from "@pierre/diffs";
+import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -19,34 +21,37 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { hasUnseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
-  executeAtomQuery,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+  repositoryFilePath,
+  turnChanges,
+  turnDiffSections,
+  turnHasChanges,
+} from "@t3tools/client-runtime/state/thread-repositories";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  buildRemoteOpenUrl,
-  DEFAULT_TERMINAL_ID,
   EnvironmentId,
   GitRefName,
   NonBlankString,
   ThreadId,
   trimAsciiWhitespace,
-  type GitStackedAction,
-  type HostPressureLevel,
-  type IssueListEntry,
   type ProjectId,
-  type ProjectScript,
-  type ProjectScriptIcon,
-  type ResolvedKeybindingsConfig,
-  type ReviewDiffChangeType,
-  type ReviewDiffPreviewSourceKind,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ServerProvider,
-  type T3ProjectFileScript,
-  type UsageLimitSourceSnapshots,
-  type VcsRef,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { GitStackedAction, VcsRef } from "@t3tools/contracts/git";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript, ProjectScriptIcon } from "@t3tools/contracts/project";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import type { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
+import type { ReviewDiffChangeType, ReviewDiffPreviewSourceKind } from "@t3tools/contracts/review";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 
@@ -58,12 +63,11 @@ import {
   shouldIncludeBranchPickerItem,
 } from "../components/BranchToolbar.logic";
 import ChatView from "../components/ChatView";
+import { BackgroundThreadContext, HiddenThreadContext } from "../components/chat/backgroundThread";
+import { resolveThreadLastVisitedAt } from "../components/Sidebar.logic";
 import { ThreadDetailsMachineLoad } from "../components/chat/ThreadDetailsMachineLoad";
 import { ThreadSubagentsPanel } from "../components/chat/ThreadSubagentsPanel";
-import {
-  ThreadDetailsContext,
-  ThreadDetailsUsage,
-} from "../components/chat/ThreadDetailsUsage";
+import { ThreadDetailsContext, ThreadDetailsUsage } from "../components/chat/ThreadDetailsUsage";
 import { useProjectScriptEditing } from "../components/chat/useProjectScriptEditing";
 import { DevicePanel } from "../components/device/DevicePanel";
 import DiffPanel from "../components/DiffPanel";
@@ -85,12 +89,13 @@ import {
   type ProjectScriptEditorRequest,
   type ProjectScriptSubmit,
 } from "../components/projectScriptEditor";
-import {
-  isAppModalPage,
-  isSidebarUtilityPage,
-} from "../components/sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { SidebarChromeFooter } from "../components/sidebar/SidebarChrome";
 import { TerminalViewport } from "../components/ThreadTerminalDrawer";
+import {
+  isLegacyPlainWriteAbort,
+  terminalInputWriter,
+} from "../components/terminal/terminalInputWriter";
 import { ComboboxItem, ComboboxTrigger } from "../components/ui/combobox";
 import {
   Dialog,
@@ -102,21 +107,15 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import {
-  useOpenInPreferredEditor,
-  usePreferredEditor,
-} from "../editorPreferences";
-import {
-  openRemoteEditorUrl,
-  useRemoteCapableEditors,
-  useRemoteOpenState,
-} from "../remoteOpen";
+import { useDiffPanelStore } from "../diffPanelStore";
+import { useOpenInPreferredEditor, usePreferredEditor } from "../editorPreferences";
+import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../remoteOpen";
 import { isElectron } from "../env";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { useRenderedAppearance } from "../hooks/useTheme";
-import { getDiffLineStat, useDiffThemeName } from "../lib/diffRendering";
+import { getDiffLineStat, getRenderablePatch, useDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { newDraftId, newThreadId } from "../lib/utils";
@@ -140,7 +139,7 @@ import {
 } from "../state/entities";
 import { environmentHostPressureAtom } from "../state/presentation";
 import { useIssueList } from "../state/issues";
-import { useDebouncedValue, usePaginatedBranches } from "../state/queries";
+import { useCheckpointDiff, useDebouncedValue, usePaginatedBranches } from "../state/queries";
 import { previewEnvironment } from "../state/preview";
 import { reviewEnvironment } from "../state/review";
 import {
@@ -156,15 +155,11 @@ import {
   vcsActionManager,
   vcsEnvironment,
 } from "../state/vcs";
-import {
-  selectThreadTerminalUiState,
-  useTerminalUiStateStore,
-} from "../terminalUiStateStore";
-import {
-  buildDraftThreadRouteParams,
-  buildThreadRouteParams,
-} from "../threadRoutes";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../threadRoutes";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import type { TurnDiffFileChange, TurnDiffSummary } from "../types";
 import {
   buildWorktreeRegistryKey,
   useWorkspaceRegistryStore,
@@ -178,6 +173,7 @@ import {
 } from "./workspaceTabsStore";
 
 export {
+  BackgroundThreadContext,
   BranchPicker as T3BranchPicker,
   BranchPickerRefItem as T3BranchPickerRefItem,
   ChatView as T3ChatView,
@@ -195,6 +191,7 @@ export {
   EMPTY_PROJECT_SCRIPT_INPUT,
   FileBrowserPanel as T3FileBrowserPanel,
   FilePreviewPanel as T3FilePreviewPanel,
+  HiddenThreadContext,
   PreviewPanel as T3PreviewPanel,
   ProjectScriptEditorDialog as T3ProjectScriptEditorDialog,
   PullRequestDetailPanel as T3PullRequestDetailPanel,
@@ -211,9 +208,11 @@ export {
   deriveLocalBranchNameFromRemoteRef,
   editorRequestForScript,
   getDiffLineStat,
+  getRenderablePatch,
   isElectron,
   parseDiffFromFile,
   PREFERRED_HIGHLIGHTER,
+  repositoryFilePath,
   sanitizeNewRefName,
   scopedThreadKey,
   scopeThreadRef,
@@ -221,6 +220,10 @@ export {
   shouldIncludeBranchPickerItem,
   ThreadId,
   trimAsciiWhitespace,
+  turnChanges,
+  turnDiffSections,
+  turnHasChanges,
+  useCheckpointDiff,
   useDiffThemeName,
   usePaginatedBranches,
   useQuietThreadShell,
@@ -232,6 +235,7 @@ export {
 export type {
   DraftId,
   EnvironmentId,
+  FileDiffMetadata,
   GitStackedAction,
   IssueListEntry,
   NewProjectScriptInput,
@@ -244,15 +248,24 @@ export type {
   ProjectScriptSubmit,
   ResolvedKeybindingsConfig,
   RightPanelSurface,
+  RunId,
   ScopedProjectRef,
   ScopedThreadRef,
   T3ProjectFileScript,
+  TurnDiffFileChange,
+  TurnDiffSummary,
   VcsRef,
 };
 
-export async function openWorkspacePreviewTab(
+export function selectTurnInDiffPanel(
   threadRef: ScopedThreadRef,
-): Promise<string | null> {
+  runId: RunId,
+  filePath?: string,
+): void {
+  useDiffPanelStore.getState().selectTurn(threadRef, runId, filePath);
+}
+
+export async function openWorkspacePreviewTab(threadRef: ScopedThreadRef): Promise<string | null> {
   const result = await openPreviewSession({
     openPreview: (args) =>
       runAtomCommand(appAtomRegistry, previewEnvironment.open, args, {
@@ -444,10 +457,7 @@ export function useWorkspaceEnvironmentInfo(workspace: WorktreeWorkspace | null)
   const envId = workspace?.environmentId ?? null;
   const providers =
     useAtomValue(
-      useMemo(
-        () => serverEnvironment.providersValueAtom(envId ?? FALLBACK_ENV_ID),
-        [envId],
-      ),
+      useMemo(() => serverEnvironment.providersValueAtom(envId ?? FALLBACK_ENV_ID), [envId]),
     ) ?? EMPTY_SERVER_PROVIDERS;
 
   const label = useMemo(() => {
@@ -515,9 +525,7 @@ export function useWorkspaceScripts(workspace: WorktreeWorkspace | null): {
     if (!workspace) return null;
     return (
       projects.find(
-        (p) =>
-          p.environmentId === workspace.environmentId &&
-          p.id === workspace.projectId,
+        (p) => p.environmentId === workspace.environmentId && p.id === workspace.projectId,
       ) ?? null
     );
   }, [projects, workspace]);
@@ -530,12 +538,11 @@ export function useWorkspaceScripts(workspace: WorktreeWorkspace | null): {
       (config) => config?.keybindings,
     ) ?? DEFAULT_RESOLVED_KEYBINDINGS;
 
-  const { saveProjectScript, updateProjectScript, deleteProjectScript } =
-    useProjectScriptEditing({
-      environmentId: envId,
-      project,
-      settings,
-    });
+  const { saveProjectScript, updateProjectScript, deleteProjectScript } = useProjectScriptEditing({
+    environmentId: envId,
+    project,
+    settings,
+  });
 
   useEffect(() => {
     if (!workspace) {
@@ -543,10 +550,7 @@ export function useWorkspaceScripts(workspace: WorktreeWorkspace | null): {
       return;
     }
     let cancelled = false;
-    void readT3ProjectFile(
-      workspace.environmentId,
-      workspace.worktreePath ?? workspace.projectCwd,
-    )
+    void readT3ProjectFile(workspace.environmentId, workspace.worktreePath ?? workspace.projectCwd)
       .then((file) => {
         if (cancelled) return;
         const next: WorkspaceScriptEntry[] = (file?.scripts ?? []).map((s, i) => ({
@@ -730,18 +734,12 @@ export function useThreadContextWindow(threadRef: ScopedThreadRef | null) {
   const projection = useThreadProjection(threadRef);
   return useMemo(() => {
     if (!threadRef || !projection) return null;
-    const activeProviderThreadId =
-      projection.projection.thread.activeProviderThreadId;
+    const activeProviderThreadId = projection.projection.thread.activeProviderThreadId;
     const activeProviderThread = activeProviderThreadId
-      ? (projection.projection.providerThreads.find(
-          (pt) => pt.id === activeProviderThreadId,
-        ) ?? null)
+      ? (projection.projection.providerThreads.find((pt) => pt.id === activeProviderThreadId) ??
+        null)
       : null;
-    return deriveLatestContextWindowSnapshot(
-      visibleItems,
-      null,
-      activeProviderThread,
-    );
+    return deriveLatestContextWindowSnapshot(visibleItems, null, activeProviderThread);
   }, [threadRef, visibleItems, projection]);
 }
 
@@ -786,9 +784,7 @@ export async function loadSingleFileDiffContents(input: {
 
     if (previewRes._tag === "Success") {
       for (const source of previewRes.value.sources) {
-        const match = source.files?.find(
-          (f) => normalizeRelPath(f.path) === targetNorm,
-        );
+        const match = source.files?.find((f) => normalizeRelPath(f.path) === targetNorm);
         if (!match) continue;
 
         const changeType: ReviewDiffChangeType = match.changeType ?? "change";
@@ -874,9 +870,7 @@ export async function runTerminalCommandInTab(input: {
         threadId: input.threadId,
         terminalId: input.terminalId,
         cwd: NonBlankString.make(input.cwd),
-        worktreePath: input.worktreePath
-          ? NonBlankString.make(input.worktreePath)
-          : null,
+        worktreePath: input.worktreePath ? NonBlankString.make(input.worktreePath) : null,
         cols: 120,
         rows: 30,
       },
@@ -884,25 +878,30 @@ export async function runTerminalCommandInTab(input: {
     { reportFailure: false },
   );
   if (openRes._tag !== "Success") return;
-  await runAtomCommand(
-    appAtomRegistry,
-    terminalEnvironment.write,
-    {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        terminalId: input.terminalId,
-        data: `${input.command}\r`,
+  await terminalInputWriter(
+    JSON.stringify([input.environmentId, input.threadId, input.terminalId]),
+  )(`${input.command}\r`, async (chunk, framing) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      terminalEnvironment.write,
+      {
+        environmentId: input.environmentId,
+        input: {
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          data: chunk,
+          ...framing,
+        },
       },
-    },
-    { reportFailure: false },
-  );
+      { reportFailure: false },
+    );
+    if (framing?.plainWrite === "abort" && isLegacyPlainWriteAbort(result)) return true;
+    return result._tag === "Success";
+  });
 }
 
 export function usePromotedDraftRef(draftId: DraftId | null): ScopedThreadRef | null {
-  return useComposerDraftStore((s) =>
-    draftId ? s.getPromotedDraftRedirect(draftId) : null,
-  );
+  return useComposerDraftStore((s) => (draftId ? s.getPromotedDraftRedirect(draftId) : null));
 }
 
 /**
@@ -933,18 +932,13 @@ export function ensureWorkspaceDraftSession(input: {
     }
     const projectRef = scopeProjectRef(input.environmentId, input.projectId);
     const logicalProjectKey = `${input.environmentId}:${input.projectId}:dock:${input.draftId}`;
-    store.setLogicalProjectDraftThreadId(
-      logicalProjectKey,
-      projectRef,
-      input.draftId,
-      {
-        threadId: input.threadId,
-        branch: input.branch,
-        worktreePath: input.worktreePath,
-        envMode: input.workspaceKind === "worktree" ? "worktree" : "local",
-        workspaceExplicit: true,
-      },
-    );
+    store.setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, input.draftId, {
+      threadId: input.threadId,
+      branch: input.branch,
+      worktreePath: input.worktreePath,
+      envMode: input.workspaceKind === "worktree" ? "worktree" : "local",
+      workspaceExplicit: true,
+    });
     return { threadId: input.threadId, draftId: input.draftId };
   }
 
@@ -1008,6 +1002,99 @@ export function openAddProjectDialog(): void {
   openCommandPalette({ open: "add-project" });
 }
 
+export type WorkspaceThreadStatusKind =
+  | "approval"
+  | "input"
+  | "plan"
+  | "working"
+  | "failed"
+  | "completed";
+
+export interface WorkspaceThreadStatus {
+  readonly kind: WorkspaceThreadStatusKind;
+  readonly label: string;
+  readonly dotClass: string;
+  readonly pulse: boolean;
+}
+
+export function deriveWorkspaceThreadStatus(
+  thread: EnvironmentThreadShell | null,
+  localLastVisitedAt: string | undefined,
+): WorkspaceThreadStatus | null {
+  if (!thread) return null;
+  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
+    return {
+      kind: "approval",
+      label: "Pending approval",
+      dotClass: "bg-amber-500",
+      pulse: false,
+    };
+  }
+  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
+    return {
+      kind: "input",
+      label: "Waiting for input",
+      dotClass: "bg-indigo-500",
+      pulse: false,
+    };
+  }
+  if (
+    thread.remoteWorking ||
+    (threadRuntimeIsActive(thread.runtime) && thread.blockedOnThreadWait !== true)
+  ) {
+    return {
+      kind: "working",
+      label: "Working",
+      dotClass: "bg-sky-500",
+      pulse: true,
+    };
+  }
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
+  const statusInput = { ...thread, lastVisitedAt };
+  if (hasUnseenRunFailure(statusInput)) {
+    return {
+      kind: "failed",
+      label: "Failed",
+      dotClass: "bg-red-500",
+      pulse: false,
+    };
+  }
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
+    return null;
+  }
+  if (thread.interactionMode === "plan" && thread.hasActionableProposedPlan) {
+    return {
+      kind: "plan",
+      label: "Plan ready",
+      dotClass: "bg-violet-500",
+      pulse: false,
+    };
+  }
+  if (hasUnseenCompletion(statusInput)) {
+    return {
+      kind: "completed",
+      label: "Finished",
+      dotClass: "bg-emerald-500",
+      pulse: false,
+    };
+  }
+  return null;
+}
+
+export function useWorkspaceThreadStatus(
+  threadRef: ScopedThreadRef | null,
+): WorkspaceThreadStatus | null {
+  const shell = useQuietThreadShell(threadRef);
+  const key = threadRef ? scopedThreadKey(threadRef) : null;
+  const localLastVisitedAt = useUiStateStore((s) =>
+    key ? s.threadLastVisitedAtById[key] : undefined,
+  );
+  return useMemo(
+    () => deriveWorkspaceThreadStatus(shell, localLastVisitedAt),
+    [shell, localLastVisitedAt],
+  );
+}
+
 export interface WorkspaceThreadItem {
   readonly key: string;
   readonly ref: ScopedThreadRef;
@@ -1019,6 +1106,9 @@ export interface WorkspaceThreadItem {
   readonly worktreePath: string | null;
   readonly isWorking: boolean;
   readonly needsAttention: boolean;
+  readonly hasFailed: boolean;
+  readonly hasUnseenCompletion: boolean;
+  readonly status: WorkspaceThreadStatus | null;
   readonly updatedAt: string;
   readonly pullRequestNumber: number | null;
   readonly pullRequestUrl: string | null;
@@ -1037,6 +1127,8 @@ export interface WorktreeWorkspace {
   readonly threads: ReadonlyArray<WorkspaceThreadItem>;
   readonly activeCount: number;
   readonly needsAttentionCount: number;
+  readonly failedCount: number;
+  readonly completedCount: number;
   readonly pullRequestNumber: number | null;
   readonly pullRequestUrl: string | null;
   readonly linkedIssue: PersistedWorkspaceIssueLink | null;
@@ -1059,10 +1151,14 @@ function pathBasename(input: string): string {
   return parts[parts.length - 1] || normalized;
 }
 
-function toThreadItem(thread: EnvironmentThreadShell): WorkspaceThreadItem {
+function toThreadItem(
+  thread: EnvironmentThreadShell,
+  localLastVisitedAt: string | undefined,
+): WorkspaceThreadItem {
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const linkedPr = thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
   const fallbackPr = thread.pullRequests[0] ?? null;
+  const status = deriveWorkspaceThreadStatus(thread, localLastVisitedAt);
   return {
     key: scopedThreadKey(ref),
     ref,
@@ -1072,11 +1168,12 @@ function toThreadItem(thread: EnvironmentThreadShell): WorkspaceThreadItem {
     title: thread.title || "Untitled agent",
     branch: thread.branch,
     worktreePath: thread.worktreePath,
-    isWorking: threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true,
+    isWorking: status?.kind === "working",
     needsAttention:
-      thread.hasPendingApprovals ||
-      thread.hasPendingUserInput ||
-      thread.hasActionableProposedPlan,
+      status?.kind === "approval" || status?.kind === "input" || status?.kind === "plan",
+    hasFailed: status?.kind === "failed",
+    hasUnseenCompletion: status?.kind === "completed",
+    status,
     updatedAt: thread.updatedAt,
     pullRequestNumber: linkedPr?.number ?? fallbackPr?.number ?? null,
     pullRequestUrl: linkedPr?.url ?? fallbackPr?.url ?? null,
@@ -1095,6 +1192,7 @@ function shortWorkspaceId(): string {
 export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
+  const localLastVisitedAtById = useUiStateStore((s) => s.threadLastVisitedAtById);
   const persistedWorktrees = useWorkspaceRegistryStore((s) => s.worktrees);
   const removedKeys = useWorkspaceRegistryStore((s) => s.removedKeys);
   const projectOrder = useWorkspaceRegistryStore((s) => s.projectOrder);
@@ -1105,10 +1203,7 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
       projectMap.set(`${project.environmentId}:${project.id}`, project);
     }
 
-    const threadsByProjectAndWorktree = new Map<
-      string,
-      Map<string, WorkspaceThreadItem[]>
-    >();
+    const threadsByProjectAndWorktree = new Map<string, Map<string, WorkspaceThreadItem[]>>();
 
     for (const project of projects) {
       const pKey = `${project.environmentId}:${project.id}`;
@@ -1129,7 +1224,8 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
         list = [];
         worktreeMap.set(wtKey, list);
       }
-      list.push(toThreadItem(shell));
+      const tKey = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
+      list.push(toThreadItem(shell, localLastVisitedAtById[tKey]));
     }
 
     // Merge persisted worktrees so created worktrees stay on the sidebar even with 0 threads.
@@ -1167,12 +1263,10 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
 
         const persisted = persistedWorktrees[fullKey];
         const primaryBranch =
-          sortedThreads.find((t) => t.branch)?.branch ??
-          persisted?.branch ??
-          null;
+          sortedThreads.find((t) => t.branch)?.branch ?? persisted?.branch ?? null;
         const prThread = sortedThreads.find((t) => t.pullRequestNumber !== null);
         const label = isMain
-          ? primaryBranch ?? "main checkout"
+          ? (primaryBranch ?? "main checkout")
           : persisted?.name?.trim() || primaryBranch || pathBasename(wtKey);
 
         workspaces.push({
@@ -1188,11 +1282,12 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
           threads: sortedThreads,
           activeCount: sortedThreads.filter((t) => t.isWorking).length,
           needsAttentionCount: sortedThreads.filter((t) => t.needsAttention).length,
+          failedCount: sortedThreads.filter((t) => t.hasFailed).length,
+          completedCount: sortedThreads.filter((t) => t.hasUnseenCompletion).length,
           pullRequestNumber: prThread?.pullRequestNumber ?? null,
           pullRequestUrl: prThread?.pullRequestUrl ?? null,
           linkedIssue: persisted?.linkedIssue ?? null,
-          latestUpdatedAt:
-            sortedThreads[0]?.updatedAt ?? persisted?.createdAt ?? "",
+          latestUpdatedAt: sortedThreads[0]?.updatedAt ?? persisted?.createdAt ?? "",
         });
       }
 
@@ -1224,21 +1319,17 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
     }
 
     return groups;
-  }, [projects, threads, persistedWorktrees, removedKeys, projectOrder]);
+  }, [projects, threads, localLastVisitedAtById, persistedWorktrees, removedKeys, projectOrder]);
 }
 
-export function useActiveWorkspaceSelection(
-  groups: ReadonlyArray<ProjectWorkspaceGroup>,
-): {
+export function useActiveWorkspaceSelection(groups: ReadonlyArray<ProjectWorkspaceGroup>): {
   activeThreadRef: ScopedThreadRef | null;
   activeThreadKey: string | null;
   activeDraftId: DraftId | null;
   activeWorkspace: WorktreeWorkspace | null;
 } {
   const { shownTarget } = useShownThreadRouteTarget();
-  const selectedWorkspaceKey = useWorkspaceRegistryStore(
-    (s) => s.selectedWorkspaceKey,
-  );
+  const selectedWorkspaceKey = useWorkspaceRegistryStore((s) => s.selectedWorkspaceKey);
   const activeDraftId = shownTarget?.kind === "draft" ? shownTarget.draftId : null;
   const activeDraftSession = useComposerDraftStore((s) =>
     activeDraftId ? s.getDraftSession(activeDraftId) : null,
@@ -1249,10 +1340,7 @@ export function useActiveWorkspaceSelection(
   const activeThreadRef = useMemo<ScopedThreadRef | null>(() => {
     if (shownTarget?.kind === "server") return shownTarget.threadRef;
     if (activeDraftSession) {
-      return scopeThreadRef(
-        activeDraftSession.environmentId,
-        activeDraftSession.threadId,
-      );
+      return scopeThreadRef(activeDraftSession.environmentId, activeDraftSession.threadId);
     }
     return null;
   }, [shownTarget, activeDraftSession]);
@@ -1297,8 +1385,7 @@ export function useActiveThreadSurfaceState(threadRef: ScopedThreadRef | null): 
   );
   const terminalOpen = useTerminalUiStateStore((state) =>
     threadRef
-      ? selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef)
-          .terminalOpen
+      ? selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalOpen
       : false,
   );
   return { activeRightPanel, terminalOpen };
@@ -1423,10 +1510,7 @@ export function useUnifiedWorkspaceTabs(
   ]);
 }
 
-async function resolveDefaultBaseRef(
-  environmentId: EnvironmentId,
-  cwd: string,
-): Promise<string> {
+async function resolveDefaultBaseRef(environmentId: EnvironmentId, cwd: string): Promise<string> {
   const result = await runAtomCommand(
     appAtomRegistry,
     vcsEnvironment.readRefs,
@@ -1457,9 +1541,7 @@ async function runWorktreeCreationScripts(input: {
 }): Promise<boolean> {
   const setupCommands: Array<{ name: string; command: string }> = [];
 
-  const envSettings = appAtomRegistry.get(
-    serverEnvironment.settingsValueAtom(input.environmentId),
-  );
+  const envSettings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(input.environmentId));
   const resolvedScripts = envSettings
     ? resolveProjectScripts(envSettings, input.project)
     : input.project.scripts;
@@ -1471,10 +1553,7 @@ async function runWorktreeCreationScripts(input: {
   }
 
   try {
-    const projectFile = await readT3ProjectFile(
-      input.environmentId,
-      input.project.workspaceRoot,
-    );
+    const projectFile = await readT3ProjectFile(input.environmentId, input.project.workspaceRoot);
     if (projectFile?.scripts) {
       for (const script of projectFile.scripts) {
         if (
@@ -1532,12 +1611,8 @@ async function runWorktreeCreationScripts(input: {
 export function useWorkspaceActions() {
   const navigate = useNavigate();
   const handleNewThread = useNewThreadHandler();
-  const [creatingProjectKey, setCreatingProjectKey] = useState<string | null>(
-    null,
-  );
-  const [removingWorkspaceKey, setRemovingWorkspaceKey] = useState<string | null>(
-    null,
-  );
+  const [creatingProjectKey, setCreatingProjectKey] = useState<string | null>(null);
+  const [removingWorkspaceKey, setRemovingWorkspaceKey] = useState<string | null>(null);
 
   const openThread = useCallback(
     (ref: ScopedThreadRef) => {
@@ -1580,9 +1655,7 @@ export function useWorkspaceActions() {
       const pKey = `${projectRef.environmentId}:${projectRef.projectId}`;
       if (creatingProjectKey === pKey) return false;
       const project = readProjects().find(
-        (p) =>
-          p.environmentId === projectRef.environmentId &&
-          p.id === projectRef.projectId,
+        (p) => p.environmentId === projectRef.environmentId && p.id === projectRef.projectId,
       );
       if (!project) return false;
 
@@ -1590,10 +1663,7 @@ export function useWorkspaceActions() {
       try {
         const baseRef =
           options?.baseRef?.trim() ||
-          (await resolveDefaultBaseRef(
-            projectRef.environmentId,
-            project.workspaceRoot,
-          ));
+          (await resolveDefaultBaseRef(projectRef.environmentId, project.workspaceRoot));
         const sanitizedBranch = options?.branchName
           ? sanitizeNewRefName(trimAsciiWhitespace(options.branchName))
           : "";
@@ -1621,19 +1691,15 @@ export function useWorkspaceActions() {
 
         const { path: worktreePath, refName: branch } = created.value.worktree;
         const trimmedSeedPrompt = options?.seedPrompt?.trim() || undefined;
-        const workspaceKey = useWorkspaceRegistryStore
-          .getState()
-          .registerWorktree({
-            environmentId: projectRef.environmentId,
-            projectId: projectRef.projectId,
-            worktreePath,
-            branch,
-            ...(customName ? { name: customName } : {}),
-            ...(options?.linkedIssue ? { linkedIssue: options.linkedIssue } : {}),
-            ...(trimmedSeedPrompt
-              ? { pendingInitialPrompt: trimmedSeedPrompt }
-              : {}),
-          });
+        const workspaceKey = useWorkspaceRegistryStore.getState().registerWorktree({
+          environmentId: projectRef.environmentId,
+          projectId: projectRef.projectId,
+          worktreePath,
+          branch,
+          ...(customName ? { name: customName } : {}),
+          ...(options?.linkedIssue ? { linkedIssue: options.linkedIssue } : {}),
+          ...(trimmedSeedPrompt ? { pendingInitialPrompt: trimmedSeedPrompt } : {}),
+        });
 
         const draft = await handleNewThread(projectRef, {
           envMode: "worktree",
@@ -1650,10 +1716,7 @@ export function useWorkspaceActions() {
             threadId: draft.threadId,
           });
           if (ranSetup) {
-            const threadRef = scopeThreadRef(
-              projectRef.environmentId,
-              draft.threadId,
-            );
+            const threadRef = scopeThreadRef(projectRef.environmentId, draft.threadId);
             useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
             useWorkspaceTabsStore.getState().ensureTab(
               workspaceKey,
@@ -1707,49 +1770,41 @@ export function useWorkspaceActions() {
     [handleNewThread],
   );
 
-  const removeWorktreeWorkspace = useCallback(
-    async (workspace: WorktreeWorkspace) => {
-      if (workspace.kind !== "worktree" || !workspace.worktreePath) return;
-      const confirmed = window.confirm(
-        `Remove worktree "${workspace.label}" from disk and sidebar?`,
-      );
-      if (!confirmed) return;
+  const removeWorktreeWorkspace = useCallback(async (workspace: WorktreeWorkspace) => {
+    if (workspace.kind !== "worktree" || !workspace.worktreePath) return;
+    const confirmed = window.confirm(`Remove worktree "${workspace.label}" from disk and sidebar?`);
+    if (!confirmed) return;
 
-      setRemovingWorkspaceKey(workspace.key);
-      try {
-        await runAtomCommand(
-          appAtomRegistry,
-          vcsEnvironment.removeWorktree,
-          {
-            environmentId: workspace.environmentId,
-            input: {
-              cwd: NonBlankString.make(workspace.projectCwd),
-              path: NonBlankString.make(workspace.worktreePath),
-              force: true,
-            },
+    setRemovingWorkspaceKey(workspace.key);
+    try {
+      await runAtomCommand(
+        appAtomRegistry,
+        vcsEnvironment.removeWorktree,
+        {
+          environmentId: workspace.environmentId,
+          input: {
+            cwd: NonBlankString.make(workspace.projectCwd),
+            path: NonBlankString.make(workspace.worktreePath),
+            force: true,
           },
-          { reportFailure: true },
-        );
-        const registryKey = buildWorktreeRegistryKey(
-          workspace.environmentId,
-          workspace.projectId,
-          workspace.worktreePath,
-        );
-        useWorkspaceRegistryStore.getState().removeWorktreeEntry(registryKey);
-      } finally {
-        setRemovingWorkspaceKey(null);
-      }
-    },
-    [],
-  );
+        },
+        { reportFailure: true },
+      );
+      const registryKey = buildWorktreeRegistryKey(
+        workspace.environmentId,
+        workspace.projectId,
+        workspace.worktreePath,
+      );
+      useWorkspaceRegistryStore.getState().removeWorktreeEntry(registryKey);
+    } finally {
+      setRemovingWorkspaceKey(null);
+    }
+  }, []);
 
   const createThreadInWorkspace = useCallback(
     (workspace: WorktreeWorkspace) => {
       useWorkspaceRegistryStore.getState().setSelectedWorkspaceKey(workspace.key);
-      const projectRef = scopeProjectRef(
-        workspace.environmentId,
-        workspace.projectId,
-      );
+      const projectRef = scopeProjectRef(workspace.environmentId, workspace.projectId);
       void handleNewThread(projectRef, {
         envMode: workspace.kind === "worktree" ? "worktree" : "local",
         worktreePath: workspace.worktreePath,
@@ -1760,11 +1815,7 @@ export function useWorkspaceActions() {
   );
 
   const applyTabVisual = useCallback(
-    (
-      workspace: WorktreeWorkspace,
-      threadRef: ScopedThreadRef | null,
-      tab: WorkspaceTabSpec,
-    ) => {
+    (workspace: WorktreeWorkspace, threadRef: ScopedThreadRef | null, tab: WorkspaceTabSpec) => {
       const rp = useRightPanelStore.getState();
       const term = useTerminalUiStateStore.getState();
 
@@ -1806,11 +1857,7 @@ export function useWorkspaceActions() {
   );
 
   const selectWorkspaceTab = useCallback(
-    (
-      workspace: WorktreeWorkspace,
-      threadRef: ScopedThreadRef | null,
-      tab: WorkspaceTabSpec,
-    ) => {
+    (workspace: WorktreeWorkspace, threadRef: ScopedThreadRef | null, tab: WorkspaceTabSpec) => {
       useWorkspaceTabsStore.getState().activateTab(workspace.key, tab.id);
       applyTabVisual(workspace, threadRef, tab);
     },
@@ -1818,11 +1865,7 @@ export function useWorkspaceActions() {
   );
 
   const addWorkspaceTab = useCallback(
-    (
-      workspace: WorktreeWorkspace,
-      threadRef: ScopedThreadRef | null,
-      kind: WorkspaceTabKind,
-    ) => {
+    (workspace: WorktreeWorkspace, threadRef: ScopedThreadRef | null, kind: WorkspaceTabKind) => {
       if (kind === "agent") {
         createThreadInWorkspace(workspace);
         return;
@@ -1846,11 +1889,7 @@ export function useWorkspaceActions() {
   );
 
   const closeWorkspaceTab = useCallback(
-    (
-      workspace: WorktreeWorkspace,
-      threadRef: ScopedThreadRef | null,
-      tab: WorkspaceTabSpec,
-    ) => {
+    (workspace: WorktreeWorkspace, threadRef: ScopedThreadRef | null, tab: WorkspaceTabSpec) => {
       useWorkspaceTabsStore.getState().closeTab(workspace.key, tab.id);
       if (!threadRef) return;
       if (tab.kind === "terminal") {
@@ -1870,9 +1909,7 @@ export function useWorkspaceActions() {
       tab: WorkspaceTabSpec,
       placement: WorkspaceTabPlacement,
     ) => {
-      useWorkspaceTabsStore
-        .getState()
-        .setTabPlacement(workspace.key, tab.id, placement);
+      useWorkspaceTabsStore.getState().setTabPlacement(workspace.key, tab.id, placement);
       applyTabVisual(workspace, threadRef, { ...tab, placement });
     },
     [applyTabVisual],

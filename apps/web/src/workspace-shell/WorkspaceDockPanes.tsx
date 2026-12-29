@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+/* oxlint-disable no-restricted-imports, react/exhaustive-effect-dependencies, react/refs, react/set-state-in-effect, react/void-use-memo, shadcn/no-arbitrary-values, shadcn/no-raw-colors, shadcn/no-unknown-classes, t3code/no-manual-memo, t3code/no-native-title-tooltip, t3code/no-unreasoned-state-sync, t3code/no-untranslated-copy -- fork-only workspace-shell stays isolated from upstream i18n and UI rules */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   DockviewApi,
@@ -43,14 +44,18 @@ import {
   useWorkspaceDockTransferStore,
 } from "./workspaceDockTransfer";
 import {
-  useWorkspaceRegistryStore,
-  type PersistedSubWorkspace,
-} from "./workspaceRegistryStore";
+  resolveActiveAgentComposerTarget,
+  useWorkspaceActiveAgentStore,
+} from "./workspaceActiveAgent";
+import { useWorkspaceRegistryStore, type PersistedSubWorkspace } from "./workspaceRegistryStore";
+import { WorkspaceTurnChangedFiles } from "./WorkspaceTurnChangedFiles";
 import {
+  BackgroundThreadContext,
   closeWorkspacePreviewTab,
   closeWorkspaceTerminalTab,
   ensureWorkspaceDraftSession,
   getDiffLineStat,
+  HiddenThreadContext,
   isElectron,
   loadSingleFileDiffContents,
   openWorkspacePreviewTab,
@@ -78,12 +83,14 @@ import {
   useRenderedAppearance,
   useThreadContextWindow,
   useThreadPreviewState,
+  useWorkspaceThreadStatus,
   type DraftId,
   type EnvironmentId,
   type ProjectId,
   type RightPanelSurface,
   type ScopedThreadRef,
   type SingleFileDiffData,
+  type TurnDiffSummary,
 } from "./t3Adapter";
 
 export type DockPaneKind =
@@ -123,14 +130,45 @@ export interface DockPaneParams {
   readonly relativePath?: string;
   /** Callback to open a file tab in the same Dockview */
   readonly onOpenFile?: (relativePath: string) => void;
+  /** Callback to open a single-file diff tab in the same Dockview */
+  readonly onOpenFileDiff?: (relativePath: string) => void;
   /** Callback to open a diff tab in the same Dockview */
   readonly onOpenDiff?: () => void;
-  /** Callback to open a terminal tab in the same Dockview */
-  readonly onOpenTerminal?: () => void;
+  /** Callback to open a terminal tab in the same Dockview, optionally running an initial command */
+  readonly onOpenTerminal?: (initialCommand?: string) => void;
 }
+
+const TIMELINE_SCROLL_AT_END_THRESHOLD_PX = 32;
+const VISIBILITY_SCROLL_RESTORE_MAX_FRAMES = 24;
 
 export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParams>) {
   const promoted = usePromotedDraftRef(params.draftId ?? null);
+  const worktreeKey = useWorkspaceDockTransferStore((s) => s.activeContext?.worktreeKey ?? null);
+  const activeAgentPanelId = useWorkspaceActiveAgentStore((s) =>
+    worktreeKey ? (s.activeAgentByWorktreeKey[worktreeKey]?.panelId ?? null) : null,
+  );
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const [isVisible, setIsVisible] = useState(() => api.isVisible);
+  const [hasBeenVisible, setHasBeenVisible] = useState(() => api.isVisible);
+  const wasVisibleRef = useRef(api.isVisible);
+  const hadMountedChatRef = useRef(false);
+  const savedScrollRef = useRef<{ atEnd: boolean; scrollTop: number }>({
+    atEnd: true,
+    scrollTop: 0,
+  });
+  const isRestoringScrollRef = useRef(false);
+
+  useEffect(() => {
+    const sync = (visible: boolean) => {
+      setIsVisible(visible);
+      if (visible) setHasBeenVisible(true);
+    };
+    sync(api.isVisible);
+    const disposable = api.onDidVisibilityChange((event) => {
+      sync(event.isVisible);
+    });
+    return () => disposable.dispose();
+  }, [api]);
 
   // Re-hydrate missing draft sessions synchronously if a restored or cleared draft disappeared.
   useMemo(() => {
@@ -157,10 +195,114 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
   ]);
 
   const effectiveThreadRef: ScopedThreadRef = useMemo(
-    () =>
-      promoted ?? scopeThreadRef(params.environmentId, params.threadId),
+    () => promoted ?? scopeThreadRef(params.environmentId, params.threadId),
     [promoted, params.environmentId, params.threadId],
   );
+
+  // Reset saved scroll target when switching thread identity (e.g. draft promotion).
+  useEffect(() => {
+    savedScrollRef.current = { atEnd: true, scrollTop: 0 };
+  }, [effectiveThreadRef.environmentId, effectiveThreadRef.threadId]);
+
+  // Track the timeline's scroll position while visible so re-attaching under Dockview's
+  // `onlyWhenVisible` renderer restores the user's position (defaulting to bottom).
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane || !hasBeenVisible) return;
+    const onScrollCapture = (event: Event) => {
+      if (isRestoringScrollRef.current) return;
+      const target = event.target;
+      if (
+        !(target instanceof HTMLElement) ||
+        !target.classList.contains("messages-timeline-scroll")
+      ) {
+        return;
+      }
+      if (!target.isConnected || target.clientHeight <= 0) return;
+      const maxScroll = Math.max(0, target.scrollHeight - target.clientHeight);
+      const gap = maxScroll - target.scrollTop;
+      savedScrollRef.current = {
+        atEnd: gap <= TIMELINE_SCROLL_AT_END_THRESHOLD_PX,
+        scrollTop: target.scrollTop,
+      };
+    };
+    pane.addEventListener("scroll", onScrollCapture, { capture: true, passive: true });
+    return () => {
+      pane.removeEventListener("scroll", onScrollCapture, { capture: true });
+    };
+  }, [hasBeenVisible]);
+
+  // When an already-mounted chat tab transitions from hidden -> visible, Dockview re-attaches
+  // its DOM node (which resets scrollTop to 0 in Chromium). Restore to bottom or saved scrollTop.
+  useEffect(() => {
+    const previouslyVisible = wasVisibleRef.current;
+    wasVisibleRef.current = isVisible;
+    if (!hasBeenVisible) return;
+    if (!hadMountedChatRef.current) {
+      hadMountedChatRef.current = true;
+      return;
+    }
+    if (!isVisible || previouslyVisible) return;
+    const pane = paneRef.current;
+    if (!pane) return;
+
+    let cancelled = false;
+    let frameId: number | null = null;
+    let frames = 0;
+    let stableFrames = 0;
+    isRestoringScrollRef.current = true;
+
+    const stop = () => {
+      if (cancelled) return;
+      cancelled = true;
+      isRestoringScrollRef.current = false;
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+        frameId = null;
+      }
+      pane.removeEventListener("wheel", stop, { capture: true });
+      pane.removeEventListener("pointerdown", stop, { capture: true });
+      pane.removeEventListener("touchstart", stop, { capture: true });
+      pane.removeEventListener("keydown", stop, { capture: true });
+    };
+
+    pane.addEventListener("wheel", stop, { capture: true, passive: true });
+    pane.addEventListener("pointerdown", stop, { capture: true, passive: true });
+    pane.addEventListener("touchstart", stop, { capture: true, passive: true });
+    pane.addEventListener("keydown", stop, { capture: true });
+
+    const reconcile = () => {
+      if (cancelled) return;
+      frames += 1;
+      const scrollEl = pane.querySelector<HTMLElement>(".messages-timeline-scroll");
+      if (!scrollEl || scrollEl.clientHeight <= 0) {
+        if (frames < VISIBILITY_SCROLL_RESTORE_MAX_FRAMES) {
+          frameId = requestAnimationFrame(reconcile);
+        } else {
+          stop();
+        }
+        return;
+      }
+      const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+      const target = savedScrollRef.current.atEnd
+        ? maxScroll
+        : Math.min(savedScrollRef.current.scrollTop, maxScroll);
+      if (Math.abs(scrollEl.scrollTop - target) > 1) {
+        scrollEl.scrollTop = target;
+        stableFrames = 0;
+      } else {
+        stableFrames += 1;
+      }
+      if (stableFrames >= 2 || frames >= VISIBILITY_SCROLL_RESTORE_MAX_FRAMES) {
+        stop();
+      } else {
+        frameId = requestAnimationFrame(reconcile);
+      }
+    };
+
+    frameId = requestAnimationFrame(reconcile);
+    return stop;
+  }, [isVisible, hasBeenVisible]);
 
   // Persist promoted server thread onto the panel params so reloads keep the real thread.
   useEffect(() => {
@@ -169,12 +311,82 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
         threadId: promoted.threadId,
         draftId: undefined,
       });
+      if (worktreeKey) {
+        useWorkspaceActiveAgentStore.getState().updateActiveAgentTarget(worktreeKey, api.id, {
+          threadId: promoted.threadId,
+        });
+      }
     }
-  }, [api, promoted, params.draftId]);
+  }, [api, promoted, params.draftId, worktreeKey]);
 
   const isStillDraft = Boolean(params.draftId) && promoted === null;
-  const contextWindow = useThreadContextWindow(isStillDraft ? null : effectiveThreadRef);
+
+  const claimActiveAgent = useCallback(() => {
+    if (!worktreeKey) return;
+    useWorkspaceActiveAgentStore.getState().setActiveAgent(worktreeKey, {
+      panelId: api.id,
+      environmentId: effectiveThreadRef.environmentId,
+      threadId: effectiveThreadRef.threadId,
+      ...(isStillDraft && params.draftId ? { draftId: params.draftId } : {}),
+    });
+  }, [
+    api.id,
+    effectiveThreadRef.environmentId,
+    effectiveThreadRef.threadId,
+    isStillDraft,
+    params.draftId,
+    worktreeKey,
+  ]);
+
+  useEffect(() => {
+    if (isVisible && worktreeKey && activeAgentPanelId === null) {
+      claimActiveAgent();
+    }
+  }, [activeAgentPanelId, claimActiveAgent, isVisible, worktreeKey]);
+
+  useEffect(() => {
+    return () => {
+      if (worktreeKey) {
+        useWorkspaceActiveAgentStore.getState().clearActiveAgentIfPanel(worktreeKey, api.id);
+      }
+    };
+  }, [api.id, worktreeKey]);
+
+  const isFocusedAgentPane =
+    isVisible && (activeAgentPanelId === null || activeAgentPanelId === api.id);
+  const contextWindow = useThreadContextWindow(
+    !hasBeenVisible || isStillDraft ? null : effectiveThreadRef,
+  );
   const [ctxOpen, setCtxOpen] = useState(false);
+
+  const onOpenDiffRef = useRef(params.onOpenDiff);
+  onOpenDiffRef.current = params.onOpenDiff;
+  const onOpenFileDiffRef = useRef(params.onOpenFileDiff);
+  onOpenFileDiffRef.current = params.onOpenFileDiff;
+  const onOpenTerminalRef = useRef(params.onOpenTerminal);
+  onOpenTerminalRef.current = params.onOpenTerminal;
+
+  const renderTurnFooter = useCallback(
+    (summary: TurnDiffSummary) => (
+      <WorkspaceTurnChangedFiles
+        threadRef={effectiveThreadRef}
+        summary={summary}
+        onOpenDiff={() => onOpenDiffRef.current?.()}
+        onOpenFileDiff={(relativePath) => onOpenFileDiffRef.current?.(relativePath)}
+      />
+    ),
+    [effectiveThreadRef],
+  );
+
+  const embeddedParentPanel = useMemo(
+    () => ({
+      hostRef: effectiveThreadRef,
+      openToolDiff: () => onOpenDiffRef.current?.(),
+      runShellCommand: (command: string) => onOpenTerminalRef.current?.(command),
+      renderTurnFooter,
+    }),
+    [effectiveThreadRef, renderTurnFooter],
+  );
 
   useEffect(() => {
     const onCloseAll = (e: Event) => {
@@ -203,9 +415,14 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
       : null;
 
   return (
-    <div className="t3-dock-chat-pane relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
+    <div
+      ref={paneRef}
+      onPointerDownCapture={claimActiveAgent}
+      onFocusCapture={claimActiveAgent}
+      className="t3-dock-chat-pane relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background"
+    >
       {/* Per-chat context window badge */}
-      {contextWindow && usedPct !== null && (
+      {hasBeenVisible && contextWindow && usedPct !== null && (
         <div className="absolute top-2 right-3 z-20">
           <button
             type="button"
@@ -227,10 +444,7 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
           </button>
           {ctxOpen && (
             <>
-              <div
-                className="fixed inset-0 z-30"
-                onClick={() => setCtxOpen(false)}
-              />
+              <div className="fixed inset-0 z-30" onClick={() => setCtxOpen(false)} />
               <div className="absolute top-full right-0 z-40 mt-1 w-64 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-lg">
                 <T3ContextWindow usage={contextWindow} />
               </div>
@@ -239,37 +453,36 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
         </div>
       )}
 
-      {isStillDraft && params.draftId ? (
-        <T3ChatView
-          key={`draft:${params.draftId}`}
-          environmentId={params.environmentId}
-          threadId={params.threadId}
-          routeKind="draft"
-          draftId={params.draftId}
-          reserveTitleBarControlInset={false}
-        />
-      ) : (
-        <T3ChatView
-          key={`server:${effectiveThreadRef.environmentId}:${effectiveThreadRef.threadId}`}
-          environmentId={effectiveThreadRef.environmentId}
-          threadId={effectiveThreadRef.threadId}
-          routeKind="server"
-          reserveTitleBarControlInset={false}
-          embedded={{
-            hostRef: effectiveThreadRef,
-            openToolDiff: () => params.onOpenDiff?.(),
-            runShellCommand: () => params.onOpenTerminal?.(),
-          }}
-        />
+      {!hasBeenVisible ? null : (
+        <HiddenThreadContext.Provider value={!isVisible}>
+          <BackgroundThreadContext.Provider value={!isFocusedAgentPane}>
+            {isStillDraft && params.draftId ? (
+              <T3ChatView
+                key={`draft:${params.draftId}`}
+                environmentId={params.environmentId}
+                threadId={params.threadId}
+                routeKind="draft"
+                draftId={params.draftId}
+                reserveTitleBarControlInset={false}
+              />
+            ) : (
+              <T3ChatView
+                key={`server:${effectiveThreadRef.environmentId}:${effectiveThreadRef.threadId}`}
+                environmentId={effectiveThreadRef.environmentId}
+                threadId={effectiveThreadRef.threadId}
+                routeKind="server"
+                reserveTitleBarControlInset={false}
+                embedded={embeddedParentPanel}
+              />
+            )}
+          </BackgroundThreadContext.Provider>
+        </HiddenThreadContext.Provider>
       )}
     </div>
   );
 }
 
-export function TerminalDockPane({
-  api,
-  params,
-}: IDockviewPanelProps<DockPaneParams>) {
+export function TerminalDockPane({ api, params }: IDockviewPanelProps<DockPaneParams>) {
   const keybindings = usePrimaryKeybindings();
   const threadRef = useMemo(
     () => scopeThreadRef(params.environmentId, params.threadId),
@@ -330,6 +543,10 @@ export function TerminalDockPane({
 
 export function DiffDockPane({ api, params }: IDockviewPanelProps<DockPaneParams>) {
   const promoted = usePromotedDraftRef(params.draftId ?? null);
+  const worktreeKey = useWorkspaceDockTransferStore((s) => s.activeContext?.worktreeKey ?? null);
+  const activeAgent = useWorkspaceActiveAgentStore((s) =>
+    worktreeKey ? s.activeAgentByWorktreeKey[worktreeKey] : undefined,
+  );
 
   useMemo(() => {
     if (params.draftId && promoted === null) {
@@ -359,6 +576,15 @@ export function DiffDockPane({ api, params }: IDockviewPanelProps<DockPaneParams
     [promoted, params.environmentId, params.threadId],
   );
   const isStillDraft = Boolean(params.draftId) && promoted === null;
+  const composerTarget = useMemo(
+    () =>
+      resolveActiveAgentComposerTarget(activeAgent, {
+        environmentId: effectiveThreadRef.environmentId,
+        threadId: effectiveThreadRef.threadId,
+        ...(isStillDraft && params.draftId ? { draftId: params.draftId } : {}),
+      }),
+    [activeAgent, effectiveThreadRef, isStillDraft, params.draftId],
+  );
 
   useEffect(() => {
     if (promoted && params.draftId) {
@@ -373,8 +599,8 @@ export function DiffDockPane({ api, params }: IDockviewPanelProps<DockPaneParams
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
       <T3DiffPanel
         mode="embedded"
-        threadRef={isStillDraft ? null : effectiveThreadRef}
-        composerDraftTarget={isStillDraft && params.draftId ? params.draftId : effectiveThreadRef}
+        threadRef={composerTarget.draftId ? null : composerTarget.threadRef}
+        composerDraftTarget={composerTarget.composerDraftTarget}
         workspaceMutationId={null}
         visible={true}
       />
@@ -399,9 +625,7 @@ export function FilesDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
   );
 }
 
-export function FileDiffDockPane({
-  params,
-}: IDockviewPanelProps<DockPaneParams>) {
+export function FileDiffDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
   const effectiveCwd = params.worktreePath ?? params.cwd;
   const relativePath = params.relativePath ?? "";
   const resolvedTheme = useRenderedAppearance();
@@ -451,10 +675,7 @@ export function FileDiffDockPane({
     );
   }, [data]);
 
-  const lineStat = useMemo(
-    () => (fileDiff ? getDiffLineStat([fileDiff]) : null),
-    [fileDiff],
-  );
+  const lineStat = useMemo(() => (fileDiff ? getDiffLineStat([fileDiff]) : null), [fileDiff]);
 
   const items = useMemo(
     () =>
@@ -500,14 +721,12 @@ export function FileDiffDockPane({
             onClick={() => setExpandUnchanged((v) => !v)}
             title={
               expandUnchanged
-                ? "Showing full file diff — click to collapse unchanged lines"
-                : "Showing changed hunks — click to expand full file"
+                ? "Showing full file diff: click to collapse unchanged lines"
+                : "Showing changed hunks: click to expand full file"
             }
             className={cn(
               "inline-flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[11px] transition hover:bg-accent hover:text-foreground",
-              expandUnchanged
-                ? "bg-accent/70 text-foreground"
-                : "text-muted-foreground",
+              expandUnchanged ? "bg-accent/70 text-foreground" : "text-muted-foreground",
             )}
           >
             {expandUnchanged ? (
@@ -520,14 +739,8 @@ export function FileDiffDockPane({
 
           <button
             type="button"
-            onClick={() =>
-              setDiffStyle((s) => (s === "unified" ? "split" : "unified"))
-            }
-            title={
-              diffStyle === "unified"
-                ? "Switch to split diff"
-                : "Switch to unified diff"
-            }
+            onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}
+            title={diffStyle === "unified" ? "Switch to split diff" : "Switch to unified diff"}
             className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition hover:bg-accent hover:text-foreground"
           >
             {diffStyle === "unified" ? (
@@ -601,9 +814,18 @@ export function FileDiffDockPane({
 
 export function FileDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
   const keybindings = usePrimaryKeybindings();
-  const threadRef = useMemo(
-    () => scopeThreadRef(params.environmentId, params.threadId),
-    [params.environmentId, params.threadId],
+  const worktreeKey = useWorkspaceDockTransferStore((s) => s.activeContext?.worktreeKey ?? null);
+  const activeAgent = useWorkspaceActiveAgentStore((s) =>
+    worktreeKey ? s.activeAgentByWorktreeKey[worktreeKey] : undefined,
+  );
+  const composerTarget = useMemo(
+    () =>
+      resolveActiveAgentComposerTarget(activeAgent, {
+        environmentId: params.environmentId,
+        threadId: params.threadId,
+        ...(params.draftId ? { draftId: params.draftId } : {}),
+      }),
+    [activeAgent, params.draftId, params.environmentId, params.threadId],
   );
 
   return (
@@ -614,8 +836,8 @@ export function FileDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
         projectName={params.projectName}
         projectId={params.projectId}
         relativePath={params.relativePath ?? null}
-        threadRef={threadRef}
-        composerDraftTarget={params.draftId ?? threadRef}
+        threadRef={composerTarget.threadRef}
+        composerDraftTarget={composerTarget.composerDraftTarget}
         keybindings={keybindings}
         availableEditors={[]}
         openInShortcutEnabled={false}
@@ -634,19 +856,14 @@ export function FileDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
 
 const pendingPreviewTabByPanelId = new Map<string, Promise<string | null>>();
 
-export function PreviewDockPane({
-  api,
-  params,
-}: IDockviewPanelProps<DockPaneParams>) {
+export function PreviewDockPane({ api, params }: IDockviewPanelProps<DockPaneParams>) {
   const promoted = usePromotedDraftRef(params.draftId ?? null);
   const threadRef = useMemo(
     () => promoted ?? scopeThreadRef(params.environmentId, params.threadId),
     [promoted, params.environmentId, params.threadId],
   );
   const previewState = useThreadPreviewState(threadRef);
-  const [previewTabId, setPreviewTabId] = useState<string | null>(
-    params.previewTabId ?? null,
-  );
+  const [previewTabId, setPreviewTabId] = useState<string | null>(params.previewTabId ?? null);
   const [isVisible, setIsVisible] = useState(() => api.isVisible);
   const [failedToCreate, setFailedToCreate] = useState(false);
 
@@ -668,11 +885,8 @@ export function PreviewDockPane({
   }, [api, promoted, params.draftId]);
 
   const isStalePersistedTab =
-    previewTabId !== null &&
-    previewState.listLoaded &&
-    !(previewTabId in previewState.sessions);
-  const needsSession =
-    (previewTabId === null || isStalePersistedTab) && !failedToCreate;
+    previewTabId !== null && previewState.listLoaded && !(previewTabId in previewState.sessions);
+  const needsSession = (previewTabId === null || isStalePersistedTab) && !failedToCreate;
 
   useEffect(() => {
     if (!needsSession) return;
@@ -709,11 +923,7 @@ export function PreviewDockPane({
           visible={isVisible}
         />
       ) : failedToCreate ? (
-        <T3PreviewPanel
-          mode="embedded"
-          threadRef={threadRef}
-          visible={isVisible}
-        />
+        <T3PreviewPanel mode="embedded" threadRef={threadRef} visible={isVisible} />
       ) : (
         <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
           <Loader2Icon className="size-4 animate-spin" />
@@ -744,11 +954,7 @@ export function PullRequestDockPane({ params }: IDockviewPanelProps<DockPanePara
     [promoted, params.environmentId, params.threadId],
   );
   const shell = useQuietThreadShell(threadRef);
-  const pr =
-    shell?.linkedPullRequest ??
-    shell?.branchPullRequest ??
-    shell?.pullRequests[0] ??
-    null;
+  const pr = shell?.linkedPullRequest ?? shell?.branchPullRequest ?? shell?.pullRequests[0] ?? null;
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
@@ -878,17 +1084,22 @@ function closeDockPanelResources(
   }
 }
 
-export function WorkspaceDockTab({
-  api,
-  params,
-}: IDockviewPanelHeaderProps<DockPaneParams>) {
+export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<DockPaneParams>) {
   const activeContext = useWorkspaceDockTransferStore((s) => s.activeContext);
   const subWorkspaces = useWorkspaceRegistryStore((s) =>
     activeContext
-      ? (s.subWorkspacesByWorktreeKey?.[activeContext.worktreeKey] ??
-        EMPTY_SUB_WORKSPACES)
+      ? (s.subWorkspacesByWorktreeKey?.[activeContext.worktreeKey] ?? EMPTY_SUB_WORKSPACES)
       : EMPTY_SUB_WORKSPACES,
   );
+  const isAgentTab = params.kind === "agent" || params.kind === "side-chat";
+  const promoted = usePromotedDraftRef(isAgentTab ? (params.draftId ?? null) : null);
+  const statusThreadRef = useMemo<ScopedThreadRef | null>(() => {
+    if (!isAgentTab) return null;
+    if (promoted) return promoted;
+    if (params.draftId) return null;
+    return scopeThreadRef(params.environmentId, params.threadId);
+  }, [isAgentTab, promoted, params.draftId, params.environmentId, params.threadId]);
+  const threadStatus = useWorkspaceThreadStatus(statusThreadRef);
   const [title, setTitle] = useState(api.title ?? "");
   const [isRenaming, setIsRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
@@ -959,10 +1170,7 @@ export function WorkspaceDockTab({
     const siblings = [...api.group.panels];
     for (const panel of siblings) {
       if (panel.id !== api.id) {
-        closeDockPanelResources(
-          panel.id,
-          panel.params as Partial<DockPaneParams> | undefined,
-        );
+        closeDockPanelResources(panel.id, panel.params as Partial<DockPaneParams> | undefined);
         panel.api.close();
       }
     }
@@ -972,10 +1180,7 @@ export function WorkspaceDockTab({
     setMenuPos(null);
     const siblings = [...api.group.panels];
     for (const panel of siblings) {
-      closeDockPanelResources(
-        panel.id,
-        panel.params as Partial<DockPaneParams> | undefined,
-      );
+      closeDockPanelResources(panel.id, panel.params as Partial<DockPaneParams> | undefined);
       panel.api.close();
     }
   };
@@ -1074,7 +1279,24 @@ export function WorkspaceDockTab({
             className="h-4.5 w-24 rounded border border-ring bg-background px-1 text-xs font-medium text-foreground focus:outline-none"
           />
         ) : (
-          <span className="truncate font-medium">{title}</span>
+          <span
+            className="truncate font-medium"
+            title={threadStatus ? `${title} (${threadStatus.label})` : title}
+          >
+            {title}
+          </span>
+        )}
+
+        {!isRenaming && threadStatus && (
+          <span
+            title={threadStatus.label}
+            aria-label={threadStatus.label}
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              threadStatus.dotClass,
+              threadStatus.pulse && "animate-pulse",
+            )}
+          />
         )}
       </div>
 
@@ -1182,10 +1404,7 @@ export interface GroupAddCallbacks {
 }
 
 export function createGroupRightHeaderActions(callbacks: GroupAddCallbacks) {
-  return function WorkspaceGroupActions({
-    group,
-    containerApi,
-  }: IDockviewHeaderActionsProps) {
+  return function WorkspaceGroupActions({ group, containerApi }: IDockviewHeaderActionsProps) {
     const [open, setOpen] = useState(false);
 
     useEffect(() => {
@@ -1245,10 +1464,7 @@ export function createGroupRightHeaderActions(callbacks: GroupAddCallbacks) {
 
         {open && (
           <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setOpen(false)}
-            />
+            <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
             <div className="absolute top-full left-0 z-50 mt-1 w-36 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg">
               {items.map((item) => (
                 <button
@@ -1303,9 +1519,7 @@ export function createWorkspaceWatermark(callbacks: {
     { kind: "side-chat", label: "Side chat" },
   ];
 
-  return function WorkspaceEmptyWatermark({
-    containerApi,
-  }: IWatermarkPanelProps) {
+  return function WorkspaceEmptyWatermark({ containerApi }: IWatermarkPanelProps) {
     useEffect(() => {
       callbacks.onApiSeen?.(containerApi);
     }, [containerApi]);
@@ -1317,12 +1531,9 @@ export function createWorkspaceWatermark(callbacks: {
 
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-10">
           <div className="text-center">
-            <h2 className="text-sm font-semibold text-foreground">
-              Open a surface
-            </h2>
+            <h2 className="text-sm font-semibold text-foreground">Open a surface</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Pick a tab to open in this workspace, or use the quick launchers on
-              the bottom bar.
+              Pick a tab to open in this workspace, or use the quick launchers on the bottom bar.
             </p>
           </div>
 
