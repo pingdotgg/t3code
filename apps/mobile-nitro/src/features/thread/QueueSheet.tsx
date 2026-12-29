@@ -35,14 +35,13 @@ import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
-import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
+import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
-  composerDraftKey,
   isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
@@ -51,10 +50,11 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
-import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
 import {
+  editQueuedExistingMessage,
   existingCountForThreadAtom,
   existingMessagesForThreadAtom,
+  holdQueuedExistingMessage,
   isExistingMessageInFlightAtom,
   removeQueuedExistingMessage,
   retryQueuedExistingMessage,
@@ -120,86 +120,164 @@ function QueueContent() {
 function OfflineQueuedRow(props: {
   readonly entry: QueuedExistingMessage;
   readonly busy: boolean;
-  readonly onEditToComposer: (entry: QueuedExistingMessage) => void;
+  readonly onSaveEdit: (id: MessageId, nextText: string) => Promise<void>;
   readonly onRetry: (id: MessageId) => void;
   readonly onRemove: (id: MessageId) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const inFlight = useAtomValue(isExistingMessageInFlightAtom(props.entry.messageId));
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const releaseHoldRef = useRef<(() => void) | null>(null);
   const failed = props.entry.failure !== undefined;
+  const editable = !props.busy && !inFlight && props.entry.dispatchAttempted !== true;
+  const rawEditableText = stripAttachmentOnlyBootstrapPrompt(props.entry.text);
   const title =
     queuedDisplayText(props.entry.text) ||
     (props.entry.attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+
+  useEffect(
+    () => () => {
+      releaseHoldRef.current?.();
+      releaseHoldRef.current = null;
+    },
+    [],
+  );
+
+  const releaseHold = () => {
+    releaseHoldRef.current?.();
+    releaseHoldRef.current = null;
+  };
+
+  const beginEdit = () => {
+    if (!editable) return;
+    releaseHold();
+    releaseHoldRef.current = holdQueuedExistingMessage(props.entry.messageId);
+    setDraft(rawEditableText);
+    setEditing(true);
+  };
+
+  const cancelEdit = () => {
+    setEditing(false);
+    releaseHold();
+  };
+
+  const saveEdit = async () => {
+    const trimmed = draft.trim();
+    if (props.busy || (trimmed.length === 0 && props.entry.attachments.length === 0)) return;
+    await props.onSaveEdit(props.entry.messageId, trimmed);
+    setEditing(false);
+    releaseHold();
+  };
+
   return (
     <View>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 10,
-          minHeight: 56,
-          paddingTop: 10,
-          paddingBottom: 10,
-        }}
-      >
-        <Icon
-          name={failed ? "exclamationmark.circle" : "clock"}
-          size={15}
-          color={failed ? theme.danger : theme.muted}
-        />
-        <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={14} color={theme.foreground} numberOfLines={2} iosRenderer="label">
-            {title}
-          </Text>
-          <Text
-            fontSize={12}
-            color={failed ? theme.danger : theme.muted}
-            numberOfLines={2}
-            iosRenderer="label"
+      {editing ? (
+        <View layout={{ gap: 8, paddingTop: 10, paddingBottom: 10 }}>
+          <View
+            layout={{ paddingHorizontal: 10 }}
+            style={{ background: theme.inputBackground, cornerRadius: 10 }}
           >
-            {failed
-              ? props.entry.failure
-              : inFlight
-                ? m(msg("Sending…"))
-                : m(msg("Queued offline"))}
-          </Text>
+            <TextInput
+              layout={{ height: 44 }}
+              defaultValue={draft}
+              onTextChanged={({ text }) => setDraft(text)}
+            />
+          </View>
+          <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
+            <Pressable onPress={cancelEdit} layout={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+              <Text fontSize={13} color={theme.muted}>
+                {m(msg("Cancel"))}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void saveEdit()}
+              layout={{ paddingHorizontal: 8, paddingVertical: 6 }}
+            >
+              <Text
+                fontSize={13}
+                fontWeight="medium"
+                color={
+                  props.busy || (draft.trim().length === 0 && props.entry.attachments.length === 0)
+                    ? theme.muted
+                    : theme.primaryText
+                }
+              >
+                {m(msg("Save"))}
+              </Text>
+            </Pressable>
+          </View>
         </View>
-        {props.entry.attachments.length === 0 ? (
+      ) : (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            minHeight: 56,
+            paddingTop: 10,
+            paddingBottom: 10,
+          }}
+        >
+          <Icon
+            name={failed ? "exclamationmark.circle" : "clock"}
+            size={15}
+            color={failed ? theme.danger : theme.muted}
+          />
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={14} color={theme.foreground} numberOfLines={2} iosRenderer="label">
+              {title}
+            </Text>
+            <Text
+              fontSize={12}
+              color={failed ? theme.danger : theme.muted}
+              numberOfLines={2}
+              iosRenderer="label"
+            >
+              {failed
+                ? props.entry.failure
+                : inFlight
+                  ? m(msg("Sending…"))
+                  : m(msg("Queued offline"))}
+            </Text>
+          </View>
           <Pressable
-            onPress={() => {
-              if (!props.busy && !inFlight) props.onEditToComposer(props.entry);
-            }}
+            onPress={beginEdit}
             layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}
           >
-            <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
+            <Text
+              fontSize={13}
+              fontWeight="medium"
+              color={editable ? theme.foreground : theme.muted}
+            >
               {m(msg({ context: "verb, menu action" })`Edit`)}
             </Text>
           </Pressable>
-        ) : null}
-        {failed ? (
+          {failed ? (
+            <Pressable
+              onPress={() => {
+                if (!props.busy && !inFlight) props.onRetry(props.entry.messageId);
+              }}
+              layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}
+            >
+              <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+                {m(msg({ context: "verb, retries a failed queued message" })`Retry`)}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={() => {
-              if (!props.busy && !inFlight) props.onRetry(props.entry.messageId);
+              if (!props.busy && !inFlight) props.onRemove(props.entry.messageId);
             }}
-            layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}
+            layout={{ paddingLeft: 8, paddingRight: 4, paddingTop: 6, paddingBottom: 6 }}
           >
-            <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
-              {m(msg({ context: "verb, retries a failed queued message" })`Retry`)}
+            <Text fontSize={13} color={inFlight || props.busy ? theme.muted : theme.danger}>
+              {m(msg({ context: "verb, menu action" })`Remove`)}
             </Text>
           </Pressable>
-        ) : null}
-        <Pressable
-          onPress={() => {
-            if (!props.busy && !inFlight) props.onRemove(props.entry.messageId);
-          }}
-          layout={{ paddingLeft: 8, paddingRight: 4, paddingTop: 6, paddingBottom: 6 }}
-        >
-          <Text fontSize={13} color={inFlight || props.busy ? theme.muted : theme.danger}>
-            {m(msg({ context: "verb, menu action" })`Remove`)}
-          </Text>
-        </Pressable>
-      </View>
+        </View>
+      )}
       <View layout={{ height: 1 }} style={{ background: theme.border }} />
     </View>
   );
@@ -243,17 +321,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [totalQueued]);
 
-  const editOfflineToComposer = async (entry: QueuedExistingMessage) => {
+  const saveOfflineEdit = async (id: MessageId, nextText: string) => {
     if (busyOffline) return;
     setBusyOffline(true);
-    const removed = await removeQueuedExistingMessage(entry.messageId).catch(() => null);
+    await editQueuedExistingMessage(id, nextText).catch(() => false);
     setBusyOffline(false);
-    if (!removed) return;
-    const key = composerDraftKey(target);
-    const text = stripAttachmentOnlyBootstrapPrompt(removed.text);
-    const cur = readComposerDraft(key).text;
-    setComposerDraftText(key, cur.trim().length > 0 ? `${text}\n\n${cur}` : text);
-    uikit().dismissSheet();
   };
 
   const retryOffline = async (id: MessageId) => {
@@ -527,7 +599,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           key={`offline:${entry.messageId}`}
           entry={entry}
           busy={busyOffline}
-          onEditToComposer={(e) => void editOfflineToComposer(e)}
+          onSaveEdit={saveOfflineEdit}
           onRetry={(id) => void retryOffline(id)}
           onRemove={(id) => void removeOffline(id)}
         />

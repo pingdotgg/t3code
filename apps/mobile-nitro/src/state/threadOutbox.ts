@@ -122,6 +122,7 @@ export const QueuedExistingMessage = Schema.Struct({
   compactMessageId: Schema.optional(MessageId),
   freshContext: Schema.optional(Schema.Boolean),
   createdAt: Schema.String,
+  dispatchAttempted: Schema.optional(Schema.Boolean),
   failure: Schema.optional(Schema.String),
 });
 export type QueuedExistingMessage = typeof QueuedExistingMessage.Type;
@@ -571,6 +572,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
       a.commandId === b.commandId &&
       a.order === b.order &&
       a.text === b.text &&
+      a.dispatchAttempted === b.dispatchAttempted &&
       a.failure === b.failure &&
       a.compactBeforeSend === b.compactBeforeSend &&
       a.attachments.length === b.attachments.length),
@@ -603,7 +605,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
     if (signal.aborted) return "retry";
     const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
     if (config === null) return "retry";
-    if (config.threadLinkMetadata !== true) return "archived";
+    if (config.threadLinkMetadata !== true) return "send";
     try {
       const meta = await Effect.runPromise(
         awaitAtomResult(
@@ -616,7 +618,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
         ),
         { signal },
       );
-      return meta[threadId] !== undefined ? "archived" : "deleted";
+      return meta[threadId] !== undefined ? "send" : "deleted";
     } catch {
       return "retry";
     }
@@ -624,6 +626,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
   prepareRetry: (entry) => ({
     ...entry,
     commandId: CommandId.make(randomUUID()),
+    dispatchAttempted: undefined,
     ...(entry.compactBeforeSend
       ? {
           compactCommandId: CommandId.make(randomUUID()),
@@ -772,14 +775,22 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
     error instanceof Error
       ? (errorDisplayMessage(error, mNow) ?? error.message)
       : mNow(msg("Failed to send queued message.")),
-  archivedFailure: () =>
-    mNow(msg("Archived threads can't receive messages. Unarchive the thread, then retry.")),
 });
 
 export const existingMessagesForThreadAtom = existingOutbox.messagesForThreadAtom;
 export const existingCountForThreadAtom = existingOutbox.countForThreadAtom;
 export const isExistingMessageInFlightAtom = existingOutbox.isInFlightAtom;
 export const hasQueuedExistingMessages = existingOutbox.hasBacklog;
+export const holdQueuedExistingMessage = existingOutbox.hold;
+export const editQueuedExistingMessage = (
+  messageId: MessageId,
+  nextText: string,
+): Promise<boolean> =>
+  existingOutbox.update(messageId, (cur) => ({
+    ...cur,
+    text: restoreAttachmentOnlyBootstrapPrompt(nextText, cur.attachments.length > 0),
+    failure: undefined,
+  }));
 export const retryQueuedExistingMessage = existingOutbox.retry;
 export const removeQueuedExistingMessage = existingOutbox.remove;
 

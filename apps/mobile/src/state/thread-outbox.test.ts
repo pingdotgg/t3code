@@ -742,7 +742,6 @@ describe("thread outbox", () => {
         delivered.push(e.messageId);
       },
       formatFailure: () => "failed",
-      archivedFailure: () => "archived",
     });
     const stop = ctrl.start();
     try {

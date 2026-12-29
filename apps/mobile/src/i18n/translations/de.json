@@ -113,7 +113,6 @@
   "09c44e6aaef78c23": "Der Pull Request konnte nicht ausgecheckt werden.",
   "370aa14a5261f671": "Der PR-Worktree hat lokale Änderungen und konnte nicht auf den PR-Head aktualisiert werden. Löse sie, bevor du es erneut versuchst.",
   "7add5408f30060a7": "Nachricht in der Warteschlange konnte nicht gesendet werden.",
-  "0a1e1ea97818f78b": "Archivierte Threads können keine Nachrichten empfangen. Hebe die Archivierung auf und versuche es erneut.",
   "bbc3826324ee9807": "Eine eingereihte Nachricht darf nicht leer sein.",
   "38e12614234123c2": "Sie wurde möglicherweise bereits gestartet. Deine Bearbeitung ist noch im Eingabefeld.",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",

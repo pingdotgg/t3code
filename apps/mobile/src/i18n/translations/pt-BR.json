@@ -113,7 +113,6 @@
   "09c44e6aaef78c23": "Não foi possível fazer checkout do pull request.",
   "370aa14a5261f671": "O worktree do PR tem alterações locais e não pôde ser atualizado para o head do PR. Resolva-as antes de tentar novamente.",
   "7add5408f30060a7": "Falha ao enviar a mensagem na fila.",
-  "0a1e1ea97818f78b": "Tópicos arquivados não podem receber mensagens. Desarquive o tópico e tente novamente.",
   "bbc3826324ee9807": "Uma mensagem da fila não pode ficar vazia.",
   "38e12614234123c2": "Ela pode já ter começado. Sua edição continua no editor de mensagens.",
   "49413c094f376c9d": "Este ambiente não conseguiu informar o uso.",

@@ -163,7 +163,10 @@ import {
   loadWebThreadOutbox,
   type WebOutboxAttachmentDraft,
 } from "../../state/threadOutbox";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
+import {
+  outboxStageCommandId,
+  shouldRetryThreadOutboxDelivery,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -1278,7 +1281,14 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     const commandIdForSend = CommandId.make(randomUUID());
-    const buildOutboxPayload = (resolvedDispatch: ComposerDispatchMode) => {
+    const compactCommandIdForSend = compactBeforeSend
+      ? outboxStageCommandId(commandIdForSend, "compact")
+      : undefined;
+    const compactMessageIdForSend = compactBeforeSend ? newMessageId() : undefined;
+    const buildOutboxPayload = (
+      resolvedDispatch: ComposerDispatchMode,
+      includeCompact: boolean,
+    ) => {
       const attachments: Array<WebOutboxAttachmentDraft> = [];
       const releasable: Array<(typeof composerAttachmentsSnapshot)[number]> = [];
       for (const att of composerAttachmentsSnapshot) {
@@ -1319,7 +1329,13 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: resolvedDispatch,
-          ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
+          ...(includeCompact
+            ? {
+                compactBeforeSend: true,
+                ...(compactCommandIdForSend ? { compactCommandId: compactCommandIdForSend } : {}),
+                ...(compactMessageIdForSend ? { compactMessageId: compactMessageIdForSend } : {}),
+              }
+            : {}),
           ...(freshArm !== undefined ? { freshContext: true } : {}),
           ...(localCheckoutBranchMismatch
             ? { syncBranch: localCheckoutBranchMismatch.currentBranch }
@@ -1329,9 +1345,15 @@ export function useComposerSend(input: ComposerSendInput) {
       };
     };
     const eligibleForOfflineOutbox =
-      canQueueOffline && multipleModelSelections === null && !isLocalDraftThread;
+      canQueueOffline &&
+      multipleModelSelections === null &&
+      !isLocalDraftThread &&
+      !prepareWorktree;
     if (eligibleForOfflineOutbox) {
       let handledOffline = false;
+      const draftBeforeOfflineEnqueue = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
       sendInFlightRef.current = true;
       await loadWebThreadOutbox().catch(() => undefined);
       if (activeEnvironmentUnavailable || hasWebOutboxBacklog(environmentId, threadIdForSend)) {
@@ -1340,6 +1362,7 @@ export function useComposerSend(input: ComposerSendInput) {
           compactBeforeSend || (dispatchMode !== "steer" && dispatchMode !== "restart")
             ? "queue"
             : dispatchMode,
+          compactBeforeSend,
         );
         const queued = await enqueueWebOutboxMessage(payload).catch(() => null);
         if (!queued) {
@@ -1350,12 +1373,17 @@ export function useComposerSend(input: ComposerSendInput) {
           if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
           clearUsageLimitsFor(routeThreadKey);
           releaseDraftAttachments(releasable);
-          clearComposerDraftContent(composerDraftTarget);
-          if (isCurrentRouteThread()) {
-            composerImagesRef.current = [];
-            composerFilesRef.current = [];
-            composerTerminalContextsRef.current = [];
-            writeToEditor("");
+          const currentDraft = useComposerDraftStore
+            .getState()
+            .getComposerDraft(composerDraftTarget);
+          if (!composerDraftContentChanged(draftBeforeOfflineEnqueue, currentDraft)) {
+            clearComposerDraftContent(composerDraftTarget);
+            if (isCurrentRouteThread()) {
+              composerImagesRef.current = [];
+              composerFilesRef.current = [];
+              composerTerminalContextsRef.current = [];
+              writeToEditor("");
+            }
           }
         }
       }
@@ -1772,13 +1800,15 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
+    let compactSucceeded = false;
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
         input: {
+          ...(compactCommandIdForSend ? { commandId: compactCommandIdForSend } : {}),
           threadId: threadIdForSend,
           message: {
-            messageId: newMessageId(),
+            messageId: compactMessageIdForSend ?? newMessageId(),
             role: "user",
             text: "/compact",
             attachments: [],
@@ -1792,6 +1822,8 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
+      } else {
+        compactSucceeded = true;
       }
     }
 
@@ -1977,6 +2009,7 @@ export function useComposerSend(input: ComposerSendInput) {
     ) {
       const { payload, releasable } = buildOutboxPayload(
         turnDispatchMode === "steer" || turnDispatchMode === "restart" ? turnDispatchMode : "queue",
+        compactBeforeSend && !compactSucceeded,
       );
       const captured = await enqueueWebOutboxMessage(payload).catch(() => null);
       if (captured) {

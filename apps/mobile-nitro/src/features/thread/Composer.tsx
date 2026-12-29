@@ -1385,7 +1385,13 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     const eligibleForOffline = props.onSend === undefined && !sideChat && approvals.length === 0;
-    if (eligibleForOffline) await startThreadOutbox().catch(() => false);
+    if (eligibleForOffline) {
+      const outboxReady = await startThreadOutbox().catch(() => false);
+      if (!outboxReady) {
+        setError(m(msg("Could not queue message.")));
+        return;
+      }
+    }
     const readOutboxMeta = () => {
       const detail = appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef));
       const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
@@ -1612,6 +1618,8 @@ export const Composer = memo(function Composer(props: {
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     const sendCommandId = CommandId.make(randomUUID());
     const sendMessageId = MessageId.make(randomUUID());
+    const sendCompactCommandId = compactFirst ? CommandId.make(randomUUID()) : undefined;
+    const sendCompactMessageId = compactFirst ? MessageId.make(randomUUID()) : undefined;
     const sendMeta = eligibleForOffline ? readOutboxMeta() : null;
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
@@ -1625,6 +1633,8 @@ export const Composer = memo(function Composer(props: {
       ...(compactFirst ? { compactFirst: true } : {}),
       commandId: sendCommandId,
       messageId: sendMessageId,
+      ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
+      ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
       modelSelection: picks.selection,
       ...(sendMeta?.runtimeMode !== undefined ? { runtimeMode: sendMeta.runtimeMode } : {}),
       ...(eligibleForOffline ? { resendAfterSocketLoss: false } : {}),
@@ -1650,7 +1660,13 @@ export const Composer = memo(function Composer(props: {
           ...(meta.runtimeMode !== undefined ? { runtimeMode: meta.runtimeMode } : {}),
           ...(meta.interactionMode ? { interactionMode: meta.interactionMode } : {}),
           dispatchMode: outboxDispatchMode(compactFirst, meta.running),
-          ...(compactFirst ? { compactBeforeSend: true } : {}),
+          ...(compactFirst
+            ? {
+                compactBeforeSend: true,
+                ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
+                ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
+              }
+            : {}),
           ...(freshContext ? { freshContext: true } : {}),
           createdAt: new Date().toISOString(),
         });

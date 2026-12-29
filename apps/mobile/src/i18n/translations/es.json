@@ -113,7 +113,6 @@
   "09c44e6aaef78c23": "No se pudo hacer checkout de la pull request.",
   "370aa14a5261f671": "El worktree de la PR tiene cambios locales y no se pudo actualizar al head de la PR. Resuélvelos antes de volver a intentarlo.",
   "7add5408f30060a7": "No se pudo enviar el mensaje en cola.",
-  "0a1e1ea97818f78b": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo e inténtalo de nuevo.",
   "bbc3826324ee9807": "Un mensaje en cola no puede quedar vacío.",
   "38e12614234123c2": "Puede que ya haya empezado. Tu edición sigue en el cuadro de mensaje.",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",

@@ -7,6 +7,8 @@ import { AlertCircleIcon, ClockIcon, PencilIcon, RotateCcwIcon, XIcon } from "lu
 import { useEffect, useRef, useState } from "react";
 
 import {
+  editWebOutboxMessage,
+  holdWebOutboxMessage,
   isWebOutboxMessageInFlightAtom,
   readWebOutboxBlob,
   removeWebOutboxMessage,
@@ -21,26 +23,73 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 function OfflineQueuedRow(props: {
   readonly entry: WebQueuedThreadMessage;
   readonly previewUrls: ReadonlyMap<string, string>;
-  readonly onEditToComposer: (text: string) => void;
 }) {
   const m = useMessages();
   const inFlight = useAtomValue(isWebOutboxMessageInFlightAtom(props.entry.messageId));
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const releaseHoldRef = useRef<(() => void) | null>(null);
   const failed = props.entry.failure !== undefined;
+  const editable = !busy && !inFlight && props.entry.dispatchAttempted !== true;
+  const rawEditableText = stripAttachmentOnlyBootstrapPrompt(
+    props.entry.text || props.entry.draftText,
+  );
   const label =
-    stripAttachmentOnlyBootstrapPrompt(props.entry.draftText || props.entry.text).trim() ||
+    rawEditableText.trim() ||
     (props.entry.attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
 
-  const handleEdit = () => {
-    if (busy || inFlight) return;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases outbox edit hold on unmount
+  useEffect(
+    () => () => {
+      releaseHoldRef.current?.();
+      releaseHoldRef.current = null;
+    },
+    [],
+  );
+
+  const releaseHold = () => {
+    releaseHoldRef.current?.();
+    releaseHoldRef.current = null;
+  };
+
+  const handleBeginEdit = () => {
+    if (!editable) return;
+    releaseHold();
+    releaseHoldRef.current = holdWebOutboxMessage(props.entry.messageId);
+    setDraft(rawEditableText);
+    setEditing(true);
+  };
+
+  const handleCancelEdit = () => {
+    setEditing(false);
+    releaseHold();
+  };
+
+  const handleSaveEdit = () => {
+    const trimmed = draft.trim();
+    if (busy || (trimmed.length === 0 && props.entry.attachments.length === 0)) return;
     setBusy(true);
-    void removeWebOutboxMessage(props.entry.messageId)
-      .then((removed) => {
-        if (removed) {
-          props.onEditToComposer(
-            stripAttachmentOnlyBootstrapPrompt(removed.draftText || removed.text),
+    void editWebOutboxMessage(props.entry.messageId, trimmed)
+      .then((saved) => {
+        if (!saved) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: m(msg("Could not update queued message")),
+            }),
           );
         }
+        setEditing(false);
+        releaseHold();
+      })
+      .catch(() => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not update queued message")),
+          }),
+        );
       })
       .finally(() => setBusy(false));
   };
@@ -90,7 +139,48 @@ function OfflineQueuedRow(props: {
             })}
           </div>
         ) : null}
-        <p className="whitespace-pre-wrap break-words">{label}</p>
+        {editing ? (
+          <div className="flex min-w-[260px] flex-col gap-2">
+            <textarea
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  handleCancelEdit();
+                } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  handleSaveEdit();
+                }
+              }}
+              rows={2}
+              className="w-full resize-none rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus:outline-none"
+            />
+            <div className="flex justify-end gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={busy}
+                onClick={handleCancelEdit}
+              >
+                {m(msg("Cancel"))}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                disabled={
+                  busy || (draft.trim().length === 0 && props.entry.attachments.length === 0)
+                }
+                onClick={handleSaveEdit}
+              >
+                {m(msg("Save"))}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className="whitespace-pre-wrap break-words">{label}</p>
+        )}
       </div>
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         {failed ? (
@@ -113,21 +203,21 @@ function OfflineQueuedRow(props: {
             type="button"
             variant="ghost"
             size="icon-xs"
-            disabled={busy || inFlight}
+            disabled={busy || inFlight || editing}
             aria-label={m(msg({ context: "verb, retries a failed queued message" })`Retry`)}
             onClick={handleRetry}
           >
             <RotateCcwIcon className="size-3.5" />
           </Button>
         ) : null}
-        {props.entry.attachments.length === 0 ? (
+        {!editing ? (
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            disabled={busy || inFlight}
+            disabled={!editable}
             aria-label={m(msg({ context: "verb, menu action" })`Edit`)}
-            onClick={handleEdit}
+            onClick={handleBeginEdit}
           >
             <PencilIcon className="size-3.5" />
           </Button>
@@ -136,7 +226,7 @@ function OfflineQueuedRow(props: {
           type="button"
           variant="ghost"
           size="icon-xs"
-          disabled={busy || inFlight}
+          disabled={busy || inFlight || editing}
           aria-label={m(msg({ context: "verb, menu action" })`Remove`)}
           onClick={handleRemove}
         >
@@ -150,7 +240,6 @@ function OfflineQueuedRow(props: {
 export function OfflineQueuedRows(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly onEditToComposer: (text: string) => void;
 }) {
   const threadKey = scopedThreadKey({
     environmentId: props.environmentId,
@@ -212,7 +301,6 @@ export function OfflineQueuedRows(props: {
           key={entry.messageId as MessageId}
           entry={entry}
           previewUrls={previewUrls}
-          onEditToComposer={props.onEditToComposer}
         />
       ))}
     </div>

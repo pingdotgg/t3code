@@ -3907,48 +3907,29 @@ export default function ChatView(props: ChatViewProps) {
     null;
   const queuedRunsControl =
     isServerThread && activeThread ? (
-      <>
-        <QueuedRunsControl
-          ref={queuedRunsControlRef}
-          canOperateThread={canOperateThread}
-          steerShortcut={steerShortcut}
-          editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
-          })}
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          optimisticMessages={optimisticUserMessages}
-          editingRunId={queuedRunEdit.editingRunId}
-          isSavingEdit={queuedRunEdit.isSaving}
-          workspaceMissing={missingWorkspace !== null}
-          editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
-            messages,
-          )}
-          onEditQueuedRun={queuedRunEdit.beginEdit}
-          onCancelEdit={queuedRunEdit.cancelEdit}
-          timestampFormat={timestampFormat}
-          onOpenThread={onOpenRelatedThreadStable}
-          onImageExpand={onExpandDraftImage}
-        />
-        <OfflineQueuedRows
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          onEditToComposer={(text) => {
-            const store = useComposerDraftStore.getState();
-            const existing = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
-            const next = existing.trim().length > 0 ? `${text}\n\n${existing}` : text;
-            store.setPrompt(composerDraftTarget, next);
-            promptRef.current = next;
-            composerRef.current?.resetCursorState({
-              prompt: next,
-              cursor: next.length,
-              detectTrigger: false,
-            });
-            composerRef.current?.focusAtEnd();
-          }}
-        />
-      </>
+      <QueuedRunsControl
+        ref={queuedRunsControlRef}
+        canOperateThread={canOperateThread}
+        steerShortcut={steerShortcut}
+        editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+          context: { composerFocus: true },
+        })}
+        environmentId={activeThread.environmentId}
+        threadId={activeThread.id}
+        optimisticMessages={optimisticUserMessages}
+        editingRunId={queuedRunEdit.editingRunId}
+        isSavingEdit={queuedRunEdit.isSaving}
+        workspaceMissing={missingWorkspace !== null}
+        editBlockedReason={queuedRunEditBlockedReason(
+          { openQuestionCount: pendingUserInputs.length },
+          messages,
+        )}
+        onEditQueuedRun={queuedRunEdit.beginEdit}
+        onCancelEdit={queuedRunEdit.cancelEdit}
+        timestampFormat={timestampFormat}
+        onOpenThread={onOpenRelatedThreadStable}
+        onImageExpand={onExpandDraftImage}
+      />
     ) : null;
   const resendAfterWorkLocally = () => {
     setWorkLocallyResendDraftId(null);
@@ -4054,6 +4035,12 @@ export default function ChatView(props: ChatViewProps) {
           />
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}
+        {isServerThread && activeThread ? (
+          <OfflineQueuedRows
+            environmentId={activeThread.environmentId}
+            threadId={activeThread.id}
+          />
+        ) : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning
             thread={activeThreadRef}

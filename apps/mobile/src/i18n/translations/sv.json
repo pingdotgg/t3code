@@ -113,7 +113,6 @@
   "09c44e6aaef78c23": "Pull requesten kunde inte checkas ut.",
   "370aa14a5261f671": "PR:ens worktree har lokala ändringar och kunde inte uppdateras till PR:ens head. Lös dem innan du försöker igen.",
   "7add5408f30060a7": "Kunde inte skicka köat meddelande.",
-  "0a1e1ea97818f78b": "Arkiverade trådar kan inte ta emot meddelanden. Avarkivera tråden och försök igen.",
   "bbc3826324ee9807": "Ett köat meddelande får inte vara tomt.",
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",

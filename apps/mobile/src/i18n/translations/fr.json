@@ -113,7 +113,6 @@
   "09c44e6aaef78c23": "Impossible d’extraire la pull request.",
   "370aa14a5261f671": "Le worktree de la PR contient des modifications locales et n’a pas pu être mis à jour vers la tête de la PR. Résolvez-les avant de réessayer.",
   "7add5408f30060a7": "Impossible d’envoyer le message en file d’attente.",
-  "0a1e1ea97818f78b": "Les fils archivés ne peuvent pas recevoir de messages. Désarchivez le fil, puis réessayez.",
   "bbc3826324ee9807": "Un message en file d’attente ne peut pas rester vide.",
   "38e12614234123c2": "Il a peut-être déjà démarré. Votre modification est toujours dans la zone de saisie.",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",

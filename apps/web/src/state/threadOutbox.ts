@@ -34,6 +34,7 @@ import {
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
@@ -92,6 +93,7 @@ const WebQueuedThreadMessageSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   syncBranch: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
+  dispatchAttempted: Schema.optional(Schema.Boolean),
   failure: Schema.optional(Schema.String),
 });
 export type WebQueuedThreadMessage = typeof WebQueuedThreadMessageSchema.Type;
@@ -277,9 +279,14 @@ function sameWebMessage(left: WebQueuedThreadMessage, right: WebQueuedThreadMess
       left.commandId === right.commandId &&
       left.order === right.order &&
       left.text === right.text &&
+      left.draftText === right.draftText &&
+      left.dispatchAttempted === right.dispatchAttempted &&
       left.failure === right.failure &&
       left.compactBeforeSend === right.compactBeforeSend &&
-      left.attachments.length === right.attachments.length)
+      left.attachments.length === right.attachments.length &&
+      left.attachments.every(
+        (att, index) => att.uploadedAttachmentId === right.attachments[index]?.uploadedAttachmentId,
+      ))
   );
 }
 
@@ -446,6 +453,7 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
   registry: appAtomRegistry,
   labelPrefix: "web",
   randomUUID,
+  allocatesOrder: true,
   isSameMessage: sameWebMessage,
   isEnvironmentConnected: (get, envId) =>
     get(environmentPresentations.connectionPhaseAtom(envId)) === "connected",
@@ -474,7 +482,7 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
     if (signal.aborted) return "retry";
     const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
     if (config === null) return "retry";
-    if (config.threadLinkMetadata !== true) return "archived";
+    if (config.threadLinkMetadata !== true) return "send";
     try {
       const metadata = await Effect.runPromise(
         awaitAtomResult(
@@ -487,7 +495,7 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
         ),
         { signal },
       );
-      return metadata[threadId] !== undefined ? "archived" : "deleted";
+      return metadata[threadId] !== undefined ? "send" : "deleted";
     } catch {
       return "retry";
     }
@@ -507,6 +515,7 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
     return {
       ...entry,
       commandId: CommandId.make(randomUUID()),
+      dispatchAttempted: undefined,
       ...(entry.compactBeforeSend
         ? {
             compactCommandId: CommandId.make(randomUUID()),
@@ -650,10 +659,6 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
     const m = await getMessages();
     return errorDisplayMessage(error, m) ?? m(msg("Failed to send queued message."));
   },
-  async archivedFailure() {
-    const m = await getMessages();
-    return m(msg("Archived threads can't receive messages. Unarchive the thread, then retry."));
-  },
 });
 
 let loadPromise: Promise<void> | null = null;
@@ -756,6 +761,17 @@ export const webOutboxFailedCountForEnvironmentAtom = webOutboxController.failed
 export const isWebOutboxMessageInFlightAtom = webOutboxController.isInFlightAtom;
 export const hasWebOutboxBacklog = (environmentId: EnvironmentId, threadId: ThreadId) =>
   webOutboxController.hasBacklog({ environmentId, threadId });
+export const holdWebOutboxMessage = webOutboxController.hold;
+export const editWebOutboxMessage = (
+  messageId: MessageId,
+  nextDraftText: string,
+): Promise<boolean> =>
+  webOutboxController.update(messageId, (cur) => ({
+    ...cur,
+    text: restoreAttachmentOnlyBootstrapPrompt(nextDraftText, cur.attachments.length > 0),
+    draftText: nextDraftText,
+    failure: undefined,
+  }));
 export const retryWebOutboxMessage = webOutboxController.retry;
 export const removeWebOutboxMessage = webOutboxController.remove;
 

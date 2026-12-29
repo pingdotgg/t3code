@@ -113,7 +113,6 @@
   "09c44e6aaef78c23": "Nie udało się wykonać checkout pull requesta.",
   "370aa14a5261f671": "Worktree PR-a ma lokalne zmiany i nie udało się go zaktualizować do najnowszego commita PR-a. Rozwiąż je, zanim spróbujesz ponownie.",
   "7add5408f30060a7": "Nie udało się wysłać wiadomości z kolejki.",
-  "0a1e1ea97818f78b": "Zarchiwizowane wątki nie mogą odbierać wiadomości. Cofnij archiwizację wątku i spróbuj ponownie.",
   "bbc3826324ee9807": "Wiadomość w kolejce nie może zostać pusta.",
   "38e12614234123c2": "Mogła już się rozpocząć. Twoja edycja jest nadal w kompozytorze.",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
