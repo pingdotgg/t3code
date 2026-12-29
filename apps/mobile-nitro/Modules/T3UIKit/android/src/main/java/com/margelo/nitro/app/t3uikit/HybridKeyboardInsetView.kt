@@ -233,7 +233,7 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
 
   /** A page that only scrolls, unlike a chat or a screen whose composer rides on the keyboard. */
   private val isPage: Boolean
-    get() = !anchorsToEnd && computeComposerOverlayHeightPx() == 0
+    get() = !anchorsToEnd && (0 until childCount).none { isRiding(getChildAt(it)) }
 
   fun releaseKeyboard() {
     val focus = rootView.findFocus()?.takeIf { it.onCheckIsTextEditor() } ?: return
