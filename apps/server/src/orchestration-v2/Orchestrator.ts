@@ -63,7 +63,11 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  isListedThreadLineage,
   sameThreadGroup,
+  sameThreadGroupIdentity,
+  threadGroupHasCycle,
+  normalizeThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   EFFICIENT_COMPACTION_MESSAGE_PREFIX,
@@ -2180,6 +2184,11 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const isOversizedGroupMonogram = (icon: ThreadGroup["icon"]): boolean =>
+  icon?.kind === "monogram" && countProjectMonogramGraphemes(icon.text, monogramSegmenter) > 2;
+const hasOversizedGroupMonogram = (group: ThreadGroup): boolean =>
+  isOversizedGroupMonogram(group.icon) ||
+  (group.parents?.some((parent) => isOversizedGroupMonogram(parent.icon)) ?? false);
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
@@ -5416,11 +5425,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
-    const group =
+    const requestedGroup =
       command.group !== undefined &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    if (requestedGroup !== undefined) {
+      if (threadGroupHasCycle(requestedGroup)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Thread group ancestry cannot contain cycles.",
+        });
+      }
+      if (hasOversizedGroupMonogram(requestedGroup)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Group monograms must contain at most two characters.",
+        });
+      }
+    }
+    const group = requestedGroup === undefined ? undefined : normalizeThreadGroup(requestedGroup);
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5989,9 +6015,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.group.set") {
-      // Older clients drop the icon, so the membership check reads only id and name.
-      const sameGroup = (group: ThreadGroup | null | undefined) =>
-        group?.id === thread.group?.id && group?.name === thread.group?.name;
       // Clients hide groups while the setting is off. This refuses one that still writes.
       if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
         return yield* new OrchestratorDispatchError({
@@ -6000,17 +6023,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
         });
       }
-      if (command.expectedGroup !== undefined && !sameGroup(command.expectedGroup)) {
+      // Older clients drop icons, so optimistic concurrency checks ids, names, and parent ids/names.
+      if (
+        command.expectedGroup !== undefined &&
+        !sameThreadGroupIdentity(command.expectedGroup, thread.group)
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: "The thread group changed. Review its membership and try again.",
         });
       }
-      if (
-        command.group?.icon?.kind === "monogram" &&
-        countProjectMonogramGraphemes(command.group.icon.text, monogramSegmenter) > 2
-      ) {
+      if (command.group !== null && threadGroupHasCycle(command.group)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Thread group ancestry cannot contain cycles.",
+        });
+      }
+      if (command.group !== null && hasOversizedGroupMonogram(command.group)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -6598,9 +6629,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.settledAt === null &&
       (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now))
     ) {
+      // Only listed members count: older subagents still carry their parent's group, and
+      // nothing snoozes them, a side chat or a workflow step.
       const members = (yield* projectionStore
         .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: command.group.id })
-        .pipe(mapDispatchError(command))).threads;
+        .pipe(mapDispatchError(command))).threads.filter((member) =>
+        isListedThreadLineage(member.lineage),
+      );
       const nowMs = DateTime.toEpochMillis(now);
       // As the client shows it: a wait marked for the user after the snooze wakes the member.
       const asleep = (member: (typeof members)[number]) =>
@@ -6779,12 +6814,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.group.set":
+        case "thread.group.set": {
+          const group = command.group === null ? null : normalizeThreadGroup(command.group);
           return groupSnoozedUntil === null
-            ? { ...thread, group: command.group }
+            ? { ...thread, group }
             : {
                 ...thread,
-                group: command.group,
+                group,
                 snoozedUntil: groupSnoozedUntil,
                 limitRecovery: thread.limitRecovery
                   ? { ...thread.limitRecovery, snooze: false }
@@ -6792,6 +6828,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 snoozedAt: now,
                 updatedAt: now,
               };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {
