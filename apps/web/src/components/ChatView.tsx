@@ -433,6 +433,7 @@ import {
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { OfflineQueuedRows } from "./chat/OfflineQueuedRows";
+import { webOutboxCountForThreadAtom } from "../state/threadOutbox";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -4007,6 +4008,13 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
+  const offlineQueuedCount = useAtomValue(
+    webOutboxCountForThreadAtom(
+      isServerThread && activeThread
+        ? scopedThreadKey({ environmentId: activeThread.environmentId, threadId: activeThread.id })
+        : null,
+    ),
+  );
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
@@ -4015,6 +4023,7 @@ export default function ChatView(props: ChatViewProps) {
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
+    offlineQueuedCount === 0 &&
     missingWorkspace === null ? (
       pendingHandoff
     ) : (
@@ -4035,7 +4044,7 @@ export default function ChatView(props: ChatViewProps) {
           />
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}
-        {isServerThread && activeThread ? (
+        {offlineQueuedCount > 0 && isServerThread && activeThread ? (
           <OfflineQueuedRows
             environmentId={activeThread.environmentId}
             threadId={activeThread.id}

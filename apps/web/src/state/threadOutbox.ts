@@ -37,6 +37,7 @@ import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/provide
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -755,7 +756,12 @@ export async function enqueueWebOutboxMessage(input: {
   }
 }
 
+const ZERO_WEB_OUTBOX_COUNT_ATOM = Atom.make(0).pipe(Atom.keepAlive);
 export const webOutboxForThreadAtom = webOutboxController.messagesForThreadAtom;
+export const webOutboxCountForThreadAtom = (threadKey: string | null) =>
+  threadKey === null
+    ? ZERO_WEB_OUTBOX_COUNT_ATOM
+    : webOutboxController.countForThreadAtom(threadKey);
 export const webOutboxPendingCountForEnvironmentAtom = webOutboxController.pendingCountForEnvAtom;
 export const webOutboxFailedCountForEnvironmentAtom = webOutboxController.failedCountForEnvAtom;
 export const isWebOutboxMessageInFlightAtom = webOutboxController.isInFlightAtom;
