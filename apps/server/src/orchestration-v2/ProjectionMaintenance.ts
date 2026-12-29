@@ -384,7 +384,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND legacy_import.transcript_imported_at IS NOT NULL
             ) AS imported
           FROM orchestration_events AS event
-            INDEXED BY idx_orchestration_events_application_sequence
+            INDEXED BY idx_orchestration_events_legacy_v1_sequence
           WHERE event.application_event_version = 1
             AND event.sequence > ${cursor}
             AND event.sequence <= ${throughSequence}
