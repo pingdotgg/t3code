@@ -8720,15 +8720,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           )
         : Effect.undefined;
 
-    // Deepening or unshallowing a clone changes ancestry without moving HEAD or refs.
-    const readShallowDigest = Effect.gen(function* () {
-      const gitCommonDir = yield* resolveGitCommonDir(cwd);
+    // Deepening a shallow clone or changing replacement refs alters ancestry without moving HEAD.
+    const readHistoryBoundaryDigest = Effect.gen(function* () {
+      const [gitCommonDir, replaceRefs] = yield* Effect.all(
+        [
+          resolveGitCommonDir(cwd),
+          executeGit(
+            "GitVcsDriver.getReviewCommitGraph.replaceRefs",
+            cwd,
+            [
+              ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+              "for-each-ref",
+              "--format=%(objectname) %(refname)",
+              "refs/replace",
+            ],
+            { allowNonZeroExit: true },
+          ),
+        ],
+        { concurrency: 2 },
+      );
+      if (replaceRefs.exitCode !== 0) return "unknown";
       const shallowPath = path.join(gitCommonDir, "shallow");
-      if (!(yield* fileSystem.exists(shallowPath))) return "full";
-      return yield* sha256Hex(yield* fileSystem.readFileString(shallowPath));
+      const shallow = (yield* fileSystem.exists(shallowPath))
+        ? yield* fileSystem.readFileString(shallowPath)
+        : "";
+      if (shallow === "" && replaceRefs.stdout === "") return "full";
+      return yield* sha256Hex(`${shallow}\0${replaceRefs.stdout}`);
     }).pipe(Effect.orElseSucceed(() => "unknown"));
-    const shallowDigest = yield* readShallowDigest;
-    const headSnapshotToken = (sha: string) => `${sha}:${shallowDigest}`;
+    const historyBoundaryDigest = yield* readHistoryBoundaryDigest;
+    const headSnapshotToken = (sha: string) => `${sha}:${historyBoundaryDigest}`;
 
     let snapshotToken: string | undefined;
     let headRevision = "HEAD";
@@ -8737,11 +8757,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (skip > 0) {
         const tokenParts = (expectedToken ?? "").split(":");
         const expectedAnchorSha = tokenParts.length === 2 ? (tokenParts[0] ?? "") : "";
-        const expectedShallowDigest = tokenParts.length === 2 ? (tokenParts[1] ?? "") : "";
+        const expectedBoundaryDigest = tokenParts.length === 2 ? (tokenParts[1] ?? "") : "";
         if (
           !COMMIT_SHA_PATTERN.test(expectedAnchorSha) ||
-          shallowDigest === "unknown" ||
-          expectedShallowDigest !== shallowDigest
+          historyBoundaryDigest === "unknown" ||
+          expectedBoundaryDigest !== historyBoundaryDigest
         ) {
           return {
             isRepo: true,
@@ -8783,7 +8803,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           headSha: null,
           commits: [],
           truncated: false,
-          snapshotToken: `unborn:${shallowDigest}`,
+          snapshotToken: `unborn:${historyBoundaryDigest}`,
           ...(uncommitted === undefined ? {} : { uncommitted }),
         };
       } else {
@@ -8809,12 +8829,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .split("\n")
           .filter((line) => line.length > 0 && !/^[^ ]+ refs\/remotes\/[^/]+\/HEAD$/.test(line));
         snapshotToken = yield* sha256Hex(
-          `${headSha ?? "unborn"}\n${shallowDigest}\n${filteredLines.join("\n")}`,
+          `${headSha ?? "unborn"}\n${historyBoundaryDigest}\n${filteredLines.join("\n")}`,
         );
         if (
           skip > 0 &&
           (expectedToken === undefined ||
-            shallowDigest === "unknown" ||
+            historyBoundaryDigest === "unknown" ||
             expectedToken !== snapshotToken)
         ) {
           return {
@@ -8866,7 +8886,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           cwd,
           [
             ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-            "--no-replace-objects",
             "log",
             "-z",
             "--no-notes",
@@ -8886,7 +8905,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...revisionArgs,
           ],
           {
-            env: { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" },
+            env: { GIT_NO_LAZY_FETCH: "1" },
             ...(allScopeOids !== null ? { stdin: `${allScopeOids.join("\n")}\n` } : {}),
             maxOutputBytes: REVIEW_COMMIT_GRAPH_MAX_OUTPUT_BYTES,
             appendTruncationMarker: true,
@@ -8937,12 +8956,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (result.stdoutTruncated && commits.length === 0) {
       return yield* fail("Commit graph metadata exceeds the response limit.");
     }
-    const afterShallowDigest = yield* readShallowDigest;
-    const shallowChanged =
-      shallowDigest === "unknown" ||
-      afterShallowDigest === "unknown" ||
-      afterShallowDigest !== shallowDigest;
-    if (shallowChanged) {
+    const afterBoundaryDigest = yield* readHistoryBoundaryDigest;
+    const historyBoundaryChanged =
+      historyBoundaryDigest === "unknown" ||
+      afterBoundaryDigest === "unknown" ||
+      afterBoundaryDigest !== historyBoundaryDigest;
+    if (historyBoundaryChanged) {
       if (skip > 0) {
         return {
           isRepo: true,
