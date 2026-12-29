@@ -1926,7 +1926,17 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  readonly sharesComputerUse?: boolean;
 }
+
+const sharesComputerUseConnection = Schema.is(
+  Schema.Struct({
+    features: Schema.Struct({ mcp_connection_sharing: Schema.Literal(true) }),
+    plugins: Schema.Struct({
+      "unified-computer-use@openai-bundled": Schema.Struct({ enabled: Schema.Literal(true) }),
+    }),
+  }),
+);
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
@@ -1939,10 +1949,11 @@ function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
   readonly model_auto_compact_token_limit?: number | null;
 }): CodexMcpServerNames {
+  const sharesComputerUse = sharesComputerUseConnection(config);
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, sharesComputerUse };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1962,6 +1973,7 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    sharesComputerUse,
   };
 }
 
@@ -2019,6 +2031,9 @@ function codexThreadRuntimeParams(input: {
     config: {
       ...CODEX_THREAD_CONFIG,
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
+      ...(input.mcpServerNames?.sharesComputerUse
+        ? { "features.mcp_connection_sharing": false }
+        : {}),
       ...(!input.backgroundCompaction
         ? {}
         : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
