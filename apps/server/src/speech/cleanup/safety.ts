@@ -1,5 +1,5 @@
 import { isCjk } from "./atoms.ts";
-import { bareCase, norm, number } from "./itn.ts";
+import { bareCase, isAmountWord, norm, number } from "./itn.ts";
 import {
   chars,
   containsAny,
@@ -184,6 +184,7 @@ function numberKind(word: string) {
 }
 
 const MAX_REPEATED_WORDS = 4;
+const SUBJECT_PRONOUNS = ["i", "you", "he", "she", "it", "we", "they", "that"];
 
 /**
  * "I mean" closing the filler run before `first`, correcting the kept word `before` ("the
@@ -217,7 +218,10 @@ function correctingIMean(
   const endsClause = (at: number) => at + 1 === words.length || !endsWord(words[at]!);
   const kind = numberKind(rejected);
   if (kind !== undefined && kind === numberKind(replacement))
-    return endsClause(first) || (kept(first + 1) && endsClause(first + 1));
+    return (
+      endsClause(first) ||
+      (kept(first + 1) && endsClause(first + 1) && isAmountWord(norm(words[first + 1]!)))
+    );
   if (before === 0 || endsTerminal(words[before - 1]!)) return false;
   if (endsClause(first))
     return (
@@ -228,6 +232,13 @@ function correctingIMean(
     const from = before - back;
     if (from < 0 || actions[from] !== "keep" || !endsWord(words[from]!)) return false;
     if (!sameWord(words[from]!, replacement)) continue;
+    // A repeated word that opens its own clause is that clause's subject, not a correction.
+    if (
+      from === 0 ||
+      !endsWord(words[from - 1]!) ||
+      SUBJECT_PRONOUNS.includes(apostrophe(replacement).split("'")[0]!)
+    )
+      continue;
     let at = first + 1;
     while (
       at < first + back &&
