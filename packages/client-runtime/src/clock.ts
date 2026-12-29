@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Render clocks for React hooks, outside an Effect runtime.
 
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AtomRef from "effect/reactivity/AtomRef";
 
 /**
  * A `useSyncExternalStore`-shaped clock. Snapshots stay cached between
@@ -115,24 +116,25 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
 
-const openLinks = new Set<{ environmentId: EnvironmentId; slow: boolean }>();
+const openLinks = AtomRef.make<ReadonlyArray<{ environmentId: EnvironmentId; slow: boolean }>>([]);
+export const subscribeLinks = openLinks.subscribe.bind(openLinks);
 const lastLinks = new Map<EnvironmentId, boolean>();
 
 export function recordRoundTrip(environmentId: EnvironmentId, millis: number) {
   const link = { environmentId, slow: millis >= 400 };
-  openLinks.add(link);
+  openLinks.set([...openLinks.value, link]);
   return () => {
-    if (openLinks.delete(link)) lastLinks.set(environmentId, link.slow);
+    if (!openLinks.value.includes(link)) return;
+    lastLinks.set(environmentId, link.slow);
+    openLinks.set(openLinks.value.filter((item) => item !== link));
   };
 }
 
 /** Prefer the fastest live route. During reconnect, use the last route that closed. */
-export function linkLooksSlow(environmentId?: EnvironmentId): boolean {
-  const open = [...openLinks].filter(
-    (link) => environmentId === undefined || link.environmentId === environmentId,
-  );
+export function linkLooksSlow(id?: EnvironmentId): boolean {
+  const open = openLinks.value.filter((link) => id === undefined || link.environmentId === id);
   if (open.length) return open.every((link) => link.slow);
-  if (environmentId !== undefined) return lastLinks.get(environmentId) === true;
+  if (id !== undefined) return lastLinks.get(id) === true;
   return lastLinks.size > 0 && [...lastLinks.values()].every(Boolean);
 }
 

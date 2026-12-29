@@ -64,11 +64,22 @@ export function imageMimeType(attachment: {
       ) ?? null);
 }
 
-/** A single-frame encoder would discard an animation. Only extended WebP has this flag. */
-export async function canShrinkPhoto(type: string, read: () => Promise<Uint8Array | null>) {
-  if (type !== "image/webp") return type !== "image/gif";
-  const bytes = await read().catch(() => null);
+/** APNG must declare acTL before IDAT. An incomplete header cannot rule out animation. */
+export function isStaticPng(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  for (let i = 8; i + 8 <= bytes.length; i += 12 + view.getUint32(i)) {
+    const chunk = String.fromCharCode(...bytes.subarray(i + 4, i + 8));
+    if (chunk === "acTL") return false;
+    if (chunk === "IDAT") return true;
+  }
+  return false;
+}
+
+export async function canShrinkPhoto(type: string, get: (n: number) => Promise<Uint8Array | null>) {
+  if (type !== "image/webp" && type !== "image/png") return type !== "image/gif";
+  const bytes = await get(type === "image/png" ? 256 * 1024 : 21).catch(() => null);
   if (!bytes || bytes.length < 21) return false;
+  if (type === "image/png") return isStaticPng(bytes);
   const chunk = String.fromCharCode(...bytes.subarray(12, 16));
   return chunk === "VP8 " || chunk === "VP8L" || (chunk === "VP8X" && !(bytes[20]! & 2));
 }

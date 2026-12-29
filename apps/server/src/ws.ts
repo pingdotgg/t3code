@@ -5225,7 +5225,7 @@ export const makeWsRoute = <E, R>(
           failEnvironmentInternal("internal_error", error),
         ),
       );
-      const deflateFrames =
+      const deflate =
         url.value.searchParams.has(SOCKET_DEFLATE_QUERY_PARAM) &&
         request.headers["sec-websocket-extensions"] === undefined;
       // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
@@ -5279,6 +5279,7 @@ export const makeWsRoute = <E, R>(
         return httpEffect;
       }).pipe(Effect.provide(RpcSerialization.layerJson));
       const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
+      const upgrade = deflate ? Effect.map(request.upgrade, deflateSocketFrames) : request.upgrade;
       const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
@@ -5286,10 +5287,8 @@ export const makeWsRoute = <E, R>(
           // wrapped through the request it reads.
           Object.create(request, {
             upgrade: {
-              value: request.upgrade.pipe(
-                Effect.map((socket) => (deflateFrames ? deflateSocketFrames(socket) : socket)),
-                Effect.map((socket) => (splitFrames ? splitLargeSocketFrames(socket) : socket)),
-                Effect.map(withSocketHeartbeat),
+              value: Effect.map(upgrade, (socket) =>
+                withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
               ),
             },
           }),

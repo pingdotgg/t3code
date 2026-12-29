@@ -461,10 +461,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     if (Option.isNone(environmentCache)) return undefined;
     const config = yield* Effect.option(environmentCache.value.loadServerConfig(environmentId));
     const descriptor = Option.getOrUndefined(Option.flatten(config))?.environment;
-    return descriptor?.environmentId === environmentId &&
-      orchestrationProtocolCompatibilityError(descriptor) === null
-      ? descriptor
-      : undefined;
+    if (descriptor?.environmentId !== environmentId) return undefined;
+    return orchestrationProtocolCompatibilityError(descriptor) === null ? descriptor : undefined;
   });
 
   const exchangeDpopToken = Effect.fn("clientRuntime.connection.remote.exchangeDpopToken")(
@@ -485,17 +483,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
-      const known =
-        directHttpBaseUrl === undefined && saved?.endpoint.httpBaseUrl === httpBaseUrl
-          ? yield* lastDescriptor(environmentId)
-          : undefined;
-      const descriptor =
-        known ??
-        (yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
-          Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.withSpan("environment.authorization.descriptor"),
-        ));
+      const sameRelay = connectionMethod === "relay" && saved?.endpoint.httpBaseUrl === httpBaseUrl;
+      const known = sameRelay ? yield* lastDescriptor(environmentId) : undefined;
+      const lookup = fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.withSpan("environment.authorization.descriptor"),
+      );
+      const descriptor = known ?? (yield* lookup);
       if (descriptor.environmentId !== environmentId) {
         return yield* environmentMismatchError({
           expected: environmentId,

@@ -41,7 +41,9 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("setNavigationBarStyle", ::setNavigationBarStyle).runOnQueue(Queues.MAIN)
 
-    Function("is24HourFormat", ::is24HourFormat)
+    Function("is24HourFormat") {
+      DateFormat.is24HourFormat(appContext.reactContext ?: error("The app is not active."))
+    }
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
@@ -164,9 +166,6 @@ class T3NativeControlsModule : Module() {
 
   private fun decompressText(data: ByteArray): String =
     GZIPInputStream(data.inputStream()).bufferedReader().use { it.readText() }
-
-  private fun is24HourFormat(): Boolean =
-    DateFormat.is24HourFormat(appContext.reactContext ?: error("The app is not active."))
 
   // Warm the HTTP/1.1 pool that React Native uses for WebSocket upgrades.
   private fun warmWebSocketHost(httpBaseUrl: String) {

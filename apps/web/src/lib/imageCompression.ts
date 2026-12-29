@@ -684,11 +684,13 @@ export async function prepareImageForAttachment(
   const resize = options?.resize ?? true;
   if (resize && maxBytes > SLOW_LINK_IMAGE_BYTES && linkLooksSlow()) {
     const type = imageMimeType({ name: file.name, mimeType: file.type });
-    const header = async () => new Uint8Array(await file.slice(0, 21).arrayBuffer());
-    if (await canShrinkPhoto(type ?? file.type, header)) {
-      const small = await prepareImageForAttachment(file, SLOW_LINK_IMAGE_BYTES, options);
-      if (small.ok) return small;
+    const header = async (n: number) => new Uint8Array(await file.slice(0, n).arrayBuffer());
+    if (!(await canShrinkPhoto(type ?? file.type, header))) {
+      return compressImageToByteLimit(file, maxBytes, { resize: false });
     }
+    const small = await prepareImageForAttachment(file, SLOW_LINK_IMAGE_BYTES, options);
+    const keepAlpha = type === "image/png" || type === "image/webp";
+    if (small.ok && (!keepAlpha || small.file.type !== "image/jpeg")) return small;
   }
   if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
   const prepared = await prepareHeicImage(file, resize).image;

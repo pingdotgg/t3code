@@ -630,19 +630,16 @@ let picker: T3UIKit | undefined;
 // Native T3UIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
-// The native picker has no quality setting.
-const SLOW_LINK_IMAGE_MAX_EDGE = 1_000;
 
 function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   const includeVideos = maxVideoBytes > 0;
+  const maxEdge = linkLooksSlow() ? 1_000 : IMAGE_ATTACHMENT_MAX_EDGE;
   return {
     selectionLimit,
     includeVideos,
     maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
     maxImageEdge: readPreferences().resizeImageAttachments
-      ? linkLooksSlow()
-        ? SLOW_LINK_IMAGE_MAX_EDGE
-        : IMAGE_ATTACHMENT_MAX_EDGE
+      ? maxEdge
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
     maxVideoBytes,

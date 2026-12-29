@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { assetImageCacheKey, pngQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -19,7 +20,6 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
-import { assetImageSource } from "../../lib/assetImageSource";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
@@ -345,15 +345,17 @@ export function ThreadMarkdownImage(props: {
     assetUrl._tag === "Success" && assetUrl.fileRevision !== undefined
       ? `${resourceKey}@${assetUrl.fileRevision}`
       : resourceKey;
-  const image =
-    assetUrl._tag === "Success"
-      ? assetImageSource(props.environmentId, props.resource, assetUrl.url, assetUrl.fileRevision)
-      : null;
+  const { environmentId, resource } = props;
+  const query = assetUrl._tag === "Success" ? pngQuery(environmentId, assetUrl.url) : "";
 
   return (
     <ThreadMarkdownImageView
-      uri={image?.uri ? image.uri + (props.srcFragment ?? "") : null}
-      cacheKey={image?.cacheKey}
+      uri={assetUrl._tag === "Success" ? assetUrl.url + query + (props.srcFragment ?? "") : null}
+      cacheKey={
+        assetUrl._tag === "Success"
+          ? assetImageCacheKey(environmentId, resource, assetUrl.fileRevision)?.concat(query)
+          : undefined
+      }
       sourceKey={sourceKey}
       galleryIdentifier={filePreviewSourceIdentifier({
         kind: "image",

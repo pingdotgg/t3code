@@ -636,7 +636,7 @@ async function prepareComposerMedia(
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
     const format = resizeImages !== false && linkLooksSlow() ? "webp" : "jpeg";
-    const header = () => readLocalImageHeaderBytes(asset.uri, 21);
+    const header = (n: number) => readLocalImageHeaderBytes(asset.uri, n);
     const originalMimeType =
       mimeType !== undefined &&
       (format === "jpeg" || !(await canShrinkPhoto(mimeType, header))) &&
@@ -653,7 +653,7 @@ async function prepareComposerMedia(
         const fitted = await fitComposerImageFile({
           uri: asset.uri,
           mimeType: originalMimeType,
-          resize: resizeImages,
+          resize: format === "webp" ? false : resizeImages,
         });
         image = {
           sizeBytes: fitted?.sizeBytes ?? sourceBytes!,

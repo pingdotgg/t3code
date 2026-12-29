@@ -326,6 +326,26 @@ describe("attachment max edge", () => {
     return { decode, canvases, encodes, fillRect };
   }
 
+  it("keeps animated PNGs and transparent PNGs without a WebP encoder on slow links", async () => {
+    using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+    const png = (chunk: string) =>
+      new File(
+        [new Uint8Array(pngHeader(256, 256)), new Uint8Array(8), chunk, new Uint8Array(300_000)],
+        "plot.png",
+        { type: "image/png" },
+      );
+    stubCanvasPipeline(() => 120_000);
+    const animated = png("acTL");
+    const kept = await prepareImageForAttachment(animated, 10_000_000);
+    expect(kept.ok && kept.file).toBe(animated);
+    const still = png("IDAT");
+    const small = await prepareImageForAttachment(still, 10_000_000);
+    expect(small.ok && small.file.type).toBe("image/webp");
+    stubCanvasPipeline(() => 120_000, { supportsWebp: false });
+    const fallback = await prepareImageForAttachment(still, 10_000_000);
+    expect(fallback.ok && fallback.file).toBe(still);
+  });
+
   it("scales a large PNG screenshot under the byte cap to 2000px and keeps it a PNG", async () => {
     const { decode, canvases, encodes, fillRect } = stubDecoder({ width: 3024, height: 1964 });
     const original = image(pngHeader(3024, 1964), "shot.png", "image/png");
