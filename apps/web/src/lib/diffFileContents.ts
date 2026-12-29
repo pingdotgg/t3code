@@ -16,7 +16,9 @@ import type {
   ReviewDiffPreviewSourceKind,
 } from "@t3tools/contracts/review";
 
-import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
+import { GIT_IGNORED_WHITESPACE } from "@t3tools/client-runtime/whitespace-changes";
+
+import { resolveFileDiffPath } from "./diffRendering";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
