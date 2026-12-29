@@ -201,9 +201,8 @@ export function useThreadList(input: {
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () =>
-      observeInbox(workingShelfEnabled && projectFolders === null ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, projectFolders, inboxVersion],
+    () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
+    [threads, workingShelfEnabled, inboxVersion],
   );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
@@ -405,6 +404,7 @@ export function useThreadList(input: {
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
+      workingProjectLabels: layout.workingProjectLabels,
       resolve: messages,
     });
   }, [

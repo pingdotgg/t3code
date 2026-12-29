@@ -718,6 +718,39 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockFilledIcon,
 } as const;
 
+/** Lines a project folder's rail up with the middle of its favicon. */
+export const FOLDER_RAIL_CLASS_NAME = "start-[17px] w-3";
+
+/**
+ * A row's piece of its heading's tree line: the rail on to the next row, and an elbow into this
+ * row's title. The last row draws only the elbow. Its item must be positioned.
+ */
+export function SidebarRowRail(props: {
+  className: string;
+  last?: boolean | undefined;
+  elbow?: boolean | undefined;
+  emphasized?: boolean | undefined;
+}) {
+  return (
+    // One opacity group: the rail and the elbow share pixels where they meet, and two
+    // translucent lines add up there. It ends at the row surface.
+    <span
+      aria-hidden
+      className={cn(
+        "pointer-events-none absolute -top-px bottom-0 z-10 text-sidebar-foreground",
+        props.emphasized ? "opacity-40" : "opacity-20",
+        props.className,
+      )}
+    >
+      {props.last ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
+      {props.elbow === false ? null : (
+        // Meets the middle of the title line at any interface font size.
+        <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+      )}
+    </span>
+  );
+}
+
 export function TopStatusIcon(props: {
   icon: keyof typeof TOP_STATUS_ICONS;
   className?: string | undefined;
@@ -881,7 +914,7 @@ type SidebarThreadRowProps = {
   // "folder-multiline" adds the card's top and bottom line items under it.
   // "outline" is a row under a thread group.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
-  /** Outline rows: the last row ends the group's connector line. */
+  /** Outline and folder rows: the last row ends its heading's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
@@ -1894,17 +1927,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
-    // content-visibility clips a box's contents to that box, and an outline row's connector crosses
-    // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
-    // sizes the content box, so the surface's hint leaves out its own block padding.
+    const tree = inFolder && !outline;
+    // content-visibility clips a box's contents to that box, and outline and tree rows' connectors
+    // cross the 1px gap above the row. So those rows skip their surface, not the whole item. The
+    // hint sizes the content box, so the surface's hint leaves out its own block padding.
+    const skipsSurface = outline || tree;
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
-      metaLine !== null && multiline
-        ? outline
+      skipsSurface && multiline
+        ? metaLine !== null
           ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
-          : "[contain-intrinsic-size:auto_--spacing(13.5)]"
-        : outline
-          ? "[contain-intrinsic-size:auto_--spacing(6)]"
+          : "[contain-intrinsic-size:auto_--spacing(6)]"
+        : metaLine !== null && multiline
+          ? "[contain-intrinsic-size:auto_--spacing(13.5)]"
           : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
@@ -1923,12 +1958,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
-          !outline && skipOffscreenClassName,
+          !skipsSurface && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
-          outline && "relative",
+          (outline || tree) && "relative isolate",
           groupTint &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
@@ -1937,23 +1972,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ),
         )}
       >
-        {outline && props.dragInGroup !== false ? (
-          // One opacity group: the rail and the branch share pixels where they meet, and two
-          // translucent lines add up there. It ends at the row surface.
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              "text-sidebar-foreground",
-              props.activeGroup ? "opacity-40" : "opacity-20",
-            )}
-          >
-            {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 border-s border-current" />
-            )}
-            {/* Meets the middle of the title line at any interface font size. */}
-            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
-          </span>
+        {(outline && props.dragInGroup !== false) || (tree && !sortable?.isDragging) ? (
+          <SidebarRowRail
+            className={outline ? "start-3 w-2" : FOLDER_RAIL_CLASS_NAME}
+            last={props.lastInGroup}
+            emphasized={outline && props.activeGroup}
+          />
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
@@ -1977,7 +2001,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                outline && skipOffscreenClassName,
+                skipsSurface && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",

@@ -7451,7 +7451,6 @@
   "53d86c6c1d6bd54c": "Añádelo solo si el equipo muestra este código.",
   "ed5a32eddd489a9d": "Esperando a que el equipo se conecte",
   "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala.",
-  "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "76d55f86413808ad": "Fondo con el color del grupo",
   "36cb362e5532a52c": "Desactivar la barra lateral simple",
   "2538540e3b2f58ed": "Activar la barra lateral simple",
@@ -8294,5 +8293,7 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "4d7bc9ca9dd38e28": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y En curso, Pospuestos y Resueltos quedan debajo de las carpetas.",
+  "8ede16c9decdd640": "Los muestra en la sección En curso."
 }

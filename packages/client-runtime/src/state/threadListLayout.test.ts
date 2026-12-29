@@ -40,25 +40,33 @@ it("offers the matching pin action in the title menu only for eligible threads",
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
   const group = { id: "group-a", name: "Alpha" };
+  const pinnedGroup = { id: "group-b", name: "Beta" };
   const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
-  const thread = (id: string, sentAt: string, inGroup: boolean) => ({
+  const thread = (id: string, sentAt: string, inGroup: typeof group | null) => ({
     ...active!,
     id: ThreadId.make(id),
     createdAt: at(0),
     latestUserAuthoredMessageAt: sentAt,
-    group: inGroup ? group : null,
+    group: inGroup,
   });
-  const { activeThreads } = partitionThreadList({
+  const { pinnedThreads, activeThreads, workingThreads } = partitionThreadList({
     threads: [
-      thread("older-grouped", at(1), true),
-      thread("latest", at(3), false),
-      thread("middle-grouped", at(2), true),
+      thread("older-grouped", at(1), group),
+      thread("latest", at(3), null),
+      thread("middle-grouped", at(2), group),
+      thread("working-grouped", at(4), group),
+      { ...thread("pinned", at(5), pinnedGroup), pinnedAt: at(5) },
+      thread("working-pinned-group", at(6), pinnedGroup),
     ],
     now: NOW,
     sortActiveBySend: true,
-    isWorking: () => false,
+    workingShelfEnabled: true,
+    // The hidden group does not hold a running member back from Working; a pinned group does.
+    isWorking: (row) => row.id.startsWith("working-"),
   });
   expect(activeThreads.map((row) => row.id)).toEqual(["latest", "middle-grouped", "older-grouped"]);
+  expect(workingThreads.map((row) => row.id)).toEqual(["working-grouped"]);
+  expect(pinnedThreads.map((row) => row.id)).toEqual(["pinned", "working-pinned-group"]);
 });
 
 it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {

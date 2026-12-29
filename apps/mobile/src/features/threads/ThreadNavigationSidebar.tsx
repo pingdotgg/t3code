@@ -117,6 +117,7 @@ import {
   useThreadListShelfAnchor,
   type ThreadListShelfSpacerItem,
 } from "./thread-list-shelf-anchor";
+import { useWorkingProjectJump } from "./use-working-project-jump";
 import { useThreadListScrollAnchor } from "./thread-list-scroll-anchor";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -457,6 +458,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         ]
       : threadListItems;
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  const showWorkingProject = useWorkingProjectJump({
+    listRef,
+    items: listItems,
+    workingShelfExpanded,
+    toggleWorkingShelf,
+  });
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -746,6 +753,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
       case "list-project-folder":
       case "list-project-folder-more":
+      case "list-project-folder-working":
+      case "list-working-project":
         return renderThreadListProjectFolderRow({
           item,
           scopeByKey: folderScopeByKey,
@@ -757,6 +766,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
+          onShowWorking: showWorkingProject,
           pane: "sidebar",
         });
       case "list-working-shelf":

@@ -105,7 +105,7 @@ function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
-      description={gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+      description={gt`Group sidebar threads into project folders. Pinned threads stay on top, and Working, Snoozed and Settled stay below the folders.`}
       control={
         <Switch
           checked={settings.boringSidebarEnabled}
@@ -117,6 +117,7 @@ function BoringSidebarRow() {
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
+          <BoringSidebarWorkingAtEndRow />
         </div>
       ) : null}
     </SettingsRow>
@@ -187,6 +188,30 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt`Two-line folder rows`}
+        />
+      }
+    />
+  );
+}
+
+function BoringSidebarWorkingAtEndRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("boring-sidebar-working-at-end")}
+      devicePreference
+      className="px-0 py-2 sm:px-0"
+      description={gt`Show how many of an open folder's threads are working after its threads instead of under its name.`}
+      control={
+        <Switch
+          checked={settings.boringSidebarWorkingAtEnd}
+          onCheckedChange={(checked) =>
+            updateSettings({ boringSidebarWorkingAtEnd: Boolean(checked) })
+          }
+          aria-label={gt`Working count after threads`}
         />
       }
     />
