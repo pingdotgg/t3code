@@ -27,7 +27,10 @@ import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
 import {
   buildZipTree,
+  emptyZipTreeView,
   flattenZipTree,
+  setZipTreeQuery,
+  toggleZipFolder,
   zipFolderLabel,
   type ZipEntry,
   type ZipTreeRow,
@@ -349,11 +352,10 @@ function useZipArchive(input: {
 
 function ZipTreeRowView(props: {
   readonly row: ZipTreeRow;
-  readonly collapsed: boolean;
   readonly onToggle: (path: string) => void;
   readonly onOpen: (entry: ZipEntry) => void;
 }) {
-  const { node, depth, fileCount } = props.row;
+  const { node, depth, collapsed, fileCount } = props.row;
   const entry = node.entry;
   const gt = useGT();
   const messages = useMessages();
@@ -363,7 +365,7 @@ function ZipTreeRowView(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={entry ? entry.path : gt`${{ path: node.path }} folder`}
-      accessibilityState={entry ? undefined : { expanded: !props.collapsed }}
+      accessibilityState={entry ? undefined : { expanded: !collapsed }}
       onPress={() => (entry ? props.onOpen(entry) : props.onToggle(node.path))}
       className="mx-2 min-h-[44px] flex-row items-center gap-1.5 rounded-lg pr-2.5 active:bg-subtle android:min-h-[48px]"
       style={{ paddingLeft: 8 + depth * 18 }}
@@ -371,7 +373,7 @@ function ZipTreeRowView(props: {
       <View className="w-4 items-center">
         {entry ? null : (
           <SymbolView
-            name={props.collapsed ? "chevron.right" : "chevron.down"}
+            name={collapsed ? "chevron.right" : "chevron.down"}
             size={12}
             tintColorClassName="accent-icon-muted"
             type="monochrome"
@@ -394,7 +396,7 @@ function ZipTreeRowView(props: {
       <Text className="text-xs text-foreground-muted">
         {entry
           ? formatAttachmentSize(entry.sizeBytes, messages, locale)
-          : props.collapsed
+          : collapsed
             ? gt`${plural(
                 { count: fileCount },
                 {
@@ -526,22 +528,12 @@ function ZipArchiveList(props: {
   readonly onOpen: (entry: ZipEntry) => void;
 }) {
   const gt = useGT();
-  const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [view, setView] = useState(emptyZipTreeView);
   const { archive } = props;
-  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query, filterCollapsed);
-  const setFilterQuery = (next: string) => {
-    setQuery(next);
-    if (next.trim() !== query.trim())
-      setFilterCollapsed((current) => (current.size === 0 ? current : new Set()));
-  };
-  const toggle = (path: string) =>
-    (query.trim() ? setFilterCollapsed : setCollapsed)((current) => {
-      const next = new Set(current);
-      if (!next.delete(path)) next.add(path);
-      return next;
-    });
+  const { query } = view;
+  const rows = flattenZipTree(buildZipTree(archive.entries), view);
+  const setQuery = (next: string) => setView((current) => setZipTreeQuery(current, next));
+  const toggle = (path: string) => setView((current) => toggleZipFolder(current, path));
   const fileCount = archive.fileCount;
   const bottomInset = useContentBottomInset();
   const unadjustedBottomInset = useUnadjustedBottomInset();
@@ -559,7 +551,7 @@ function ZipArchiveList(props: {
         recycleItems
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        extraData={query.trim() ? filterCollapsed : collapsed}
+        extraData={view}
         contentContainerStyle={{ paddingBottom: 4 + unadjustedBottomInset }}
         ListHeaderComponent={
           <View className="px-4 pt-3 pb-2.5">
@@ -580,14 +572,14 @@ function ZipArchiveList(props: {
                 cursorColorClassName="accent-focus"
                 className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
                 value={query}
-                onChangeText={setFilterQuery}
+                onChangeText={setQuery}
               />
               {query ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={gt`Clear filter`}
                   hitSlop={10}
-                  onPress={() => setFilterQuery("")}
+                  onPress={() => setQuery("")}
                 >
                   <SymbolView
                     name="xmark.circle.fill"
@@ -600,12 +592,7 @@ function ZipArchiveList(props: {
           </View>
         }
         renderItem={({ item }) => (
-          <ZipTreeRowView
-            row={item}
-            collapsed={item.collapsed}
-            onToggle={toggle}
-            onOpen={props.onOpen}
-          />
+          <ZipTreeRowView row={item} onToggle={toggle} onOpen={props.onOpen} />
         )}
         ListEmptyComponent={
           query.trim() ? (
@@ -613,7 +600,7 @@ function ZipArchiveList(props: {
               variant="plain"
               title={gt`No files match “${{ query: query.trim() }}”`}
               detail={gt`The filter checks file names and folder paths.`}
-              action={<Button label={gt`Clear filter`} onPress={() => setFilterQuery("")} />}
+              action={<Button label={gt`Clear filter`} onPress={() => setQuery("")} />}
             />
           ) : (
             <EmptyState

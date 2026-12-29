@@ -14,7 +14,10 @@ import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
 import {
   buildZipTree,
+  emptyZipTreeView,
   flattenZipTree,
+  setZipTreeQuery,
+  toggleZipFolder,
   zipFolderLabel,
   type ZipEntry,
 } from "@t3tools/client-runtime/zip/tree";
@@ -179,9 +182,7 @@ function ZipArchiveSession(props: {
     receivedBytes: 0,
     timeLeft: null,
   });
-  const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [view, setView] = useState(emptyZipTreeView);
   const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const handleLoad = useEffectEvent(props.onLoad);
@@ -402,18 +403,10 @@ function ZipArchiveSession(props: {
   }
 
   const { archive } = state;
-  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query, filterCollapsed);
-  const setFilterQuery = (next: string) => {
-    setQuery(next);
-    if (next.trim() !== query.trim())
-      setFilterCollapsed((current) => (current.size === 0 ? current : new Set()));
-  };
-  const toggleFolder = (path: string) =>
-    (query.trim() ? setFilterCollapsed : setCollapsed)((current) => {
-      const next = new Set(current);
-      if (!next.delete(path)) next.add(path);
-      return next;
-    });
+  const { query } = view;
+  const rows = flattenZipTree(buildZipTree(archive.entries), view);
+  const setQuery = (next: string) => setView((current) => setZipTreeQuery(current, next));
+  const toggleFolder = (path: string) => setView((current) => toggleZipFolder(current, path));
 
   return (
     <ScrollPage lazy paddingBottom={listBottomPadding}>
@@ -444,7 +437,7 @@ function ZipArchiveSession(props: {
                 },
               )}`,
             )}
-            onTextChanged={(change) => setFilterQuery(change.text)}
+            onTextChanged={(change) => setQuery(change.text)}
             layout={{ flex: 1, height: 36 }}
           />
         </View>

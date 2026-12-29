@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import { buildZipTree, flattenZipTree, zipFolderLabel, type ZipEntry } from "./zipTree.ts";
+import {
+  buildZipTree,
+  emptyZipTreeView,
+  flattenZipTree,
+  setZipTreeQuery,
+  toggleZipFolder,
+  zipFolderLabel,
+  type ZipEntry,
+} from "./zipTree.ts";
 
 const file = (path: string): ZipEntry => ({
   path,
@@ -24,7 +32,7 @@ describe("zipTree", () => {
     expect(tree[0]?.fileCount).toBe(2);
     expect(tree[2]?.label).toBe("top.txt");
 
-    const all = flattenZipTree(tree, new Set(), "");
+    const all = flattenZipTree(tree, emptyZipTreeView);
     expect(all.map((row) => row.node.path)).toEqual([
       "a/b/c",
       "a/b/c/data.csv",
@@ -34,7 +42,8 @@ describe("zipTree", () => {
       "top.txt",
     ]);
 
-    const collapsed = flattenZipTree(tree, new Set(["a/b/c"]), "");
+    const collapsedView = toggleZipFolder(emptyZipTreeView, "a/b/c");
+    const collapsed = flattenZipTree(tree, collapsedView);
     expect(collapsed.map((row) => row.node.path)).toEqual([
       "a/b/c",
       "docs",
@@ -42,7 +51,7 @@ describe("zipTree", () => {
       "top.txt",
     ]);
 
-    const filtered = flattenZipTree(tree, new Set(["a/b/c"]), "csv");
+    const filtered = flattenZipTree(tree, setZipTreeQuery(collapsedView, "csv"));
     expect(filtered.map((row) => row.node.path)).toEqual(["a/b/c", "a/b/c/data.csv"]);
 
     expect(zipFolderLabel("a/b/c/d")).toEqual({ prefix: "a/…/c/", name: "d" });
@@ -50,8 +59,7 @@ describe("zipTree", () => {
 
   it("matches accented paths from unaccented queries", () => {
     const tree = buildZipTree([file("Résumé.pdf"), file("notes.txt")]);
-    expect(flattenZipTree(tree, new Set(), "resume").map((row) => row.node.label)).toEqual([
-      "Résumé.pdf",
-    ]);
+    const rows = flattenZipTree(tree, setZipTreeQuery(emptyZipTreeView, "resume"));
+    expect(rows.map((row) => row.node.label)).toEqual(["Résumé.pdf"]);
   });
 });
