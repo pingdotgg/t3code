@@ -24,7 +24,7 @@ import {
   normalizeSelectionOptions,
   trimMessageText,
 } from "@t3tools/shared/model";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -36,6 +36,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -45,6 +46,8 @@ import {
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
+  moveComposerDraft,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -52,14 +55,23 @@ import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
+import {
+  moveReviewComments,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import {
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadShells,
+  projectHasThreadsAtom,
+} from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -230,6 +242,62 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
   );
 }
 
+/** Moves a removed checkout's unsent new chats, files included, to another checkout of its project. */
+export async function moveUnsentNewChats(
+  from: ScopedProjectRef,
+  to: ScopedProjectRef,
+): Promise<void> {
+  await restoreUnsentNewChats();
+  const readUnsent = () =>
+    Object.entries(appAtomRegistry.get(composerDraftsAtom)).flatMap(
+      ([key, { newChat, newChatPicks }]) =>
+        newChat?.environmentId === from.environmentId &&
+        newChat.projectId === from.projectId &&
+        !appAtomRegistry.get(creationStartedAtom(newChat))
+          ? [{ key, newChat, picks: newChatPicks ?? { attachments: [] } }]
+          : [],
+    );
+  // A send that fails puts its content back, so it moves only once settled.
+  await Promise.all(readUnsent().map(({ newChat }) => newChatSent(newChat.threadId)));
+
+  const sameMachine = to.environmentId === from.environmentId;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to.environmentId));
+  const models = buildModelOptions(config, null, to.projectId);
+  const unsent = readUnsent();
+  Atom.batch(() => {
+    for (const { key, newChat, picks } of unsent) {
+      const moved = {
+        ...newChat,
+        ...to,
+        // Another machine may lack the branch.
+        baseBranch: sameMachine ? newChat.baseBranch : null,
+        repositories: null,
+      };
+      if (sameMachine) {
+        setNewChatTarget(moved, picks);
+      } else {
+        const { modelSelection, attachments, ...rest } = picks;
+        const settings = {
+          ...rest,
+          ...(modelSelection && findModelOption(config, models, modelSelection)
+            ? { modelSelection }
+            : {}),
+        };
+        const movedKey = `${to.environmentId}:${newChat.threadId}`;
+        moveComposerDraft(key, movedKey);
+        moveDraftAttachments(key, movedKey, to.environmentId);
+        moveReviewComments(newChat, moved);
+        appAtomRegistry.set(composerSettingsAtom(moved), settings);
+        setNewChatTarget(moved, { ...settings, attachments });
+        forgetNewChatTarget(key);
+      }
+      if (appAtomRegistry.get(newChatDraftAtom)?.threadId === newChat.threadId) {
+        appAtomRegistry.set(newChatDraftAtom, moved);
+      }
+    }
+  });
+}
+
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();
@@ -360,14 +428,34 @@ export function defaultNewThreadRuntimeMode(
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
-export function defaultWorkspaceMode(
-  config: ServerConfig | null,
-  project: EnvironmentProject | null,
-): "local" | "worktree" {
-  return projectSettingsOf(config, project).defaultThreadEnvMode === "worktree"
-    ? "worktree"
-    : "local";
-}
+/** Where a project's new thread runs unless the draft picks: its first may stay in a new folder. */
+export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((projectId: ProjectId) =>
+    Atom.make((get) => {
+      const config = get(serverEnvironment.configValueAtom(environmentId));
+      const project = get(environmentProjects.projectAtom({ environmentId, projectId }));
+      const projectSettings = resolveProjectSettings(
+        config?.settings ?? DEFAULT_SERVER_SETTINGS,
+        projectId,
+        project,
+        null,
+      );
+      const modeWhen = (projectHasThreads: boolean) =>
+        resolveNewThreadEnvMode({
+          projectSettings,
+          workspaceRoot: project?.workspaceRoot ?? null,
+          newProjectsRoot: config?.newProjectsRoot,
+          projectHasThreads,
+        });
+      const first = modeWhen(false);
+      const later = modeWhen(true);
+      // Grouping every thread by project is only worth it when the answer depends on it.
+      return first !== later && get(projectHasThreadsAtom(environmentId)(projectId))
+        ? later
+        : first;
+    }).pipe(Atom.withLabel(`nitro:default-workspace-mode:${environmentId}:${projectId}`)),
+  ),
+);
 
 /**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
@@ -415,7 +503,8 @@ export async function startNewChat(input: {
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? (draft.workspaceMode ??
+      appAtomRegistry.get(defaultWorkspaceModeAtom(environmentId)(project.id)))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;

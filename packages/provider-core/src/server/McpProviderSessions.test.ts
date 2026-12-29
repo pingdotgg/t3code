@@ -114,6 +114,24 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     yield* sessions.clear(a);
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, []);
+
+    // A shared process unloads a thread but keeps its session cached.
+    yield* open(a);
+    const load = { ended: false };
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, load);
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, [a]);
+    load.ended = true;
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, []);
+
+    // The same failure from the next load holds the row again.
+    const earlier = { ended: false };
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, earlier);
+    earlier.ended = true;
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, { ended: false });
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, [a]);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

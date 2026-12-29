@@ -328,19 +328,31 @@ export function parseElicitationForm(
     }
   }
   const folded = new Set(companions.values());
-  const lone = keepMessage && parsedFields.length - folded.size === 1;
-  const intro = text(message);
+  const severalQuestions = fields.size - folded.size > 1;
+  const lone = keepMessage && !severalQuestions;
+  let messageShown = false;
   const questions: OrchestrationV2UserInputQuestion[] = [];
   for (const { id, property, options } of parsedFields) {
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
-    const header = text(property.title) ?? `Question ${questions.length + 1}`;
+    const title = text(property.title);
     const description = text(property.description);
-    const prompt =
-      lone && description !== undefined && intro !== undefined && intro !== description
-        ? `${intro} ${description}`
-        : (description ?? intro ?? header);
+    // The message introduces the whole form, so a title asks its own field and only the first
+    // field without a description also carries the message. It follows the title, since clients
+    // truncate or scroll long question text.
+    const titleAsks = severalQuestions && title !== undefined && description === undefined;
+    const intro = messageShown || text(message) === title ? undefined : text(message);
+    if (description === undefined) messageShown = true;
+    const header = titleAsks || title === undefined ? `Question ${questions.length + 1}` : title;
+    const prompt = titleAsks
+      ? [title, intro].filter((part) => part !== undefined).join("\n\n")
+      : lone &&
+          description !== undefined &&
+          text(message) !== undefined &&
+          text(message) !== description
+        ? `${text(message)} ${description}`
+        : (description ?? text(message) ?? header);
     questions.push({
       id,
       header,
