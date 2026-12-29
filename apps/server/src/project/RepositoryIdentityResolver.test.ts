@@ -437,18 +437,13 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect("resolves the web address of a fork's SSH origin independently", () =>
+  const checkSshOrigin = (upstream: string) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped();
       yield* git(cwd, ["init"]);
       yield* git(cwd, ["remote", "add", "origin", "git@forgejo.example.com:team/app.git"]);
-      yield* git(cwd, [
-        "remote",
-        "add",
-        "upstream",
-        "https://forgejo.example.com:3001/upstream/app.git",
-      ]);
+      yield* git(cwd, ["remote", "add", "upstream", `${upstream}.git`]);
       const resolver = yield* RepositoryIdentityResolver.make({
         refine: (identity) =>
           Effect.succeed({
@@ -456,13 +451,20 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
             webUrl:
               identity.locator.remoteName === "origin"
                 ? "https://forgejo.example.com:3000/team/app"
-                : "https://forgejo.example.com:3001/upstream/app",
+                : upstream,
           }),
       });
       const identity = yield* resolver.resolve(cwd);
       expect(identity?.origin?.webUrl).toBe("https://forgejo.example.com:3000/team/app");
-      expect(identity?.webUrl).toBe("https://forgejo.example.com:3001/upstream/app");
-    }).pipe(Effect.provide(ProcessRunner.layer)),
+      expect(identity?.webUrl).toBe(upstream);
+    }).pipe(Effect.provide(ProcessRunner.layer));
+
+  it.effect("resolves the web address of a fork's SSH origin independently", () =>
+    checkSshOrigin("https://forgejo.example.com:3001/upstream/app"),
+  );
+
+  it.effect("resolves an SSH origin even when the default-port upstream has the same key", () =>
+    checkSshOrigin("https://forgejo.example.com/team/app"),
   );
 
   it.effect("uses the fork as the identity when gh repo set-default points at it", () =>

@@ -267,9 +267,15 @@ function buildRepositoryOrigin(
   canonicalKey: string,
   selectedUrl: string,
 ): RepositoryIdentity["origin"] {
-  if (!originUrl) return undefined;
+  if (!originUrl || originUrl === selectedUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
-  if (originKey === canonicalKey && remoteWebPort(originUrl) === remoteWebPort(selectedUrl))
+  // A distinct SSH remote has no known web port until provider refinement.
+  if (
+    originKey === canonicalKey &&
+    !isSshRemoteUrl(originUrl) &&
+    !isSshRemoteUrl(selectedUrl) &&
+    remoteWebPort(originUrl) === remoteWebPort(selectedUrl)
+  )
     return undefined;
   const displayName = repositoryPathOf(originKey, originUrl);
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
