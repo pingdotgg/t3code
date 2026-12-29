@@ -3219,7 +3219,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const LIVE_NODES_INDEX = sql.literal("INDEXED BY orchestration_v2_projection_nodes_live_idx");
     // An item's attempt has the same root as its node, or is the item's own node. A step whose
     // node is gone (see StepRetention) belongs to its run's last attempt.
-    // Two lookups, because SQLite before 3.50 (Node 22.16) cannot order by an outer query's column.
+    // Two lookups, because one that prefers the matching attempt has to sort instead of using the index.
     const itemAttemptId = sql`COALESCE((
       SELECT attempt_id FROM orchestration_v2_projection_run_attempts
       WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
@@ -3282,14 +3282,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
       ELSE 0 END`;
 
-    // Start from the few owned provider threads; a thread can have a large settled node history.
+    // Start from the owned provider threads; a thread can have a large settled node history.
+    // OpenCode's owners are subagents, whose small index answers instead of the nodes.
     const nodesOwningProviderThreads = (threadId: ThreadId) => sql`
-      SELECT owner.node_id
+      SELECT owned.owner_node_id
       FROM orchestration_v2_projection_provider_threads AS owned
         INDEXED BY orchestration_v2_projection_provider_threads_owner_idx
-      CROSS JOIN orchestration_v2_projection_nodes AS owner
-        ON owner.node_id = owned.owner_node_id
-      WHERE owned.owner_node_id IS NOT NULL AND owner.thread_id = ${threadId}
+      WHERE owned.owner_node_id IS NOT NULL AND ${threadId} = COALESCE(
+        (
+          SELECT owner_task.thread_id FROM orchestration_v2_projection_subagents AS owner_task
+            INDEXED BY orchestration_v2_projection_subagents_id_thread_idx
+          WHERE owner_task.subagent_id = owned.owner_node_id
+        ),
+        (
+          SELECT owner.thread_id FROM orchestration_v2_projection_nodes AS owner
+          WHERE owner.node_id = owned.owner_node_id
+        )
+      )
     `;
 
     const keepRecordedRunField = (payload: Statement.Fragment, path: string) => sql`
@@ -4821,6 +4830,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly latest: number | null;
         readonly run_count: number;
         readonly can_fold: number;
+        readonly live_run_id: string | null;
         readonly item_count: number;
       }>`
                 ${eligible}, run_starts AS (
@@ -4900,7 +4910,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT 1 FROM run_sizes WHERE run_key <> ''
                       AND item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
                       AND ${runCanFold(sql`run_sizes.run_key`)}
-                  ) END AS can_fold
+                  ) END AS can_fold,
+                  CASE WHEN item_count > ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems} THEN (
+                    -- The oldest live run is the one at work; queued runs follow it.
+                    SELECT live.run_id FROM orchestration_v2_projection_runs AS live
+                    WHERE live.thread_id = ${threadId}
+                      AND live.status IN ('queued','preparing','starting','running','waiting')
+                      AND ${window.requiredRunId ?? null} IS NULL
+                      AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_run_attempts
+                        WHERE run_id = live.run_id AND status = 'superseded'
+                      )
+                    ORDER BY +live.ordinal ASC LIMIT 1
+                  ) END AS live_run_id
                 FROM boundary CROSS JOIN totals
               `;
       const boundary = anchors[0]!;
@@ -4928,18 +4950,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly ordinal: number | null;
         readonly long_turn: number;
       }>`
-                ${eligible}, live_run AS (
-                  -- The oldest live run is the one at work; queued runs follow it.
-                  SELECT live.run_id FROM orchestration_v2_projection_runs AS live
-                  WHERE live.thread_id = ${threadId}
-                    AND live.status IN ('queued','preparing','starting','running','waiting')
-                    AND ${window.requiredRunId ?? null} IS NULL
-                    AND NOT EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_run_attempts
-                      WHERE run_id = live.run_id AND status = 'superseded'
-                    )
-                  ORDER BY +live.ordinal ASC LIMIT 1
-                ), visible_tail AS (
+                ${eligible}, visible_tail AS (
                   SELECT ordinal FROM (
                     SELECT ordinal FROM eligible
                     WHERE ordinal >= ${boundary.ordinal}
@@ -4974,7 +4985,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     FROM orchestration_v2_projection_turn_items AS live_item
                     -- The unary plus keeps this on the run index, whose ordinal order ends
                     -- the walk at the limit.
-                    WHERE live_item.run_id = (SELECT run_id FROM live_run)
+                    WHERE live_item.run_id = ${boundary.live_run_id}
                       AND +live_item.thread_id = ${threadId}
                       AND live_item.ordinal >= ${boundary.ordinal}
                       AND live_item.ordinal <= COALESCE(
@@ -5058,10 +5069,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 END, tail.ordinal)) AS ordinal, (SELECT long_turn FROM turn) AS long_turn
                 FROM tail LEFT JOIN tail_runs
               `;
-      // Live rows can still affect the page size when nothing folds. Keep the tail check
-      // for large windows unless a negative or fractional LIMIT would disagree with tailRows.
+      // Without folds or a live run, visible_tail is a subset of window_items. The final
+      // query already counts the latest turn and limits rows in descending order.
       const tail =
         boundary.item_count > THREAD_HISTORY_PAGE_POLICY.maxTurnItems &&
+        (canFold || boundary.live_run_id !== null) &&
         Number.isSafeInteger(window.rowLimit) &&
         window.rowLimit >= 0
           ? (yield* tailWorkStart)[0]
@@ -9207,13 +9219,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT provider_thread_id FROM orchestration_v2_projection_provider_threads
                   WHERE thread_id = ${threadId}
                   UNION
-                  -- Start with non-null owners; a thread can have a large settled node history.
-                  SELECT owned.provider_thread_id
-                  FROM orchestration_v2_projection_provider_threads AS owned
+                  SELECT provider_thread_id FROM orchestration_v2_projection_provider_threads
                     INDEXED BY orchestration_v2_projection_provider_threads_owner_idx
-                  CROSS JOIN orchestration_v2_projection_nodes AS owner
-                    ON owner.node_id = owned.owner_node_id
-                  WHERE owned.owner_node_id IS NOT NULL AND owner.thread_id = ${threadId}
+                  WHERE owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                   UNION
                   SELECT provider_thread_id FROM orchestration_v2_projection_subagents
                   WHERE thread_id = ${threadId} AND provider_thread_id IS NOT NULL
