@@ -10,6 +10,8 @@ import {
   DesktopStepResult,
   TandemShowInput,
   TandemShowResult,
+  TandemListeningInput,
+  TandemListeningResult,
   TandemSpeakReplyInput,
   TandemSpeakReplyResult,
   TandemTaskAddInput,
@@ -103,6 +105,21 @@ const TandemSpeakReplyTool = Tool.make("tandem_speak_reply", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const TandemListeningTool = Tool.make("tandem_listening", {
+  description:
+    "Turn the Tandem pill's microphone off, or back on. Only when the user asks. The pill always shows when it listens.",
+  parameters: TandemListeningInput,
+  success: TandemListeningResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Mute or unmute Tandem")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
 const TandemUseThreadTool = Tool.make("tandem_use_thread", {
   description:
     "Send the user's next Tandem pill requests to a thread, until the pill closes. Only when the user asks. The thread it leaves keeps working.",
@@ -139,6 +156,7 @@ export const DesktopActToolkit = Toolkit.make(
   DesktopActTool,
   DesktopRememberTool,
   TandemSpeakReplyTool,
+  TandemListeningTool,
   TandemUseThreadTool,
 );
 

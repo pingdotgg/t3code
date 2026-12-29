@@ -1036,7 +1036,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     guard panel.isVisible else { return }
     layout()
     // An answer in the pill's line needs time to be read; a bare "Done" does not.
-    let answered = !["Done", "Stopped", "Failed", ""].contains(word)
+    let answered = !["Done", "Stopped", "Failed", "Mic off", ""].contains(word)
     if !composing && !listening && answer.isEmpty { fadeOut(after: answered ? 10 : 2.5) }
   }
 
@@ -1569,6 +1569,27 @@ final class Launcher: NSObject, NSTextViewDelegate {
           }
         })
     }
+  }
+
+  /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
+  /// whether it is listening now, or nil when the pill can't show it.
+  func setListening(_ on: Bool) -> Bool? {
+    switch ListeningChange.from(
+      listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
+    {
+    case .none: break
+    case .refuse: return nil
+    case .start:
+      toggleListening()
+      guard panel.isVisible else {
+        stopListening()
+        return nil
+      }
+    case .stop:
+      stopListening()
+      if !working { composing ? say("Mic off") : agentFinished("Mic off") }
+    }
+    return listening
   }
 
   private func stopListening() {

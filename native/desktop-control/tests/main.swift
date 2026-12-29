@@ -606,6 +606,16 @@ do {
     print("FAIL - tile hashes did not follow the change")
   }
 }
+if ListeningChange.from(listening: false, to: true, pillCanShow: false) == .refuse,
+  ListeningChange.from(listening: false, to: true, pillCanShow: true) == .start,
+  ListeningChange.from(listening: true, to: false, pillCanShow: false) == .stop,
+  ListeningChange.from(listening: true, to: true, pillCanShow: false) == .none
+{
+  print("ok - an agent can mute any time, but starts the microphone only where the pill shows")
+} else {
+  failures += 1
+  print("FAIL - listening changes")
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

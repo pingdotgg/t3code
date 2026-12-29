@@ -568,6 +568,13 @@ func handle(_ line: String) async {
       launcher.realtimeVoice = realtime
     }
     answer([:])
+  case "listening":
+    let on = request["on"] as? Bool ?? false
+    if let listening = onMain({ launcher.setListening(on) }) {
+      answer(["listening": listening])
+    } else {
+      answer([:])
+    }
   case "stream":
     let fps = min(max(request["fps"] as? Int ?? 0, 0), 2)
     frameStreamer.configure(fps: fps)

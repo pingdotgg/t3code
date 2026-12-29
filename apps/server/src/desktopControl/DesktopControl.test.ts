@@ -40,6 +40,8 @@ const called = (calls: Queue.Queue<string>, name: string): Effect.Effect<void> =
 
 const setup = (options: {
   readonly enabled?: boolean;
+  /** False while the pill can't be seen, as in Mission Control. */
+  readonly pillShows?: boolean;
   /** The pill's saved thread; share it between two layers to stand for a server restart. */
   readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
@@ -122,6 +124,7 @@ const setup = (options: {
     revises?: boolean;
     utterance?: DesktopControl.UtteranceRevision;
   }> = [];
+  const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
   const cursors: Array<{ style: string; color: string }> = [];
   const acks: Array<{ id: string; rev: number; outcome: DesktopControl.UtteranceAckOutcome }> = [];
@@ -169,6 +172,11 @@ const setup = (options: {
     reader: (input) =>
       Effect.sync(() => void readers.push(input)).pipe(Effect.andThen(call("reader"))),
     voice: (careful, realtime) => Effect.sync(() => void voices.push({ careful, realtime })),
+    listening: (on) =>
+      Effect.sync(() => {
+        if (on && options.pillShows === false) return undefined;
+        return (mic.on = on);
+      }),
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
@@ -267,6 +275,7 @@ const setup = (options: {
     answered,
     spoken,
     context,
+    mic,
     voices,
     cursors,
     acks,
@@ -1286,6 +1295,35 @@ describe("DesktopControl", () => {
       expect(yield* serve([{ kind: "closed" }, request])).toEqual({ launched: 1, sentTo: [] });
     }),
   );
+
+  it.effect("an agent can mute the pill, and unmute it unless the user stopped its turn", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { mic, layer } = setup({ stops, calls });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* desktop.setListening(true, thread)).toEqual({ listening: true });
+        expect(yield* desktop.setListening(false, thread)).toEqual({ listening: false });
+
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "interrupt");
+        const refused = yield* Effect.flip(desktop.setListening(true, thread));
+        expect(refused.message).toContain("stopped Tandem");
+        expect(mic.on).toBe(false);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("the microphone never goes on while the pill can't be seen", () => {
+    const { mic, layer } = setup({ pillShows: false });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const refused = yield* Effect.flip(desktop.setListening(true, thread));
+      expect(refused.message).toContain("can't be shown");
+      expect(mic.on).toBe(false);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("the pill moves to a chosen thread, even away from a busy one, and says so", () =>
     Effect.gen(function* () {

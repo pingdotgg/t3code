@@ -11,6 +11,7 @@ import {
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
   type TandemCursorStyle,
+  type TandemListeningResult,
   type TandemShowInput,
   type TandemShowResult,
   type TandemSpeakReplyInput,
@@ -380,6 +381,10 @@ export class MacHelper extends Context.Service<
       careful: boolean,
       realtime: boolean,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Turns the pill's microphone on or off; undefined when the pill can't be seen to turn it on. */
+    readonly listening: (
+      on: boolean,
+    ) => Effect.Effect<boolean | undefined, DesktopControlUnavailableError>;
     /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
     readonly cursor: (
       style: TandemCursorStyle,
@@ -940,6 +945,11 @@ export class DesktopControl extends Context.Service<
       input: TandemSpeakReplyInput,
       caller: Caller,
     ) => Effect.Effect<TandemSpeakReplyResult, DesktopControlError>;
+    /** Turns the pill's microphone on or off, always visibly. */
+    readonly setListening: (
+      on: boolean,
+      caller: Caller,
+    ) => Effect.Effect<TandemListeningResult, DesktopControlError>;
     /**
      * Makes a thread the one the pill talks to, until the pill closes. The thread it leaves keeps
      * working, so this also gets the pill away from a busy thread.
@@ -2306,6 +2316,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
+  const setListening = Effect.fn("DesktopControl.setListening")(function* (
+    on: boolean,
+    caller: Caller,
+  ) {
+    yield* admit(caller);
+    yield* ready;
+    const listening = yield* helper.listening(on);
+    if (listening === undefined) {
+      return yield* unavailable(
+        "The pill can't be shown right now, for example during Mission Control, and the microphone never goes on without it. Try again later, or ask the user to press the pill's microphone.",
+      );
+    }
+    yield* Effect.logInfo("tandem_listening", { threadId: caller.threadId, on, listening });
+    return { listening };
+  });
+
   const useThread = Effect.fn("DesktopControl.useThread")(function* (
     threadId: ThreadId | undefined,
   ) {
@@ -2333,6 +2359,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     act,
     extended,
     speakReply,
+    setListening,
     useThread,
     openLauncher,
     show: showAnswer,
@@ -2341,6 +2368,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
 const decodeAct = Schema.decodeUnknownEffect(HelperActOutput);
+const decodeListening = Schema.decodeUnknownEffect(
+  Schema.Struct({ listening: Schema.optional(Schema.Boolean) }),
+);
 const decodeCapture = Schema.decodeUnknownEffect(
   Schema.Struct({ data: Schema.String, capturedAt: Schema.optional(Schema.Number) }),
 );
@@ -2606,6 +2636,16 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ).pipe(Effect.flatMap(done));
   const voice = (careful: boolean, realtime: boolean) =>
     request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const listening = (on: boolean) =>
+    request({ op: "listening", on }, Duration.seconds(10)).pipe(
+      Effect.tap(done),
+      Effect.flatMap((value) =>
+        decodeListening(value).pipe(
+          Effect.map((decoded) => decoded.listening),
+          Effect.mapError(unreadable),
+        ),
+      ),
+    );
   const stream = (fps: number) =>
     request({ op: "stream", fps }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const cursor = (style: TandemCursorStyle, color: string) =>
@@ -2631,6 +2671,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     speak,
     reader,
     voice,
+    listening,
     cursor,
     ack,
   });
