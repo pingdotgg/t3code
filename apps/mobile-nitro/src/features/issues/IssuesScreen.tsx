@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
+  continuableIssuePages,
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   groupIssues,
@@ -273,9 +274,7 @@ function issueListModel(input: {
       (list.awaitingFirstAnswer && list.answers.length === 0) ||
       (input.returning && scopedCapable.length > 0 && scopedReachable.length === 0),
     moreFailure,
-    continuable: [...held.values()].some(
-      (page) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
-    ),
+    continuable: continuableIssuePages(held).length > 0,
   };
 }
 
@@ -378,9 +377,7 @@ export function IssuesScreen() {
       })),
     );
   });
-  const continuable = [...held].filter(
-    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
-  );
+  const continuable = continuableIssuePages(held);
 
   const loadMore = (retry: boolean) => {
     if (pagesState.loadingMore || continuable.length === 0) return;

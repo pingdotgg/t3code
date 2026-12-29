@@ -8,6 +8,7 @@ import {
   issueOrder,
   issueProjectChoiceKey,
   issueProjectChoices,
+  continuableIssuePages,
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
@@ -212,9 +213,7 @@ export function IssuesScreen(
   });
   const [loadingMore, setLoadingMore] = useState(false);
   const loading = useRef(false);
-  const continuable = [...held].filter(
-    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
-  );
+  const continuable = continuableIssuePages(held);
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const needsRetry = continuable.some(([, page]) => page.moreFailed);
   const loadMore = async (retry = false) => {

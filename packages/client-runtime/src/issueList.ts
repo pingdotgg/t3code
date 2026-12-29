@@ -96,6 +96,13 @@ export function holdIssuePages(
   return next;
 }
 
+/** The pages "Load more" can carry on; one being read again waits for its new cursors. */
+export function continuableIssuePages(held: ReadonlyMap<EnvironmentId, HeldIssuePage>) {
+  return [...held].filter(
+    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+  );
+}
+
 /** Applies settled continuations against the first pages available at the time of the write. */
 export function applyIssueContinuations(
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
