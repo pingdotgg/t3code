@@ -1,10 +1,12 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
@@ -37,6 +39,20 @@ export function collectInlineContextIds(prompt: string): string[] {
 
 export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
+}
+
+/** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
+export function draftPromptPreview(
+  prompt: string,
+  labelFor: Parameters<typeof replaceComposerContextReferences>[1],
+): string {
+  return (
+    assistantCitationsToPlainText(
+      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
+    )
+      .trim()
+      .split("\n", 1)[0] ?? ""
+  );
 }
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
@@ -118,10 +134,12 @@ export function appendInlineContextReference(
 
 export function removeInlineContextReference(
   prompt: string,
-  contextId: string,
+  contextId: string | ReadonlySet<string>,
 ): { prompt: string; cursor: number } {
-  const occurrences = collectComposerContextReferences(prompt).filter(
-    (candidate) => candidate.contextId === contextId,
+  const occurrences = collectComposerContextReferences(prompt).filter((candidate) =>
+    typeof contextId === "string"
+      ? candidate.contextId === contextId
+      : contextId.has(candidate.contextId),
   );
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;

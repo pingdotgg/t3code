@@ -114,4 +114,20 @@ describe("scheduledTaskDefaultModel", () => {
     expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
     expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
   });
+
+  it("keeps a hidden default saved as a custom model before the provider reports it", () => {
+    const customModels = ["gpt-team"];
+    const beforeRefresh = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId: codex, model: "gpt-team" },
+        providerModelPreferences: { [codex]: { hiddenModels: ["gpt-team"], modelOrder: [] } },
+        providerInstances: {
+          [codex]: { driver: "codex", enabled: true, config: { customModels } },
+        },
+      },
+      providers: [provider(codex, [{ slug: "gpt-other", isDefault: true }])],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(beforeRefresh, null)?.model).toBe("gpt-team");
+  });
 });
