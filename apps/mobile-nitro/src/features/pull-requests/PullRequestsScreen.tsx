@@ -286,8 +286,10 @@ export function PullRequestsScreen() {
     onChange: (next, reset) => {
       const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
-      // The native search field keeps its text; the list follows the rewritten query.
-      if (update.query !== query) setQuery(update.query);
+      if (update.query !== query) {
+        searchField.setText(update.query);
+        setQuery(update.query);
+      }
     },
     authors: shownFacets.authors,
     labels: shownFacets.labels,
@@ -315,7 +317,9 @@ export function PullRequestsScreen() {
           }
           onApply={(view) => {
             void listControls.applyView(view);
-            setQuery(view.query.trim());
+            const viewQuery = view.query.trim();
+            searchField.setText(viewQuery);
+            setQuery(viewQuery);
           }}
         />
       }
