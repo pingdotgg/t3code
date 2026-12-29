@@ -127,10 +127,13 @@ function notebookOutputText(
     }
     return plain;
   }
+  // Oversized LaTeX is left out instead of failing the preview.
+  const latex = notebookText(data["text/latex"]);
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      (latex.length > MAX_FALLBACK_TEXT ? undefined : data["text/latex"]) ??
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
