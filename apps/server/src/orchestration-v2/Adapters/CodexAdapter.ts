@@ -7116,7 +7116,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     updated.delete(context.nativeTurnId);
                     return updated;
                   });
-                  rosterReaders.delete(payload.threadId);
                   yield* publishAwaitedCommandRosters();
                   yield* clearImageWork(context);
                   yield* releaseSettledTurnIfIdle(context.nativeTurnId);

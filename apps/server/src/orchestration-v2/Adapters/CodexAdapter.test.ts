@@ -5918,14 +5918,16 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     { ends: "command" as const, sessionScoped: undefined },
     { ends: "command after a newer run" as const, sessionScoped: true },
     { ends: "stopped run" as const, sessionScoped: true },
+    { ends: "thread close" as const, sessionScoped: undefined },
   ])("delivers the roster clear to whoever can store it ($ends)", ({ ends, sessionScoped }) =>
     Effect.gen(function* () {
       const endTurn = yield* Deferred.make<void>();
-      const { thread, harness, released, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
-        `codex-bg-awaited-${ends.replaceAll(" ", "-")}`,
-        "4242",
-        endTurn,
-      );
+      const { thread, harness, controller, nativeThreadId, released, nextRosterEvent, mark } =
+        yield* openAwaitedCommandHarness(
+          `codex-bg-awaited-${ends.replaceAll(" ", "-")}`,
+          "4242",
+          endTurn,
+        );
       const turn = yield* thread.startTurn("Start bg.");
       yield* harness.awaitEventOf(
         "turn_item.updated",
@@ -5940,7 +5942,10 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         yield* Deferred.succeed(endTurn, undefined);
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         if (ends === "command after a newer run") yield* thread.turn("How is it going?");
-        yield* Deferred.succeed(released, undefined);
+        // Codex unloads an idle thread by killing its terminals, completing no items.
+        if (ends === "thread close")
+          yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+        else yield* Deferred.succeed(released, undefined);
       }
       const cleared = yield* nextRosterEvent();
       assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
