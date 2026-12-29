@@ -12,20 +12,21 @@ import { filterNewTaskBranches } from "../threads/new-task-context-presentation"
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  managedSettingReason,
-  planMobileScopedSettingsPatch,
-  uniformMobileSetting,
-} from "./settings-scoped-server";
+import { managedSettingReason, uniformMobileSetting } from "./settings-scoped-server";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useSettingsWriter } from "./useSettingsWriter";
 
 export function SettingsWorktreeBranchRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const { selectableProjectGroups, selectedProjectKey, selectProject, targets, canWriteSettings } =
-    useScopedSettingsTargets();
+  const {
+    selectableProjectGroups,
+    selectedProjectKey,
+    selectProject,
+    targets,
+    canWriteSettings,
+    write,
+  } = useScopedSettingsTargets();
   const group = selectableProjectGroups.find((candidate) => candidate.key === selectedProjectKey);
   const members = group?.members.map((member) => member.project) ?? [];
   const first = targets[0];
@@ -34,7 +35,6 @@ export function SettingsWorktreeBranchRouteScreen() {
       candidate.environmentId === first?.environment.environmentId &&
       candidate.id === first.projectId,
   );
-  const write = useSettingsWriter();
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const debounced = useDebouncedValue(query, 150);
@@ -77,10 +77,7 @@ export function SettingsWorktreeBranchRouteScreen() {
   const choose = (branch: string | null) => {
     if (disabled) return;
     setSaving(true);
-    const writes = planMobileScopedSettingsPatch(targets, true, {
-      defaultWorktreeBaseBranch: branch,
-    });
-    void write(targets, writes).then((saved) => {
+    void write({ defaultWorktreeBaseBranch: branch }, targets).then((saved) => {
       setSaving(false);
       if (saved && navigation.isFocused()) navigation.goBack();
     });

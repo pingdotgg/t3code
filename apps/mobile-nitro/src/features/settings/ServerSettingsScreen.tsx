@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -19,6 +20,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
@@ -54,6 +56,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { BranchPickerScreen } from "../newChat/NewChatBranchScreen.tsx";
+import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import {
   ChoiceMenuRow,
   ChoiceRow,
@@ -80,9 +83,15 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
+import { VersionControlSection } from "./VersionControlSection.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
-import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { SettingSwitch } from "./SettingSwitch.tsx";
+import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
+import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
+import { IssueTrackerList } from "./IssueTrackerList.tsx";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts.ts";
 import {
   BRANCH_NAMING_CHOICES,
@@ -111,7 +120,15 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "textGenerationModelSelection",
     "threadTitleInstructions",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": [
+    "sourceControlWritingStyle",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "removeAgentCreditsOnMerge",
+    "defaultAutoPull",
+  ],
   worktrees: [
     "defaultWorktreeBaseBranch",
     "worktreeCleanup",
@@ -208,6 +225,17 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
 ];
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
+/** "last" reuses the method last picked on the device. */
+const MERGE_METHOD_CHOICES: ReadonlyArray<{
+  readonly id: PullRequestMergeMethod | "last";
+  readonly title: string | Msg;
+}> = [
+  { id: "last", title: msg("Last selected") },
+  { id: "merge", title: MERGE_METHOD_LABELS.merge },
+  { id: "squash", title: MERGE_METHOD_LABELS.squash },
+  { id: "rebase", title: MERGE_METHOD_LABELS.rebase },
+];
 
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
@@ -317,6 +345,7 @@ function ServerSettingsDetail({
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
   const targets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
+  const settingsPage = useScopedSettingsTargets();
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
     .join(",");
@@ -346,17 +375,17 @@ function ServerSettingsDetail({
     page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   /** Resolves whether everything saved. */
   const executeWrites = async (
-    writes: ReadonlyArray<{
+    plan: (current: typeof targets) => ReadonlyArray<{
       readonly environmentId: EnvironmentId;
       readonly patch: ServerSettingsPatch;
     }>,
     after?: () => void,
   ): Promise<boolean> => {
-    if (writes.length === 0) return true;
+    if (plan(targets).length === 0) return true;
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    const failure = await saveSettingsWrites(targets, writes);
+    const failure = await saveSettingsWrites(targets, plan);
     writeInFlight.current = false;
     setPendingTargets(null);
     setPendingWrites((count) => count - 1);
@@ -391,12 +420,13 @@ function ServerSettingsDetail({
     ) {
       return false;
     }
-    const writes = planServerSettingsWrites(
-      keeps === undefined ? targets : targets.filter((target) => !keeps(target)),
-      projectSelected,
-      patch,
-    );
-    return executeWrites(writes, () => {
+    const plan = (current: typeof targets) =>
+      planServerSettingsWrites(
+        keeps === undefined ? current : current.filter((target) => !keeps(target)),
+        projectSelected,
+        patch,
+      );
+    return executeWrites(plan, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) {
@@ -427,7 +457,9 @@ function ServerSettingsDetail({
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
     texts.discard();
-    void executeWrites(planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]), () => {
+    const plan = (current: typeof targets) =>
+      planMobileScopedSettingsClear(current, PAGE_PROJECT_KEYS[page]);
+    void executeWrites(plan, () => {
       queuedPatch.current?.settle(false);
       queuedPatch.current = null;
     });
@@ -565,6 +597,8 @@ function ServerSettingsDetail({
     ),
   ];
 
+  const mergeMethod = settingsPage.availability(["pullRequestMergeMethod"]);
+
   const hasProjectOverrides =
     projectSelected &&
     targets.some((target) =>
@@ -686,7 +720,6 @@ function ServerSettingsDetail({
     />
   );
 
-  const firstTarget = selectedTargets[0] ?? null;
   const inactiveDays = autoSettleTargets.flatMap(
     ({ settings }) => settings.sidebarAutoSettleAfterDays ?? [],
   );
@@ -983,7 +1016,7 @@ function ServerSettingsDetail({
                           disabled={
                             pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
                           }
-                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                          onPress={() => executeWrites(() => revokeToolApprovalWrites([entry]))}
                         />
                       }
                     />
@@ -1000,7 +1033,7 @@ function ServerSettingsDetail({
                     readEnvironmentScope(environmentId, AuthSettingsWriteScope),
                   )
                 }
-                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+                onPress={() => executeWrites(() => revokeToolApprovalWrites(rememberedApprovals))}
               />
             ) : null}
           </GroupedSection>
@@ -1008,36 +1041,71 @@ function ServerSettingsDetail({
 
         {page === "source-control" ? (
           <>
-            {!projectSelected && firstTarget !== null ? (
-              <SourceControlSections target={firstTarget} canWrite={canWrite} />
+            {projectSelected ? null : <SourceControlProviderList environments={selectedTargets} />}
+            {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
+            {projectSelected ? (
+              <ProjectAccountSection
+                targets={targets}
+                disabled={!canWrite || managed("sourceControlHosts") !== undefined}
+              />
             ) : null}
-            <GroupedSection title={m(msg("Pull requests"))}>
-              {toggle(
-                "removeAgentCreditsOnMerge",
-                m(msg("Remove agent credits when merging")),
-                m(
-                  msg(
-                    "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
-                  ),
-                ),
-              )}
+            <SourceControlWritingSections
+              disabledFor={(key) => settingsPage.availability([key]).disabled}
+              lockNote={(...keys) => settingsPage.availability(keys).note}
+              page={settingsPage}
+            />
+            <GroupedSection
+              separated
+              title={m(msg("Merging"))}
+              footer={
+                mergeMethod.note ??
+                m(msg("Human co-authors stay. Merge queues and stack merges keep the credits."))
+              }
+            >
+              <ChoiceMenuRow
+                icon="arrow.triangle.merge"
+                label={m(msg({ context: "how a pull request is merged" })`Method`)}
+                options={MERGE_METHOD_CHOICES}
+                selected={
+                  scopedSettingsAreMixed(mergeMethod.targets, ["pullRequestMergeMethod"])
+                    ? null
+                    : (mergeMethod.targets[0]?.settings.pullRequestMergeMethod ?? "last")
+                }
+                unselected={m(msg({ context: "values differ across targets" })`Mixed`)}
+                disabled={mergeMethod.disabled}
+                onSelect={(id) =>
+                  void settingsPage.write({ pullRequestMergeMethod: id === "last" ? null : id })
+                }
+              />
+              <SettingSwitch
+                page={settingsPage}
+                setting="removeAgentCreditsOnMerge"
+                icon="person.fill.xmark"
+                title={m(msg("Remove agent credits"))}
+                description={m(msg("When merging pull requests"))}
+              />
             </GroupedSection>
             <GroupedSection title={m(msg("Default branch"))}>
-              {toggle(
-                "defaultAutoPull",
-                m(msg("Automatically pull")),
-                m(msg("Keep the default branch current when there are no local changes.")),
-              )}
+              <SettingSwitch
+                page={settingsPage}
+                setting="defaultAutoPull"
+                icon="arrow.down.circle"
+                title={m(msg("Automatically pull"))}
+                description={m(msg("Only without local changes"))}
+              />
             </GroupedSection>
-            <GroupedSection title={m(msg("Clones"))}>
-              {toggle(
-                "ghqCloneLayout",
-                m(msg("Clone into host folders")),
-                m(
-                  msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
-                ),
-              )}
-            </GroupedSection>
+            {projectSelected ? null : (
+              <GroupedSection title={m(msg("Clones"))}>
+                <SettingSwitch
+                  page={settingsPage}
+                  setting="ghqCloneLayout"
+                  icon="folder"
+                  title={m(msg("Clone into host folders"))}
+                  description={m(msg`Like ${{ path: "github.com/owner/repo" }}`)}
+                />
+              </GroupedSection>
+            )}
+            {projectSelected ? null : <VersionControlSection environments={selectedTargets} />}
           </>
         ) : null}
 
