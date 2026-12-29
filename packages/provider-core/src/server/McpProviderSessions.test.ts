@@ -34,13 +34,183 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
         },
       });
     }
-    yield* sessions.reportStartup(a, instance, name, { canDisable: true });
-    yield* sessions.reportStartup(b, instance, name, null);
+    yield* sessions.reportStartup(a, instance, name, { canDisable: true }, { everyProject: true });
+    yield* sessions.reportStartup(b, instance, name, null, { everyProject: true });
     assert.deepEqual(
       (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
       [["project", ProjectId.make("project-a")]],
     );
     yield* sessions.reportStartup(a, instance, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+
+    // Global agent-defined servers share one row across projects without crossing project-scoped homonyms.
+    const c = ThreadId.make("c");
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: c,
+      providerSessionId: c,
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-c"), servers: new Set() },
+    });
+    const shared = "shared-user-mcp";
+    yield* sessions.reportStartup(
+      a,
+      instance,
+      shared,
+      { canDisable: true },
+      { everyProject: true },
+    );
+    yield* sessions.reportStartup(
+      b,
+      instance,
+      shared,
+      { canDisable: true },
+      { everyProject: true },
+    );
+    const projOnly = "project-homonym";
+    yield* sessions.reportStartup(a, instance, projOnly, { canDisable: true });
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ name: n, definedBy, projectId }) => [
+        n,
+        definedBy,
+        projectId,
+      ]),
+      [
+        [shared, "agent", null],
+        [projOnly, "agent", ProjectId.make("project-a")],
+      ],
+    );
+    // While failing threads stay loaded, another project's healthy report keeps the global row.
+    yield* sessions.reportStartup(c, instance, shared, null, { everyProject: true });
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ name: n, definedBy, projectId }) => [
+        n,
+        definedBy,
+        projectId,
+      ]),
+      [
+        [shared, "agent", null],
+        [projOnly, "agent", ProjectId.make("project-a")],
+      ],
+    );
+    // Once failing threads unload, a project-scoped homonym cannot clear the global row,
+    // and a healthy global report from project-c clears only the global row, not project-a's homonym.
+    yield* sessions.clear(a);
+    yield* sessions.clear(b);
+    yield* sessions.reportStartup(c, instance, shared, null);
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ name: n, definedBy, projectId }) => [
+        n,
+        definedBy,
+        projectId,
+      ]),
+      [
+        [shared, "agent", null],
+        [projOnly, "agent", ProjectId.make("project-a")],
+      ],
+    );
+    yield* sessions.reportStartup(c, instance, shared, null, { everyProject: true });
+    yield* sessions.reportStartup(c, instance, projOnly, null, { everyProject: true });
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ name: n, definedBy, projectId }) => [
+        n,
+        definedBy,
+        projectId,
+      ]),
+      [[projOnly, "agent", ProjectId.make("project-a")]],
+    );
+
+    // Moving a failing server across scopes clears the old scope:
+    // 1) local -> user still failing on another thread in project-a replaces the project row, then clears on recovery.
+    const a2 = ThreadId.make("a2");
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: a2,
+      providerSessionId: a2,
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-a"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(
+      a2,
+      instance,
+      projOnly,
+      { canDisable: true },
+      { everyProject: true },
+    );
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ name: n, definedBy, projectId }) => [
+        n,
+        definedBy,
+        projectId,
+      ]),
+      [[projOnly, "agent", null]],
+    );
+    yield* sessions.clear(a2);
+    yield* sessions.reportStartup(c, instance, projOnly, null, { everyProject: true });
+    assert.deepEqual(yield* sessions.startupFailures, []);
+
+    // 2) local -> user recovered directly by another thread in project-a.
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: a,
+      providerSessionId: ThreadId.make("a-local-again"),
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-a"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(a, instance, projOnly, { canDisable: true });
+    yield* sessions.clear(a);
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: a2,
+      providerSessionId: ThreadId.make("a2-recover"),
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-a"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(a2, instance, projOnly, null, { everyProject: true });
+    assert.deepEqual(yield* sessions.startupFailures, []);
+
+    // 3) user -> local recovered on the same reopened thread.
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: a,
+      providerSessionId: ThreadId.make("a-reopen"),
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-a"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(
+      a,
+      instance,
+      shared,
+      { canDisable: true },
+      { everyProject: true },
+    );
+    yield* sessions.clear(a);
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: a,
+      providerSessionId: ThreadId.make("a-reopen-2"),
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-a"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(a, instance, shared, null);
     assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
@@ -118,7 +288,7 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     // A shared process unloads a thread but keeps its session cached.
     yield* open(a);
     const load = { ended: false };
-    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, load);
+    yield* sessions.reportStartup(a, instance, name, signIn(a), { load });
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, [a]);
     load.ended = true;
@@ -127,9 +297,9 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
 
     // The same failure from the next load holds the row again.
     const earlier = { ended: false };
-    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, earlier);
+    yield* sessions.reportStartup(a, instance, name, signIn(a), { load: earlier });
     earlier.ended = true;
-    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, { ended: false });
+    yield* sessions.reportStartup(a, instance, name, signIn(a), { load: { ended: false } });
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, [a]);
   }).pipe(Effect.provide(McpProviderSessions.layer)),

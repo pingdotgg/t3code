@@ -29,6 +29,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -6749,6 +6750,127 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               counts.push((yield* sessions.startupFailures).length);
             }
             assert.deepEqual(counts, [1, 1, 0, 1]);
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
+        // User/managed agent servers share one environment-wide failure across projects and clear on init or status
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const misc = ProjectId.make("project-misc");
+            const skills = ProjectId.make("project-skills");
+            const other = ProjectId.make("project-other");
+
+            const hMisc = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-misc"),
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([
+                    { name: "user-docs", status: "failed", scope: "user", source: "user" },
+                    { name: "corp-managed", status: "failed", scope: "managed", source: "managed" },
+                    { name: "repo-tool", status: "failed", scope: "project", source: "project" },
+                    { name: "legacy-tool", status: "failed", scope: "user" },
+                    { name: "plugin-tool", status: "failed", scope: "project", source: "plugin" },
+                  ]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(hMisc.threadId, { mcpProject: { id: misc, servers: new Set() } }),
+            );
+            yield* hMisc.startTurn("One");
+            yield* hMisc.claude.emitAndWait(
+              F.init({
+                mcp_servers: [
+                  { name: "user-docs", status: "failed", source: "user" },
+                  { name: "corp-managed", status: "failed", source: "managed" },
+                  { name: "repo-tool", status: "failed", source: "project" },
+                  { name: "legacy-tool", status: "failed" },
+                  { name: "plugin-tool", status: "failed", source: "plugin" },
+                ],
+              }),
+            );
+            yield* hMisc.finishTurn();
+
+            const hSkills = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-skills"),
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([
+                    { name: "user-docs", status: "failed", scope: "user", source: "user" },
+                  ]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(hSkills.threadId, { mcpProject: { id: skills, servers: new Set() } }),
+            );
+            yield* hSkills.startTurn("Two");
+            yield* hSkills.claude.emitAndWait(
+              F.init({
+                mcp_servers: [{ name: "user-docs", status: "failed", source: "user" }],
+              }),
+            );
+            yield* hSkills.finishTurn();
+
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, definedBy, projectId }) => [
+                name,
+                definedBy,
+                projectId,
+              ]),
+              [
+                ["user-docs", "agent", null],
+                ["corp-managed", "agent", null],
+                ["repo-tool", "agent", misc],
+                ["legacy-tool", "agent", misc],
+                ["plugin-tool", "agent", misc],
+              ],
+            );
+
+            // Once both failing threads unload, a healthy init (user) or settled mcpServerStatus (managed)
+            // from any project clears only the global rows.
+            yield* sessions.clear(hMisc.threadId);
+            yield* sessions.clear(hSkills.threadId);
+            const hOther = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-other"),
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([
+                    {
+                      name: "corp-managed",
+                      status: "connected",
+                      scope: "managed",
+                      source: "managed",
+                    },
+                  ]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(hOther.threadId, { mcpProject: { id: other, servers: new Set() } }),
+            );
+            yield* hOther.startTurn("Three");
+            yield* hOther.claude.emitAndWait(
+              F.init({
+                mcp_servers: [
+                  { name: "user-docs", status: "connected", source: "user" },
+                  { name: "corp-managed", status: "pending", source: "managed" },
+                  { name: "repo-tool", status: "connected", source: "project" },
+                  { name: "legacy-tool", status: "connected" },
+                  { name: "plugin-tool", status: "connected", source: "plugin" },
+                ],
+              }),
+            );
+            yield* hOther.finishTurn();
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, projectId }) => [name, projectId]),
+              [
+                ["repo-tool", misc],
+                ["legacy-tool", misc],
+                ["plugin-tool", misc],
+              ],
+            );
           }),
         ).pipe(Effect.provide(layerAdapterTest));
       }),

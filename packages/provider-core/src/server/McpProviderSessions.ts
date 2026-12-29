@@ -110,6 +110,13 @@ export interface StartupLoad {
   ended: boolean;
 }
 
+export interface StartupReportOptions {
+  readonly settings?: ServerSettings | undefined;
+  readonly load?: Readonly<StartupLoad> | undefined;
+  /** Agent-defined server loaded from a user/machine scope shared across all projects. */
+  readonly everyProject?: boolean | undefined;
+}
+
 interface WaitingThread {
   readonly status: StartupStatus;
   readonly load: Readonly<StartupLoad> | undefined;
@@ -141,8 +148,7 @@ export class McpProviderSessions extends Context.Service<
       instanceId: ProviderInstanceId,
       name: string,
       failure: StartupStatus | null,
-      settings?: ServerSettings,
-      load?: Readonly<StartupLoad>,
+      options?: StartupReportOptions,
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
@@ -409,8 +415,9 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status, settings, load) {
+      function* (threadId, instanceId, name, status, options) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
+        const { settings, load, everyProject } = options ?? {};
         const { sessions } = yield* Ref.get(store);
         const session = sessions.get(threadId);
         if (session?.subagent) return;
@@ -426,18 +433,50 @@ const make = Effect.gen(function* () {
           !stillLoads(settings, session?.mcpProject, name, definedBy)
         )
           return;
-        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        const sessionProjectId = session?.mcpProject?.id ?? null;
+        const projectId =
+          definedBy === "settings" || (definedBy === "agent" && everyProject === true)
+            ? null
+            : sessionProjectId;
         yield* SubscriptionRef.updateSome(failures, (current) => {
           if (load?.ended) return Option.none();
-          const index = current.findIndex(
+          let changed = false;
+          const cleaned =
+            definedBy !== "agent"
+              ? current
+              : current.flatMap((entry) => {
+                  if (
+                    entry.instanceId !== instanceId ||
+                    entry.name !== name ||
+                    entry.definedBy !== "agent" ||
+                    entry.projectId === projectId
+                  )
+                    return [entry];
+                  const otherWaiting = waitingThreads.get(entry);
+                  if (otherWaiting === undefined) return [entry];
+                  const hadThread = otherWaiting.threads.delete(threadId);
+                  // Same project, other scope: stale unless its thread is still loaded (worktrees can differ).
+                  if (!hadThread && entry.projectId !== sessionProjectId) return [entry];
+                  const otherShownStays =
+                    otherWaiting.shownBy !== threadId &&
+                    otherWaiting.shownBy !== undefined &&
+                    isLoaded(otherWaiting.shownBy, otherWaiting, instanceId, sessions);
+                  if (otherShownStays) return [entry];
+                  const updated = shownFailure(entry, otherWaiting, sessions);
+                  if (updated !== entry) changed = true;
+                  return updated === undefined ? [] : [updated];
+                });
+          const index = cleaned.findIndex(
             (entry) =>
               entry.instanceId === instanceId &&
               entry.name === name &&
               entry.definedBy === definedBy &&
               entry.projectId === projectId,
           );
-          const row = current[index];
-          if (row === undefined && status === null) return Option.none();
+          const row = cleaned[index];
+          if (row === undefined && status === null) {
+            return changed ? Option.some(cleaned) : Option.none();
+          }
           const waiting: WaitingThreads = (row && waitingThreads.get(row)) ?? {
             threads: new Map(),
           };
@@ -450,9 +489,11 @@ const make = Effect.gen(function* () {
           const previous = waiting.threads.get(threadId);
           if (status === null) {
             waiting.threads.delete(threadId);
-            if (shownStays) return Option.none();
+            if (shownStays) return changed ? Option.some(cleaned) : Option.none();
           } else if (previous?.load === load && sameStatus(previous?.status, status)) {
-            if (shownStays || waiting.shownBy === threadId) return Option.none();
+            if (shownStays || waiting.shownBy === threadId) {
+              return changed ? Option.some(cleaned) : Option.none();
+            }
           } else {
             waiting.threads.delete(threadId);
             waiting.threads.set(threadId, { status, load });
@@ -463,9 +504,9 @@ const make = Effect.gen(function* () {
             sessions,
             threadId,
           );
-          if (next === row) return Option.none();
-          if (next === undefined) return Option.some(current.toSpliced(index, 1));
-          return Option.some(row === undefined ? [...current, next] : current.with(index, next));
+          if (next === row) return changed ? Option.some(cleaned) : Option.none();
+          if (next === undefined) return Option.some(cleaned.toSpliced(index, 1));
+          return Option.some(row === undefined ? [...cleaned, next] : cleaned.with(index, next));
         });
       },
     ),
