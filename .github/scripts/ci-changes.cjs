@@ -100,6 +100,7 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/oxlint-plugin-t3code",
   "@t3tools/provider-acp",
   "@t3tools/provider-acp-registry",
+  "@t3tools/provider-copilot",
   "@t3tools/provider-core",
   "@t3tools/provider-cursor",
   "@t3tools/provider-fx",

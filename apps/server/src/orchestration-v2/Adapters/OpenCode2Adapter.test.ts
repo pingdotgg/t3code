@@ -37,6 +37,10 @@ import {
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
@@ -44,12 +48,14 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
@@ -606,8 +612,9 @@ const toolOk = (
   content: ReadonlyArray<Record<string, unknown>>,
   metadata: Record<string, unknown> = {},
   executed = false,
+  sid = SESSION,
 ) => {
-  const t = toolOf(SESSION, id);
+  const t = toolOf(sid, id);
   return [
     ev("session.tool.input.started", { ...t, name }),
     ev("session.tool.called", { ...t, name, input, executed }),
@@ -3321,6 +3328,121 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each(["exited", "dropped"] as const)(
+    "reports a background command lost with the OpenCode server only if it exited: %s",
+    (server) =>
+      Effect.gen(function* () {
+        const id = "sh_lost";
+        const gate = makeProviderReplayGate(["server-gone"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...emptyShells,
+            ...req(
+              "shell.get",
+              { id },
+              { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+            ),
+            ...(server === "exited" ? activeSeq() : []),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            execOk(),
+          ],
+          {
+            version: "2.2.1",
+            replayGate: gate,
+            ...(server === "dropped" ? { processExit: Effect.never } : {}),
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        yield* session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: [id],
+          awaited: true,
+        });
+        gate.release("server-gone");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        assert.deepEqual(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) =>
+              e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true]),
+            ),
+          server === "exited" ? [[threadId, id, true]] : [],
+        );
+      }),
+  );
+
+  it.effect("keeps a thread loaded until its lost background command is reported", () =>
+    Effect.gen(function* () {
+      const id = "sh_lost";
+      const attempts = yield* Queue.unbounded<void>();
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("", 0),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...emptyShells,
+          ...req(
+            "shell.get",
+            { id },
+            { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+          ),
+          ...req("session.active", undefined, { status: 503, body: { message: "Recovering" } }),
+          ...activeSeq(),
+        ],
+        {
+          version: "2.2.1",
+          beforeResponse: (p) =>
+            p === "/api/session/active"
+              ? Queue.offer(attempts, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      yield* Queue.take(attempts);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const providerThread = thread.currentProviderThread();
+      yield* Queue.take(attempts);
+      assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      yield* session.unloadThread!({ providerThread });
+      yield* TestClock.adjust("30 seconds");
+      const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
+      assert.deepEqual(
+        lost.tasks.map((task) => task.taskId),
+        [id],
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+    }),
+  );
+
   it.effect("reports no lost subagent when only the event stream dropped", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
@@ -3464,6 +3586,48 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { terminal } = yield* thread.turn(text, {
         inlineContextLength: text.length - userText.length,
       });
+      assert.equal(terminal.status, "completed");
+      assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
+    }),
+  );
+
+  it.effect("[#67446] loads the $skill a citation's comment names, not one in the cited text", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+      const { thread } = yield* openResumed(
+        [
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp([skill("greet"), skill("review")]),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const cited = "My attempt to invoke $greet was blocked.";
+      const text = expandAssistantCitationsForProvider(
+        serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("environment:cited"),
+          threadId,
+          messageId: MessageId.make("message:cited"),
+          text: cited,
+          start: 0,
+          end: cited.length,
+          prefix: "",
+          suffix: "",
+          comment: "$review why",
+        }),
+      );
+      const { terminal } = yield* thread.turn(text);
       assert.equal(terminal.status, "completed");
       assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
     }),
@@ -5490,6 +5654,55 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #67454
+  it.effect("does not count host sleep toward the retry budget", () =>
+    Effect.gen(function* () {
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const tickMs = 30_000;
+        const asleep = Array.from(
+          { length: PROVIDER_RETRY_BUDGET_MS / tickMs + 4 },
+          (_, index) => `asleep ${index}`,
+        );
+        const gate = makeProviderReplayGate([...asleep, "next attempt"]);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            retryEv(2, 5_000, { type: "provider.transport", message: "Can't reach the provider." }),
+            ...asleep.map((label) => ev("server.heartbeat", {}, label)),
+            ev(
+              "session.text.ended",
+              { sessionID: SESSION, assistantMessageID: ASSISTANT, ordinal: 0, text: "DONE" },
+              "next attempt",
+            ),
+            execOk(),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        yield* awake.close;
+        // Heartbeats only keep the replayed event stream from reconnecting.
+        for (const [index, label] of asleep.entries()) {
+          yield* TestClock.adjust(tickMs);
+          gate.release(label);
+          yield* Effect.promise(() => gate.waitForReached(asleep[index + 1] ?? "next attempt"));
+        }
+        yield* awake.open;
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(harness.terminals(), 0, "the turn ended on wake");
+        gate.release("next attempt");
+        assert.deepInclude(yield* turn.awaitTerminal(), { status: "completed", failure: null });
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
+    }),
+  );
+
   it.effect("keeps a turn through an announced wait past the retry budget and a recovery", () =>
     Effect.gen(function* () {
       const error = { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 };
@@ -5730,13 +5943,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("clears a subagent lost with the server before its parent's turn ends", () =>
+  it.effect("clears work lost with the server before the turn ends, then reports it once", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        ...launchedAndRunning.slice(promptSeq().length),
-        ...reconnected({}, undefined, { content: [], finish: undefined }),
-      ]);
+      const launchShell = (id: string, sid: string) => [
+        ...toolOk(
+          `call-${id}`,
+          "shell",
+          { command: "sleep 600", background: true },
+          [{ type: "text", text: "Launched" }],
+          { shellID: id },
+          false,
+          sid,
+        ),
+        ...shellOut("", 0),
+      ];
+      const shellGone = (id: string) =>
+        req(
+          "shell.get",
+          { id },
+          { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+        );
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          ...launchShell("sh_root", SESSION),
+          ...launchShell("sh_child", CHILD),
+          ...reconnected(
+            {},
+            undefined,
+            { content: [], finish: undefined },
+            [],
+            // One inventory for the thread, then one for its subagent.
+            [...emptyShells, ...shellGone("sh_root"), ...shellGone("sh_child"), ...emptyShells],
+          ),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { version: "2.2.1" },
+      );
       assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
       // A run stops reading provider events at an interrupted terminal, so later updates are lost.
       const events = harness.events();
@@ -5756,10 +6002,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         .at(-1);
       assert.equal(lost?.status, "interrupted");
       assert.include(lost?.result ?? "", "lost its connection to OpenCode");
+      // The next turn reads events only after recovery ends, so a second report would show.
       yield* harness.awaitEventOf("background_work.lost", () => true);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.deepEqual(
-        harness.eventsOf("background_work.lost").map((e) => e.tasks.map((task) => task.taskId)),
-        [["call-background"]],
+        harness
+          .events()
+          .flatMap((e, index) =>
+            e.type === "background_work.lost"
+              ? [[index > end, e.threadId, e.tasks.map((task) => [task.taskId, task.parentTaskId])]]
+              : [],
+          ),
+        [
+          [
+            true,
+            threadId,
+            [
+              ["call-background", undefined],
+              ["sh_root", undefined],
+              ["sh_child", "call-background"],
+            ],
+          ],
+        ],
       );
     }),
   );

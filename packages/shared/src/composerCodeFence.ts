@@ -15,6 +15,11 @@ export function isClosingFence(line: string, fence: string): boolean {
   return run[0] === fence[0] && run.length >= fence.length;
 }
 
+export function nextCodeFence(line: string, fence: string | undefined): string | undefined {
+  if (!fence) return parseOpeningFence(line)?.fence;
+  return isClosingFence(line, fence) ? undefined : fence;
+}
+
 /** The code blocks the composer draws: fences at the start of a line, closed or not. */
 export function composerCodeBlockRanges(text: string) {
   const ranges: Array<{ start: number; end: number }> = [];
