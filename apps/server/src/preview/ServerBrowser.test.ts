@@ -3306,6 +3306,27 @@ it.effect("only the controlling viewer's copy and cut keys reach its clipboard",
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("text a page copies on the controlling viewer's click reaches only that viewer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const watcher = yield* browser.attachViewer(viewerInput(tabId, false));
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const click = { type: "mouse", x: 10, y: 10, button: "left", clickCount: 1 };
+      yield* viewer.input({ ...click, action: "down", buttons: 1 });
+      pageCopy = "site copy";
+      yield* viewer.input({ ...click, action: "up", buttons: 0 });
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({ text: "site copy" }),
+      );
+      expect(yield* Queue.clear(watcher.output)).not.toContainEqual(
+        expect.objectContaining({ text: "site copy" }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a page download is saved, offered to the controller, and listed for the agent", () =>
   Effect.scoped(
     Effect.gen(function* () {
