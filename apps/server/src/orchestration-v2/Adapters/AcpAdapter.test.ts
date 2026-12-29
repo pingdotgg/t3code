@@ -3777,6 +3777,18 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("ends a prompt whose blank tail arrives as a separate message", () =>
+    Effect.gen(function* () {
+      const acp = yield* openInactivityHarness();
+      const t1 = yield* acp.thread.startTurn("turn 1");
+      yield* acp.controller().emitSessionUpdate(u.msg("Done.", "reply"));
+      yield* TestClock.adjust("1 second");
+      yield* acp.controller().emitSessionUpdate(u.msg(" \n", "tail"));
+      yield* TestClock.adjust("15 minutes");
+      assert.equal((yield* t1.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("counts a chunk whose visible text follows a long blank run as progress", () =>
     Effect.gen(function* () {
       const acp = yield* openInactivityHarness();

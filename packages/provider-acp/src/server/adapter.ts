@@ -11963,7 +11963,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const endedInBlankTail =
                 recorded === undefined &&
                 context.lastBlankReplyAt > context.lastProgressAt &&
-                /\S/.test(lastAssistantReply(context)?.text ?? "");
+                [...context.closingAssistantSegments, context.assistant.current].some(
+                  (segment) => segment !== null && /\S/.test(segment.text),
+                );
               if ((recorded === "completed" || endedInBlankTail) && !stopsBackgroundWork) {
                 // The agent never got to a steer still in flight; unread, it runs as the next turn.
                 if (endedInBlankTail) yield* settlePendingPromptSteers(context, "failed");
