@@ -9,7 +9,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings as ServerSettingsContract } from "@t3tools/contracts/settings";
 import { UsageReadError } from "@t3tools/contracts/usage";
@@ -3266,6 +3269,241 @@ describe("readThreadSpend instanceOwnedOnly regression gate", () => {
             );
           });
         }
+      }),
+  );
+
+  it.effect(
+    "recovers mid-cycle refills, untouched 0% windows without resetsAt, and idle-tail closed cycles",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-quota-cycle-fixes-")),
+        );
+        yield* removeHomeOnExit(home);
+        yield* TestClock.setTime(Date.parse("2026-12-29T01:00:00.000Z"));
+        const codexDir = NodePath.join(home, "codex-cycle-fix");
+        const codexSessionsDir = NodePath.join(codexDir, "sessions");
+        yield* Effect.promise(() => NodeFSP.mkdir(codexSessionsDir, { recursive: true }));
+        // Seed records:
+        // 1) Previous 5h cycle [15:00Z, 17:15Z]: 10M tokens (zero tokens in idle tail [17:15Z, 20:00Z))
+        // 2) Current 5h cycle [20:30Z, 00:50Z]: 20M tokens
+        // 3) Current weekly refill [00:35Z, 00:50Z]: 20M tokens (same record as #2)
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(codexSessionsDir, "rollout.jsonl"),
+            [
+              writeCodexLine({
+                timestamp: "2026-12-28T16:30:00.000Z",
+                model: "gpt-5.3-codex",
+                turnId: "t-prev",
+                totalTokens: 10_000_000,
+              }),
+              writeCodexLine({
+                timestamp: "2026-12-29T00:40:00.000Z",
+                model: "gpt-5.3-codex",
+                turnId: "t-curr",
+                totalTokens: 20_000_000,
+              }),
+            ].join(""),
+          ),
+        );
+
+        const codexId = ProviderInstanceId.make("codex-fix");
+        const layer = UsageService.layer.pipe(
+          Layer.provideMerge(
+            buildAttributionLayer({
+              prefix: "quota-cycle-fixes",
+              home,
+              settings: {
+                providerInstances: {
+                  [codexId]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    usageAccess: "allowed",
+                    config: { homePath: codexDir },
+                  },
+                },
+              },
+            }),
+          ),
+        );
+        const context = yield* Layer.build(layer);
+        const usageQuotaHistory = Context.get(
+          context,
+          UsageQuotaHistoryService.UsageQuotaHistoryService,
+        );
+        const usage = Context.get(context, UsageService.UsageService);
+        const serverSettings = Context.get(context, ServerSettings.ServerSettingsService);
+
+        const makeSnap = (
+          checkedAt: string,
+          email: string,
+          windows: ReadonlyArray<ServerProviderUsageWindow>,
+        ) =>
+          makeProvider({
+            instanceId: "codex-fix",
+            driver: "codex",
+            checkedAt,
+            email,
+            windows,
+          });
+
+        // Earlier epoch on Dec 27 overlaps theoretical 7d weekly window [Dec 22 17:00Z, Dec 29 01:00Z)
+        yield* usageQuotaHistory.recordProviderSnapshot(
+          makeSnap("2026-12-27T10:00:00.000Z", "other@example.com", [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 40,
+              resetsAt: "2026-12-29T17:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+          ]),
+          { nowMs: Date.parse("2026-12-27T10:00:00.000Z") },
+        );
+
+        // Switch to primary account on Dec 28 15:00Z:
+        // - session starts cleanly at 0% at 15:00Z, reaches 5% at 17:15Z, then idle/asleep until reset 20:00Z
+        // - weekly starts at 98%, refills mid-cycle to 0% at 00:30Z (same resetsAt), then climbs to 4% at 00:50Z
+        // - untouched-5h has 0% and NO resetsAt
+        yield* usageQuotaHistory.recordProviderSnapshot(
+          makeSnap("2026-12-28T15:00:00.000Z", "main@example.com", [
+            {
+              id: "session",
+              kind: "session",
+              label: "Session",
+              usedPercent: 0,
+              resetsAt: "2026-12-28T20:00:00.000Z",
+              windowDurationMins: 300,
+            },
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 98,
+              resetsAt: "2026-12-29T17:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+            {
+              id: "untouched-5h",
+              kind: "session",
+              label: "Untouched",
+              usedPercent: 0,
+              windowDurationMins: 300,
+            },
+          ]),
+          { nowMs: Date.parse("2026-12-28T15:00:00.000Z") },
+        );
+        yield* usageQuotaHistory.recordProviderSnapshot(
+          makeSnap("2026-12-28T17:15:00.000Z", "main@example.com", [
+            {
+              id: "session",
+              kind: "session",
+              label: "Session",
+              usedPercent: 5,
+              resetsAt: "2026-12-28T20:00:00.000Z",
+              windowDurationMins: 300,
+            },
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 98.5,
+              resetsAt: "2026-12-29T17:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+          ]),
+          { nowMs: Date.parse("2026-12-28T17:15:00.000Z") },
+        );
+        // Mid-cycle refill of weekly to 0% at 00:30Z + new session cycle
+        yield* usageQuotaHistory.recordProviderSnapshot(
+          makeSnap("2026-12-29T00:30:00.000Z", "main@example.com", [
+            {
+              id: "session",
+              kind: "session",
+              label: "Session",
+              usedPercent: 0,
+              resetsAt: "2026-12-29T05:30:00.000Z",
+              windowDurationMins: 300,
+            },
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 0,
+              resetsAt: "2026-12-29T17:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+          ]),
+          { nowMs: Date.parse("2026-12-29T00:30:00.000Z") },
+        );
+        const live = makeSnap("2026-12-29T00:50:00.000Z", "main@example.com", [
+          {
+            id: "session",
+            kind: "session",
+            label: "Session",
+            usedPercent: 10,
+            resetsAt: "2026-12-29T05:30:00.000Z",
+            windowDurationMins: 300,
+          },
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 4,
+            resetsAt: "2026-12-29T17:00:00.000Z",
+            windowDurationMins: 10_080,
+          },
+          {
+            id: "untouched-5h",
+            kind: "session",
+            label: "Untouched",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+        ]);
+        yield* usageQuotaHistory.recordProviderSnapshot(live, {
+          nowMs: Date.parse("2026-12-29T00:50:00.000Z"),
+        });
+
+        const result = yield* readUsageQuotaHistoryWithEfficiency(
+          { includeTokenEfficiency: true, comparisonTimeZone: "UTC", includeSnapshots: false },
+          {
+            usageQuotaHistory,
+            usage,
+            providerRegistry: { getProviders: Effect.succeed([live]) },
+            usageLimitSources: { current: Effect.succeed([]) },
+            serverSettings,
+          },
+        );
+
+        // 1) Untouched 0% window without resetsAt reports below_min_percent (NOT window_unknown).
+        const untouched = result.windowEfficiencies?.find((w) => w.windowId === "untouched-5h");
+        assert.deepStrictEqual(untouched?.tokenEfficiency, {
+          kind: "unavailable",
+          reason: "below_min_percent",
+        });
+
+        // 2) Weekly after mid-cycle 98.5% -> 0% -> 4% refill recovers clean efficiency (NOT account_mismatch).
+        const weekly = result.windowEfficiencies?.find((w) => w.windowId === "weekly");
+        assert.strictEqual(weekly?.tokenEfficiency.kind, "estimate");
+        if (weekly?.tokenEfficiency.kind === "estimate") {
+          assert.strictEqual(weekly.tokenEfficiency.tokens, 20_000_000);
+          assert.strictEqual(weekly.tokenEfficiency.percentUsed, 4);
+        }
+
+        // 3) Daily comparison usage for weekly recovers 4pp delta after mid-cycle refill (NOT No data).
+        const weeklyToday = result.comparisonUsage
+          ?.filter((row) => row.windowId === "weekly" && row.period === "daily")
+          .at(-1);
+        assert.strictEqual(weeklyToday?.usedPercent, 4);
+        assert.strictEqual(weeklyToday?.tokenEfficiency?.kind, "estimate");
+
+        // 4) Session compares cleanly against idle-tail closed previous cycle (10M / 5% = 2M vs 20M / 10% = 2M).
+        const session = result.windowEfficiencies?.find((w) => w.windowId === "session");
+        assert.strictEqual(session?.tokenEfficiency.kind, "estimate");
+        assert.strictEqual(session?.comparison?.kind, "comparison");
       }),
   );
 });

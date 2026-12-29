@@ -149,7 +149,6 @@
     "./usageFormat": "./src/usageFormat.ts",
     "./usageLimits": "./src/usageLimits.ts",
     "./limitForecast": "./src/limitForecast.ts",
-    "./groupMetrics": "./src/groupMetrics.ts",
     "./desktopAppControl": "./src/desktopAppControl.ts",
     "./thirdPartyLicenses": "./src/thirdPartyLicenses.ts",
     "./commandOutput": "./src/commandOutput.ts",

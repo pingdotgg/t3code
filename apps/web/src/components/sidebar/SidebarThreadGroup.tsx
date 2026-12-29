@@ -36,8 +36,6 @@ import {
   ClockIcon,
   ChevronDownIcon,
   CircleCheckIcon,
-  GaugeIcon,
-  PauseCircleIcon,
   EllipsisIcon,
   PencilIcon,
   PinIcon,
@@ -245,21 +243,6 @@ export function useSidebarOutlines(input: {
   };
 }
 
-export type SidebarThreadGroupQuotaBadgeTone = "ok" | "warn" | "over" | "paused";
-
-export interface SidebarThreadGroupQuotaBadge {
-  readonly tone: SidebarThreadGroupQuotaBadgeTone;
-  readonly label: string;
-  readonly title?: string;
-}
-
-const QUOTA_BADGE_TONE_CLASS: Record<SidebarThreadGroupQuotaBadgeTone, string> = {
-  ok: "bg-success/10 text-success-foreground dark:bg-success/18",
-  warn: "bg-warning/12 text-warning-foreground dark:bg-warning/20",
-  over: "bg-destructive/12 text-destructive-foreground dark:bg-destructive/20",
-  paused: "bg-muted text-muted-foreground",
-};
-
 export function SidebarThreadGroup(props: {
   outline: Outline;
   canEdit: boolean;
@@ -281,10 +264,6 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
   tint: ProjectIconColor | undefined;
-  /** Optional compact quota indicator rendered on the heading without changing row height. */
-  quotaBadge?: SidebarThreadGroupQuotaBadge | undefined;
-  onInspectGroup?: (() => void) | undefined;
-  onPause?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -442,35 +421,6 @@ export function SidebarThreadGroup(props: {
         >
           {group.name}
         </SharedTooltipTrigger>
-        {props.quotaBadge ? (
-          props.quotaBadge.title ? (
-            <SharedTooltipTrigger
-              className="pointer-events-none"
-              label={props.quotaBadge.title}
-              render={
-                <span
-                  data-quota-badge={props.quotaBadge.tone}
-                  className={cn(
-                    "inline-flex h-4 max-w-20 shrink-0 items-center truncate rounded-sm px-1 text-2xs leading-none font-medium tabular-nums",
-                    QUOTA_BADGE_TONE_CLASS[props.quotaBadge.tone],
-                  )}
-                >
-                  {props.quotaBadge.label}
-                </span>
-              }
-            />
-          ) : (
-            <span
-              data-quota-badge={props.quotaBadge.tone}
-              className={cn(
-                "inline-flex h-4 max-w-20 shrink-0 items-center truncate rounded-sm px-1 text-2xs leading-none font-medium tabular-nums",
-                QUOTA_BADGE_TONE_CLASS[props.quotaBadge.tone],
-              )}
-            >
-              {props.quotaBadge.label}
-            </span>
-          )
-        ) : null}
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
@@ -589,18 +539,6 @@ export function SidebarThreadGroup(props: {
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
           </MenuItem>
-          {props.onInspectGroup ? (
-            <MenuItem onClick={props.onInspectGroup}>
-              <GaugeIcon />
-              <T>Inspect metrics</T>
-            </MenuItem>
-          ) : null}
-          {props.onPause && !snoozed ? (
-            <MenuItem disabled={!props.canSettle} onClick={props.onPause}>
-              <PauseCircleIcon />
-              <T>Pause group</T>
-            </MenuItem>
-          ) : null}
           {snoozed ? (
             <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
               <AlarmClockOffIcon />

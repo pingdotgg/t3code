@@ -4,6 +4,10 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   type UsageAccessRequest,
+  type UsageOutputSpeed,
+  type UsageOutputSpeedInput,
+  type UsageOutputSpeedPoint,
+  type UsageOutputSpeedSeries,
   type UsageQuotaHistory,
   type UsageQuotaHistoryInput,
   type UsageReportingBucket,
@@ -269,6 +273,209 @@ const quotaHistoryByFilterAtom = Atom.family((filterKey: string) =>
     return statuses;
   }).pipe(Atom.withLabel(`web-usage:quota-history:${filterKey}`)),
 );
+
+export interface EnvironmentOutputSpeedStatus {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly canReadDiagnostics: boolean;
+  readonly isPending: boolean;
+  readonly isConnected: boolean;
+  readonly error: string | null;
+  readonly data: UsageOutputSpeed | null;
+}
+
+export interface UsageOutputSpeedView {
+  readonly environments: readonly EnvironmentOutputSpeedStatus[];
+  readonly merged: UsageOutputSpeed | null;
+  readonly isPending: boolean;
+  readonly hasError: boolean;
+}
+
+const EMPTY_OUTPUT_SPEED_ATOM = Atom.make<readonly EnvironmentOutputSpeedStatus[]>(() => []).pipe(
+  Atom.withLabel("web-usage:empty-output-speed"),
+);
+
+const outputSpeedByFilterAtom = Atom.family((filterKey: string) =>
+  Atom.make((get): readonly EnvironmentOutputSpeedStatus[] => {
+    const input = JSON.parse(filterKey) as UsageOutputSpeedInput;
+    const presentations = get(environmentPresentations.presentationsAtom);
+    const statuses: EnvironmentOutputSpeedStatus[] = [];
+
+    for (const [environmentId, presentation] of presentations) {
+      const isConnected = presentation.connection.phase === "connected";
+      const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+      const access = resolveUsageAccess(
+        {
+          connectionPhase: presentation.connection.phase,
+          session: AsyncResult.getOrElse(sessionResult, () => null),
+          hasSessionError: sessionResult._tag === "Failure",
+        },
+        mSource,
+      );
+      if (!access.canReadDiagnostics) {
+        statuses.push({
+          environmentId,
+          label: presentation.entry.target.label,
+          canReadDiagnostics: false,
+          isPending: access.isPending,
+          isConnected,
+          error: access.error,
+          data: null,
+        });
+        continue;
+      }
+      const result = get(serverEnvironment.usageOutputSpeed({ environmentId, input }));
+      const data = AsyncResult.getOrElse(result, () => null);
+      statuses.push({
+        environmentId,
+        label: presentation.entry.target.label,
+        canReadDiagnostics: true,
+        isPending: result.waiting,
+        isConnected,
+        error:
+          result._tag === "Failure" ? msg("This environment could not report output speed.") : null,
+        data,
+      });
+    }
+
+    return statuses;
+  }).pipe(Atom.withLabel(`web-usage:output-speed:${filterKey}`)),
+);
+
+function round1Speed(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function mergeOutputSpeedSeries(
+  items: readonly Pick<
+    UsageOutputSpeed,
+    | "tokPerSec"
+    | "previousTokPerSec"
+    | "sampleCount"
+    | "previousSampleCount"
+    | "totalOutputTokens"
+    | "totalDurationMs"
+    | "points"
+  >[],
+): Omit<UsageOutputSpeedSeries, "provider"> {
+  let curOut = 0;
+  let curDur = 0;
+  let curSamples = 0;
+  let prevSamples = 0;
+  let prevWeightedSum = 0;
+  const bucketMap = new Map<
+    number,
+    { startMs: number; endMs: number; outputTokens: number; durationMs: number; samples: number }
+  >();
+  for (const item of items) {
+    curOut += item.totalOutputTokens;
+    curDur += item.totalDurationMs;
+    curSamples += item.sampleCount;
+    if (item.previousTokPerSec !== null && item.previousSampleCount > 0) {
+      prevWeightedSum += item.previousTokPerSec * item.previousSampleCount;
+      prevSamples += item.previousSampleCount;
+    }
+    for (const pt of item.points) {
+      const existing = bucketMap.get(pt.bucketIndex);
+      if (existing) {
+        existing.outputTokens += pt.outputTokens;
+        existing.durationMs += pt.durationMs;
+        existing.samples += pt.samples;
+      } else {
+        bucketMap.set(pt.bucketIndex, {
+          startMs: pt.startMs,
+          endMs: pt.endMs,
+          outputTokens: pt.outputTokens,
+          durationMs: pt.durationMs,
+          samples: pt.samples,
+        });
+      }
+    }
+  }
+  const cur = curOut > 0 && curDur > 0 ? curOut / (curDur / 1000) : null;
+  const prev = prevSamples > 0 ? prevWeightedSum / prevSamples : null;
+  const pct = cur !== null && prev !== null && prev > 0 ? ((cur - prev) / prev) * 100 : null;
+  const points: UsageOutputSpeedPoint[] = [...bucketMap.entries()]
+    .sort(([a], [b]) => a - b)
+    .flatMap(([bucketIndex, b]) =>
+      b.outputTokens > 0 && b.durationMs > 0
+        ? [
+            {
+              bucketIndex,
+              startMs: b.startMs,
+              endMs: b.endMs,
+              tokPerSec: round1Speed(b.outputTokens / (b.durationMs / 1000)),
+              outputTokens: b.outputTokens,
+              durationMs: b.durationMs,
+              samples: b.samples,
+            },
+          ]
+        : [],
+    );
+  return {
+    tokPerSec: cur === null ? null : round1Speed(cur),
+    previousTokPerSec: prev === null ? null : round1Speed(prev),
+    percentChange: pct === null ? null : round1Speed(pct),
+    sampleCount: curSamples,
+    previousSampleCount: prevSamples,
+    totalOutputTokens: curOut,
+    totalDurationMs: curDur,
+    points,
+  };
+}
+
+function mergeOutputSpeedReports(reports: readonly UsageOutputSpeed[]): UsageOutputSpeed | null {
+  if (reports.length === 0) return null;
+  if (reports.length === 1) return reports[0]!;
+  const first = reports[0]!;
+  const byProvMap = new Map<string, UsageOutputSpeedSeries[]>();
+  for (const report of reports) {
+    for (const entry of report.byProvider) {
+      const list = byProvMap.get(entry.provider);
+      if (list) list.push(entry);
+      else byProvMap.set(entry.provider, [entry]);
+    }
+  }
+  const byProvider: UsageOutputSpeedSeries[] = [...byProvMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([provider, list]) => ({ provider, ...mergeOutputSpeedSeries(list) }));
+  return {
+    engine: reports.every((r) => r.engine === "blood") ? "blood" : "fallback",
+    sinceMs: first.sinceMs,
+    untilMs: first.untilMs,
+    prevSinceMs: first.prevSinceMs,
+    bucketCount: first.bucketCount,
+    ...mergeOutputSpeedSeries(reports),
+    byProvider,
+  };
+}
+
+export function useUsageOutputSpeed(
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  input: UsageOutputSpeedInput,
+  enabled = true,
+): UsageOutputSpeedView {
+  const filterKey = JSON.stringify(input);
+  const all = useAtomValue(enabled ? outputSpeedByFilterAtom(filterKey) : EMPTY_OUTPUT_SPEED_ATOM);
+  const environments =
+    selectedEnvironmentIds === null
+      ? all
+      : all.filter((entry) => selectedEnvironmentIds.has(entry.environmentId));
+  const reports = environments
+    .map((entry) => entry.data)
+    .filter((data): data is UsageOutputSpeed => data !== null);
+  const merged = mergeOutputSpeedReports(reports);
+  const isPending =
+    enabled &&
+    reports.length === 0 &&
+    environments.some((entry) => entry.isPending && entry.error === null);
+  const hasError =
+    enabled &&
+    reports.length === 0 &&
+    environments.length > 0 &&
+    environments.every((entry) => entry.error !== null);
+  return { environments, merged, isPending, hasError };
+}
 
 export function useUsageQuotaHistory(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,

@@ -2114,19 +2114,18 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: USAGE_IDLE_TTL_MS,
       refreshTrigger: ({ environmentId }) => quotaTrigger(environmentId),
     }),
+    usageOutputSpeed: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:usage-output-speed",
+      tag: WS_METHODS.serverGetUsageOutputSpeed,
+      staleTimeMs: 30_000,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+      refreshTrigger: ({ environmentId }) => quotaTrigger(environmentId),
+    }),
     threadSpend: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:thread-spend",
       tag: WS_METHODS.serverGetThreadSpend,
       staleTimeMs: 30_000,
       idleTtlMs: 0,
-      refreshTrigger: ({ environmentId }) =>
-        Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
-    }),
-    groupMetrics: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:group-metrics",
-      tag: WS_METHODS.serverGetGroupMetrics,
-      staleTimeMs: 30_000,
-      idleTtlMs: USAGE_IDLE_TTL_MS,
       refreshTrigger: ({ environmentId }) =>
         Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
     }),

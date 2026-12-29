@@ -181,11 +181,11 @@ function fallbackWindowEfficiency(
         window.resetsAt.length > 0 &&
         typeof window.windowDurationMins === "number" &&
         window.windowDurationMins > 0;
-  if (!hasKnownBounds) {
-    return { kind: "unavailable", reason: "window_unknown" };
-  }
   if (window.usedPercent < 1) {
     return { kind: "unavailable", reason: "below_min_percent" };
+  }
+  if (!hasKnownBounds) {
+    return { kind: "unavailable", reason: "window_unknown" };
   }
   return { kind: "unavailable", reason: "tokens_missing" };
 }
@@ -908,6 +908,7 @@ export function UsageLimitsPooled({
       for (const cycle of resolvedQuotaHistory.get(environmentId)?.history?.cycles ?? []) {
         const { scopeTargetKey, windowId, driver, windowLabel } = cycle;
         if (!scopeTargetKey.startsWith(`omp:${driver}:`) || !windowId.startsWith("omp:")) continue;
+        if (selected !== null && driver !== selected) continue;
         const key = `${scopeTargetKey}:${windowId}`;
         if (seen.has(key)) continue;
         seen.add(key);

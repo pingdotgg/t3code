@@ -76,6 +76,7 @@ import {
 import {
   parseScopedThreadKey,
   scopeProjectRef,
+  scopedProjectKey,
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
@@ -127,13 +128,8 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import { SidebarProfileBar, SidebarProfileEditor } from "./sidebar/SidebarProfileBar";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import { useGroupQuotaStore } from "../fork/groups/groupQuotaStore";
-import { formatBadgeFromState } from "../fork/groups/groupMetricsViewModel";
 import {
-  ensureDefaultKanbanProfileOnce,
-  isKanbanProfile,
-  readActiveSidebarProfile,
+  cleanupRetiredKanbanStorage,
   updateSidebarProfiles,
   useSidebarProfiles,
   type ProfileAction,
@@ -1083,9 +1079,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const restricted = profiles.active !== null || excludedEnvironmentIds.size > 0;
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- seeds the default Kanban profile once per device when the sidebar first mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- strips retired Kanban profiles and localStorage keys once on mount
   useEffect(() => {
-    ensureDefaultKanbanProfileOnce();
+    cleanupRetiredKanbanStorage();
   }, []);
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -1120,10 +1116,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
     reportFailure: false,
   });
-  const interruptTurnForGroup = useOrchestrationCommand(threadEnvironment.interruptTurn, {
-    reportFailure: false,
-  });
-  const groupQuotaStore = useGroupQuotaStore();
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
       toastManager.add(
@@ -1292,22 +1284,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     updateSidebarProfiles(action);
     setEditingProfile(null);
-    const activeChanged =
-      action.type === "select" ||
-      action.type === "create" ||
-      (action.type === "delete" ? action.id : action.profile.id) === profiles.activeId;
-    if (!activeChanged) return;
-    const wasKanban = isKanbanProfile(profiles.active);
-    const nextActive = readActiveSidebarProfile();
-    const isNowKanban = isKanbanProfile(nextActive);
-    if (action.type === "edit" && wasKanban === isNowKanban) return;
-    const onKanbanRoute =
-      router.state.location.pathname === "/groups" || router.state.location.pathname === "/groups/";
-    if (isNowKanban) {
-      if (!onKanbanRoute) void router.navigate({ to: "/groups" as never });
-    } else if (onKanbanRoute) {
-      void router.navigate({ to: "/" });
-    }
   });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
@@ -1388,14 +1364,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : revealProjectGroup === undefined
         ? []
         : [...persistedProjectScopeKeys, revealProjectGroup.projectKey];
-  const {
+  const resolvedProjectScope =
+    widenedProjectScopeKeys === null
+      ? chosenProjectScope
+      : resolveProjectScope(widenedProjectScopeKeys);
+  const projectScopeKeys = resolvedProjectScope.projectScopeKeys;
+  const scopedProjectGroups = resolvedProjectScope.projectGroups;
+  const listedGroups = scopedProjectGroups.length > 0 ? scopedProjectGroups : projectGroups;
+  const scopedProjectRefs =
+    restricted || scopedProjectGroups.length > 0
+      ? listedGroups.flatMap((project) => project.memberProjectRefs)
+      : [];
+  // A restricted list with zero matches must not fall back to an unrestricted search or draft list.
+  const scopedProjectKeys = restricted
+    ? new Set(scopedProjectRefs.map(scopedProjectKey))
+    : resolvedProjectScope.scopedProjectKeys;
+  const projectScopeKey = JSON.stringify([
     projectScopeKeys,
-    projectGroups: scopedProjectGroups,
-    scopedProjectKeys,
-  } = widenedProjectScopeKeys === null
-    ? chosenProjectScope
-    : resolveProjectScope(widenedProjectScopeKeys);
-  const projectScopeKey = JSON.stringify([projectScopeKeys, [...excludedEnvironmentIds]]);
+    [...excludedEnvironmentIds],
+    profiles.activeId,
+  ]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
@@ -1439,7 +1427,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -4377,61 +4364,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
-                            quotaBadge={(() => {
-                              const nowMs = Date.now();
-                              const allPaused =
-                                outline.members.length > 0 &&
-                                outline.members.every(
-                                  (m) =>
-                                    m.snoozedUntil !== null && Date.parse(m.snoozedUntil) > nowMs,
-                                );
-                              const rule = groupQuotaStore.activeProfile.rules[outline.group.id];
-                              const badge = formatBadgeFromState({
-                                isPaused: allPaused,
-                                evaluation: null,
-                              });
-                              if (badge) return badge;
-                              if (rule) {
-                                return {
-                                  tone: "ok" as const,
-                                  label:
-                                    rule.kind === "weekly_percent"
-                                      ? messages(msg`${{ limit: rule.limit }}% cap`)
-                                      : rule.kind === "period_usd"
-                                        ? `$${rule.limit}`
-                                        : messages(msg("Cap")),
-                                  title: messages(
-                                    msg`Quota rule configured (${{ profile: groupQuotaStore.activeProfile.name }})`,
-                                  ),
-                                };
-                              }
-                              return undefined;
-                            })()}
-                            onInspectGroup={() => {
-                              if (isMobile) setOpenMobile(false);
-                              void router.navigate({
-                                to: "/groups" as never,
-                                search: { group: outline.group.id } as never,
-                              });
-                            }}
-                            onPause={() => {
-                              if (!checkThreadOperations(outline.members, true, messages)) return;
-                              void (async () => {
-                                for (const member of outline.members) {
-                                  if (threadRuntimeIsActive(member.runtime)) {
-                                    await interruptTurnForGroup({
-                                      environmentId: member.environmentId,
-                                      input: { threadId: member.id },
-                                    });
-                                  }
-                                }
-                                await snoozeThreads(outline.members, {
-                                  snoozedUntil: new Date(
-                                    Date.now() + 365 * 24 * 60 * 60 * 1_000,
-                                  ).toISOString(),
-                                });
-                              })();
-                            }}
                             onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
                             onWake={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
@@ -4731,8 +4663,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         now={snoozeNow}
         onChange={changeProfile}
         onEdit={setEditingProfile}
-        isOnKanbanRoute={router.state.location.pathname === "/groups"}
-        onOpenKanban={() => void router.navigate({ to: "/groups" as never })}
       />
       {editingProfile !== null && (
         <SidebarProfileEditor

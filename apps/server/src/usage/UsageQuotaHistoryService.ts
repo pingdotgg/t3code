@@ -39,6 +39,7 @@ import {
 
 const RESET_JITTER_MS = 5 * 60_000;
 const RESET_PERCENT_DROP_THRESHOLD = 10;
+const MID_CYCLE_REFILL_DROP_THRESHOLD = 25;
 const AT_RESET_THRESHOLD_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 const DEFAULT_RETENTION_DAYS = 92;
@@ -102,6 +103,11 @@ interface ObservedInterval {
 // Internal coverage for token attribution; only aggregate periods go on the wire.
 type HistoryWithIntervals = UsageQuotaHistory & {
   readonly comparisonIntervals?: ReadonlyMap<UsageQuotaPeriod, readonly ObservedInterval[]>;
+  /** Earliest clean 0%-anchored reset timestamp (ms) observed inside an open cycle's current epoch. */
+  readonly openCycleResetAnchors?: ReadonlyMap<
+    string,
+    { readonly startMs: number; readonly refilled: boolean }
+  >;
 };
 
 const WEEK_MS = 7 * DAY_MS;
@@ -188,8 +194,15 @@ function comparisonChanges(
           if (last?.end === start) last.end = end;
           else bucket.spans.push({ start, end });
         }
-        // A downward correction followed by a rebound isn't fresh consumption.
-        if (delta < 0) return;
+        // Small negative jitters hold the high-water mark; a major refill/reset drop resets the baseline
+        // so subsequent consumption in the same cycle is still attributed honestly.
+        if (delta < 0) {
+          if (-delta >= RESET_PERCENT_DROP_THRESHOLD) {
+            prev = row;
+            start = end;
+          }
+          return;
+        }
       }
       prev = row;
       start = end;
@@ -346,6 +359,7 @@ function formatRelativeAge(ageMs: number): string {
 function isPhantomRollingZeroCycle(row: CycleRow): boolean {
   if (row.closed_at === null) return false;
   if (row.peak_used_percent > 0 || row.last_used_percent > 0) return false;
+  if (row.scope_target_key.startsWith("omp:") && row.sample_count <= 1) return true;
   const closedMs = parseIsoMs(row.closed_at);
   const resetMs = parseIsoMs(row.resets_at);
   if (closedMs === null || resetMs === null) return false;
@@ -614,6 +628,10 @@ const make = Effect.gen(function* () {
           usedPercent <= 1 &&
           open.last_used_percent > usedPercent &&
           (nearOrAfterReset || resetAdvanced);
+        const midCycleRefill =
+          open.peak_used_percent >= RESET_PERCENT_DROP_THRESHOLD &&
+          usedPercent <= 1 &&
+          open.last_used_percent - usedPercent >= MID_CYCLE_REFILL_DROP_THRESHOLD;
         if (open.peak_used_percent === 0 && usedPercent === 0) {
           // Unused 0% windows with rolling resetAt drift must never close and spawn phantom cycles.
           shouldClose = false;
@@ -622,7 +640,10 @@ const make = Effect.gen(function* () {
           shouldClose = false;
         } else {
           shouldClose =
-            droppedAtReset || droppedToZeroAfterUse || (nearOrAfterReset && resetAdvanced);
+            droppedAtReset ||
+            droppedToZeroAfterUse ||
+            midCycleRefill ||
+            (nearOrAfterReset && resetAdvanced);
         }
       } else if (openResetMs !== null && newResetMs === null) {
         shouldClose = observedMs > openResetMs && open.peak_used_percent > 0;
@@ -1249,6 +1270,79 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const openCycleIds = cycles
+      .filter(
+        (cycle) =>
+          cycle.closedAt === null &&
+          epochMap.get(cycle.scopeTargetKey)?.epoch_id === cycle.accountScopeKey,
+      )
+      .map((cycle) => cycle.id);
+    const openCycleResetAnchors = new Map<
+      string,
+      { readonly startMs: number; readonly refilled: boolean }
+    >();
+    if (openCycleIds.length > 0 && (includeSnapshots || input.includeTokenEfficiency === true)) {
+      const openSnapRows = readSnapshots
+        ? snapshotRows.filter((row) => openCycleIds.includes(row.cycle_id))
+        : yield* sql<SnapshotRow>`
+            SELECT *
+            FROM usage_quota_snapshots
+            WHERE cycle_id IN ${sql.in(openCycleIds)}
+            ORDER BY observed_at ASC, id ASC
+          `.pipe(Effect.orElseSucceed(() => [] as readonly SnapshotRow[]));
+      const snapsByCycle = new Map<number, SnapshotRow[]>();
+      for (const row of openSnapRows) {
+        const list = snapsByCycle.get(row.cycle_id);
+        if (list) list.push(row);
+        else snapsByCycle.set(row.cycle_id, [row]);
+      }
+      for (const cycle of cycles) {
+        if (
+          cycle.closedAt !== null ||
+          epochMap.get(cycle.scopeTargetKey)?.epoch_id !== cycle.accountScopeKey
+        ) {
+          continue;
+        }
+        const snaps = snapsByCycle.get(cycle.id);
+        if (!snaps || snaps.length === 0) continue;
+        let anchorMs: number | null = null;
+        let refilled = false;
+        const first = snaps[0]!;
+        if (first.used_percent === 0) {
+          anchorMs = parseIsoMs(first.observed_at);
+        }
+        for (let i = 1; i < snaps.length; i++) {
+          const prev = snaps[i - 1]!;
+          const curr = snaps[i]!;
+          if (
+            prev.used_percent >= RESET_PERCENT_DROP_THRESHOLD &&
+            curr.used_percent <= 1 &&
+            prev.used_percent - curr.used_percent >= MID_CYCLE_REFILL_DROP_THRESHOLD
+          ) {
+            const ms = parseIsoMs(curr.observed_at);
+            if (ms !== null) {
+              anchorMs = ms;
+              refilled = true;
+            }
+          } else if (
+            !refilled &&
+            anchorMs !== null &&
+            prev.used_percent === 0 &&
+            curr.used_percent === 0
+          ) {
+            const ms = parseIsoMs(curr.observed_at);
+            if (ms !== null) anchorMs = ms;
+          }
+        }
+        if (anchorMs !== null) {
+          openCycleResetAnchors.set(`${cycle.scopeTargetKey}\0${cycle.windowId}`, {
+            startMs: anchorMs,
+            refilled,
+          });
+        }
+      }
+    }
+
     return {
       trackingSince: minRows[0]?.tracking_since ?? null,
       capacityStatus: "unavailable",
@@ -1257,7 +1351,8 @@ const make = Effect.gen(function* () {
       cycles,
       snapshots,
       ...(zone === undefined ? {} : comparisonChanges(nowMs, zone, cycles, epochMap, snapshotRows)),
-    } satisfies UsageQuotaHistory;
+      ...(openCycleResetAnchors.size > 0 ? { openCycleResetAnchors } : {}),
+    } satisfies HistoryWithIntervals;
   }, NodeSqliteClient.readOnly);
 
   return UsageQuotaHistoryService.of({

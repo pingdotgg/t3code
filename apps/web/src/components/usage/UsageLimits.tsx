@@ -41,6 +41,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { UsageOutputSpeedCard } from "~/fork/usage/UsageOutputSpeedCard";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { isNativeUsageProvider, PROVIDER_PRESENTATION } from "./usageProviders";
@@ -470,16 +471,23 @@ export function UsageLimitsSection({
     }),
   );
   return (
-    <UsageLimitsPooled
-      presentations={selected}
-      showOmpHistory={!hiddenProviders.has("omp")}
-      provider={provider}
-      usage={usage}
-      view={view}
-      simple={simple}
-      now={now}
-      quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-      onViewTokensForCycle={onViewTokensForCycle}
-    />
+    <div className="flex flex-col gap-6">
+      <UsageOutputSpeedCard
+        selectedEnvironmentIds={selectedEnvironmentIds}
+        provider={provider}
+        now={now}
+      />
+      <UsageLimitsPooled
+        presentations={selected}
+        showOmpHistory={!hiddenProviders.has("omp")}
+        provider={provider}
+        usage={usage}
+        view={view}
+        simple={simple}
+        now={now}
+        quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+        onViewTokensForCycle={onViewTokensForCycle}
+      />
+    </div>
   );
 }

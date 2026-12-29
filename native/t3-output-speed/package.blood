@@ -1,0 +1,5 @@
+Package {
+    name: "t3_output_speed"
+    entry: "t3_output_speed.main"
+    caps: [.Fs, .Env, .Stdio]
+}

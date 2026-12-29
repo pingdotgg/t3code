@@ -218,7 +218,7 @@ function parseLimitSourceScopeKey(
   return { sourceId: rest.slice(0, sep), accountId: rest.slice(sep + 1) };
 }
 
-export function providerIdentity(provider: ServerProvider | undefined): IdentityFields | null {
+function providerIdentity(provider: ServerProvider | undefined): IdentityFields | null {
   if (provider === undefined) return null;
   const identity = normalizeIdentityFields({
     email: provider.auth.email,
@@ -237,7 +237,7 @@ function sourceAccountIdentity(account: UsageLimitSourceAccount): IdentityFields
   return hasAnyIdentity(identity) ? identity : null;
 }
 
-export function resolveTargetOwner(input: {
+function resolveTargetOwner(input: {
   readonly scopeTargetKey: string;
   readonly driver: ProviderDriverKind;
   readonly providersById: ReadonlyMap<ProviderInstanceId, ServerProvider>;
@@ -384,7 +384,7 @@ export function resolveTargetOwner(input: {
   };
 }
 
-export function collectLiveWindowTargets(
+function collectLiveWindowTargets(
   providers: ReadonlyArray<ServerProvider>,
   limitSources: ReadonlyArray<UsageLimitSourceSnapshot>,
   settings: ServerSettings,
@@ -481,7 +481,7 @@ export function collectLiveWindowTargets(
   return [...byKey.values()];
 }
 
-export function hasSharedDirConflict(input: {
+function hasSharedDirConflict(input: {
   readonly attributedIds: ReadonlyArray<ProviderInstanceId>;
   readonly dirsByInstanceId: ReadonlyMap<ProviderInstanceId, ReadonlyArray<string>>;
   readonly identityByInstanceId: ReadonlyMap<ProviderInstanceId, IdentityFields | null>;
@@ -595,7 +595,7 @@ function compareCycleOrder(a: UsageQuotaCycle, b: UsageQuotaCycle): number {
   return a.id - b.id;
 }
 
-export function sourcesMissingForRange(
+function sourcesMissingForRange(
   attributedIds: ReadonlyArray<ProviderInstanceId>,
   sources: ReadonlyArray<UsageAttributedSource>,
   rangeStartMs: number,
@@ -853,9 +853,10 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
   const wantsModels =
     input?.includeModelEfficiencies === true && !input.scopeTargetKey?.startsWith("omp:");
   const hideModelSnapshots = wantsModels && input?.includeSnapshots === false;
-  const { comparisonIntervals, ...history } = yield* deps.usageQuotaHistory.getHistory(
-    hideModelSnapshots ? { ...input, includeSnapshots: true } : input,
-  );
+  const { comparisonIntervals, openCycleResetAnchors, ...history } =
+    yield* deps.usageQuotaHistory.getHistory(
+      hideModelSnapshots ? { ...input, includeSnapshots: true } : input,
+    );
   if (!wantsEfficiency && !wantsModels) {
     return history;
   }
@@ -992,8 +993,41 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
 
   // Evaluate open cycles with live window ("current") bounds so open complete cycles reuse the
   // live window card estimate ("So far") instead of triggering false "incomplete_history" errors.
+  const AT_RESET_TOLERANCE_MS = 15 * 60_000;
+  // A closed partial cycle that began cleanly at the window start and closed at its real reset
+  // time (only missing a poll during an idle/sleep tail) is recoverable when zero T3 tokens were
+  // emitted between lastObservedAt and resetsAt.
+  const isIdleTailRecoverableCycle = (cycle: UsageQuotaCycle): boolean => {
+    if (
+      cycle.closedAt === null ||
+      cycle.completeness === "complete" ||
+      cycle.resetsAt === null ||
+      cycle.windowDurationMins === null ||
+      cycle.windowDurationMins <= 0
+    ) {
+      return false;
+    }
+    const resetMs = parseIsoMs(cycle.resetsAt);
+    const closedMs = parseIsoMs(cycle.closedAt);
+    const startedMs = parseIsoMs(cycle.startedAt);
+    const lastObservedMs = parseIsoMs(cycle.lastObservedAt);
+    if (
+      resetMs === null ||
+      closedMs === null ||
+      startedMs === null ||
+      lastObservedMs === null ||
+      closedMs !== resetMs ||
+      lastObservedMs >= resetMs
+    ) {
+      return false;
+    }
+    const windowStartMs = resetMs - cycle.windowDurationMins * 60_000;
+    return startedMs <= windowStartMs + AT_RESET_TOLERANCE_MS;
+  };
+
   const cycleEvalEntry = (cycle: UsageQuotaCycle) => ({
     cycle,
+    idleTailRecoverable: isIdleTailRecoverableCycle(cycle),
     boundsInput:
       cycle.closedAt === null
         ? ({
@@ -1002,19 +1036,28 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
             windowDurationMins: cycle.windowDurationMins,
             nowMs,
           } as const)
-        : ({
-            mode: "cycle",
-            resetsAt: cycle.resetsAt,
-            windowDurationMins: cycle.windowDurationMins,
-            closedAt: cycle.closedAt,
-            completeness: cycle.completeness,
-          } as const),
+        : isIdleTailRecoverableCycle(cycle)
+          ? ({
+              mode: "cycle",
+              resetsAt: cycle.resetsAt,
+              windowDurationMins: cycle.windowDurationMins,
+              closedAt: cycle.closedAt,
+              completeness: "complete",
+            } as const)
+          : ({
+              mode: "cycle",
+              resetsAt: cycle.resetsAt,
+              windowDurationMins: cycle.windowDurationMins,
+              closedAt: cycle.closedAt,
+              completeness: cycle.completeness,
+            } as const),
   });
 
   const evaluatedCycleById = new Map<
     number,
     {
       readonly cycle: UsageQuotaCycle;
+      readonly idleTailRecoverable: boolean;
       readonly boundsInput: Parameters<typeof computeQuotaTokenEfficiency>[0]["bounds"];
       readonly bounds: ResolvedQuotaWindowBounds;
     }
@@ -1207,8 +1250,53 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
     readonly checkLiveIdentity: boolean;
     readonly intervals?: readonly { readonly start: number; readonly end: number }[];
   }): QuotaTokenEfficiency => {
-    if (!params.resolvedBounds.ok) {
-      return { kind: "unavailable", reason: params.resolvedBounds.reason };
+    let effectiveBoundsInput = params.boundsInput;
+    let effectiveBounds = params.resolvedBounds;
+    if (
+      params.boundsInput.mode === "current" &&
+      effectiveBounds.ok &&
+      openCycleResetAnchors !== undefined
+    ) {
+      const anchor = openCycleResetAnchors.get(`${params.scopeTargetKey}\0${params.windowId}`);
+      if (
+        anchor !== undefined &&
+        anchor.startMs > effectiveBounds.windowStartMs &&
+        anchor.startMs < effectiveBounds.windowEndMs
+      ) {
+        const theoreticalEpochConflict = hasOverlappingOtherEpoch({
+          scopeTargetKey: params.scopeTargetKey,
+          targetEpochId: params.epochId,
+          windowStartMs: effectiveBounds.windowStartMs,
+          windowEndMs: effectiveBounds.windowEndMs,
+          nowMs,
+          allCycles,
+          dirsByInstanceId: attribution.dirsByInstanceId,
+          ownerByScopeKey,
+        });
+        if (anchor.refilled || theoreticalEpochConflict) {
+          const observedInput = {
+            mode: "observed",
+            start: anchor.startMs,
+            end: effectiveBounds.windowEndMs,
+          } as const;
+          const observedBounds = resolveQuotaWindowBounds(observedInput);
+          if (observedBounds.ok) {
+            effectiveBoundsInput = observedInput;
+            effectiveBounds = observedBounds;
+          }
+        }
+      }
+    }
+    if (!effectiveBounds.ok) {
+      if (
+        params.boundsInput.mode === "current" &&
+        !params.boundsInput.resetsAt &&
+        Number.isFinite(params.usedPercent) &&
+        params.usedPercent < QUOTA_MIN_PERCENT_USED
+      ) {
+        return { kind: "unavailable", reason: "below_min_percent" };
+      }
+      return { kind: "unavailable", reason: effectiveBounds.reason };
     }
     if (params.owner.usageProvider === null) {
       return { kind: "unavailable", reason: "tokens_missing" };
@@ -1230,8 +1318,8 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
     const epochConflict = hasOverlappingOtherEpoch({
       scopeTargetKey: params.scopeTargetKey,
       targetEpochId: params.epochId,
-      windowStartMs: params.resolvedBounds.windowStartMs,
-      windowEndMs: params.resolvedBounds.windowEndMs,
+      windowStartMs: effectiveBounds.windowStartMs,
+      windowEndMs: effectiveBounds.windowEndMs,
       nowMs,
       allCycles,
       dirsByInstanceId: attribution.dirsByInstanceId,
@@ -1246,8 +1334,8 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
       sourcesMissingForRange(
         params.owner.attributedInstanceIds,
         attribution.sources,
-        params.resolvedBounds.windowStartMs,
-        params.resolvedBounds.windowEndMs,
+        effectiveBounds.windowStartMs,
+        effectiveBounds.windowEndMs,
         params.intervals,
       );
 
@@ -1260,7 +1348,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
         ? Array<QuotaTokenRecordInput>().concat(
             ...ranges.map(({ start, end }) => range(start, end)),
           )
-        : range(params.resolvedBounds.windowStartMs, params.resolvedBounds.windowEndMs);
+        : range(effectiveBounds.windowStartMs, effectiveBounds.windowEndMs);
     return computeQuotaTokenEfficiency({
       scope: {
         driver: params.owner.driver,
@@ -1269,7 +1357,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
         ...(params.modelIds === undefined ? {} : { modelIds: params.modelIds }),
         ...(params.providerIds === undefined ? {} : { providerIds: params.providerIds }),
       },
-      bounds: params.boundsInput,
+      bounds: effectiveBoundsInput,
       usedPercent: params.usedPercent,
       accountMismatch,
       tokenRecordsMissing,
@@ -1325,6 +1413,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
         })
       : history.comparisonUsage;
 
+  const idleTailVerifiedComplete = new Set<number>();
   const evaluateRegisteredCycleEfficiency = (cycle: UsageQuotaCycle): QuotaTokenEfficiency => {
     const cached = cycleEfficiencyById.get(cycle.id);
     if (cached !== undefined) return cached;
@@ -1337,6 +1426,41 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
       cycle.closedAt === null
         ? liveWindowEfficiencyByKey.get(`${cycle.scopeTargetKey}\0${cycle.windowId}`)
         : undefined;
+    if (evaluated.idleTailRecoverable && evaluated.bounds.ok && owner.usageProvider !== null) {
+      const lastObservedMs = parseIsoMs(cycle.lastObservedAt);
+      const resetMs = parseIsoMs(cycle.resetsAt);
+      const ownerRecords = recordsForOwner(owner);
+      const tailRecords =
+        lastObservedMs !== null && resetMs !== null
+          ? ownerRecords.slice(
+              lowerBound(ownerRecords, lastObservedMs),
+              lowerBound(ownerRecords, resetMs),
+            )
+          : [];
+      const hadTailTokens = tailRecords.some(
+        (record) =>
+          record.tokens > 0 &&
+          doesQuotaWindowMatchModel(
+            {
+              driver: owner.driver,
+              provider: owner.usageProvider!,
+              windowId: cycle.windowId,
+            },
+            record.provider,
+            record.model,
+            record.rateModel,
+          ),
+      );
+      if (hadTailTokens) {
+        const unrecovered: QuotaTokenEfficiency = {
+          kind: "unavailable",
+          reason: "incomplete_history",
+        };
+        cycleEfficiencyById.set(cycle.id, unrecovered);
+        return unrecovered;
+      }
+      idleTailVerifiedComplete.add(cycle.id);
+    }
     const tokenEfficiency =
       liveMatch !== undefined &&
       (liveMatch.accountScopeKey === null || liveMatch.accountScopeKey === cycle.accountScopeKey)
@@ -1408,7 +1532,9 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
                   windowId: prevCycle.windowId,
                 },
                 previousClosed: prevCycle.closedAt !== null,
-                previousCompleteness: prevCycle.completeness,
+                previousCompleteness: idleTailVerifiedComplete.has(prevCycle.id)
+                  ? "complete"
+                  : prevCycle.completeness,
               }),
         },
       );
@@ -1462,11 +1588,14 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
                   windowId: prevCycle.windowId,
                 },
                 previousClosed: prevCycle.closedAt !== null,
-                previousCompleteness: prevCycle.completeness,
+                previousCompleteness: idleTailVerifiedComplete.has(prevCycle.id)
+                  ? "complete"
+                  : prevCycle.completeness,
               }),
         });
         return {
           ...cycle,
+          completeness: idleTailVerifiedComplete.has(cycle.id) ? "complete" : cycle.completeness,
           tokenEfficiency,
           comparison,
         };

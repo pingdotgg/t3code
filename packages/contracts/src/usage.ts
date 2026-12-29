@@ -541,140 +541,51 @@ export const ThreadSpend = Schema.Struct({
 });
 export type ThreadSpend = typeof ThreadSpend.Type;
 
-export const QuotaPoolKey = Schema.Union([
-  Schema.Literals(["gemini", "3p", "default"]),
-  TrimmedNonEmptyString,
-]);
-export type QuotaPoolKey = typeof QuotaPoolKey.Type;
-
-export const GroupMetricsInput = Schema.Struct({
-  /** Rolling window length in calendar days (1..90). Defaults to 7 on the server. */
-  windowDays: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 }))),
-  /** IANA time zone for day bucketing; falls back to UTC if omitted or invalid. */
-  timeZone: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Bypass cached metrics and recompute from live sources. */
-  forceRefresh: Schema.optionalKey(Schema.Boolean),
+export const UsageOutputSpeedInput = Schema.Struct({
+  sinceTime: IsoDateTime,
+  untilTime: IsoDateTime,
+  buckets: Schema.optional(NonNegativeInt),
 });
-export type GroupMetricsInput = typeof GroupMetricsInput.Type;
+export type UsageOutputSpeedInput = typeof UsageOutputSpeedInput.Type;
 
-export const HourlyBurnBucket = Schema.Struct({
-  bucketStart: IsoDateTime,
-  percentBurned: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  apiCostUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-});
-export type HourlyBurnBucket = typeof HourlyBurnBucket.Type;
-
-export const DailyRunCount = Schema.Struct({
-  day: Schema.String,
-  count: NonNegativeInt,
-});
-export type DailyRunCount = typeof DailyRunCount.Type;
-
-export const GroupTokenTotals = Schema.Struct({
-  input: NonNegativeInt,
-  cached: NonNegativeInt,
-  output: NonNegativeInt,
-  reasoning: NonNegativeInt,
-});
-export type GroupTokenTotals = typeof GroupTokenTotals.Type;
-
-export const QuotaPoolPace = Schema.Struct({
-  scopeTargetKey: TrimmedNonEmptyString,
-  driver: Schema.String,
-  instanceIds: Schema.Array(Schema.String),
-  poolKey: QuotaPoolKey,
-  label: Schema.String,
-  usedPercent: Schema.NullOr(Schema.Finite),
-  remainingPercent: Schema.NullOr(Schema.Finite),
-  resetsAt: Schema.NullOr(IsoDateTime),
-  windowDurationMins: Schema.NullOr(Schema.Finite),
-  monthlyUsd: Schema.NullOr(Schema.Finite),
-  hourlyBurn6h: Schema.Array(HourlyBurnBucket),
-  budgetPerHour: Schema.NullOr(Schema.Finite),
-  paceMultiplier: Schema.NullOr(Schema.Finite),
-  hoursUntilEmpty: Schema.NullOr(Schema.Finite),
-  hoursUntilReset: Schema.NullOr(Schema.Finite),
-  stale: Schema.optionalKey(Schema.Boolean),
-});
-export type QuotaPoolPace = typeof QuotaPoolPace.Type;
-
-export const GroupModelMetric = Schema.Struct({
-  provider: Schema.String,
-  instanceId: Schema.NullOr(Schema.String),
-  model: Schema.String,
-  poolKey: QuotaPoolKey,
-  inputTokens: NonNegativeInt,
-  cachedTokens: NonNegativeInt,
+export const UsageOutputSpeedPoint = Schema.Struct({
+  bucketIndex: NonNegativeInt,
+  startMs: Schema.Finite,
+  endMs: Schema.Finite,
+  tokPerSec: Schema.Finite.check(Schema.isGreaterThan(0)),
   outputTokens: NonNegativeInt,
-  reasoningTokens: NonNegativeInt,
-  costUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  runs: NonNegativeInt,
-  agentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  durationMs: NonNegativeInt,
+  samples: NonNegativeInt,
 });
-export type GroupModelMetric = typeof GroupModelMetric.Type;
+export type UsageOutputSpeedPoint = typeof UsageOutputSpeedPoint.Type;
 
-export const GroupSubscriptionShare = Schema.Struct({
-  scopeTargetKey: TrimmedNonEmptyString,
-  driver: Schema.String,
-  poolKey: QuotaPoolKey,
-  label: Schema.String,
-  percentOfPool: Schema.NullOr(Schema.Finite),
-  estimatedUsd: Schema.NullOr(Schema.Finite),
+export const UsageOutputSpeedSeries = Schema.Struct({
+  provider: TrimmedNonEmptyString,
+  tokPerSec: Schema.NullOr(Schema.Finite),
+  previousTokPerSec: Schema.NullOr(Schema.Finite),
+  percentChange: Schema.NullOr(Schema.Finite),
+  sampleCount: NonNegativeInt,
+  previousSampleCount: NonNegativeInt,
+  totalOutputTokens: NonNegativeInt,
+  totalDurationMs: NonNegativeInt,
+  points: ForwardCompatibleArray(UsageOutputSpeedPoint),
 });
-export type GroupSubscriptionShare = typeof GroupSubscriptionShare.Type;
+export type UsageOutputSpeedSeries = typeof UsageOutputSpeedSeries.Type;
 
-export const GroupHourlyBurn = Schema.Struct({
-  scopeTargetKey: TrimmedNonEmptyString,
-  poolKey: QuotaPoolKey,
-  label: Schema.String,
-  buckets: Schema.Array(HourlyBurnBucket),
-  lastHourPercent: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  avg6hPercent: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  paceMultiplier: Schema.NullOr(Schema.Finite),
+export const UsageOutputSpeed = Schema.Struct({
+  engine: Schema.Literals(["blood", "fallback"]),
+  sinceMs: Schema.Finite,
+  untilMs: Schema.Finite,
+  prevSinceMs: Schema.Finite,
+  bucketCount: NonNegativeInt,
+  tokPerSec: Schema.NullOr(Schema.Finite),
+  previousTokPerSec: Schema.NullOr(Schema.Finite),
+  percentChange: Schema.NullOr(Schema.Finite),
+  sampleCount: NonNegativeInt,
+  previousSampleCount: NonNegativeInt,
+  totalOutputTokens: NonNegativeInt,
+  totalDurationMs: NonNegativeInt,
+  points: ForwardCompatibleArray(UsageOutputSpeedPoint),
+  byProvider: ForwardCompatibleArray(UsageOutputSpeedSeries),
 });
-export type GroupHourlyBurn = typeof GroupHourlyBurn.Type;
-
-export const GroupThreadMetric = Schema.Struct({
-  threadId: Schema.String,
-  projectId: Schema.NullOr(Schema.String),
-  title: Schema.String,
-  status: Schema.String,
-  snoozedUntil: Schema.NullOr(IsoDateTime),
-  totalAgentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  todayAgentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  windowAgentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  completedRunsByDay: Schema.Array(DailyRunCount),
-  tokens: GroupTokenTotals,
-  apiCostUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  subscriptionShares: Schema.Array(GroupSubscriptionShare),
-  models: Schema.Array(GroupModelMetric),
-});
-export type GroupThreadMetric = typeof GroupThreadMetric.Type;
-
-export const GroupUsageMetric = Schema.Struct({
-  groupId: Schema.NullOr(Schema.String),
-  label: Schema.String,
-  threadCount: NonNegativeInt,
-  totalAgentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  todayAgentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  windowAgentTimeMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  completedRunsByDay: Schema.Array(DailyRunCount),
-  tokens: GroupTokenTotals,
-  apiCostUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  subscriptionShares: Schema.Array(GroupSubscriptionShare),
-  models: Schema.Array(GroupModelMetric),
-  hourlyBurn6h: Schema.Array(GroupHourlyBurn),
-  threads: Schema.Array(GroupThreadMetric),
-});
-export type GroupUsageMetric = typeof GroupUsageMetric.Type;
-
-export const GroupMetricsReport = Schema.Struct({
-  generatedAt: IsoDateTime,
-  windowDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 })),
-  timeZone: TrimmedNonEmptyString,
-  partial: Schema.Boolean,
-  partialReasons: Schema.Array(Schema.String),
-  pools: Schema.Array(QuotaPoolPace),
-  groups: Schema.Array(GroupUsageMetric),
-});
-export type GroupMetricsReport = typeof GroupMetricsReport.Type;
+export type UsageOutputSpeed = typeof UsageOutputSpeed.Type;

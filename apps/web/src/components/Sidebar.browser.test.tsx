@@ -217,26 +217,18 @@ it("keeps profiles local and never widens an empty profile to every project", as
   document.head.append(style);
   stack.defer(() => style.remove());
   const key = "t3code:sidebar:profiles:v1";
-  const seedKey = "t3code:sidebar:profiles:kanban-seeded:v1";
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
   const previous = localStorage.getItem(key);
-  const previousSeed = localStorage.getItem(seedKey);
   stack.defer(() => {
     if (previous === null) {
       localStorage.removeItem(key);
     } else {
       localStorage.setItem(key, previous);
     }
-    if (previousSeed === null) {
-      localStorage.removeItem(seedKey);
-    } else {
-      localStorage.setItem(seedKey, previousSeed);
-    }
   });
   localStorage.removeItem(key);
-  localStorage.setItem(seedKey, "1");
   const ui = useUiStateStore.getState();
   const drafts = useComposerDraftStore.getState();
   stack.defer(() => useUiStateStore.setState(ui, true));
@@ -321,58 +313,6 @@ it("keeps profiles local and never widens an empty profile to every project", as
   await expect.element(remoteRow).toBeInTheDocument();
   await expect.element(draft).toBeInTheDocument();
   expect(readActiveSidebarProfile()).toBeNull();
-});
-
-it("seeds the default Board Kanban profile once without hijacking All projects", async () => {
-  await using _viewport = await useDesktopViewport();
-  using stack = new DisposableStack();
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  stack.defer(() => style.remove());
-  const key = "t3code:sidebar:profiles:v1";
-  const seedKey = "t3code:sidebar:profiles:kanban-seeded:v1";
-  const previous = localStorage.getItem(key);
-  const previousSeed = localStorage.getItem(seedKey);
-  stack.defer(() => {
-    if (previous === null) {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, previous);
-    }
-    if (previousSeed === null) {
-      localStorage.removeItem(seedKey);
-    } else {
-      localStorage.setItem(seedKey, previousSeed);
-    }
-  });
-  localStorage.removeItem(key);
-  localStorage.removeItem(seedKey);
-  const ui = useUiStateStore.getState();
-  stack.defer(() => useUiStateStore.setState(ui, true));
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
-  const local = project("t3code");
-  vi.mocked(useProjects).mockReturnValue([local]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(local.id, 0)]);
-  stack.defer(() => vi.mocked(useProjects).mockRestore());
-  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
-
-  await using _screen = await render(
-    <SidebarProvider>
-      <div className="flex h-[700px] w-72 flex-col">
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </div>
-    </SidebarProvider>,
-  );
-
-  const allProjectsButton = page.getByRole("button", { name: "All projects", exact: true });
-  const boardButton = page.getByRole("button", { name: "Board", exact: true });
-  await expect.element(allProjectsButton).toHaveAttribute("aria-pressed", "true");
-  await expect.element(boardButton).toBeVisible();
-  await expect.element(boardButton).toHaveAttribute("aria-pressed", "false");
-  expect(boardButton.element().querySelector("svg")).not.toBeNull();
-  expect(readActiveSidebarProfile()).toBeNull();
-  expect(localStorage.getItem(seedKey)).toBe("1");
 });
 
 it("offers a way back when the environment filter hides every thread", async () => {

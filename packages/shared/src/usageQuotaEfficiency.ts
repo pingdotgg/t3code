@@ -362,6 +362,20 @@ function costFields(
 export function computeQuotaTokenEfficiency(
   input: ComputeQuotaTokenEfficiencyInput,
 ): QuotaTokenEfficiency {
+  const observed = input.bounds.mode === "observed";
+  // An untouched live window (e.g. Antigravity 3p-5h at 0% with no resetsAt yet) is below the
+  // minimum spend threshold rather than an unknown-boundary error.
+  if (
+    input.bounds.mode === "current" &&
+    !input.bounds.resetsAt &&
+    input.accountMismatch !== true &&
+    input.tokenRecordsMissing !== true &&
+    typeof input.usedPercent === "number" &&
+    Number.isFinite(input.usedPercent) &&
+    input.usedPercent < QUOTA_MIN_PERCENT_USED
+  ) {
+    return { kind: "unavailable", reason: "below_min_percent" };
+  }
   const bounds = resolveQuotaWindowBounds(input.bounds);
   if (!bounds.ok) {
     return { kind: "unavailable", reason: bounds.reason };
@@ -372,7 +386,6 @@ export function computeQuotaTokenEfficiency(
   if (input.tokenRecordsMissing === true) {
     return { kind: "unavailable", reason: "tokens_missing" };
   }
-  const observed = input.bounds.mode === "observed";
   if (
     typeof input.usedPercent !== "number" ||
     !Number.isFinite(input.usedPercent) ||

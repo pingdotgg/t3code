@@ -1,0 +1,530 @@
+namespace t3_output_speed;
+
+// Pure-Blood native output-speed (tok/s) aggregator for T3 Code Usage.
+// Reads timed turn samples from stdin (TSV) and optional OMP JSONL session
+// directories, filters invalid durations/outliers, and computes weighted
+// output tok/s, % vs previous window, sparkline buckets, and per-provider
+// series in one pass.
+
+const MIN_DURATION_MS: f64 = 250.0;
+const MAX_DURATION_MS: f64 = 3600000.0;
+const MAX_PLAUSIBLE_TPS: f64 = 2000.0;
+const DEFAULT_BUCKETS: u64 = 28u64;
+const MIN_BUCKETS: u64 = 8u64;
+const MAX_BUCKETS: u64 = 48u64;
+const MAX_JSONL_BYTES: u64 = 33554432u64;
+
+pub struct Sample {
+    pub ts_ms: i64,
+    pub duration_ms: f64,
+    pub output_tokens: u64,
+    pub provider: str,
+    pub model: str,
+    pub dedupe_key: str,
+}
+
+@derive(Copy)
+pub struct BucketAcc {
+    pub output_tokens: u64,
+    pub duration_ms: f64,
+    pub samples: u64,
+}
+
+pub struct SeriesAcc {
+    pub cur_output: u64,
+    pub cur_duration_ms: f64,
+    pub cur_samples: u64,
+    pub prev_output: u64,
+    pub prev_duration_ms: f64,
+    pub prev_samples: u64,
+    pub buckets: Vec<BucketAcc>,
+}
+
+priv fn new_series(bucket_count: u64) -> SeriesAcc {
+    let buckets = Vec.new<BucketAcc>()
+    for _ in 0u64..bucket_count {
+        buckets.push(BucketAcc { output_tokens: 0u64, duration_ms: 0.0, samples: 0u64 })
+    }
+    SeriesAcc {
+        cur_output: 0u64,
+        cur_duration_ms: 0.0,
+        cur_samples: 0u64,
+        prev_output: 0u64,
+        prev_duration_ms: 0.0,
+        prev_samples: 0u64,
+        buckets: buckets,
+    }
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn normalize_provider(raw: str) -> str {
+    let p = ascii_lower(raw.trim())
+    match p {
+        "claudeagent" | "claude-agent" | "claude-code" | "anthropic" | "claude" => "claude",
+        "openai-codex" | "codex-cli" | "codex" => "codex",
+        "google-antigravity" | "antigravity-cli" | "antigravity" => "antigravity",
+        "cursor-cli" | "cursor" => "cursor",
+        "opencode" => "opencode",
+        "grok" | "grok-cli" => "grok",
+        "pi" => "pi",
+        "muse" => "muse",
+        "githubcopilot" | "github-copilot" => "githubCopilot",
+        "9router" | "ninerouter" | "vault-9router" => "9router",
+        "acpregistry" | "vault-omp" | "omp" => "omp",
+        "" => "unknown",
+        _ => p,
+    }
+}
+
+priv fn parse_i64_opt(s: str) -> Option<i64> {
+    try { .Some(std.num.parse_i64(s.trim())?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+}
+
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(s.trim())?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+}
+
+priv fn parse_f64_opt(s: str) -> Option<f64> {
+    try { .Some(std.num.parse_f64(s.trim())?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn clamp_buckets(v: u64) -> u64 {
+    if v < MIN_BUCKETS { return MIN_BUCKETS }
+    if v > MAX_BUCKETS { return MAX_BUCKETS }
+    v
+}
+
+priv fn is_valid_sample(output_tokens: u64, duration_ms: f64) -> bool {
+    if output_tokens == 0u64 { return false }
+    if duration_ms < MIN_DURATION_MS || duration_ms > MAX_DURATION_MS { return false }
+    let tps = output_tokens.to_f64() / (duration_ms / 1000.0)
+    if tps <= 0.0 || tps > MAX_PLAUSIBLE_TPS { return false }
+    true
+}
+
+priv fn add_to_series(
+    mut acc: SeriesAcc,
+    ts_ms: i64,
+    duration_ms: f64,
+    output_tokens: u64,
+    since_ms: i64,
+    until_ms: i64,
+    prev_since_ms: i64,
+) {
+    if ts_ms >= since_ms && ts_ms < until_ms {
+        acc.cur_output = acc.cur_output + output_tokens
+        acc.cur_duration_ms = acc.cur_duration_ms + duration_ms
+        acc.cur_samples = acc.cur_samples + 1u64
+        let n = acc.buckets.len()
+        let span = until_ms - since_ms
+        if n > 0u64 && span > 0i64 {
+            let offset = ts_ms - since_ms
+            let raw_idx = (offset.to_f64() * n.to_f64() / span.to_f64()).to_u64()
+            let idx = if raw_idx >= n { n - 1u64 } else { raw_idx }
+            acc.buckets[idx].output_tokens = acc.buckets[idx].output_tokens + output_tokens
+            acc.buckets[idx].duration_ms = acc.buckets[idx].duration_ms + duration_ms
+            acc.buckets[idx].samples = acc.buckets[idx].samples + 1u64
+        }
+    } else if ts_ms >= prev_since_ms && ts_ms < since_ms {
+        acc.prev_output = acc.prev_output + output_tokens
+        acc.prev_duration_ms = acc.prev_duration_ms + duration_ms
+        acc.prev_samples = acc.prev_samples + 1u64
+    }
+}
+
+pub fn parse_tsv_samples(raw: str) -> Vec<Sample> {
+    let out = Vec.new<Sample>()
+    for line in raw.split("\n") {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let cols = trimmed.split("\t")
+        if cols.len() < 4u64 { continue }
+        let .Some(ts_ms) = parse_i64_opt(cols[0u64]) else { continue }
+        let .Some(duration_ms) = parse_f64_opt(cols[1u64]) else { continue }
+        let .Some(output_tokens) = parse_u64_opt(cols[2u64]) else { continue }
+        let provider = normalize_provider(cols[3u64])
+        let model = if cols.len() >= 5u64 { cols[4u64].trim() } else { "" }
+        let dedupe_key = if cols.len() >= 6u64 { cols[5u64].trim() } else { "" }
+        out.push(Sample {
+            ts_ms: ts_ms,
+            duration_ms: duration_ms,
+            output_tokens: output_tokens,
+            provider: provider,
+            model: model,
+            dedupe_key: dedupe_key,
+        })
+    }
+    out
+}
+
+priv fn json_num_f64(v: std.json.Value, key: str) -> Option<f64> {
+    match v.get_view(key) {
+        .Some(child) => child.as_f64(),
+        .None => .None,
+    }
+}
+
+priv fn json_str(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) {
+        .Some(child) => child.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn parse_iso_timestamp_ms(iso: str) -> Option<i64> {
+    // Fast UTC ISO-8601 parser: YYYY-MM-DDTHH:MM:SS(.mmm)?Z
+    let s = iso.trim()
+    if s.len() < 19u64 { return .None }
+    let yr_s: view str = s[0u64..4u64]
+    let mo_s: view str = s[5u64..7u64]
+    let dy_s: view str = s[8u64..10u64]
+    let hr_s: view str = s[11u64..13u64]
+    let mn_s: view str = s[14u64..16u64]
+    let sc_s: view str = s[17u64..19u64]
+    let .Some(y0) = parse_i64_opt(yr_s.to_owned()) else { return .None }
+    let .Some(m0) = parse_i64_opt(mo_s.to_owned()) else { return .None }
+    let .Some(d0) = parse_i64_opt(dy_s.to_owned()) else { return .None }
+    let .Some(hr) = parse_i64_opt(hr_s.to_owned()) else { return .None }
+    let .Some(mn) = parse_i64_opt(mn_s.to_owned()) else { return .None }
+    let .Some(sc) = parse_i64_opt(sc_s.to_owned()) else { return .None }
+    if m0 < 1i64 || m0 > 12i64 || d0 < 1i64 || d0 > 31i64 { return .None }
+    if hr < 0i64 || hr > 23i64 || mn < 0i64 || mn > 59i64 || sc < 0i64 || sc > 60i64 { return .None }
+    let ms: i64 = 0i64
+    if s.len() > 19u64 && s.byte(19u64) == 46u8 {
+        let frac: i64 = 0i64
+        let mult: i64 = 100i64
+        let idx: u64 = 20u64
+        while idx < s.len() && mult >= 1i64 {
+            let b = s.byte(idx)
+            if b >= 48u8 && b <= 57u8 {
+                frac = frac + (b - 48u8).to_i64() * mult
+                mult = mult / 10i64
+                idx = idx + 1u64
+            } else {
+                break
+            }
+        }
+        ms = frac
+    }
+    // Howard Hinnant civil_from_days inverse (days since 1970-01-01)
+    let y = if m0 <= 2i64 { y0 - 1i64 } else { y0 }
+    let era = if y >= 0i64 { y / 400i64 } else { (y - 399i64) / 400i64 }
+    let yoe = y - era * 400i64
+    let mp = if m0 > 2i64 { m0 - 3i64 } else { m0 + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + d0 - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    let days = era * 146097i64 + doe - 719468i64
+    let secs = days * 86400i64 + hr * 3600i64 + mn * 60i64 + sc
+    .Some(secs * 1000i64 + ms)
+}
+
+pub fn parse_omp_jsonl_line(line: str) -> Option<Sample> {
+    if !line.contains("\"assistant\"") || !line.contains("\"duration\"") {
+        return .None
+    }
+    let parsed_opt = try {
+        Option<std.json.Value>.Some(std.json.Value.parse(line)?)
+    } catch {
+        std.json.Bad { .. } => Option<std.json.Value>.None,
+    }
+    let .Some(root) = parsed_opt else { return .None }
+    let .Some(msg) = root.get_view("message") else { return .None }
+    let .Some(role) = json_str(msg, "role") else { return .None }
+    if role != "assistant" { return .None }
+    let .Some(dur) = json_num_f64(msg, "duration") else { return .None }
+    let .Some(usage) = msg.get_view("usage") else { return .None }
+    let out_f = json_num_f64(usage, "output") ?? json_num_f64(usage, "output_tokens") ?? 0.0
+    if out_f <= 0.0 { return .None }
+    let ts_ms_opt = match json_num_f64(msg, "timestamp") {
+        .Some(n) if n > 1000000000000.0 => Option<i64>.Some(n.to_i64()),
+        _ => match json_str(root, "timestamp") {
+            .Some(iso) => parse_iso_timestamp_ms(iso),
+            .None => Option<i64>.None,
+        }
+    }
+    let .Some(ts_ms) = ts_ms_opt else { return .None }
+    let raw_prov = json_str(msg, "provider") ?? "omp"
+    let raw_model = json_str(msg, "model") ?? ""
+    let provider = if ascii_lower(raw_model).starts_with("9router/") || ascii_lower(raw_prov).contains("9router") {
+        "9router"
+    } else {
+        normalize_provider(raw_prov)
+    }
+    let id = json_str(root, "id") ?? ""
+    let dedupe = if id.is_empty() { "" } else { "omp:${id}" }
+    .Some(Sample {
+        ts_ms: ts_ms,
+        duration_ms: dur,
+        output_tokens: out_f.to_u64(),
+        provider: provider,
+        model: raw_model,
+        dedupe_key: dedupe,
+    })
+}
+
+priv fn scan_omp_dir(dir: str, mut out: Vec<Sample>, depth: u64) needs { std.sys.Fs } {
+    if depth > 6u64 { return }
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return,
+    }
+    for e in entries {
+        let low = ascii_lower(e.name)
+        if low.starts_with(".env") || low == ".git" || low == "node_modules" { continue }
+        let child = "${dir}/${e.name}"
+        let st_opt = try {
+            Option<std.sys.Stat>.Some(std.sys.Fs.stat(child)?)
+        } catch {
+            std.sys.IoError { .. } => Option<std.sys.Stat>.None,
+        }
+        let .Some(st) = st_opt else { continue }
+        if st.kind == std.sys.FileKind.Dir {
+            scan_omp_dir(child, mut out, depth + 1u64)
+        } else if st.kind == std.sys.FileKind.File && low.ends_with(".jsonl") && st.len <= MAX_JSONL_BYTES {
+            let text_opt = try {
+                Option<str>.Some(std.sys.Fs.read_text(child)?)
+            } catch {
+                std.sys.IoError { .. } => Option<str>.None,
+                std.Malformed { .. } => Option<str>.None,
+            }
+            let .Some(text) = text_opt else { continue }
+            for line in text.split("\n") {
+                if parse_omp_jsonl_line(line) is .Some(sample) {
+                    out.push(sample)
+                }
+            }
+        }
+    }
+}
+
+priv fn push_f64_1(mut out: std.bytes.Bytes, v: f64) {
+    let neg = v < 0.0
+    let abs_v = if neg { -v } else { v }
+    let tenths = (abs_v * 10.0 + 0.5).to_u64()
+    let whole = tenths / 10u64
+    let frac = tenths % 10u64
+    if neg && tenths > 0u64 {
+        out.push_byte(45u8)
+    }
+    out.push_str("${whole}.${frac}")
+}
+
+priv fn push_opt_f64_1(mut out: std.bytes.Bytes, v: Option<f64>) {
+    match v {
+        .Some(n) => push_f64_1(mut out, n),
+        .None => out.push_str("null"),
+    }
+}
+
+priv fn calc_tps(output_tokens: u64, duration_ms: f64) -> Option<f64> {
+    if output_tokens == 0u64 || duration_ms <= 0.0 {
+        return .None
+    }
+    .Some(output_tokens.to_f64() / (duration_ms / 1000.0))
+}
+
+priv fn calc_pct_change(cur: Option<f64>, prev: Option<f64>) -> Option<f64> {
+    let .Some(c) = cur else { return .None }
+    let .Some(p) = prev else { return .None }
+    if p <= 0.0 { return .None }
+    .Some(((c - p) / p) * 100.0)
+}
+
+priv fn push_series_fields(
+    mut out: std.bytes.Bytes,
+    acc: SeriesAcc,
+    since_ms: i64,
+    until_ms: i64,
+) {
+    let cur_tps = calc_tps(acc.cur_output, acc.cur_duration_ms)
+    let prev_tps = calc_tps(acc.prev_output, acc.prev_duration_ms)
+    let pct = calc_pct_change(cur_tps, prev_tps)
+    out.push_str("\"tokPerSec\":")
+    push_opt_f64_1(mut out, cur_tps)
+    out.push_str(",\"previousTokPerSec\":")
+    push_opt_f64_1(mut out, prev_tps)
+    out.push_str(",\"percentChange\":")
+    push_opt_f64_1(mut out, pct)
+    out.push_str(",\"sampleCount\":${acc.cur_samples}")
+    out.push_str(",\"previousSampleCount\":${acc.prev_samples}")
+    out.push_str(",\"totalOutputTokens\":${acc.cur_output}")
+    let dur_u64 = (acc.cur_duration_ms + 0.5).to_u64()
+    out.push_str(",\"totalDurationMs\":${dur_u64}")
+    out.push_str(",\"points\":[")
+    let n = acc.buckets.len()
+    let span = until_ms - since_ms
+    let emitted = 0u64
+    for i in 0u64..n {
+        let b = acc.buckets[i]
+        if b.samples == 0u64 || b.duration_ms <= 0.0 || b.output_tokens == 0u64 { continue }
+        let .Some(btps) = calc_tps(b.output_tokens, b.duration_ms) else { continue }
+        if emitted > 0u64 { out.push_byte(44u8) }
+        let b_start = since_ms + (i.to_f64() * span.to_f64() / n.to_f64()).to_i64()
+        let b_end = since_ms + ((i + 1u64).to_f64() * span.to_f64() / n.to_f64()).to_i64()
+        let b_dur = (b.duration_ms + 0.5).to_u64()
+        out.push_str("{\"bucketIndex\":${i},\"startMs\":${b_start},\"endMs\":${b_end},\"tokPerSec\":")
+        push_f64_1(mut out, btps)
+        out.push_str(",\"outputTokens\":${b.output_tokens},\"durationMs\":${b_dur},\"samples\":${b.samples}}")
+        emitted = emitted + 1u64
+    }
+    out.push_str("]")
+}
+
+pub fn aggregate_samples(
+    samples: Vec<Sample>,
+    since_ms: i64,
+    until_ms: i64,
+    prev_since_ms: i64,
+    bucket_count: u64,
+) -> str {
+    let n_buckets = clamp_buckets(bucket_count)
+    let all = new_series(n_buckets)
+    let provider_idx = Map.new<str, u64>()
+    let provider_names = Vec.new<str>()
+    let provider_series = Vec.new<SeriesAcc>()
+    let seen = Map.new<str, bool>()
+
+    for s in samples {
+        if !is_valid_sample(s.output_tokens, s.duration_ms) { continue }
+        if s.ts_ms < prev_since_ms || s.ts_ms >= until_ms { continue }
+        if !s.dedupe_key.is_empty() {
+            if seen.contains(s.dedupe_key) { continue }
+            seen.insert(s.dedupe_key.clone(), true)
+        }
+        add_to_series(mut all, s.ts_ms, s.duration_ms, s.output_tokens, since_ms, until_ms, prev_since_ms)
+        let prov = s.provider.clone()
+        let existing_idx = try { Option<u64>.Some(provider_idx.get(prov)?) } catch { std.NotFound { .. } => Option<u64>.None }
+        let idx = match existing_idx {
+            .Some(existing) => existing,
+            .None => {
+                let next_i = provider_series.len()
+                provider_idx.insert(prov.clone(), next_i)
+                provider_names.push(prov.clone())
+                provider_series.push(new_series(n_buckets))
+                next_i
+            }
+        }
+        add_to_series(mut provider_series[idx], s.ts_ms, s.duration_ms, s.output_tokens, since_ms, until_ms, prev_since_ms)
+    }
+
+    let prov_keys = provider_names.clone()
+    prov_keys.sort()
+
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"engine\":\"blood\",\"sinceMs\":${since_ms},\"untilMs\":${until_ms},\"prevSinceMs\":${prev_since_ms},\"bucketCount\":${n_buckets},")
+    push_series_fields(mut out, all, since_ms, until_ms)
+    out.push_str(",\"byProvider\":[")
+    let p_emitted = 0u64
+    for pk in prov_keys {
+        let idx_opt = try { Option<u64>.Some(provider_idx.get(pk)?) } catch { std.NotFound { .. } => Option<u64>.None }
+        let .Some(idx) = idx_opt else { continue }
+        let p_acc = provider_series[idx]
+        if p_acc.cur_samples == 0u64 && p_acc.prev_samples == 0u64 { continue }
+        if p_emitted > 0u64 { out.push_byte(44u8) }
+        out.push_str("{\"provider\":")
+        std.json.push_str(mut out, pk)
+        out.push_byte(44u8)
+        push_series_fields(mut out, p_acc, since_ms, until_ms)
+        out.push_byte(125u8)
+        p_emitted = p_emitted + 1u64
+    }
+    out.push_str("]}")
+    try { out.to_str()? } catch { std.Malformed { .. } => "{\"engine\":\"blood\",\"error\":\"utf8\"}" }
+}
+
+priv fn read_stdin_all() -> str needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    loop {
+        let n = try {
+            std.sys.Stdio.read_in(mut buf)?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+        if n == 0u64 { break }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+priv fn write_line(s: str) needs { std.sys.Stdio } {
+    let _ = try {
+        std.sys.Stdio.write_out("${s}\n")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let since_opt = Option<i64>.None
+    let until_opt = Option<i64>.None
+    let prev_since_opt = Option<i64>.None
+    let buckets = DEFAULT_BUCKETS
+    let omp_dirs = Vec.new<str>()
+    let no_stdin = false
+
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--version" || a == "-v" {
+            write_line("t3-output-speed 0.1.0")
+            return 0u8
+        } else if a == "--since-ms" && i + 1u64 < args.len() {
+            since_opt = parse_i64_opt(args[i + 1u64])
+            i = i + 2u64
+        } else if a == "--until-ms" && i + 1u64 < args.len() {
+            until_opt = parse_i64_opt(args[i + 1u64])
+            i = i + 2u64
+        } else if a == "--prev-since-ms" && i + 1u64 < args.len() {
+            prev_since_opt = parse_i64_opt(args[i + 1u64])
+            i = i + 2u64
+        } else if a == "--buckets" && i + 1u64 < args.len() {
+            buckets = parse_u64_opt(args[i + 1u64]) ?? DEFAULT_BUCKETS
+            i = i + 2u64
+        } else if a == "--omp-dir" && i + 1u64 < args.len() {
+            omp_dirs.push(args[i + 1u64].clone())
+            i = i + 2u64
+        } else if a == "--no-stdin" {
+            no_stdin = true
+            i = i + 1u64
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    let .Some(since_ms) = since_opt else {
+        write_line("{\"engine\":\"blood\",\"error\":\"missing --since-ms\"}")
+        return 2u8
+    }
+    let .Some(until_ms) = until_opt else {
+        write_line("{\"engine\":\"blood\",\"error\":\"missing --until-ms\"}")
+        return 2u8
+    }
+    if until_ms <= since_ms {
+        write_line("{\"engine\":\"blood\",\"error\":\"invalid window\"}")
+        return 2u8
+    }
+    let span = until_ms - since_ms
+    let prev_since_ms = prev_since_opt ?? (since_ms - span)
+
+    let samples = if no_stdin { Vec.new<Sample>() } else { parse_tsv_samples(read_stdin_all()) }
+    for dir in omp_dirs {
+        scan_omp_dir(dir, mut samples, 0u64)
+    }
+
+    write_line(aggregate_samples(samples, since_ms, until_ms, prev_since_ms, buckets))
+    0u8
+}

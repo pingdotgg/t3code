@@ -449,9 +449,9 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import {
-  GroupMetricsInput,
-  GroupMetricsReport,
   UsagePricing,
+  UsageOutputSpeed,
+  UsageOutputSpeedInput,
   UsageQuotaHistory,
   UsageQuotaHistoryInput,
   ThreadSpend,
@@ -720,8 +720,8 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
+  serverGetUsageOutputSpeed: "server.getUsageOutputSpeed",
   serverGetThreadSpend: "server.getThreadSpend",
-  serverGetGroupMetrics: "server.getGroupMetrics",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetWrappedHistory: "server.getWrappedHistory",
 
@@ -1390,15 +1390,15 @@ const WsServerGetUsageQuotaHistoryRpc = Rpc.make(WS_METHODS.serverGetUsageQuotaH
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
-const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
-  payload: ThreadSpendInput,
-  success: ThreadSpend,
+const WsServerGetUsageOutputSpeedRpc = Rpc.make(WS_METHODS.serverGetUsageOutputSpeed, {
+  payload: UsageOutputSpeedInput,
+  success: UsageOutputSpeed,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
-export const WsServerGetGroupMetricsRpc = Rpc.make(WS_METHODS.serverGetGroupMetrics, {
-  payload: GroupMetricsInput,
-  success: GroupMetricsReport,
+const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
+  payload: ThreadSpendInput,
+  success: ThreadSpend,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -2926,8 +2926,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetUsageQuotaHistoryRpc,
+  WsServerGetUsageOutputSpeedRpc,
   WsServerGetThreadSpendRpc,
-  WsServerGetGroupMetricsRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetWrappedHistoryRpc,
   WsServerSignalProcessRpc,

@@ -4,12 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   changeSidebarProfiles,
-  ensureDefaultKanbanProfileOnce,
-  isKanbanProfile,
-  profileIncludesAllProjects,
+  cleanupRetiredKanbanStorage,
   projectsInProfile,
   readActiveSidebarProfile,
-  updateSidebarProfiles,
   type SidebarProfile,
   type SidebarProfiles,
 } from "./sidebarProfiles";
@@ -17,7 +14,12 @@ import type { Project } from "./types";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 const remoteEnvironmentId = EnvironmentId.make("environment-remote");
-const KANBAN_SEED_KEY = "t3code:sidebar:profiles:kanban-seeded:v1";
+const PROFILES_KEY = "t3code:sidebar:profiles:v1";
+const RETIRED_KEYS = [
+  "t3code:sidebar:profiles:kanban-seeded:v1",
+  "t3code:fork:project-model-policy:v1",
+  "t3code:fork:group-quotas:v1",
+] as const;
 
 function makeProject(
   environmentId: typeof localEnvironmentId,
@@ -35,126 +37,152 @@ function makeProject(
 
 function stubWindowStorage(initial: Record<string, string> = {}) {
   const store = new Map<string, string>(Object.entries(initial));
+  const setItem = vi.fn((key: string, value: string) => {
+    store.set(key, value);
+  });
+  const removeItem = vi.fn((key: string) => {
+    store.delete(key);
+  });
   vi.stubGlobal(
     "window",
     Object.assign(new EventTarget(), {
       localStorage: {
         getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-        removeItem: (key: string) => store.delete(key),
+        setItem,
+        removeItem,
       },
     }),
   );
-  return store;
+  return { store, setItem, removeItem };
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("kanban dashboard profiles", () => {
+describe("sidebarProfiles", () => {
   const project = scopeProjectRef(localEnvironmentId, ProjectId.make("web"));
-  const legacyProfile: SidebarProfile = {
+  const workProfile: SidebarProfile = {
     id: "work",
     name: "Work",
     color: "red",
     projects: [project],
   };
 
-  it("treats omitted homeView and includeAllProjects as normal profile defaults", () => {
-    expect(isKanbanProfile(null)).toBe(false);
-    expect(isKanbanProfile(legacyProfile)).toBe(false);
-    expect(isKanbanProfile({ ...legacyProfile, homeView: "threads" })).toBe(false);
-    expect(isKanbanProfile({ ...legacyProfile, homeView: "kanban" })).toBe(true);
-    expect(profileIncludesAllProjects(null)).toBe(true);
-    expect(profileIncludesAllProjects(legacyProfile)).toBe(false);
-    expect(profileIncludesAllProjects({ ...legacyProfile, includeAllProjects: true })).toBe(true);
-  });
-
-  it("keeps appearance, interface and home view fields when editing a profile", () => {
-    const state: SidebarProfiles = { profiles: [legacyProfile], activeId: "work" };
+  it("keeps appearance and interface fields when editing a profile", () => {
+    const state: SidebarProfiles = { profiles: [workProfile], activeId: "work" };
     const edited = changeSidebarProfiles(state, {
       type: "edit",
       profile: {
-        ...legacyProfile,
-        homeView: "kanban",
-        includeAllProjects: true,
+        ...workProfile,
         appearance: { theme: "iris", mode: "light", halves: {} },
       },
     });
     expect(edited.profiles[0]).toEqual({
-      ...legacyProfile,
-      homeView: "kanban",
-      includeAllProjects: true,
+      ...workProfile,
       appearance: { theme: "iris", mode: "light", halves: {} },
       projects: [project],
     });
   });
 
-  it("shows every pickable project only when includeAllProjects is set", () => {
+  it("filters projects by profile membership and never widens an empty profile", () => {
     const web = makeProject(localEnvironmentId, "web");
     const remote = makeProject(remoteEnvironmentId, "studio");
     const archived = makeProject(localEnvironmentId, "old", "2026-01-01T00:00:00.000Z");
     const projects = [web, remote, archived];
 
-    expect(projectsInProfile(projects, legacyProfile)).toEqual([web]);
-    expect(projectsInProfile(projects, { ...legacyProfile, projects: [] })).toEqual([]);
-    expect(
-      projectsInProfile(projects, { ...legacyProfile, projects: [], includeAllProjects: true }),
-    ).toEqual(projects);
+    expect(projectsInProfile(projects, workProfile)).toEqual([web]);
+    expect(projectsInProfile(projects, { ...workProfile, projects: [] })).toEqual([]);
     expect(projectsInProfile(projects, null)).toEqual(projects);
   });
+});
 
-  it("seeds a default Board profile once, preserving the active profile", () => {
-    stubWindowStorage();
-    updateSidebarProfiles({ type: "create", profile: legacyProfile });
-    expect(readActiveSidebarProfile()?.id).toBe("work");
+describe("cleanupRetiredKanbanStorage", () => {
+  const project = scopeProjectRef(localEnvironmentId, ProjectId.make("web"));
 
-    expect(ensureDefaultKanbanProfileOnce()).toBe(true);
-    const seeded = readActiveSidebarProfile();
-    expect(seeded?.id).toBe("work");
-    const state = JSON.parse(
-      window.localStorage.getItem("t3code:sidebar:profiles:v1") ?? "{}",
-    ) as SidebarProfiles;
-    expect(state.profiles.map((profile) => profile.id)).toEqual(["work", "kanban-board"]);
-    expect(state.profiles[1]).toMatchObject({
-      id: "kanban-board",
-      name: "Board",
-      color: "sky",
-      projects: [],
-      homeView: "kanban",
-      includeAllProjects: true,
+  it("strips kanban-board and homeView=kanban profiles, resets activeId, and removes retired keys", () => {
+    const { store } = stubWindowStorage({
+      [PROFILES_KEY]: JSON.stringify({
+        profiles: [
+          {
+            id: "work",
+            name: "Work",
+            color: "red",
+            projects: [project],
+            homeView: "threads",
+            includeAllProjects: false,
+          },
+          {
+            id: "kanban-board",
+            name: "Board",
+            color: "sky",
+            projects: [],
+            homeView: "kanban",
+            includeAllProjects: true,
+          },
+          {
+            id: "custom-board",
+            name: "My Board",
+            color: "violet",
+            projects: [],
+            homeView: "kanban",
+          },
+        ],
+        activeId: "kanban-board",
+      }),
+      [RETIRED_KEYS[0]]: "1",
+      [RETIRED_KEYS[1]]: JSON.stringify({ version: 1 }),
+      [RETIRED_KEYS[2]]: JSON.stringify({ version: 1 }),
     });
-    expect(window.localStorage.getItem(KANBAN_SEED_KEY)).toBe("1");
 
-    expect(ensureDefaultKanbanProfileOnce()).toBe(false);
-    expect(
-      JSON.parse(window.localStorage.getItem("t3code:sidebar:profiles:v1") ?? "{}").profiles,
-    ).toHaveLength(2);
+    expect(cleanupRetiredKanbanStorage()).toBe(true);
+    for (const key of RETIRED_KEYS) {
+      expect(store.has(key)).toBe(false);
+    }
+    const cleaned = JSON.parse(store.get(PROFILES_KEY) ?? "{}") as SidebarProfiles;
+    expect(cleaned).toEqual({
+      profiles: [{ id: "work", name: "Work", color: "red", projects: [project] }],
+      activeId: null,
+    });
+    expect(readActiveSidebarProfile()).toBeNull();
+    expect(cleanupRetiredKanbanStorage()).toBe(false);
   });
 
-  it("does not duplicate an existing Kanban profile", () => {
-    stubWindowStorage();
-    const kanbanProfile: SidebarProfile = {
-      id: "existing-board",
-      name: "My board",
-      color: "violet",
-      projects: [],
-      homeView: "kanban",
-    };
-    updateSidebarProfiles({ type: "create", profile: kanbanProfile });
+  it("preserves activeId when a non-kanban profile is active", () => {
+    const { store } = stubWindowStorage({
+      [PROFILES_KEY]: JSON.stringify({
+        profiles: [
+          { id: "work", name: "Work", color: "red", projects: [project] },
+          { id: "kanban-board", name: "Board", color: "sky", projects: [] },
+        ],
+        activeId: "work",
+      }),
+    });
 
-    expect(ensureDefaultKanbanProfileOnce()).toBe(false);
-    const state = JSON.parse(
-      window.localStorage.getItem("t3code:sidebar:profiles:v1") ?? "{}",
-    ) as SidebarProfiles;
-    expect(state.profiles).toEqual([kanbanProfile]);
-    expect(window.localStorage.getItem(KANBAN_SEED_KEY)).toBe("1");
+    expect(cleanupRetiredKanbanStorage()).toBe(true);
+    const cleaned = JSON.parse(store.get(PROFILES_KEY) ?? "{}") as SidebarProfiles;
+    expect(cleaned).toEqual({
+      profiles: [{ id: "work", name: "Work", color: "red", projects: [project] }],
+      activeId: "work",
+    });
+    expect(readActiveSidebarProfile()?.id).toBe("work");
   });
 
-  it("leaves the empty state untouched when the seed flag is set", () => {
-    stubWindowStorage({ [KANBAN_SEED_KEY]: "1" });
-    expect(ensureDefaultKanbanProfileOnce()).toBe(false);
-    expect(window.localStorage.getItem("t3code:sidebar:profiles:v1")).toBeNull();
+  it("is a zero-write no-op when storage is empty or already clean", () => {
+    const emptyStorage = stubWindowStorage();
+    expect(cleanupRetiredKanbanStorage()).toBe(false);
+    expect(emptyStorage.setItem).not.toHaveBeenCalled();
+    expect(emptyStorage.removeItem).not.toHaveBeenCalled();
+    expect(emptyStorage.store.has(PROFILES_KEY)).toBe(false);
+
+    const cleanStorage = stubWindowStorage({
+      [PROFILES_KEY]: JSON.stringify({
+        profiles: [{ id: "work", name: "Work", color: "red", projects: [project] }],
+        activeId: "work",
+      }),
+    });
+    expect(cleanupRetiredKanbanStorage()).toBe(false);
+    expect(cleanStorage.setItem).not.toHaveBeenCalled();
+    expect(cleanStorage.removeItem).not.toHaveBeenCalled();
   });
 });

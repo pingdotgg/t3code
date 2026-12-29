@@ -15,7 +15,6 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
-import { isKanbanProfile, useSidebarProfiles } from "../sidebarProfiles";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -46,8 +45,6 @@ function ChatIndexRouteView() {
 }
 
 function IndexDraftLanding() {
-  const activeProfile = useSidebarProfiles().active;
-  const kanbanHome = isKanbanProfile(activeProfile);
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -82,15 +79,8 @@ function IndexDraftLanding() {
   const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a Kanban profile opens the dashboard instead of a draft thread
-  useEffect(() => {
-    if (!kanbanHome || !isStillOnIndex()) return;
-    void router.navigate({ to: "/groups" as never, replace: true });
-  }, [kanbanHome, router]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
-    if (kanbanHome) return;
     // Starting a draft after the user has left would replace the page they picked.
     if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
       return;
@@ -109,9 +99,8 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, kanbanHome, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject]);
 
-  if (kanbanHome) return null;
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError

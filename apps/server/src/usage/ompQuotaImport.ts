@@ -302,6 +302,11 @@ function* cyclesFor(samples: Sample[], nowMs: number) {
     let end = i + 1;
     while (end < samples.length) {
       const next = samples[end]!;
+      // Unused 0% windows with rolling resetAt drift must not split into phantom 1-sample cycles.
+      if (peak === 0 && next.used_percent === 0) {
+        end++;
+        continue;
+      }
       if (
         reset === null ||
         !next.resets_at ||

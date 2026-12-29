@@ -261,11 +261,11 @@ import {
   userFacingDispatchErrorMessage,
 } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import { readGroupMetrics } from "./usage/groupMetrics.ts";
 import {
   readThreadSpend,
   readUsageQuotaHistoryWithEfficiency,
 } from "./usage/quotaEfficiencyAttribution.ts";
+import { readUsageOutputSpeed } from "./usage/outputSpeed.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -4502,17 +4502,10 @@ const layerWsRpc = (
               usageLimitSources,
               serverSettings,
             }),
+          [WS_METHODS.serverGetUsageOutputSpeed]: (input) =>
+            readUsageOutputSpeed(input, { sql, serverSettings }),
           [WS_METHODS.serverGetThreadSpend]: (input) =>
             readThreadSpend(input, {
-              sql,
-              usageQuotaHistory,
-              usage,
-              providerRegistry,
-              usageLimitSources,
-              serverSettings,
-            }),
-          [WS_METHODS.serverGetGroupMetrics]: (input) =>
-            readGroupMetrics(input, {
               sql,
               usageQuotaHistory,
               usage,

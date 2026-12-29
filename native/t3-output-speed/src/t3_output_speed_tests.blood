@@ -1,0 +1,39 @@
+namespace t3_output_speed;
+
+test "computes weighted tok/s, percent vs previous, and sparkline buckets" {
+    // Window: [1000000, 2000000), prev: [0, 1000000)
+    // Previous: 5000 tokens over 100s => 50.0 tok/s
+    // Current: 4000 tokens / 40s (100 tok/s) + 6000 tokens / 60s (100 tok/s) => 100.0 tok/s (+100.0%)
+    let raw = "500000\t100000\t5000\tantigravity\tgemini-4-neon\tk1\n1100000\t40000\t4000\tantigravity\tgemini-4-neon\tk2\n1800000\t60000\t6000\tantigravity\tgemini-4-neon\tk3\n"
+    let samples = parse_tsv_samples(raw)
+    let json = aggregate_samples(samples, 1000000i64, 2000000i64, 0i64, 10u64)
+    assert json.contains("\"engine\":\"blood\"")
+    assert json.contains("\"tokPerSec\":100.0")
+    assert json.contains("\"previousTokPerSec\":50.0")
+    assert json.contains("\"percentChange\":100.0")
+    assert json.contains("\"sampleCount\":2")
+    assert json.contains("\"previousSampleCount\":1")
+    assert json.contains("\"provider\":\"antigravity\"")
+}
+
+test "deduplicates keys and rejects outliers and sub-250ms glitches" {
+    let raw = "1100000\t10000\t1000\tantigravity\tm\tdup1\n1100000\t10000\t1000\tantigravity\tm\tdup1\n1200000\t100\t500\tantigravity\tm\tshort\n1300000\t1000\t5000\tantigravity\tm\toutlier\n"
+    let samples = parse_tsv_samples(raw)
+    let json = aggregate_samples(samples, 1000000i64, 2000000i64, 0i64, 8u64)
+    assert json.contains("\"tokPerSec\":100.0")
+    assert json.contains("\"sampleCount\":1")
+    assert json.contains("\"previousTokPerSec\":null")
+    assert json.contains("\"percentChange\":null")
+}
+
+test "parses OMP assistant jsonl lines and classifies 9router models" {
+    let line = "{\"type\":\"message\",\"id\":\"msg-42\",\"timestamp\":\"2026-12-29T00:10:00.000Z\",\"message\":{\"role\":\"assistant\",\"provider\":\"openai\",\"model\":\"9router/cmc/deepseek/deepseek-v4.1-flash-fast\",\"duration\":2500,\"usage\":{\"output\":500}}}"
+    let .Some(s) = parse_omp_jsonl_line(line) else {
+        assert false
+        return
+    }
+    assert s.output_tokens == 500u64
+    assert s.provider == "9router"
+    assert s.dedupe_key == "omp:msg-42"
+    assert s.ts_ms > 1790000000000i64
+}
