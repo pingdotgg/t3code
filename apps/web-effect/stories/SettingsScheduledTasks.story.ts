@@ -466,3 +466,48 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "an open task form keeps changes another client saved, and its own edits, as apps/web (#67800)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Check in" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      yield* play.type(HtmlLocator.label("Name"), "New title");
+
+      const live = {
+        ...checkIn,
+        prompt: "Prompt from another client",
+        enabled: false,
+        sendMode: "auto",
+        schedule: { type: "interval", everyMs: 7_200_000 },
+      } satisfies ScheduledTask;
+      server.scheduledTasks.saveElsewhere(live);
+      yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("Prompt from another client");
+      // Any task's run sends the whole list again.
+      server.scheduledTasks.saveElsewhere({ ...live });
+      yield* play.expect(HtmlLocator.label("Name")).toHaveValue("New title");
+      yield* play.click(Locator.text("Save task", { exact: false }));
+      yield* play.expect(Locator.text("Save task", { exact: false })).toBeAbsent();
+
+      const [saved] = server.scheduledTasks.current();
+      assert.deepStrictEqual(
+        {
+          title: saved?.title,
+          prompt: saved?.prompt,
+          enabled: saved?.enabled,
+          sendMode: saved?.sendMode,
+          schedule: saved?.schedule,
+        },
+        {
+          title: "New title",
+          prompt: live.prompt,
+          enabled: false,
+          sendMode: "auto",
+          schedule: live.schedule,
+        },
+      );
+    }).pipe(Effect.provide(tasksApp({ scheduledTasks: { tasks: [checkIn] } }))),
+);

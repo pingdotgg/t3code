@@ -12,6 +12,11 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
+  rebaseScheduledTaskFields,
+  rebaseScheduledTaskSchedule,
+  type RebasedDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft-rebase";
+import {
   scheduledRunAtDraft,
   scheduleTimeZoneLabel,
   toDateTimeLocalValue,
@@ -289,6 +294,62 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
     filters,
     savedFilters: filters,
     gateScript: task.gateScript ?? "",
+  };
+}
+
+/**
+ * apps/web's rebaseTaskDraft: a live update of the task being edited. What the user changed stays,
+ * the rest follows, and the fields a save compares against read the task as it is now.
+ */
+export function rebaseTaskDraft(
+  session: RebasedDraft<TaskDraft>,
+  task: ScheduledTask,
+): RebasedDraft<TaskDraft> {
+  const remote = taskToDraft(task);
+  const { base, draft } = rebaseScheduledTaskSchedule(
+    "scheduleMode",
+    [
+      ["timeOfDay"],
+      ["runAt", "savedRunAt"],
+      ["weekdays"],
+      ["intervalMinutes"],
+      ["signatureEnabled", "signatureHeader", "signatureEncoding", "signaturePrefix"],
+      ["maxDeliveryAgeMinutes"],
+      ["replayKey", "savedReplayKey"],
+      ["coalesceKey", "savedCoalesceKey"],
+      ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
+      ["filters", "savedFilters"],
+    ],
+    rebaseScheduledTaskFields(
+      {
+        fields: [
+          ["title"],
+          ["prompt"],
+          ["enabled"],
+          ["runtimeMode"],
+          ["interactionMode"],
+          ["sendMode"],
+          ["gateScript"],
+          ["modelInstanceId", "model", "modelOptions"],
+        ],
+        destination: ["projectId", "threadId", "threadTitle", "threadMode"],
+        workspace: ["workspaceMode", "baseRef", "startFromOrigin", "existingWorktreePath"],
+      },
+      session,
+      remote,
+    ),
+    remote,
+  );
+  return {
+    base,
+    draft: {
+      ...draft,
+      // A thread bound elsewhere during the edit is not the user's to drop.
+      savedThreadId: base.threadId,
+      savedSendMode: remote.sendMode,
+      savedScheduleType: base.scheduleMode === "fixed" ? "fixed_time" : base.scheduleMode,
+      hasStoredSecret: remote.hasStoredSecret,
+    },
   };
 }
 

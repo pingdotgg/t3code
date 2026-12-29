@@ -109,6 +109,7 @@ import {
   ScheduleMode,
   scheduleLabel,
   TaskDraft,
+  rebaseTaskDraft,
   taskToDraft,
   webhookDeliveryLabel,
   webhookDeliveryVariant,
@@ -168,6 +169,8 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   timestampFormat: TimestampFormat,
   draft: Schema.NullOr(TaskDraft),
+  /** Per field, the task as the server last sent it while the draft still matched it. */
+  draftBase: Schema.NullOr(TaskDraft),
   secret: Schema.NullOr(SigningSecret),
   draftError: Schema.NullOr(Schema.String),
   saving: Schema.Boolean,
@@ -563,6 +566,21 @@ function destinationRows(
     : others;
 }
 
+/** An open editor takes a saved task's live update; see `rebaseTaskDraft`. */
+const rebasedEditor = (
+  model: ScheduledTasksSettingsModel,
+  tasks: SettingsDataApi.DataScheduledTasks,
+): Partial<ScheduledTasksSettingsModel> => {
+  const { draft, draftBase } = model;
+  const task =
+    draft?.editingId == null
+      ? undefined
+      : tasks.tasks.find((entry) => entry.id === draft.editingId);
+  if (draft === null || draftBase === null || task === undefined) return {};
+  const rebased = rebaseTaskDraft({ base: draftBase, draft }, task);
+  return { draft: rebased.draft, draftBase: rebased.base };
+};
+
 const updateDraft = (
   model: ScheduledTasksSettingsModel,
   f: (draft: TaskDraft) => TaskDraft,
@@ -593,6 +611,7 @@ const focusTaskActions = (id: ScheduledTaskId) =>
 const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   ...model,
   draft,
+  draftBase: draft,
   secret: null,
   draftError: null,
   deliveries: null,
@@ -684,6 +703,7 @@ export const ScheduledTasksSettings = Html.component({
         error: null,
         timestampFormat: "locale",
         draft: null,
+        draftBase: null,
         secret: null,
         draftError: null,
         saving: false,
@@ -720,7 +740,7 @@ export const ScheduledTasksSettings = Html.component({
               deepLinkTaskId: null,
               linkedEditor: true,
             })
-          : $.evolve({ tasks });
+          : $.evolve({ tasks, ...rebasedEditor($.model, tasks) });
       },
       FailedTasks: ($, { message }) =>
         $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
