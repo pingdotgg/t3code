@@ -2114,21 +2114,20 @@ const make = Effect.gen(function* () {
     });
     yield* Stream.fromEffect(refresh).pipe(
       Stream.concat(
-        orchestrator
-          .streamStoredEventsFrom({
-            threadId: request.threadId,
-            afterSequence: request.requestedSequence,
-          })
-          .pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "run.created" ||
+        orchestrator.streamReactorEvents("withTurnItems", request.requestedSequence).pipe(
+          Stream.filter(
+            (event) =>
+              event.threadId === request.threadId &&
+              (event.type === "run.created" ||
                 event.type === "run.updated" ||
-                event.type.startsWith("thread.") ||
-                (event.type === "turn-item.updated" && event.payload.type === "user_message"),
-            ),
-            Stream.mapEffect(() => refresh),
+                event.type === "thread.unsettled" ||
+                event.type === "thread.pull-request-synced" ||
+                (event.type === "turn-item.updated" && event.payload.type === "user_message")),
           ),
+          // Events during a refresh coalesce into one more.
+          Stream.buffer({ capacity: 1, strategy: "sliding" }),
+          Stream.mapEffect(() => refresh),
+        ),
       ),
       Stream.runDrain,
       // Without an answer the run alerts like any other.

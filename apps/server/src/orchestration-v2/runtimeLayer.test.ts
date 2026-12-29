@@ -4047,6 +4047,40 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("rereads a pending settle once for a burst of events", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = ThreadId.make("runtime-layer-settle-burst");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("finish", "user", true);
+      const run = yield* thread.runFor("finish");
+      const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+
+      // The source ends only once every event was taken, so without coalescing each was reread by then.
+      const taken = yield* Deferred.make<void>();
+      using _events = vi.spyOn(orchestrator, "streamReactorEvents").mockReturnValueOnce(
+        Stream.range(1, 30).pipe(
+          Stream.rechunk(1),
+          Stream.map((index) => runEvent(`${threadId}:burst:${index}`, "run.updated", run)),
+          Stream.ensuring(Deferred.succeed(taken, undefined)),
+        ),
+      );
+      using reads = vi.spyOn(orchestrator, "getThreadEventSequence");
+      const close = yield* threadManagement
+        .closeAfterRun({ action: "settle", projectId, threadId, runId: run.id })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(taken);
+      // The request itself, its first refresh, one running refresh and one pending rerun.
+      assert.isAtMost(reads.mock.calls.length, 4);
+
+      yield* thread.end("finish", "completed");
+      yield* Fiber.join(close);
+      const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.equal(settled.settledOverride, "settled");
+    }),
+  );
+
   it.effect("archives an agent's own thread when Stop ends its last subagent", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

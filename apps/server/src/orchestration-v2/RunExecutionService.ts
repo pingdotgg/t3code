@@ -1035,10 +1035,10 @@ export const layer: Layer.Layer<
         // end without another run to announce it.
         const closesThread =
           input.terminal.status === "completed" &&
+          pendingThreadCloses.has(input.run.threadId) &&
           !permissionDenied &&
           !childrenRunning &&
-          !backgroundWorkHoldsCompletion(input.providerThread.pendingBackgroundTasks ?? []) &&
-          pendingThreadCloses.has(input.run.threadId);
+          !backgroundWorkHoldsCompletion(input.providerThread.pendingBackgroundTasks ?? []);
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
