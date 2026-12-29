@@ -1641,6 +1641,8 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     _recreateSegments = YES;
   }
   _style = style;
+  _dynamicBlockProps.copyLabel = [_style label:@"copy" fallback:@"Copy"];
+  _dynamicBlockProps.copyAsMarkdownLabel = [_style label:@"copyAsMarkdown" fallback:@"Copy as Markdown"];
   [self updateLinkMenus];
   [self updateConfig];
 }
