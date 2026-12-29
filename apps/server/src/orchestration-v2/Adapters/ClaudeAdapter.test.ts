@@ -197,6 +197,7 @@ const wakeTurnInit = F.init();
 const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task-notification" } });
 
 interface ClaudeHarnessOptions {
+  readonly connectedPluginServersDir?: string;
   readonly settings?: ClaudeSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
@@ -270,6 +271,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
+    connectedPluginServersDir:
+      options.connectedPluginServersDir ?? path.join(attachmentsDir, "plugin-servers"),
     fileSystem,
     path,
     random,
@@ -6525,6 +6528,47 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 ["plugin:playwright:playwright", false],
               ],
             );
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
+        // A plugin server that connected before is reported when it breaks, also after a restart
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const connectedPluginServersDir = yield* fileSystem.makeTempDirectoryScoped();
+            const servers = (figma: "connected" | "needs-auth", mail: "connected" | "failed") => [
+              { name: "plugin:design:figma", status: figma, source: "plugin" },
+              { name: "plugin:design:mail", status: mail, source: "plugin" },
+              { name: "plugin:design:unused", status: "needs-auth" as const, source: "plugin" },
+            ];
+            const runTurn = Effect.fnUntraced(function* (statuses: ReturnType<typeof servers>) {
+              const h = yield* makeClaudeHarness({
+                connectedPluginServersDir,
+                query: {
+                  mcp: {
+                    mcpServerStatus: Effect.succeed(
+                      statuses.map((status) => ({
+                        ...status,
+                        config: { type: "http" as const, url: "https://mcp.example.com/mcp" },
+                      })),
+                    ),
+                  },
+                },
+              });
+              yield* h.startTurn("Plan the sprint");
+              yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
+              yield* h.finishTurn("Planned");
+              return (yield* sessions.startupFailures).map(({ name, signIn }) => [
+                name,
+                signIn !== undefined,
+              ]);
+            }, Effect.scoped);
+            assert.deepEqual(yield* runTurn(servers("connected", "connected")), []);
+            assert.deepEqual(yield* runTurn(servers("needs-auth", "failed")), [
+              ["plugin:design:figma", true],
+              ["plugin:design:mail", false],
+            ]);
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 

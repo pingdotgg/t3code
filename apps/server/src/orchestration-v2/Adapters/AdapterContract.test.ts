@@ -101,6 +101,7 @@ const makeTestClaudeAdapter = (queryOptions: FakeClaudeQueryOptions = {}) =>
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
       attachmentsDir,
+      connectedPluginServersDir: path.join(attachmentsDir, "plugin-servers"),
       fileSystem,
       path,
       random,
