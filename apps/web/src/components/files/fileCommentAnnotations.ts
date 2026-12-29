@@ -203,9 +203,8 @@ export function restoreFileCommentAnnotations(
     let startLine = comment.startIndex + 1;
     let endLine = comment.endIndex + 1;
     if (!fileReviewCommentMatches(comment, contents)) {
-      rows ??= buildFileReviewRows(contents);
       const { found } = findDiffExcerptInRows(
-        rows,
+        (rows ??= buildFileReviewRows(contents)),
         comment.diff,
         comment.startIndex,
         comment.endIndex - comment.startIndex + 1,
@@ -260,24 +259,24 @@ export function relocateFileCommentAnnotationsOnReload(
     const entries = annotation.metadata.entries.flatMap((entry) => {
       const start = entry.startLine - 1;
       const quotedLines = linesBefore.slice(start, entry.endLine);
-      const matchesInPlace =
-        entry.endLine <= linesAfter.length &&
-        quotedLines.length === entry.endLine - start &&
-        quotedLines.every((line, index) => line === linesAfter[start + index]);
-      if (matchesInPlace) return [entry];
-      const found =
-        quotedLines.length === entry.endLine - start
-          ? findDiffExcerptInRows(
-              (rows ??= buildFileReviewRows(nextContents)),
-              quotedLines.join("\n"),
-              start,
-              quotedLines.length,
-              true,
-            ).found
-          : null;
-      if (found) {
-        changed = true;
-        return [{ ...entry, startLine: found.startIndex + 1, endLine: found.endIndex + 1 }];
+      if (quotedLines.length === entry.endLine - start) {
+        if (
+          entry.endLine <= linesAfter.length &&
+          quotedLines.every((line, index) => line === linesAfter[start + index])
+        ) {
+          return [entry];
+        }
+        const { found } = findDiffExcerptInRows(
+          (rows ??= buildFileReviewRows(nextContents)),
+          quotedLines.join("\n"),
+          start,
+          quotedLines.length,
+          true,
+        );
+        if (found) {
+          changed = true;
+          return [{ ...entry, startLine: found.startIndex + 1, endLine: found.endIndex + 1 }];
+        }
       }
       // Keep an open draft on its line when the reload edited it; drop it only if the file shrank past it.
       if (entry.kind === "draft" && entry.endLine <= linesAfter.length) return [entry];

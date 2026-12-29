@@ -1937,20 +1937,13 @@ function FilePreviewPanelContent({
   const keptDocuments = attachment === undefined ? (keptDocumentPaths ?? []) : [];
   const showsKeptDocument = previewPath !== null && keptDocuments.includes(previewPath);
   const showsEditableFile =
-    previewPath !== null &&
+    showsRawText &&
     !isHostFile &&
     canWriteFiles &&
     !showsKeptDocument &&
-    !isMedia &&
-    !isDocument &&
-    !renderBrowserFile &&
-    !renderMermaid &&
-    !(isMarkdown && renderMarkdown) &&
-    !(tableDelimiter && renderTable) &&
     file.readError?.failure !== "binary_file" &&
-    file.data !== null &&
-    !file.data.truncated &&
-    file.data.readOnly !== true;
+    !file.data?.truncated &&
+    file.data?.readOnly !== true;
   const fullTextKey =
     previewPath !== null && showsLargeText
       ? `${threadRef.threadId}:${previewPath}:${workspaceMutationId ?? ""}:${fileRefreshRevision}`
@@ -2505,12 +2498,11 @@ function FilePreviewPanelContent({
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
-              {...(fullTextKey !== null
-                ? {
-                    onFullTextLoaded: (text: string) =>
-                      setLoadedFullText({ key: fullTextKey, text }),
-                  }
-                : {})}
+              onFullTextLoaded={
+                fullTextKey !== null
+                  ? (text) => setLoadedFullText({ key: fullTextKey, text })
+                  : undefined
+              }
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
           ) : relativePath &&

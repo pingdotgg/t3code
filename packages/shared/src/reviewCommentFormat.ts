@@ -271,8 +271,7 @@ export function relocateFileReviewComments<
     ) {
       return comment;
     }
-    rows ??= buildFileReviewRows(contents);
-    const relocated = relocateReviewComment(comment, rows);
+    const relocated = relocateReviewComment(comment, (rows ??= buildFileReviewRows(contents)));
     if (!relocated) return comment;
     moved = true;
     return relocated;
