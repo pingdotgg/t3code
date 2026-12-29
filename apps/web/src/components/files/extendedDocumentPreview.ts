@@ -31,6 +31,7 @@ import {
   joinNotebookText,
   notebookAttachedImages,
   notebookImage,
+  notebookJsonText,
   notebookRecord as record,
 } from "@t3tools/client-runtime/notebook-images";
 import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
@@ -820,7 +821,12 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(trimmedPlain);
+    const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
+      trimmedPlain,
+    );
+    if (label?.[1] === "JSON") {
+      return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT) || plain;
+    }
     if (label) {
       // This source is optional; when oversized, keep the label instead of failing the preview.
       const mime = label[1] === "Markdown" ? "text/markdown" : "text/latex";
@@ -840,7 +846,10 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  if (text.trim()) return text;
+  if (output.output_type !== "error") {
+    return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT);
+  }
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
     .map((part) => terminalOutputPlainText(notebookText(part)))
