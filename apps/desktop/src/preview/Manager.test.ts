@@ -308,6 +308,7 @@ const makeTestPreviewWebContents = (
     isCurrentlyAudible: () => false,
     on: vi.fn(),
     off: vi.fn(),
+    removeAllListeners: vi.fn(),
     ipc: { on: vi.fn(), off: vi.fn() },
     send: webviewSend,
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
@@ -1337,6 +1338,87 @@ describe("PreviewManager", () => {
       },
     };
   };
+
+  effectIt.effect("only the current guest's pending page dialog can be answered", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const tab = "tab_dialog";
+        const dialogs = yield* Queue.unbounded<PreviewManager.PreviewTabState["dialog"]>();
+        let previous: PreviewManager.PreviewTabState["dialog"];
+        yield* manager.subscribeStateChanges((_tabId, { dialog }) =>
+          Effect.gen(function* () {
+            if (dialog !== previous) yield* Queue.offer(dialogs, (previous = dialog));
+          }),
+        );
+        const guest = (id: number) => {
+          const { wc } = makeAttachingGuest(id);
+          const events = new NodeEvents.EventEmitter();
+          const debuggerEvents = new NodeEvents.EventEmitter();
+          Object.assign(wc, {
+            on: events.on.bind(events),
+            once: events.once.bind(events),
+            off: events.off.bind(events),
+            removeAllListeners: events.removeAllListeners.bind(events),
+          });
+          Object.assign(wc.debugger, {
+            on: debuggerEvents.on.bind(debuggerEvents),
+            off: debuggerEvents.off.bind(debuggerEvents),
+          });
+          const native = vi.fn();
+          events.on("-run-dialog", native);
+          const ask = () => {
+            const answer = vi.fn();
+            events.emit(
+              "-run-dialog",
+              {
+                dialogType: "confirm",
+                frame: { origin: "https://frame.example" },
+                messageText: "Continue?",
+              },
+              answer,
+            );
+            expect(native).not.toHaveBeenCalled();
+            return answer;
+          };
+          return { wc, ask, debuggerEvents };
+        };
+        yield* manager.createTab(tab);
+        const first = guest(42);
+        fromId.mockReturnValue(first.wc);
+        yield* manager.prepareWebview(first.wc);
+        const early = first.ask();
+        yield* manager.registerWebview(tab, 42);
+        const initial = yield* Queue.take(dialogs);
+        expect(initial).toMatchObject({
+          origin: "https://frame.example",
+          message: "Continue?",
+          confirm: true,
+        });
+
+        const next = guest(43);
+        fromId.mockReturnValue(next.wc);
+        yield* manager.prepareWebview(next.wc);
+        yield* manager.registerWebview(tab, 43);
+        expect(yield* Queue.take(dialogs)).toBeUndefined();
+        expect(early).toHaveBeenCalledExactlyOnceWith(false, "");
+
+        const answer = next.ask();
+        const current = yield* Queue.take(dialogs);
+        yield* manager.answerDialog(tab, initial!.id, true);
+        expect(answer).not.toHaveBeenCalled();
+        yield* manager.answerDialog(tab, current!.id, true);
+        expect(answer).toHaveBeenCalledExactlyOnceWith(true, "");
+        expect(yield* Queue.take(dialogs)).toBeUndefined();
+
+        const byAgent = next.ask();
+        const pending = yield* Queue.take(dialogs);
+        next.debuggerEvents.emit("message", {}, "Page.javascriptDialogClosed");
+        expect(yield* Queue.take(dialogs)).toBeUndefined();
+        yield* manager.answerDialog(tab, pending!.id, false);
+        expect(byAgent).not.toHaveBeenCalled();
+      }),
+    ),
+  );
 
   effectIt.effect("closes open DevTools when DevTools is requested again", () =>
     withManager((manager) =>

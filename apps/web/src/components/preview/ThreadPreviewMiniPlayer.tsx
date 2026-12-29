@@ -16,6 +16,7 @@ import {
 import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
+import { DesktopPageDialog } from "~/browser/DesktopPageDialog";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   findActiveBrowserRecordingRuntimeTabId,
@@ -261,7 +262,15 @@ function BrowserMiniPlayer({
               fitSourceContent
               layoutVersion={`${frame.x}:${frame.y}`}
               className="absolute inset-0"
-            />
+            >
+              {desktopOverlay?.dialog ? (
+                <DesktopPageDialog
+                  key={desktopOverlay.dialog.id}
+                  tabId={runtimeTabId}
+                  dialog={desktopOverlay.dialog}
+                />
+              ) : null}
+            </BrowserSurfaceSlot>
             {loadFailed ? (
               <div className="pointer-events-auto absolute inset-0 z-[48] overflow-hidden rounded-[inherit]">
                 <PreviewUnreachable
