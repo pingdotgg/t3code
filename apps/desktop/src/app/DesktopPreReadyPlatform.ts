@@ -172,6 +172,7 @@ export const make = Effect.gen(function* () {
 
     if (linux !== null) {
       restoreAccessibilityBridgeAfterReady();
+      Electron.app.commandLine.appendSwitch("enable-speech-dispatcher");
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
