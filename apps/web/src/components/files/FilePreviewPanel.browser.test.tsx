@@ -1857,6 +1857,8 @@ it.each([
     "[^a]: First\nlazy next",
   ],
   ["Review this\n\nSee [^a] and [^b].\n\n[^a]: alpha\n[^b]:    beta", "p", "L1", "Review this"],
+  ["Review this\n\nFrom <A> to <A> keeps the value", "p", "L1", "Review this"],
+  ["Review this\n\n![Recording](./demo.mp3)", "p", "L1", "Review this"],
   ["&amp;amp;\n\n`&amp;`", "code", "L3", "`&amp;`"],
   ["`&amp;`\n\n<!-- &amp;amp; -->", "code", "L1", "`&amp;`"],
   ["~~~text\n&amp;\n~~~\n\n<!-- &amp;amp; -->", "pre:not([aria-hidden])", "L2", "&amp;"],
@@ -1875,6 +1877,8 @@ it.each([
     expect(element).toBeTruthy();
     return element!;
   });
+  if (contents.includes("demo.mp3"))
+    expect(screen.container.querySelector("[data-markdown-audio]")).toBeTruthy();
   window.getSelection()!.selectAllChildren(node);
   await vi.waitFor(() =>
     expect(document.querySelector("[data-file-selection-toolbar]")).toBeTruthy(),

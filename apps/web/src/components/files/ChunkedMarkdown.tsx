@@ -280,7 +280,7 @@ function markdownSelection(
       }
       if (
         node.parentElement?.closest(
-          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref]',
+          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref],[data-markdown-audio]',
         )
       )
         continue;

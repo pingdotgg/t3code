@@ -1,6 +1,7 @@
 import { markdownDefinitionAt } from "@t3tools/shared/markdownChunks";
 import { inlineCodeRanges, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
+import { scanRawHtmlAnchors } from "@t3tools/shared/markdownRawHtmlAnchors";
 import { decodeHTMLStrict } from "entities";
 
 /** Decode prose only. Code displays entities literally and hidden comments
@@ -37,6 +38,27 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     true,
     (start, end) => rows.push([start, end]),
   );
+  // Only documents with possible placeholders need a look ahead for closing anchors.
+  const placeholders = new Set<number>();
+  if (/<a\s*\/?>/i.test(markdown)) {
+    const inCodeBlock = ascendingRangeLookup(blocks);
+    const inCodeSpan = ascendingRangeLookup(spans);
+    const children: { type: string; value: string; offset: number }[] = [];
+    const scan = new RegExp(tokens);
+    for (let tag = scan.exec(markdown); tag; tag = scan.exec(markdown)) {
+      if (inCodeBlock(tag.index) || inCodeSpan(tag.index)) continue;
+      if (tag[0] === "<!--") {
+        const end = markdown.indexOf("-->", tag.index + 2);
+        scan.lastIndex = end < 0 ? markdown.length : end + 3;
+      } else if (tag[0] === "](") {
+        scan.lastIndex = links.get(tag.index + 1) ?? scan.lastIndex;
+      } else if (tag[0].startsWith("<")) {
+        children.push({ type: "raw", value: tag[0], offset: tag.index });
+      }
+    }
+    const { bare } = scanRawHtmlAnchors("raw")({ children });
+    for (const child of children) if (bare.has(child)) placeholders.add(child.offset);
+  }
   const inTable = ascendingRangeLookup(rows);
   const inBlock = ascendingRangeLookup(blocks);
   const inSpan = ascendingRangeLookup(spans);
@@ -60,7 +82,7 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
       }
       continue;
     }
-    if (inBlock(match.index)) continue;
+    if (inBlock(match.index) || placeholders.has(match.index)) continue;
     // GFM unescapes a table separator even inside inline code.
     if (inSpan(match.index) && !(match[1] === "|" && inTable(match.index))) continue;
     result += markdown.slice(cursor, match.index);
