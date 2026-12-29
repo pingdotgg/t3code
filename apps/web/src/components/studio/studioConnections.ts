@@ -101,3 +101,35 @@ if (typeof window !== "undefined" && window.desktopBridge === undefined) {
     if ([...entries.values()].some((entry) => entry.status.dirty)) event.preventDefault();
   });
 }
+
+/**
+ * How long after an agent's call a save still counts as that call's: an app hands over what a
+ * command wrote at its next frame, after it answered.
+ */
+const AGENT_CALL_SAVE_GRACE_MS = 3_000;
+
+/** Per scope: agent calls running, and when the last one's grace ends. */
+const agentCalls = new Map<string, { running: number; until: number }>();
+
+/** Marks `scope` as in an agent's call until the returned release runs, plus the grace. */
+export function beginStudioAgentCall(scope: string): () => void {
+  const calls = agentCalls.get(scope) ?? { running: 0, until: 0 };
+  calls.running += 1;
+  agentCalls.set(scope, calls);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    calls.running -= 1;
+    calls.until = Date.now() + AGENT_CALL_SAVE_GRACE_MS;
+  };
+}
+
+/** Whether an agent's call to `scope` runs now, or ended within the grace. */
+export function studioAgentCallActive(scope: string): boolean {
+  const calls = agentCalls.get(scope);
+  if (calls === undefined) return false;
+  if (calls.running > 0 || Date.now() < calls.until) return true;
+  agentCalls.delete(scope);
+  return false;
+}

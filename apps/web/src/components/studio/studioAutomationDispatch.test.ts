@@ -11,7 +11,11 @@ import {
 } from "./studioAutomationDispatch";
 import type { StudioFrameGrid } from "./studioAgentCursor.logic";
 import { BEFORE_BUDGET_MS, createStudioAgentCursorCaptures } from "./studioAgentCursorCapture";
-import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";
+import {
+  studioAgentCallActive,
+  type StudioConnectionEntry,
+  type StudioFrameStatus,
+} from "./studioConnections";
 import type { StudioHostConnection } from "./studioHost";
 
 const ENV = "env-a" as EnvironmentId;
@@ -54,9 +58,12 @@ function fakeWindow(
     tabs?: ReadonlyArray<StudioWindowTab>;
     saveFile?: StudioAutomationWindow["saveFile"];
     readFile?: StudioAutomationWindow["readFile"];
+    hidden?: boolean;
   } = {},
 ) {
   const entries = new Map<string, StudioConnectionEntry>();
+  /** Scopes held awake right now, one entry per hold. */
+  const awake: string[] = [];
   const listeners = new Set<() => void>();
   const calls: Array<[string, ...unknown[]]> = [];
   let tabs = options.tabs ?? [];
@@ -68,6 +75,11 @@ function fakeWindow(
       return () => listeners.delete(listener);
     },
     focused: () => true,
+    hidden: () => options.hidden === true,
+    keepAwake: (scope) => {
+      awake.push(scope);
+      return () => awake.splice(awake.indexOf(scope), 1);
+    },
     tabs: () => tabs,
     workspaceRoot: (thread) => (thread.threadId === "t-root" ? null : `/ws/${thread.threadId}`),
     selectApp: (...args) => calls.push(["selectApp", ...args]),
@@ -94,7 +106,7 @@ function fakeWindow(
   const setTabs = (next: ReadonlyArray<StudioWindowTab>) => {
     tabs = next;
   };
-  return { win, entries, register, calls, listeners, setTabs };
+  return { win, entries, register, calls, listeners, setTabs, awake };
 }
 
 const request = (overrides: Partial<StudioAutomationRequest>): StudioAutomationRequest => ({
@@ -212,6 +224,32 @@ describe("studio tab ownership", () => {
   });
 });
 
+describe("agent calls", () => {
+  it("marks the tab as in an agent's call until shortly after the app answers", async () => {
+    vi.useFakeTimers();
+    // A thread no other test drives, so no earlier call's grace is still running.
+    const scope = tabScope(ref("t-agent"));
+    let answer = (_value: unknown) => {};
+    const { win, register } = fakeWindow({ tabs: [ownTab("t-agent")] });
+    register(scope, {
+      connection: connection(() => new Promise((resolve) => (answer = resolve))),
+      status: status({ appId: "filmcraft", api: true }),
+    });
+    expect(studioAgentCallActive(scope)).toBe(false);
+    const call = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", threadId: "t-agent", method: "engine.execute", params: {} }),
+    );
+    await vi.waitFor(() => expect(studioAgentCallActive(scope)).toBe(true));
+    answer({ ok: true });
+    await call;
+    // An app hands over what a command wrote at its next frame, after it answered.
+    expect(studioAgentCallActive(scope)).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    expect(studioAgentCallActive(scope)).toBe(false);
+  });
+});
+
 describe("import into the open document", () => {
   const soundcraft = (overrides: Partial<StudioFrameStatus> = {}) =>
     status({ appId: "soundcraft", documentPath: "song.scraft", api: true, ...overrides });
@@ -251,6 +289,35 @@ describe("import into the open document", () => {
     ).resolves.toMatchObject({ ok: true });
     expect(readFile.mock.calls[0]?.[1]).toMatchObject({ cwd: "/ws/t2" });
     expect(app.open).toHaveBeenCalledOnce();
+  });
+
+  it("adds a file once per import key, even when the retry arrives while the first still runs", async () => {
+    let finishRead = () => {};
+    const readFile = vi
+      .fn<StudioAutomationWindow["readFile"]>(async () => new ArrayBuffer(4))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRead = () => resolve(new ArrayBuffer(4));
+          }),
+      );
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")], readFile });
+    const app = host();
+    register(tabScope(ref("t1")), { connection: app, status: soundcraft() });
+    const keyed = { ...importing("t1", "samples/kick.wav"), importKey: "kick-1" };
+    const first = dispatchStudioAutomationRequest(win, keyed);
+    const retry = dispatchStudioAutomationRequest(win, { ...keyed, requestId: "r2" });
+    await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+    finishRead();
+    await expect(first).resolves.toMatchObject({ ok: true });
+    await expect(retry).resolves.toMatchObject({ ok: true });
+    await expect(
+      dispatchStudioAutomationRequest(win, { ...keyed, requestId: "r3" }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(app.open).toHaveBeenCalledTimes(1);
+    // Another key, or another thread's same key, is another import.
+    await dispatchStudioAutomationRequest(win, { ...keyed, importKey: "kick-2" });
+    expect(app.open).toHaveBeenCalledTimes(2);
   });
 
   it("refuses a file the app can't import, without reading it", async () => {
@@ -553,7 +620,14 @@ describe("dispatchStudioAutomationRequest", () => {
         request({ operation: "request", threadId: "t1", method: "engine.execute", params }),
       ),
     ).resolves.toEqual({ ok: true, result: { done: "engine.execute" } });
-    expect(call).toHaveBeenCalledWith("engine.execute", params, 5_000);
+    // Ahead of the broker's own 5 s, so the window's answer, with its reason, arrives first.
+    expect(call).toHaveBeenCalledWith("engine.execute", params, 3_500);
+    // A short call, such as a recovery read near its deadline, still gives the app a full second.
+    await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", threadId: "t1", method: "ui.inspect", timeoutMs: 1_200 }),
+    );
+    expect(call).toHaveBeenLastCalledWith("ui.inspect", undefined, 1_000);
     await expect(
       dispatchStudioAutomationRequest(
         win,
@@ -878,6 +952,46 @@ describe("dispatchStudioAutomationRequest", () => {
       const result = await run(win, "../logo.svg");
       expect(result.ok).toBe(false);
       expect(call).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("an unshown tab answering an agent", () => {
+  it("keeps the tab drawing only while the request is in progress", async () => {
+    const { win, register, awake } = fakeWindow({ tabs: [ownTab("t1")] });
+    const scope = tabScope(ref("t1"));
+    let answer: (value: unknown) => void = () => {};
+    register(scope, {
+      connection: connection(() => new Promise((resolve) => (answer = resolve))),
+      status: status({ api: true }),
+    });
+    const pending = dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", method: "engine.commands" }),
+    );
+    await Promise.resolve();
+    expect(awake).toEqual([scope]);
+    answer(["file.new"]);
+    await expect(pending).resolves.toEqual({ ok: true, result: ["file.new"] });
+    expect(awake).toEqual([]);
+  });
+
+  it("says why when a hidden window's app did not answer", async () => {
+    const { win, register } = fakeWindow({ tabs: [ownTab("t1")], hidden: true });
+    register(tabScope(ref("t1")), {
+      connection: connection(async () => {
+        throw new Error("The app did not answer engine.commands within 20 s.");
+      }),
+      status: status({ api: true, appId: "filmcraft" }),
+    });
+    const response = await dispatchStudioAutomationRequest(
+      win,
+      request({ operation: "request", method: "engine.commands" }),
+    );
+    expect(response).toEqual({
+      ok: false,
+      error:
+        "The app did not answer engine.commands within 20 s. This Hub window is hidden (minimized, or in a background browser tab), and FilmCraft answers only while the window can draw. Ask the user to bring The Hub to the front; anything already sent runs then.",
     });
   });
 });

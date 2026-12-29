@@ -1134,7 +1134,11 @@ export const make = Effect.gen(function* () {
                   type: "system_notice" as const,
                   status: "completed" as const,
                   title: trigger === "startup" ? "Server restarted" : "Server shut down",
-                  message: detail,
+                  message: questions.some(
+                    (question) => questionItems.get(question.id)?.runId === run.id,
+                  )
+                    ? `Cancelled by a server ${trigger === "startup" ? "restart" : "shutdown"} while waiting for your answer. The question stayed open.`
+                    : detail,
                 }),
           },
         });

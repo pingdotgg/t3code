@@ -85,8 +85,11 @@ replaces. Any of them can be the planner. Picking one as the actor fails with a 
 to add a model API instead.
 
 Coordinates: the actor is told the image's size and answers in its pixels; the loop clamps them
-to the image. The Holo click finder keeps its own 0–1000 answer and ultrawide zoom, and still
-serves described clicks in `desktop_act` when no actor model is set.
+to the image. Some models answer each axis as a range (`"x": [24, 54], "y": [55]`), read as its
+midpoint. When a Holo click finder is configured (directly or through TruSphere), click steps skip
+the actor and go to `desktop_act` as described clicks (`click "<target>"`), so Holo's 0–1000
+answer and ultrawide zoom place them; a not-found click then fails the step rather than escalating.
+The actor still places the focus click for `type` and `scroll`, and checks every `expect`.
 
 ## How we know it is right
 

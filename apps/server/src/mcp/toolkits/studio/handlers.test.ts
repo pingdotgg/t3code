@@ -207,6 +207,13 @@ describe("studio tool handlers", () => {
       });
       expect(imported).toMatchObject({ tab: session, imported: "samples/kick.wav" });
       expect(imported.next).toContain("assets.list");
+      // The key reaches the window, which adds the file once however often the call is retried.
+      yield* openApp(broker, "thread-1", {
+        path: "samples/kick.wav",
+        import: true,
+        idempotencyKey: "kick-1",
+      });
+      expect(calls[1]).toMatchObject({ import: true, importKey: "kick-1" });
       expect(imported.next).toContain("track");
 
       // A file the app opens but can't import, or an import with no path, never asks a window.
@@ -222,11 +229,17 @@ describe("studio tool handlers", () => {
         Effect.flip,
       );
       expect(art.message).toContain("VectorCraft can't import .svg");
+      const still = yield* openApp(broker, "thread-1", { path: "logo.png", import: true }).pipe(
+        Effect.flip,
+      );
+      expect(still.message).toBe(
+        "PhotoCraft can't import .png files into an open document. FilmCraft can: pass appId filmcraft. Leave import off to open it in place of the document.",
+      );
       const bare = yield* openApp(broker, "thread-1", { appId: "soundcraft", import: true }).pipe(
         Effect.flip,
       );
       expect(bare.message).toBe("import takes the path of the file to add.");
-      expect(calls).toHaveLength(1);
+      expect(calls).toHaveLength(2);
     }),
   );
 

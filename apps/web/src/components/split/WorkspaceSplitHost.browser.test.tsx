@@ -18,7 +18,7 @@ import {
   TEST_ENV_ID,
 } from "../sidebar/sidebarTestFixtures";
 import { AppSidebarLayout } from "../AppSidebarLayout";
-import { useSidebarModeStore } from "../../sidebarModeStore";
+import { activateSidebarMode, useSidebarModeStore } from "../../sidebarModeStore";
 import {
   configureSplitViewPersistence,
   migrateV1SplitViewStorage,
@@ -145,7 +145,7 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
       .toBeVisible();
 
     // Switch sidebar to Messaging (without changing main workspace) and Alt+Click #engineering
-    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
+    activateSidebarMode("messaging");
     const engRow = screen.getByRole("link", { name: /engineering/ });
     await userEvent.click(engRow, { modifiers: ["Alt"] });
 
@@ -181,10 +181,11 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     expect(useSplitViewStore.getState().columns).toHaveLength(3);
 
     // Switch sidebar to Bots and middle-click Ops Bot to open 4th pane (Bot Hub)
-    await userEvent.click(screen.getByRole("button", { name: /^Bots/ }));
-    const botRow = screen.container.querySelector<HTMLElement>(
-      `[data-sidebar-row="bot:${TEST_ENV_ID}:bot-1"]`,
-    )!;
+    activateSidebarMode("bots");
+    const readBotRow = () =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="bot:${TEST_ENV_ID}:bot-1"]`);
+    await expect.poll(readBotRow).not.toBeNull();
+    const botRow = readBotRow()!;
     botRow.dispatchEvent(
       new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
     );
@@ -279,6 +280,25 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     await userEvent.click(pane1Input);
     expect(useSplitViewStore.getState().focusedPaneId).toBe(pane1Id);
     await expect.poll(() => router.state.location.pathname).toBe(thread1Path);
+  });
+
+  it("leaves Settings open when the page under it is not a pane", async () => {
+    using env = setup();
+    useSplitViewStore.getState().syncFromRoute({
+      kind: "thread",
+      environmentId: TEST_ENV_ID,
+      threadId: ThreadId.make("thread-1"),
+    });
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <WorkspaceSplitHost renderPaneBody={renderTestPaneBody} />
+      </RegistryContext>,
+      { router: "/settings/general" },
+    );
+    await expect
+      .element(screen.getByTestId(`pane-body-thread:${TEST_ENV_ID}:thread-1`))
+      .toBeVisible();
+    expect(screen.router!.state.location.pathname).toBe("/settings/general");
   });
 
   it("supports vertical stacking, keyboard/pointer divider resize, maximize/restore, and close + closedViewStore restore", async () => {

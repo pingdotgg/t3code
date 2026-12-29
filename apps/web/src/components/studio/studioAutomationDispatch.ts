@@ -18,7 +18,11 @@ import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchema
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { StudioAgentCursorCommand, StudioAppConnection } from "./studioAgentCursorCapture";
-import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";
+import {
+  beginStudioAgentCall,
+  type StudioConnectionEntry,
+  type StudioFrameStatus,
+} from "./studioConnections";
 import type { StudioWrite } from "./studioDocumentLogic";
 import { studioTabOwnerKey, type StudioDocument } from "./studioStore";
 
@@ -40,6 +44,10 @@ export interface StudioAutomationWindow {
   readonly subscribe: (listener: () => void) => () => void;
   /** The window has focus and is visible. */
   readonly focused: () => boolean;
+  /** The page is hidden (minimized, or a background browser tab), so its frames are stopped. */
+  readonly hidden: () => boolean;
+  /** Keeps `scope`'s app answering while an agent call needs it, until the returned release runs. */
+  readonly keepAwake: (scope: string) => () => void;
   /** Every Studio tab running in this window, on screen or not. */
   readonly tabs: () => ReadonlyArray<StudioWindowTab>;
   /** The thread's worktree, else its project's root; null while either is unknown. */
@@ -183,6 +191,21 @@ const NO_THREAD_ERROR = "Studio tabs belong to threads; call Studio tools from a
 const NO_TAB_ERROR =
   "This thread has no Studio tab open in this Hub window. Call studio_open_app first.";
 
+/**
+ * Why an app stopped answering, when this window can tell: a hidden page draws no frames, and most
+ * apps answer only from a frame. A request already sent stays queued in the app until then.
+ */
+const hiddenWindowHint = (win: StudioAutomationWindow, appId: StudioAppId | null | undefined) =>
+  win.hidden()
+    ? ` This Hub window is hidden (minimized, or in a background browser tab), and ${appId ? studioApp(appId).name : "the app"} answers only while the window can draw. Ask the user to bring The Hub to the front; anything already sent runs then.`
+    : "";
+
+/**
+ * The app's timer fires this much before the broker gives up on the window, so its answer, which
+ * says why, arrives first: a hidden page runs timers only once a second.
+ */
+const APP_TIMER_LEAD_MS = 1_500;
+
 const errorMessage = (error: unknown, fallback: string): string =>
   error instanceof Error && error.message
     ? error.message
@@ -243,14 +266,9 @@ async function open(
         error: "A pack import takes the pack alone, with appId, from the environment's pack route.",
       };
     }
-    return importInto(
-      win,
-      thread,
-      request.appId,
-      name,
-      request.timeoutMs,
-      () => ({ packPath, name }),
-      true,
+    const appId = request.appId;
+    return importOnce(win, thread, request.importKey, () =>
+      importInto(win, thread, appId, name, request.timeoutMs, () => ({ packPath, name }), true),
     );
   }
   if (request.import === true && request.attachment !== undefined) {
@@ -262,10 +280,12 @@ async function open(
         error: "import takes a path or an attachment, and appId to choose the app.",
       };
     }
-    return importInto(win, thread, attachmentAppId, name, request.timeoutMs, () => ({
-      attachmentId: id,
-      name,
-    }));
+    return importOnce(win, thread, request.importKey, () =>
+      importInto(win, thread, attachmentAppId, name, request.timeoutMs, () => ({
+        attachmentId: id,
+        name,
+      })),
+    );
   }
   if (request.import === true) {
     if (path === undefined || appId === undefined) {
@@ -274,8 +294,10 @@ async function open(
         error: "import takes a path, and appId when the file's type doesn't name the app.",
       };
     }
-    return importInto(win, thread, appId, path, request.timeoutMs, (cwd) =>
-      cwd === null ? null : { cwd, relativePath: path },
+    return importOnce(win, thread, request.importKey, () =>
+      importInto(win, thread, appId, path, request.timeoutMs, (cwd) =>
+        cwd === null ? null : { cwd, relativePath: path },
+      ),
     );
   }
   const replacesIn = (scope: string | null) =>
@@ -324,7 +346,21 @@ async function open(
     win.selectApp(scope, appId);
   }
   win.showStudio(thread, scope);
+  const release = win.keepAwake(scope);
+  try {
+    return await awaitOpened(win, thread, scope, appId, request.timeoutMs);
+  } finally {
+    release();
+  }
+}
 
+async function awaitOpened(
+  win: StudioAutomationWindow,
+  thread: ScopedThreadRef,
+  scope: string,
+  appId: StudioAppId | undefined,
+  timeoutMs: number,
+): Promise<StudioAutomationResponse> {
   const matchesApp = (status: StudioFrameStatus) =>
     status.appId !== null && (appId === undefined || status.appId === appId);
   const result = () => {
@@ -343,7 +379,7 @@ async function open(
         ? entry
         : null;
     },
-    request.timeoutMs,
+    timeoutMs,
   );
   if (ready) primeAgentCursor(win, scope);
   const loaded = win.entries().get(scope);
@@ -353,8 +389,46 @@ async function open(
   const name = appId === undefined ? "Studio" : studioApp(appId).name;
   return {
     ok: false,
-    error: `${name} didn't open in this Hub window within ${Math.round(request.timeoutMs / 1000)}s.`,
+    error: `${name} didn't open in this Hub window within ${Math.round(timeoutMs / 1000)}s.${hiddenWindowHint(win, appId)}`,
   };
+}
+
+/** Imports by agent key, per window: oldest first out past the cap. */
+const IMPORT_KEYS_KEPT = 200;
+const importsByKey = new WeakMap<
+  StudioAutomationWindow,
+  Map<string, Promise<StudioAutomationResponse>>
+>();
+
+/**
+ * Runs an import once per thread and `importKey`. A retry, even one sent while the first still
+ * runs, gets the first's answer; a failed import is forgotten, so its retry runs again.
+ */
+function importOnce(
+  win: StudioAutomationWindow,
+  thread: ScopedThreadRef,
+  importKey: string | undefined,
+  run: () => Promise<StudioAutomationResponse>,
+): Promise<StudioAutomationResponse> {
+  if (importKey === undefined) return run();
+  const imports = importsByKey.get(win) ?? new Map<string, Promise<StudioAutomationResponse>>();
+  importsByKey.set(win, imports);
+  const key = `${thread.threadId}\u0000${importKey}`;
+  const earlier = imports.get(key);
+  if (earlier !== undefined) return earlier;
+  const started = run().then(
+    (response) => {
+      if (!response.ok) imports.delete(key);
+      return response;
+    },
+    (error: unknown) => {
+      imports.delete(key);
+      throw error;
+    },
+  );
+  imports.set(key, started);
+  if (imports.size > IMPORT_KEYS_KEPT) imports.delete(imports.keys().next().value!);
+  return started;
 }
 
 /**
@@ -397,18 +471,25 @@ async function importInto(
       error: `This Hub window can't find the thread's workspace to import ${name}.`,
     };
   }
-  const signal = AbortSignal.timeout(Math.max(0, timeoutMs));
-  const bytes =
-    "attachmentId" in file || "packPath" in file
-      ? await win.readFile(tab.scope, { ...file, signal }).catch((error: unknown) => {
-          throw new Error(`Couldn't read ${name}: ${errorMessage(error, "the download failed.")}`);
-        })
-      : await win.readFile(tab.scope, { ...file, signal });
-  entry.connection.open(
-    name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1),
-    bytes,
-  );
-  return { ok: true, result: tabStatus(win, tab) };
+  const release = win.keepAwake(tab.scope);
+  try {
+    const signal = AbortSignal.timeout(Math.max(0, timeoutMs));
+    const bytes =
+      "attachmentId" in file || "packPath" in file
+        ? await win.readFile(tab.scope, { ...file, signal }).catch((error: unknown) => {
+            throw new Error(
+              `Couldn't read ${name}: ${errorMessage(error, "the download failed.")}`,
+            );
+          })
+        : await win.readFile(tab.scope, { ...file, signal });
+    entry.connection.open(
+      name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1),
+      bytes,
+    );
+    return { ok: true, result: tabStatus(win, tab) };
+  } finally {
+    release();
+  }
 }
 
 /**
@@ -504,10 +585,29 @@ async function callApp(
       error: `This Hub window can't find the thread's workspace to save ${saveTo}. Nothing ran.`,
     };
   }
+  const release = win.keepAwake(scope);
+  const endCall = beginStudioAgentCall(scope);
+  try {
+    return await runInTab(win, request, request.method, scope, entry, cwd);
+  } finally {
+    endCall();
+    release();
+  }
+}
+
+async function runInTab(
+  win: StudioAutomationWindow,
+  request: StudioAutomationRequest,
+  method: string,
+  scope: string,
+  entry: StudioConnectionEntry,
+  cwd: string | null,
+): Promise<StudioAutomationResponse> {
+  const { saveTo } = request;
   // Only commands move the cursor, to where the app visibly changed. Any request takes a
   // baseline in the background, so a command rarely waits for its "before" frame.
   const cursor = win.agentCursor(scope, entry.connection);
-  const isCommand = request.method === "engine.execute";
+  const isCommand = method === "engine.execute";
   if (!isCommand) cursor?.prime();
   const before = isCommand && cursor !== null ? await cursor.before() : null;
   const deadline = new AbortController();
@@ -515,9 +615,18 @@ async function callApp(
   try {
     let result: unknown;
     try {
-      result = await entry.connection.request(request.method, request.params, request.timeoutMs);
+      result = await entry.connection.request(
+        method,
+        request.params,
+        Math.max(Math.min(request.timeoutMs, 1_000), request.timeoutMs - APP_TIMER_LEAD_MS),
+      );
     } catch (error) {
-      return { ok: false, error: errorMessage(error, "The app refused the request.") };
+      const message = errorMessage(error, "The app refused the request.");
+      const timedOut = message.startsWith("The app did not answer");
+      return {
+        ok: false,
+        error: timedOut ? message + hiddenWindowHint(win, entry.status.appId) : message,
+      };
     }
     // Compared after the response, never before it; not after a save prompt the user may sit on.
     if (isCommand) cursor?.after(before);

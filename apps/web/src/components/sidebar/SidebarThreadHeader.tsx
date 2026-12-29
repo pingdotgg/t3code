@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { SquarePenIcon } from "lucide-react";
+import { ListIcon, SquarePenIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -23,6 +23,7 @@ import {
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
+  onOpenAllThreads: () => void;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -42,6 +43,7 @@ export interface SidebarThreadHeaderProps {
 export function SidebarThreadHeader({
   hasProjects,
   projectScope,
+  onOpenAllThreads,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -88,8 +90,12 @@ export function SidebarThreadHeader({
       }}
       actions={
         <>
+          <SidebarHeaderIconButton label={gt`All threads`} onClick={onOpenAllThreads}>
+            <ListIcon />
+          </SidebarHeaderIconButton>
           {hasProjects ? projectScope : null}
           <SidebarHeaderIconButton
+            variant="action"
             label={gt`New thread`}
             tooltip={
               showNewThreadInProjectHint ? (

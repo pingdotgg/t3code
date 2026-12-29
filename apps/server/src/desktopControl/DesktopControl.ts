@@ -24,6 +24,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import type {
+  TandemVoiceProvider,
+  TruSphereVoiceSessionGrant,
+  TruSphereVoiceUsageInput,
+} from "@t3tools/contracts/tandemVoice";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -53,9 +58,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import { contextEpoch } from "./ContextEpoch.ts";
+import * as LiveVoiceBridge from "./LiveVoiceBridge.ts";
 import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { openTasks, pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
+import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -159,6 +166,8 @@ export type PillEvent =
       /** False for a follow-up, which leaves the running batch alone. Defaults to true. */
       readonly interrupt?: boolean;
       readonly timing?: VoiceTiming.PromptTiming;
+      /** The live voice call that waits for this request's answer. */
+      readonly liveCallId?: string;
     }
   | {
       readonly kind: "utterance";
@@ -378,6 +387,22 @@ export class MacHelper extends Context.Service<
     readonly voice: (
       careful: boolean,
       realtime: boolean,
+      provider: TandemVoiceProvider,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The live voice connection opening and closing. */
+    readonly live: Stream.Stream<LiveVoiceBridge.LiveVoiceEvent>;
+    /** Connects the pill with a short-lived session from TruSphere. */
+    readonly liveSession: (
+      grant: TruSphereVoiceSessionGrant,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** No session to be had: the pill listens on the Mac instead and shows why. */
+    readonly liveUnavailable: (
+      message: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Answers a live voice call, which the live model then says. */
+    readonly liveResult: (
+      callId: string,
+      summary: string,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Turns the pill's microphone on or off; undefined when the pill can't be seen to turn it on. */
     readonly listening: (
@@ -1008,6 +1033,12 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
   rolled_back: "Stopped",
   failed: "Failed",
 };
+/** What a live voice call hears when its run ends without a reply in words, by the pill's word. */
+const LIVE_FINISHED: Readonly<Record<string, string>> = {
+  "": "Done.",
+  Stopped: "Stopped.",
+  Failed: "The Tandem agent failed.",
+};
 /** Restart a helper that ended on its own after this long. */
 const HELPER_RESTART = Duration.seconds(1);
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
@@ -1079,6 +1110,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   const pendingUtterances = yield* Ref.make(new Map<string, UtteranceEvent>());
   const inFlightUtterances = yield* Ref.make(new Set<string>());
+  const voiceClient = yield* Effect.serviceOption(TruSphereVoiceClient.TruSphereVoiceClient);
+  const live = Option.isSome(voiceClient)
+    ? yield* LiveVoiceBridge.makeLiveVoiceBridge(voiceClient.value)
+    : undefined;
   // What tandem_speak_reply already answered for a caller's key, until the pill's session ends.
   const spokenReplies = yield* Ref.make(new Map<string, TandemSpeakReplyResult>());
   const resetGenerations = Ref.set(routed, 0).pipe(
@@ -1137,6 +1172,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       .voice(
         current?.desktopControlCarefulVoice === true,
         current?.desktopControlRealtimeVoice === true,
+        current?.desktopControlVoiceProvider ?? "apple",
       )
       .pipe(Effect.ignore);
     const streamFps = (yield* finder.streams) ? (current?.desktopControlStreamFps ?? 0) : 0;
@@ -1156,6 +1192,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current.enableDesktopControl,
         current.desktopControlCarefulVoice,
         current.desktopControlRealtimeVoice,
+        current.desktopControlVoiceProvider,
         current.desktopControlClickFinderUrl,
         current.desktopControlClickFinderViaTruSphere,
         current.desktopControlStreamFps,
@@ -1170,6 +1207,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   yield* helper.exits.pipe(
     Stream.runForEach(() =>
       resetGenerations.pipe(
+        Effect.andThen(live?.reset ?? Effect.void),
         Effect.andThen(finder.endStream),
         Effect.andThen(Effect.sleep(HELPER_RESTART)),
         Effect.andThen(keep),
@@ -1269,6 +1307,46 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* turns.nudge(threadId);
     }).pipe(Effect.forkIn(layerScope));
   });
+  // A live voice call waits for one answer. A run that ends without tandem_speak_reply gives it.
+  const settleLiveCalls = Effect.fn("DesktopControl.settleLiveCalls")(function* (
+    threadId: ThreadId,
+    summary: string,
+  ) {
+    if (live === undefined) return;
+    if ((yield* turns.current(threadId))?.running === true) return;
+    for (;;) {
+      const call = yield* live.resolveHandoff(threadId, summary);
+      if (call === null) return;
+      yield* helper.liveResult(call.callId, call.summary).pipe(Effect.ignore);
+    }
+  });
+  const startLive = Effect.fn("DesktopControl.startLive")(function* (resumptionHandle?: string) {
+    if (live === undefined) return yield* helper.liveUnavailable("Using this Mac's voice");
+    yield* live
+      .startSession(
+        "gemini_live",
+        resumptionHandle === undefined ? undefined : { resumptionHandle },
+      )
+      .pipe(
+        Effect.matchEffect({
+          onSuccess: helper.liveSession,
+          onFailure: (error) =>
+            Effect.logWarning("Live voice could not start", { code: error.code }).pipe(
+              Effect.andThen(helper.liveUnavailable("Using this Mac's voice")),
+            ),
+        }),
+      );
+  });
+  // Each on its own fiber: TruSphere may take seconds, and the pill's requests must not wait for it.
+  yield* helper.live.pipe(
+    Stream.runForEach((event) =>
+      (event.kind === "start"
+        ? startLive(event.resumptionHandle).pipe(Effect.ignore)
+        : (live?.reportUsage(event.sessionId, event.usage) ?? Effect.void)
+      ).pipe(Effect.forkIn(layerScope)),
+    ),
+    Effect.forkScoped,
+  );
   const isRealtime = settings.getSettings.pipe(
     Effect.map((current) => current.desktopControlRealtimeVoice === true),
     Effect.orElseSucceed(() => false),
@@ -1280,6 +1358,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         // A run that ended without saying "…" itself, as with tools only, isn't waiting.
         if (word !== undefined) {
           yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
+          const asking = status === "completed" && (yield* Ref.get(waiting)).has(threadId);
+          yield* settleLiveCalls(
+            threadId,
+            asking
+              ? "Not clear yet. Ask the user what they want."
+              : (LIVE_FINISHED[word] ?? "Done."),
+          );
         }
         const onPill =
           threadId === (yield* Ref.get(pillThread)) ||
@@ -1411,6 +1496,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     revises,
     interrupt,
     timing,
+    liveCallId,
   }: Extract<PillEvent, { readonly kind: "prompt" }>) {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
@@ -1445,6 +1531,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       revises: revises === true,
       timing: { ...timing, receivedAt },
     });
+    if (liveCallId !== undefined) yield* live?.registerHandoff(liveCallId, threadId) ?? Effect.void;
     yield* setSession(threadId);
     yield* Ref.update(delivered, (all) => {
       if (!all.has(threadId)) return all;
@@ -1846,7 +1933,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         Effect.catch((error) =>
           Effect.logWarning("Desktop control could not take the pill's request", {
             reason: error.reason,
-          }).pipe(Effect.andThen(show(false, "Couldn't send"))),
+          }).pipe(
+            Effect.andThen(
+              event.kind === "prompt" && event.liveCallId !== undefined
+                ? helper
+                    .liveResult(event.liveCallId, "That didn't reach the Tandem agent.")
+                    .pipe(Effect.ignore)
+                : Effect.void,
+            ),
+            Effect.andThen(show(false, "Couldn't send")),
+          ),
         ),
       ),
     ),
@@ -2361,11 +2457,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ? undefined
         : `${caller.threadId}\n${input.idempotencyKey}`;
     const before = key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
-    const aloud = input.aloud === true;
+    const call =
+      before !== undefined || live === undefined || caller.threadId === undefined
+        ? null
+        : yield* live.resolveHandoff(caller.threadId, text);
+    // In a live conversation every reply is spoken: as the waiting call's answer, else on its own.
+    const aloud =
+      input.aloud === true || call !== null || (yield* live?.isActive ?? Effect.succeed(false));
     if (before === undefined) {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
       yield* helper.answer(text);
-      if (aloud) yield* helper.speak(text);
+      if (call !== null) yield* helper.liveResult(call.callId, call.summary);
+      else if (aloud) yield* helper.speak(text);
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
     }
@@ -2455,9 +2558,18 @@ const isHelperUtterance = Schema.is(HelperUtterance);
 const isHelperClosed = Schema.is(HelperClosed);
 const isHelperOpened = Schema.is(HelperOpened);
 const isHelperHeard = Schema.is(HelperHeard);
+const isLiveStart = Schema.is(LiveVoiceBridge.HelperLiveStart);
+const isLiveHandoff = Schema.is(LiveVoiceBridge.HelperLiveHandoff);
+const isLiveUsage = Schema.is(LiveVoiceBridge.HelperLiveUsage);
 const isHelperFrame = Schema.is(HelperFrame);
 const isHelperStreamStopped = Schema.is(HelperStreamStopped);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const usageOf = ({
+  event: _event,
+  sessionId: _sessionId,
+  ...usage
+}: typeof LiveVoiceBridge.HelperLiveUsage.Type): TruSphereVoiceUsageInput => usage;
 
 const HELPER_NAME = "t3-desktop-control";
 
@@ -2480,6 +2592,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
   let nextId = 1;
 
@@ -2583,7 +2696,43 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                       ? PubSub.publish(frames, { kind: "frame", frame: value })
                       : isHelperStreamStopped(value)
                         ? PubSub.publish(frames, { kind: "stopped" })
-                        : Queue.offer(replies, Option.some(value)),
+                        : isLiveStart(value)
+                          ? PubSub.publish(live, {
+                              kind: "start",
+                              ...(value.resumptionHandle === undefined
+                                ? {}
+                                : { resumptionHandle: value.resumptionHandle }),
+                            })
+                          : isLiveUsage(value)
+                            ? PubSub.publish(live, {
+                                kind: "usage",
+                                sessionId: value.sessionId,
+                                usage: usageOf(value),
+                              })
+                            : isLiveHandoff(value)
+                              ? Clock.currentTimeMillis.pipe(
+                                  Effect.flatMap((receivedAt) =>
+                                    PubSub.publish(prompts, {
+                                      kind: "prompt",
+                                      text: LiveVoiceBridge.formatLiveVoiceThreadPrompt({
+                                        userVerbatim: value.verbatim,
+                                        request: value.request,
+                                      }),
+                                      generation: value.generation ?? 0,
+                                      ...(value.interrupt === undefined
+                                        ? {}
+                                        : { interrupt: value.interrupt }),
+                                      liveCallId: value.callId,
+                                      timing: {
+                                        receivedAt,
+                                        ...(value.sentAt === undefined
+                                          ? {}
+                                          : { sentAt: value.sentAt }),
+                                      },
+                                    }),
+                                  ),
+                                )
+                              : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -2713,8 +2862,18 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       { op: "reader", card: input.id, title: input.title, text: input.text },
       Duration.seconds(10),
     ).pipe(Effect.flatMap(done));
-  const voice = (careful: boolean, realtime: boolean) =>
-    request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const voice = (careful: boolean, realtime: boolean, provider: TandemVoiceProvider) =>
+    request({ op: "voice", careful, realtime, provider }, Duration.seconds(10)).pipe(
+      Effect.flatMap(done),
+    );
+  const liveSession = (grant: TruSphereVoiceSessionGrant) =>
+    request({ op: "live-session", grant }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const liveUnavailable = (message: string) =>
+    request({ op: "live-unavailable", message }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const liveResult = (callId: string, summary: string) =>
+    request({ op: "live-result", callId, summary }, Duration.seconds(10)).pipe(
+      Effect.flatMap(done),
+    );
   const listening = (on: boolean) =>
     request({ op: "listening", on }, Duration.seconds(10)).pipe(
       Effect.tap(done),
@@ -2751,6 +2910,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     speak,
     reader,
     voice,
+    live: Stream.fromPubSub(live),
+    liveSession,
+    liveUnavailable,
+    liveResult,
     listening,
     cursor,
     ack,
@@ -2761,7 +2924,8 @@ export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(layerMacHelper),
-  Layer.provide(ClickFinder.layer),
+  // desktop_step reads the same click finder to decide how to send clicks.
+  Layer.provideMerge(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
   Layer.provide(TandemTaskLedger.layer),
 );

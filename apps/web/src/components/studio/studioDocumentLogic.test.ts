@@ -7,6 +7,7 @@ import {
   studioDirname,
   studioHandoffDocument,
   studioReason,
+  studioAgentExport,
   studioSaveNeedsConfirmation,
 } from "./studioDocumentLogic";
 
@@ -113,6 +114,25 @@ describe("studioSaveNeedsConfirmation", () => {
   });
 });
 
+describe("studioAgentExport", () => {
+  const film = { ...document, relativePath: "promo/film.fcproj" };
+  it.each([
+    ["a file under another name than the project", { ...save, name: "film.mp4" }],
+    ["a file the app marks as an export", { ...save, name: "film.fcproj", export: true }],
+  ])("is %s, sent while an agent's call runs", (_label, file) => {
+    expect(studioAgentExport({ document: film, file, agentCall: true })).toBe(true);
+  });
+
+  it.each([
+    ["no agent call runs", film, { ...save, name: "film.mp4" }, false],
+    ["it saves the project itself", film, { ...save, name: "film.fcproj" }, true],
+    ["it is a Save As", film, { ...save, name: "cut.fcproj", saveAs: true }, true],
+    ["no document is open", null, { ...save, name: "film.mp4" }, true],
+  ])("is not when %s", (_label, open, file, agentCall) => {
+    expect(studioAgentExport({ document: open, file, agentCall })).toBe(false);
+  });
+});
+
 describe("studioHandoffDocument", () => {
   it("puts the handed-off file beside the document it came from", () => {
     expect(studioHandoffDocument({ source: document, name: "logo.vectorcraft" })).toEqual({
@@ -140,6 +160,7 @@ describe("postStudioSave", () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ relativePath: "out/film (2).mp4" }))
       .mockResolvedValueOnce(
         new Response("This connection saves files up to 50 MB.", { status: 413 }),
       );
@@ -148,6 +169,11 @@ describe("postStudioSave", () => {
     });
     expect(fetch).toHaveBeenCalledWith("https://h/api/s", expect.objectContaining({ body: bytes }));
     expect(fetch.mock.contexts[0]).toBeUndefined();
+    // A save that keeps existing files says the name it took.
+    await expect(postStudioSave({ url: "https://h/api/s", bytes, fetch })).resolves.toEqual({
+      ok: true,
+      relativePath: "out/film (2).mp4",
+    });
     await expect(postStudioSave({ url: "https://h/api/s", bytes, fetch })).resolves.toEqual({
       ok: false,
       status: 413,

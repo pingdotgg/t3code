@@ -103,7 +103,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-2">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             <div className="hidden items-center md:flex">
@@ -113,7 +113,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           ) : null}
         </div>
         {pillLabel ? (
-          <div className="ml-1 flex h-7 items-center">
+          <div className="flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
             </Badge>
@@ -143,8 +143,8 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-2">
+        <SidebarBrandMark />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -213,8 +213,8 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     <Link
       aria-label={gt`T3 Code home`}
       className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-        onBackdrop ? "text-white" : "text-foreground",
+        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset motion-safe:transition-colors md:flex",
+        onBackdrop ? "text-white" : "text-sidebar-foreground hover:text-hub-rail-accent",
       )}
       onClick={(event) => {
         // Modified clicks open another tab or window.
@@ -224,28 +224,16 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
       }}
       to="/"
     >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
+      <SidebarBrandMark />
     </Link>
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrandMark() {
   return (
-    <span className="inline-flex min-w-0 items-baseline text-sm font-medium tracking-tight">
-      {/* The fork has no wordmark: its name in two tones, as upstream's lockup reads. */}
-      <span className="shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Tru"}
-      </span>
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
+    <span className="whitespace-nowrap text-base leading-none font-semibold tracking-tight">
+      {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+      {"The Hub"}
     </span>
   );
 }
@@ -366,22 +354,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
-          <SidebarUtilityItem
-            icon={
-              <>
-                <SettingsIcon />
-                {hasMcpFailures ? (
-                  <span
-                    aria-hidden
-                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </>
-            }
-            label={gt`Settings`}
-            splitTarget={{ kind: "settings", section: "general" }}
-            onClick={handleSettingsClick}
-          />
+          {/* Wide screens open Settings from the HubRail. */}
+          {isMobile ? (
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <SettingsIcon />
+                  {hasMcpFailures ? (
+                    <span
+                      aria-hidden
+                      className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                    />
+                  ) : null}
+                </>
+              }
+              label={gt`Settings`}
+              splitTarget={{ kind: "settings", section: "general" }}
+              onClick={handleSettingsClick}
+            />
+          ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
@@ -453,13 +444,17 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron: boolean;
 }) {
   return (
-    <SidebarFooter className="@container">
+    <SidebarFooter className="@container relative md:min-h-16 md:justify-center">
+      <div
+        aria-hidden
+        className="absolute inset-x-3 top-0 hidden h-px bg-sidebar-border md:block"
+      />
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <div className={cn(isElectron && "drag-region")}>
+      <div className={cn("md:mt-1", isElectron && "drag-region")}>
         <SidebarUtilityMenu />
       </div>
     </SidebarFooter>

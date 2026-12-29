@@ -77,6 +77,14 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
+## Talk with Gemini Live (optional)
+
+If your TruSphere admin has given you access, **Settings → Tandem → Voice → Tandem voice** also offers **Gemini Live**. Pick it and the pill talks with you: it answers small talk itself, you can talk over it, and anything that needs doing goes to the Tandem agent, whose answer it then reads out. What you asked stays in the thread as text.
+
+While the pill is listening with Gemini Live, your microphone audio goes to Google and the pill says **To Google**. Nothing is sent when it isn't listening, and your screen never goes to Google. There is no key to enter: The Hub gets a short-lived pass from TruSphere for each conversation. If it can't get one, the pill uses your Mac's own voice recognition instead and tells you.
+
+**Wait for finished sentences** and **Real-time voice** apply to Apple voice only.
+
 ## Task ledger and reader card
 
 With **Settings → Tandem → Task ledger & reader card** on (the default), Tandem keeps a to-do list across conversations (turn it off there at any time). When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.

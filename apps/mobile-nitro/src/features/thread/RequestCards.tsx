@@ -58,6 +58,9 @@ const NOOP_SELECT = () => {};
 const NO_LONGER_AVAILABLE = msg(
   "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
 );
+const ASKING_TURN_STOPPED = msg(
+  "A server restart stopped the turn that asked this. You can still answer, and your answer starts a new turn.",
+);
 
 export function Card(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
@@ -456,6 +459,11 @@ export function PendingUserInputCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
+      {request.askingTurnStopped ? (
+        <Text fontSize={14} lineHeight={20} color={theme.muted} numberOfLines={0}>
+          {m(ASKING_TURN_STOPPED)}
+        </Text>
+      ) : null}
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled

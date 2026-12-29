@@ -104,7 +104,7 @@ export function SidebarBotsHeader({
       ariaLabel={gt`Search bots`}
       clearAriaLabel={gt`Clear bot search`}
       actions={
-        <SidebarHeaderIconButton label={gt`New bot`} onClick={onNewBot}>
+        <SidebarHeaderIconButton variant="action" label={gt`New bot`} onClick={onNewBot}>
           <SquarePenIcon />
         </SidebarHeaderIconButton>
       }

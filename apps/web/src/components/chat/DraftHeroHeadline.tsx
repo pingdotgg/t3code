@@ -59,6 +59,7 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+import { StarterPrompts } from "../hub/StarterPrompts";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -278,6 +279,7 @@ export function DraftHeroHeadline({
           <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
         </p>
       )}
+      {draftId === null || !hasResolvedProject ? null : <StarterPrompts draftId={draftId} />}
     </div>
   );
 }

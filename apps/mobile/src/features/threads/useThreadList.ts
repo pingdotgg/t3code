@@ -1,3 +1,7 @@
+import {
+  filterThreadsByStatusGroup,
+  type ThreadStatusGroup,
+} from "@t3tools/client-runtime/state/thread-status-groups";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   buildBoringProjectFolderScopes,
@@ -163,6 +167,7 @@ function observeInbox(
  */
 export function useThreadList(input: {
   readonly threads: LayoutInput["threads"];
+  readonly statusGroup?: ThreadStatusGroup | null;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -189,7 +194,7 @@ export function useThreadList(input: {
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { threads, workingShelfEnabled, projectFolders = null } = input;
+  const { threads, workingShelfEnabled, projectFolders = null, statusGroup = null } = input;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
@@ -288,7 +293,9 @@ export function useThreadList(input: {
     () =>
       buildThreadListItems({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads: filterThreadsByStatusGroup(threads, statusGroup).filter(
+          (thread) => thread.archivedAt === null,
+        ),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
@@ -312,21 +319,26 @@ export function useThreadList(input: {
         selectedThreadKey: input.selectedThreadKey,
         toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
-        unloadedSettledCount: unloadedCount(
-          threads.filter(
-            (thread) =>
-              thread.archivedAt === null &&
-              scopes.some(
-                (scope) =>
-                  scope.environmentId === thread.environmentId &&
-                  (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+        // Unloaded threads have no known status, so a status filter leaves them out.
+        unloadedSettledCount:
+          statusGroup !== null
+            ? 0
+            : unloadedCount(
+                threads.filter(
+                  (thread) =>
+                    thread.archivedAt === null &&
+                    scopes.some(
+                      (scope) =>
+                        scope.environmentId === thread.environmentId &&
+                        (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+                    ),
+                ),
               ),
-          ),
-        ),
       }),
     [
       input.pendingOrder,
       threads,
+      statusGroup,
       input.environmentId,
       input.projectRefs,
       input.searchQuery,

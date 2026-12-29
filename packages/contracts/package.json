@@ -104,6 +104,7 @@
     "./teamRelayChat": "./src/teamRelayChat.ts",
     "./teamRelayPeople": "./src/teamRelayPeople.ts",
     "./tandemCoreTools": "./src/tandemCoreTools.ts",
+    "./tandemVoice": "./src/tandemVoice.ts",
     "./terminal": "./src/terminal.ts",
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",
     "./threadPullRequest": "./src/threadPullRequest.ts",

@@ -93,6 +93,26 @@ describe("DataGrid", () => {
     expect(screen.container.querySelector("[data-active]")?.textContent).toContain("Cherry");
   });
 
+  it("shows a cut-off cell's full text on hover and from the keyboard", async () => {
+    const long = "Dell Latitude 7650 with the extended warranty and the docking station bundle";
+    await using screen = await render(
+      <Harness rows={[{ id: "long", name: long, status: "open", owner: "someone" }]} />,
+    );
+    const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent;
+    const cell = screen.getByRole("gridcell").first();
+    await cell.hover();
+    await vi.waitFor(() => expect(tooltip()).toBe(long));
+    await screen.getByRole("gridcell").nth(1).hover();
+    await vi.waitFor(() => expect(tooltip()).toBeUndefined());
+    const grid = screen.container.querySelector<HTMLElement>('[role="grid"]');
+    grid?.focus();
+    await userEvent.keyboard("{ArrowDown}{ArrowRight}");
+    await vi.waitFor(() => expect(tooltip()).toBe(long));
+    expect(grid?.getAttribute("aria-activedescendant")).toBe(cell.element().id);
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(tooltip()).toBeUndefined());
+  });
+
   it.each(["compact", "default", "comfortable"] as const)(
     "uses the %s row height",
     async (density) => {

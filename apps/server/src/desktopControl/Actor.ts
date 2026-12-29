@@ -83,9 +83,10 @@ ${expect}
 Reply with only one JSON object, no prose: {"met": <bool>, "observed": "<one short sentence on what the screen shows about it>"}`;
 
 const CoordNumber = Schema.Union([Schema.Finite, Schema.NumberFromString]);
+const CoordSingle = Schema.Tuple([CoordNumber]);
 const CoordPair = Schema.Tuple([CoordNumber, CoordNumber]);
 const CoordBox = Schema.Tuple([CoordNumber, CoordNumber, CoordNumber, CoordNumber]);
-const CoordValue = Schema.Union([CoordNumber, CoordPair, CoordBox]);
+const CoordValue = Schema.Union([CoordNumber, CoordSingle, CoordPair, CoordBox]);
 
 const LocateReply = Schema.Struct({
   found: Schema.Boolean,
@@ -106,12 +107,20 @@ const unreadable = (text: string) => () =>
     reason: `The actor model answered in a form Tandem does not read ("${text.slice(0, 80)}").`,
   });
 
+const middle = (value: number | readonly [number, ...Array<number>]) =>
+  typeof value === "number" ? value : (value[0] + (value.at(-1) ?? value[0])) / 2;
+
 const extractPoint = (reply: typeof LocateReply.Type): { x: number; y: number } | undefined => {
+  if (Array.isArray(reply.x) && reply.x.length === 4) {
+    return { x: (reply.x[0] + reply.x[2]) / 2, y: (reply.x[1] + reply.x[3]) / 2 };
+  }
+  // Some models answer each axis as a range, such as x [24, 54] and y [55].
+  if (Array.isArray(reply.y) && reply.x !== undefined) {
+    return { x: middle(reply.x), y: middle(reply.y) };
+  }
   if (Array.isArray(reply.x)) {
-    if (reply.x.length === 4) {
-      return { x: (reply.x[0] + reply.x[2]) / 2, y: (reply.x[1] + reply.x[3]) / 2 };
-    }
-    return { x: reply.x[0], y: typeof reply.y === "number" ? reply.y : reply.x[1] };
+    if (typeof reply.y === "number") return { x: reply.x[0], y: reply.y };
+    return reply.x.length === 2 ? { x: reply.x[0], y: reply.x[1] } : undefined;
   }
   if (typeof reply.x === "number" && typeof reply.y === "number") {
     return { x: reply.x, y: reply.y };

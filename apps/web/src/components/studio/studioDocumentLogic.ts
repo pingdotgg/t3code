@@ -70,6 +70,22 @@ export function studioSaveNeedsConfirmation(input: {
   return studioBasename(file.name) !== studioBasename(document.relativePath);
 }
 
+/**
+ * Whether an app's save is an agent's export, written unasked under a free name and never
+ * adopted as the document: it arrives while an agent's call to the tab runs, and is not the open
+ * document itself. Some apps (FilmCraft) mark no export, so a file under another name counts.
+ * A Save As, and any save with no open document, still asks.
+ */
+export function studioAgentExport(input: {
+  readonly document: StudioDocument | null;
+  readonly file: StudioSaveRequest;
+  readonly agentCall: boolean;
+}): boolean {
+  const { document, file } = input;
+  if (!input.agentCall || file.saveAs || document === null) return false;
+  return file.export || studioBasename(file.name) !== studioBasename(document.relativePath);
+}
+
 /** Where a file handed to another app lands: beside the document it came from, if any. */
 export function studioHandoffDocument(input: {
   readonly source: StudioDocument | null;
@@ -88,7 +104,8 @@ export function studioHandoffDocument(input: {
 
 /** How one write through a scope's save flow ended. */
 export type StudioWrite =
-  | { readonly status: "saved" }
+  /** relativePath: the name a write that keeps existing files took. */
+  | { readonly status: "saved"; readonly relativePath?: string }
   | { readonly status: "declined" }
   | {
       readonly status: "failed";
@@ -98,7 +115,8 @@ export type StudioWrite =
     };
 
 export type StudioPostResult =
-  | { readonly ok: true }
+  /** relativePath: the name a save that keeps existing files took. */
+  | { readonly ok: true; readonly relativePath?: string }
   | { readonly ok: false; readonly status: number; readonly detail: string };
 
 /** Sends a save's bytes to the URL `studio.createSaveUrl` issued. */
@@ -114,7 +132,14 @@ export async function postStudioSave(input: {
     headers: { "Content-Type": "application/octet-stream" },
     body: input.bytes,
   });
-  if (response.ok) return { ok: true };
+  if (response.ok) {
+    if (response.status !== 200) return { ok: true };
+    const body: unknown = await response.json().catch(() => null);
+    const written = typeof body === "object" && body !== null ? body : {};
+    return "relativePath" in written && typeof written.relativePath === "string"
+      ? { ok: true, relativePath: written.relativePath }
+      : { ok: true };
+  }
   const detail = (await response.text().catch(() => "")).trim();
   return { ok: false, status: response.status, detail };
 }

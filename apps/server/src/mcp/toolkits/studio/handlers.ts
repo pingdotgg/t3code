@@ -1,5 +1,6 @@
 import {
   isStudioWorkspaceRelativePath,
+  STUDIO_APPS,
   type StudioAppId,
   StudioSaveToReply,
   type StudioSaveToOutcome,
@@ -142,15 +143,22 @@ const IMPORT_NEXT = (appId: StudioAppId, name: string) =>
   `Sent ${cut(name, MAX_FIELD_CHARS)} to ${studioApp(appId).name} as a dropped file; it may also have placed it on a new track. Don't import it again to find it: ${
     appId === "soundcraft"
       ? "get its asset id with assets.list (studio_run_command), then use it, e.g. sampler.load, and mute or remove that track if you only need the sample."
-      : "check the document with studio_inspect_app."
+      : appId === "filmcraft"
+        ? "find its item id with project.inspect (studio_run_command), then place it with timeline.place."
+        : "check the document with studio_inspect_app."
   }`;
 
 const cannotImport = (appId: StudioAppId, name: string) => {
   const app = studioApp(appId);
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  const importers = STUDIO_APPS.filter((other) => studioAppImports(other, name));
+  const elsewhere =
+    importers.length === 0
+      ? ""
+      : ` ${importers.map((other) => other.name).join(" and ")} can: pass appId ${importers[0]!.id}.`;
   return studioError(
     "invalid-input",
-    `${app.name} can't import .${cut(extension, MAX_FIELD_CHARS)} files into an open document. Leave import off to open it in place of the document.`,
+    `${app.name} can't import .${cut(extension, MAX_FIELD_CHARS)} files into an open document.${elsewhere} Leave import off to open it in place of the document.`,
   );
 };
 
@@ -162,9 +170,11 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
     readonly path?: string | undefined;
     readonly import?: boolean | undefined;
     readonly attachment?: string | undefined;
+    readonly idempotencyKey?: string | undefined;
   },
   attachments: ThreadAttachments<R>,
 ) {
+  const importKey = input.idempotencyKey === undefined ? {} : { importKey: input.idempotencyKey };
   if (input.attachment !== undefined) {
     if (input.path !== undefined) {
       return yield* studioError("invalid-input", "Pass path or attachment, not both.");
@@ -189,7 +199,15 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
     }
     const tab = yield* openedTab(
       broker,
-      { threadId, operation: "open", appId, import: true, attachment, expectAppId: appId },
+      {
+        threadId,
+        operation: "open",
+        appId,
+        import: true,
+        attachment,
+        expectAppId: appId,
+        ...importKey,
+      },
       appId,
     );
     return { tab, imported: attachment.name, next: IMPORT_NEXT(appId, attachment.name) };
@@ -227,7 +245,7 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
       appId,
       ...(input.path === undefined ? {} : { path: input.path }),
       // Only into a tab of the caller's already showing the app: never a new or replaced one.
-      ...(importing ? { import: true, expectAppId: appId } : {}),
+      ...(importing ? { import: true, expectAppId: appId, ...importKey } : {}),
     },
     appId,
   );

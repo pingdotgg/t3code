@@ -39,7 +39,7 @@ export function WorkspaceFocusRow() {
       description={
         <T>
           Picks where The Hub opens and what first run suggests. Threads, Ping and Bots stay in the
-          switcher whatever you pick.
+          main navigation whatever you pick.
         </T>
       }
       control={

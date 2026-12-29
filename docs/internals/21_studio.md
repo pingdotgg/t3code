@@ -128,6 +128,22 @@ position that follows `observeResize`, window resize and sheet transitions, the 
 `visibility`, keeping its last box, so switching threads, tabs or the thread that shows a shared
 tab never reloads it. Layer items are sorted by scope so adding or closing one never moves another.
 
+A hidden app draws no frames, and most apps answer their page API only from
+`requestAnimationFrame`: PhotoCraft, VectorCraft, FigCraft and FilmCraft time out on every agent
+call to a tab no panel shows (SoundCraft and PdfCraft have their own pump; see PdfCraft below).
+So while an agent call to a tab is in progress (`holdStudioAgentWork`, held by the dispatcher
+around an open's wait, an import and a request), the layer draws that tab at `opacity: 0.001`
+instead of hiding it. Measured in Chromium: `visibility: hidden`, a box outside the viewport or
+clipped to a pixel stops the frame, `opacity: 0` throttles it to about one answer a second, and
+being covered by the page slows it within seconds. 0.001 changes no 8-bit pixel and keeps full
+speed. Never leave unshown tabs drawing between calls: idle is free only while hidden. A file an
+import or open posts is read at the app's next frame: when the tab is next shown or called.
+
+A whole window stops drawing too when it is covered or minimized, or is a background browser tab.
+On desktop, a window holds background throttling off (`studio-agent`) while any of its agent calls
+is in progress. A browser tab can't be kept running, so a window whose timer fires while the page
+is hidden says so, and `refusals.ts` keeps that reason in the agent's timeout error.
+
 A tab starts when a slot first shows it or an agent opens it, not when a persisted panel is
 restored, so startup doesn't boot every saved app. A tab started before any slot showed it lays out
 in a fixed fallback box. A thread pop-out can't show the layer's frame, so its slot offers the way
@@ -151,7 +167,15 @@ filesystem write scope, checked on the RPC) for a signed URL that expires in min
 to one workspace path and an exact size, then posts the bytes there
 ([StudioSave.ts](../../apps/server/src/studio/StudioSave.ts)). The write goes through
 `WorkspaceFileSystem.writeBinaryFile`, so it gets the same workspace checks as a text save.
-Large documents never travel over the WebSocket. Saves stop at 512 MB, and at 50 MB unless the
+Large documents never travel over the WebSocket.
+
+A save asks the user first unless it is a plain Save of the open document, or an agent's export.
+An agent's export is any save that arrives while an agent's call to the tab runs, or within a few
+seconds after it, that is neither a Save As nor the open document itself. Apps hand over what a
+command wrote at their next frame, after answering, hence the grace. It is written unasked beside the document with
+`keepExisting`, so it never replaces a file: the server writes under the first free name
+("film (2).mp4") with `O_EXCL`. FilmCraft marks no save as an export, so the name decides. A
+save the user starts during an agent's call is treated the same way, and that is accepted. Saves stop at 512 MB, and at 50 MB unless the
 request arrives on a direct route (`isDirectRouteRequest`: LAN or Tailscale, not T3 Connect or a
 public proxy), because a relay or tunnel has its own body limit.
 
@@ -224,11 +248,18 @@ files), some expose the page API (`window.<app>`, which agents drive), some both
 the open app actually answered (`files`, `api` in `StudioTabStatus`), and what agents are told
 should come from that report. Never assume a capability from the app's name.
 
+An import takes an `idempotencyKey`. The window, which does the import, adds the file once per
+thread and key, and answers a retry with the first call's result, even while the first still
+runs, so a retry after a timeout never adds the file twice. The window forgets a failed import, and
+the keys don't survive a reload.
+
 `studio_run_command` is an exception to the MCP house standard's REVIEW-08: it has no
 confirmation step and no idempotency key. The commands are live edits in an app the user is
 watching, with the app's own undo, so whether a save, export or close is appropriate is left to
 the agent. Its annotations say so honestly (`destructiveHint: true`, `idempotentHint: false`), and
 a timed-out call says it may still have run. Decided by the product owner on 2026-12-22.
+`studio_open_app` and `studio_list_packs` keep `openWorldHint: false` although they download: they
+fetch only from our own mirror, which is what the standard's TOOL-08 asks for.
 
 A batch (`commands`) runs server-side, one broker request per item, against one deadline that
 leaves room inside the tool's audit timeout, so the agent always gets the counts back rather than a
@@ -273,9 +304,10 @@ the Hub can't see from its catalog entry:
 - **Hidden tabs answer through a pump.** Like SoundCraft, the fork runs the app's logic from a
   `MessageChannel` while the iframe draws no frames, so opens, `engine.*`, saves and the dirty
   report work in a hidden tab. A frame never painted leaves egui's 10,000-point default screen, so
-  a window capture can't work there: `ui.screenshot` in a hidden tab answers with page 1 of the
-  active document rendered by `page_render`, with a `note` saying so. `ui.inspect` still needs a
-  painted frame.
+  a window capture can't work there: `ui.screenshot` in a tab that has drawn no frame answers with
+  page 1 of the active document rendered by `page_render`, with a `note` saying so. The Hub now
+  draws a hidden tab while an agent call is in progress (Keep-alive layer above), so this fallback
+  and the pump matter mostly where a window can't draw at all.
 
 ## FigCraft sign-in
 

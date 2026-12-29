@@ -35,7 +35,14 @@ const refused = (message: string) => new StudioToolError({ reason: "invalid-inpu
 const toToolError = (error: StudioPackError) =>
   error.reason === "unknown-pack"
     ? refused(`${error.message} Find pack ids with studio_list_packs.`)
-    : new StudioToolError({ reason: "unavailable", message: error.message });
+    : new StudioToolError({
+        reason: "unavailable",
+        // The mirror's copy itself is wrong, so the same pack fails again.
+        message:
+          error.reason === "verify" || error.reason === "too-large"
+            ? `${error.message} Retrying won't help: choose another pack with studio_list_packs, or tell the user this one is broken.`
+            : error.message,
+      });
 
 const summary = (listing: {
   readonly entry: StudioPackEntry;
@@ -143,6 +150,7 @@ export const openPack = Effect.fn("StudioTools.openPack")(function* <R>(
     readonly import?: boolean | undefined;
     readonly path?: string | undefined;
     readonly attachment?: string | undefined;
+    readonly idempotencyKey?: string | undefined;
   },
   /** Sends the `open` and reads the tab status the window answers with. */
   openTab: (
@@ -184,6 +192,7 @@ export const openPack = Effect.fn("StudioTools.openPack")(function* <R>(
       appId,
       import: true,
       pack: { id: entry.id, name: entry.asset, path: studioPackAssetPath(entry) },
+      ...(input.idempotencyKey === undefined ? {} : { importKey: input.idempotencyKey }),
       // Only into a tab of the caller's already showing the app: never a new or replaced one.
       expectAppId: appId,
     },

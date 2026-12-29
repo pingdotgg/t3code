@@ -1,7 +1,7 @@
 /**
- * DataGrid: a generic, virtualized, read-mostly grid for large lists of rows. It offers sticky
- * column headers, click-to-sort headers, a column chooser, three row densities, optional row
- * selection and keyboard row navigation. All visible copy comes in through the `labels` prop.
+ * DataGrid: a virtualized, read-mostly grid. Up and Down move between rows, Left and Right between
+ * the active row's cells. A cut-off cell shows its full text on hover and when the keyboard reaches
+ * it. All visible copy comes in through the `labels` prop.
  */
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ArrowDownIcon, ArrowUpIcon, ChevronsUpDownIcon, Columns3Icon } from "lucide-react";
@@ -10,6 +10,7 @@ import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "rea
 import { cn } from "~/lib/utils";
 import { Button } from "./button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "./menu";
+import { Tooltip, TooltipPopup } from "./tooltip";
 
 export type DataGridDensity = "compact" | "default" | "comfortable";
 export type DataGridSortDirection = "asc" | "desc";
@@ -113,6 +114,16 @@ export function sortRows<Row>(
   });
 }
 
+/** The cell's whole text when part of it is cut off, else null. */
+function cutOffText(cell: HTMLElement): string | null {
+  const cut = [cell, ...cell.querySelectorAll<HTMLElement>("*")].some(
+    (element) =>
+      element.scrollWidth > element.clientWidth &&
+      getComputedStyle(element).overflowX !== "visible",
+  );
+  return cut ? cell.textContent.trim() || null : null;
+}
+
 function nextSort(current: DataGridSort | null, columnId: string): DataGridSort | null {
   if (current?.columnId !== columnId) return { columnId, direction: "asc" };
   return current.direction === "asc" ? { columnId, direction: "desc" } : null;
@@ -151,6 +162,11 @@ export function DataGrid<Row>({
   const idPrefix = useId();
   const listRef = useRef<LegendListRef | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeColumn, setActiveColumn] = useState(-1);
+  const [fullText, setFullText] = useState<{
+    readonly cell: HTMLElement;
+    readonly text: string;
+  } | null>(null);
   const [sort, setSort] = useControllable<DataGridSort | null>(sortProp, defaultSort, onSortChange);
   const [visibleIds, setVisibleIds] = useControllable<ReadonlyArray<string>>(
     visibleProp,
@@ -169,12 +185,30 @@ export function DataGrid<Row>({
     0,
   );
   const rowDomId = (rowId: string) => `${idPrefix}-row-${rowId}`;
+  const cellDomId = (rowId: string, columnId: string) => `${rowDomId(rowId)}-${columnId}`;
   const activeRow = sortedRows[activeIndex];
+  const activeCellColumn = visibleColumns[activeColumn];
 
-  const moveActive = (index: number) => {
+  const showFullText = (cell: HTMLElement | null) => {
+    const text = cell ? cutOffText(cell) : null;
+    setFullText(cell && text ? { cell, text } : null);
+  };
+
+  const moveActive = (index: number, columnIndex = activeColumn) => {
     const clamped = Math.max(0, Math.min(sortedRows.length - 1, index));
+    const column = visibleColumns[columnIndex];
+    const row = sortedRows[clamped];
     setActiveIndex(clamped);
+    setActiveColumn(columnIndex);
+    setFullText(null);
     void listRef.current?.scrollIndexIntoView?.({ index: clamped, animated: false });
+    if (!column || !row) return;
+    // The list mounts a row it just scrolled to on the next frame.
+    requestAnimationFrame(() => {
+      const cell = document.getElementById(cellDomId(getRowId(row), column.id));
+      cell?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      showFullText(cell);
+    });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -185,6 +219,16 @@ export function DataGrid<Row>({
         break;
       case "ArrowUp":
         moveActive(activeIndex < 0 ? 0 : activeIndex - 1);
+        break;
+      case "ArrowRight":
+        moveActive(activeIndex, Math.min(visibleColumns.length - 1, activeColumn + 1));
+        break;
+      case "ArrowLeft":
+        moveActive(activeIndex, Math.max(-1, activeColumn - 1));
+        break;
+      case "Escape":
+        if (fullText === null) return;
+        setFullText(null);
         break;
       case "Home":
         moveActive(0);
@@ -246,8 +290,21 @@ export function DataGrid<Row>({
           aria-label={labels.grid}
           aria-rowcount={sortedRows.length + 1}
           aria-colcount={visibleColumns.length}
-          aria-activedescendant={activeRow ? rowDomId(getRowId(activeRow)) : undefined}
+          aria-activedescendant={
+            activeRow
+              ? activeCellColumn
+                ? cellDomId(getRowId(activeRow), activeCellColumn.id)
+                : rowDomId(getRowId(activeRow))
+              : undefined
+          }
           onKeyDown={onKeyDown}
+          onBlur={() => setFullText(null)}
+          onPointerOver={(event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            showFullText(target?.closest<HTMLElement>('[role="gridcell"]') ?? null);
+          }}
+          onPointerLeave={() => setFullText(null)}
+          onWheel={() => setFullText(null)}
           style={{ minWidth }}
           className="flex min-h-0 w-full flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
@@ -314,7 +371,7 @@ export function DataGrid<Row>({
               data={sortedRows as Row[]}
               keyExtractor={getRowId}
               estimatedItemSize={rowHeight}
-              extraData={`${density}|${activeIndex}|${selectedRowId ?? ""}|${visibleColumns.map((column) => column.id).join(",")}`}
+              extraData={`${density}|${activeIndex}|${activeColumn}|${selectedRowId ?? ""}|${visibleColumns.map((column) => column.id).join(",")}`}
               recycleItems={false}
               className="min-h-0 flex-1"
               renderItem={({ item, index }) => {
@@ -332,6 +389,7 @@ export function DataGrid<Row>({
                     style={{ height: rowHeight }}
                     onClick={() => {
                       setActiveIndex(index);
+                      setActiveColumn(-1);
                       onRowClick?.(item);
                     }}
                     className={cn(
@@ -341,20 +399,34 @@ export function DataGrid<Row>({
                       index === activeIndex && "ring-1 ring-inset ring-ring/70",
                     )}
                   >
-                    {visibleColumns.map((column, columnIndex) => (
-                      <div
-                        key={column.id}
-                        role="gridcell"
-                        aria-colindex={columnIndex + 1}
-                        style={cellStyle(column)}
-                        className={cn(
-                          "flex min-w-0 items-center truncate px-2",
-                          alignClassName[column.align ?? "start"],
-                        )}
-                      >
-                        {column.cell(item)}
-                      </div>
-                    ))}
+                    {visibleColumns.map((column, columnIndex) => {
+                      const content = column.cell(item);
+                      return (
+                        <div
+                          key={column.id}
+                          id={cellDomId(rowId, column.id)}
+                          role="gridcell"
+                          aria-colindex={columnIndex + 1}
+                          style={cellStyle(column)}
+                          className={cn(
+                            "flex min-w-0 items-center truncate px-2",
+                            alignClassName[column.align ?? "start"],
+                            index === activeIndex &&
+                              columnIndex === activeColumn &&
+                              "ring-2 ring-inset ring-ring/70",
+                          )}
+                        >
+                          {typeof content === "string" ? (
+                            // A flex cell draws no ellipsis for bare text of its own.
+                            <span dir="auto" className="min-w-0 truncate">
+                              {content}
+                            </span>
+                          ) : (
+                            content
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               }}
@@ -362,6 +434,11 @@ export function DataGrid<Row>({
           )}
         </div>
       </div>
+      <Tooltip open={fullText !== null}>
+        <TooltipPopup anchor={fullText?.cell} align="start" instantPosition>
+          {fullText?.text}
+        </TooltipPopup>
+      </Tooltip>
     </div>
   );
 }

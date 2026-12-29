@@ -30,6 +30,7 @@ const SaveClaims = Schema.Struct({
   cwd: Schema.String,
   relativePath: Schema.String,
   sizeBytes: Schema.Number,
+  keepExisting: Schema.optional(Schema.Boolean),
   expiresAt: Schema.Number,
 });
 const saveClaimsJson = Schema.fromJsonString(SaveClaims);
@@ -62,6 +63,7 @@ export const issueStudioSaveUrl = Effect.fn("StudioSave.issueUrl")(function* (
       cwd: input.cwd,
       relativePath: input.relativePath,
       sizeBytes: input.sizeBytes,
+      ...(input.keepExisting === true ? { keepExisting: true } : {}),
       expiresAt,
     }),
   );
@@ -114,6 +116,7 @@ export const layerStudioSaveRoute = HttpRouter.add(
         cwd: claims.cwd,
         relativePath: claims.relativePath,
         bytes: new Uint8Array(body.value),
+        keepExisting: claims.keepExisting === true,
       })
       .pipe(
         Effect.tapError((cause) =>
@@ -126,9 +129,11 @@ export const layerStudioSaveRoute = HttpRouter.add(
         ),
         Effect.option,
       );
-    return Option.isSome(written)
-      ? HttpServerResponse.empty({ status: 204 })
-      : text("The file could not be written in this workspace.", 403);
+    if (Option.isNone(written))
+      return text("The file could not be written in this workspace.", 403);
+    return claims.keepExisting === true
+      ? HttpServerResponse.jsonUnsafe({ relativePath: written.value.relativePath })
+      : HttpServerResponse.empty({ status: 204 });
   }),
   // The token is the credential; keep it out of request logs.
   { redactedParams: ["*"] },

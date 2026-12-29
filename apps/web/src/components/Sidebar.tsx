@@ -222,7 +222,7 @@ import {
   moveSplitDrag,
   readSidebarRightEdge,
 } from "./split/useSplitDrag";
-import { appSectionForPaneTarget } from "./split/paneTargets";
+import { appSectionForPaneTarget, hrefToPaneTarget } from "./split/paneTargets";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
@@ -311,7 +311,7 @@ import {
   type AppSection,
 } from "./sidebar/mainAppLocation";
 import { SidebarMessagingHeader, SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
-import { SidebarModeSwitcher } from "./sidebar/SidebarModeSwitcher";
+import { HubSectionSwitcher } from "./hub/HubRail";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
@@ -1220,11 +1220,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return "code";
     },
   });
+  const routePathname = useMatches({
+    select: (matches) => matches.at(-1)?.pathname ?? "/",
+  });
   const splitColumns = useSplitViewStore((store) => store.columns);
+  const splitPanes = flattenSplitPanes(splitColumns);
   const openWorkspaceSections = new Set<AppSection>([routeSection]);
-  for (const pane of flattenSplitPanes(splitColumns)) {
-    const target = paneCurrentTarget(pane);
-    if (target !== null) openWorkspaceSections.add(appSectionForPaneTarget(target));
+  // Only count split panes when split view is active and mounted for the current route;
+  // in single-pane mode (or on a non-pane full-page route), splitColumns can hold a stale prior target.
+  const splitPanesVisible =
+    splitPanes.length > 1 &&
+    (isAppModalPage(routePathname) ||
+      routePathname === "/" ||
+      hrefToPaneTarget(routePathname) !== null);
+  if (splitPanesVisible) {
+    for (const pane of splitPanes) {
+      const target = paneCurrentTarget(pane);
+      if (target !== null) openWorkspaceSections.add(appSectionForPaneTarget(target));
+    }
   }
 
   const storedSidebarMode = useSidebarModeStore((store) => store.mode);
@@ -4189,7 +4202,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
-            <SidebarModeSwitcher
+            <HubSectionSwitcher
               mode={sidebarMode}
               openWorkspaceSections={openWorkspaceSections}
               codeThreads={[...pinnedThreads, ...activeThreads, ...workingThreads]}
@@ -4232,6 +4245,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     onOpenAddProject={openAddProjectCommandPalette}
                   />
                 }
+                onOpenAllThreads={() => {
+                  closeMobileSidebar();
+                  void router.navigate({ to: "/all-threads" });
+                }}
                 onNewThread={handleNewThreadClick}
                 newThreadDisabled={projects.length === 0}
                 newThreadShortcutLabel={newThreadShortcutLabel}

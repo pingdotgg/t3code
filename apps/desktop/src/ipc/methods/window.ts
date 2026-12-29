@@ -45,6 +45,7 @@ import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
+import { holdBackgroundThrottlingOff } from "../../window/backgroundThrottling.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -587,6 +588,29 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
       focused.paste();
     }
   }),
+});
+
+/** Pages that hold Studio agent work; a navigation or reload drops the hold its page can't. */
+const studioAgentPages = new WeakSet<Electron.WebContents>();
+
+export const setStudioAgentWorking = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_STUDIO_AGENT_WORKING_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Void,
+  handler: (working, event) =>
+    Effect.sync(() => {
+      const contents =
+        event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
+      if (contents === undefined || contents.isDestroyed()) return;
+      if (!studioAgentPages.has(contents)) {
+        studioAgentPages.add(contents);
+        contents.on("did-start-navigation", (details) => {
+          if (details.isMainFrame && !details.isSameDocument && !contents.isDestroyed())
+            holdBackgroundThrottlingOff(contents, "studio-agent", false);
+        });
+      }
+      holdBackgroundThrottlingOff(contents, "studio-agent", working);
+    }),
 });
 
 export const revealWindow = DesktopIpc.makeIpcMethod({

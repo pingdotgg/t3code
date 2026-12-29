@@ -3,6 +3,7 @@ import {
   type SidebarProjectGroupingMode,
   DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
 } from "@t3tools/contracts/settings";
+import type { ThreadStatusGroup } from "@t3tools/client-runtime/state/thread-status-groups";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
@@ -15,6 +16,8 @@ import type { HomeProjectSortOrder } from "./homeThreadList";
 export interface HomeListOptions {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  /** Not saved: a forgotten filter must not hide threads on the next launch. */
+  readonly selectedStatusGroup: ThreadStatusGroup | null;
   readonly projectSortOrder: HomeProjectSortOrder;
 }
 
@@ -26,6 +29,7 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   return {
     selectedEnvironmentId: filters?.environmentId ?? null,
     selectedProjectKey: filters?.projectKey ?? null,
+    selectedStatusGroup: null,
     projectSortOrder:
       DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
         ? "updated_at"
@@ -102,6 +106,9 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const setSelectedProjectKey = (value: string | null) => {
     updateOptions({ selectedProjectKey: value });
   };
+  const setSelectedStatusGroup = (value: ThreadStatusGroup | null) => {
+    updateOptions({ selectedStatusGroup: value });
+  };
   const setProjectSortOrder = (value: HomeProjectSortOrder) => {
     updateOptions({ projectSortOrder: value });
   };
@@ -109,6 +116,7 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
     options: resolvedOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
+    setSelectedStatusGroup,
     setProjectSortOrder,
   } as const;
 }

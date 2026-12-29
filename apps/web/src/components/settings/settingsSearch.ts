@@ -799,6 +799,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
   },
   {
+    id: "desktop-control-voice-provider",
+    title: msg("Tandem voice"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem pill voice provider apple google gemini live speech conversation")],
+  },
+  {
     id: "desktop-control-careful-voice",
     title: msg("Wait for finished sentences"),
     to: "/settings/tandem",
@@ -2156,7 +2164,11 @@ const SETTINGS_SUBSECTIONS = {
   },
   "tandem-voice": {
     title: msg("Voice"),
-    rows: ["desktop-control-careful-voice", "desktop-control-realtime-voice"],
+    rows: [
+      "desktop-control-voice-provider",
+      "desktop-control-careful-voice",
+      "desktop-control-realtime-voice",
+    ],
   },
   "tandem-answers": {
     title: msg("Answers & memory"),

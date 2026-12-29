@@ -186,6 +186,6 @@ export function PaneContentRenderer({
       );
 
     case "extension":
-      return <ExtensionRouteView pathname={target.path} placement="pane" />;
+      return <ExtensionRouteView pathname={target.path} placement={isSplit ? "pane" : "page"} />;
   }
 }

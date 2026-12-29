@@ -39,6 +39,8 @@ if (hostPlatform !== "darwin") {
     "ReaderPanel.swift",
     "Launcher.swift",
     "VoiceEndpointing.swift",
+    "LiveVoiceAudio.swift",
+    "LiveVoiceClient.swift",
     "TandemGeometry.swift",
     "TandemBrowserTabs.swift",
     "AccessibilityEngine.swift",

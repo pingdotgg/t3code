@@ -86,8 +86,59 @@ export const STUDIO_APPS: ReadonlyArray<StudioApp> = [
     name: "FilmCraft",
     summary: "Video editing",
     version: "0.21.1-hub.1",
-    extensions: ["filmcraft", "mp4", "mov", "webm", "mkv"],
-    importExtensions: [],
+    extensions: ["fcproj", "mp4", "mov", "webm", "mkv"],
+    // Its host `open` imports any file but a project like a dropped one. This is FilmCraft's own
+    // import list (STILL, AUDIO and VIDEO_EXTENSIONS in its crates/media).
+    importExtensions: [
+      "png",
+      "jpg",
+      "jpeg",
+      "gif",
+      "webp",
+      "tif",
+      "tiff",
+      "bmp",
+      "tga",
+      "dpx",
+      "exr",
+      "hdr",
+      "dng",
+      "psd",
+      "wav",
+      "wave",
+      "bwf",
+      "aif",
+      "aiff",
+      "mp3",
+      "mp2",
+      "m4a",
+      "aac",
+      "flac",
+      "ogg",
+      "opus",
+      "mp4",
+      "m4v",
+      "mov",
+      "mkv",
+      "webm",
+      "avi",
+      "mxf",
+      "mts",
+      "m2ts",
+      "m2t",
+      "ts",
+      "mpg",
+      "mpeg",
+      "vob",
+      "mod",
+      "tod",
+      "m2v",
+      "m1v",
+      "mpv",
+      "3gp",
+      "y4m",
+      "apv",
+    ],
   },
   {
     id: "soundcraft",
@@ -248,6 +299,11 @@ export const StudioCreateSaveUrlInput = Schema.Struct({
   cwd: Schema.String,
   relativePath: Schema.String,
   sizeBytes: Schema.Number,
+  /**
+   * Never replace a file: write under the first free name ("film (2).mp4"). The save then answers
+   * 200 with a StudioSaveWritten body naming the file it wrote.
+   */
+  keepExisting: Schema.optional(Schema.Boolean),
 });
 export type StudioCreateSaveUrlInput = typeof StudioCreateSaveUrlInput.Type;
 
@@ -257,6 +313,10 @@ export const StudioCreateSaveUrlResult = Schema.Struct({
   expiresAt: Schema.Number,
 });
 export type StudioCreateSaveUrlResult = typeof StudioCreateSaveUrlResult.Type;
+
+/** What a save issued with `keepExisting` wrote: the workspace-relative path it took. */
+export const StudioSaveWritten = Schema.Struct({ relativePath: Schema.String });
+export type StudioSaveWritten = typeof StudioSaveWritten.Type;
 
 export class StudioError extends Schema.TaggedError<StudioError>()("StudioError", {
   message: Schema.String,
@@ -305,6 +365,11 @@ export const StudioAutomationRequest = Schema.Struct({
    * text `data`) to, after the user confirms. The host then answers with a StudioSaveToReply.
    */
   saveTo: Schema.optional(Schema.String),
+  /**
+   * `open` with `import`: the agent's key for this import. The window adds the file once per key
+   * and thread, and answers a retry, even one sent while the first still runs, with the first's result.
+   */
+  importKey: Schema.optional(Schema.String),
   /** `request`: refuse unless the caller's tab the window picks shows this app. */
   expectAppId: Schema.optional(StudioAppId),
   timeoutMs: Schema.Number,
