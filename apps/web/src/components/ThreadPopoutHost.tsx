@@ -159,7 +159,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       // Pinned with physical left and right, like the main window's shell.
       className={cn(
         "flex h-dvh min-h-0 flex-col bg-background text-foreground [direction:ltr]",
-        direction === "rtl" && "text-dir-auto",
+        direction === "rtl" && "bidi-auto",
       )}
       data-panel-animations={panelAnimations.active ? "true" : "false"}
       style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}

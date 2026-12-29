@@ -276,7 +276,7 @@ function SidebarProvider({
           // Pinned with physical left and right. A `dir` here would turn off `truncate`'s direction.
           className={cn(
             "group/sidebar-wrapper flex min-h-svh w-full [direction:ltr]",
-            direction === "rtl" && "text-dir-auto",
+            direction === "rtl" && "bidi-auto",
             className,
           )}
           data-sidebar-state={state}

@@ -1001,7 +1001,7 @@ function FleetCanvas({
               }
             />
             <PopoverPopup align="end" width="sm" padding="compact">
-              <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+              <ul className="list-disc space-y-1 ps-4 text-xs text-muted-foreground">
                 <li>{gt`Select a machine to manage it.`}</li>
                 {sources.length === 0 ? null : (
                   <>
