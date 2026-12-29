@@ -5,18 +5,11 @@
 export function resolveBrowserAddressEdit(edit: {
   readonly text: string;
   readonly proposedText: string;
-  /** The selection before the edit. Only asked for when the edit has a line break. */
-  readonly getSelection: () => { readonly start: number; readonly end: number } | undefined;
+  /** What the edit inserts. Missing when the edit ends a keyboard composition. */
+  readonly replacement?: string;
 }): { readonly nextText: string; readonly submit: string | null } {
-  const { text, proposedText } = edit;
+  const { text, proposedText, replacement } = edit;
   if (!/[\r\n]/.test(proposedText)) return { nextText: proposedText, submit: null };
-  const nextText = proposedText.replace(/[\r\n]+/g, "");
-  const selection = edit.getSelection();
-  // Without the selection, Return over part of the address looks like pasting a shorter one.
-  const isReturn =
-    selection !== undefined &&
-    proposedText === `${text.slice(0, selection.start)}\n${text.slice(selection.end)}`;
-  return isReturn || nextText === text || nextText === ""
-    ? { nextText: text, submit: text }
-    : { nextText, submit: null };
+  if (replacement === "\n") return { nextText: text, submit: text };
+  return { nextText: proposedText.replace(/[\r\n]+/g, ""), submit: null };
 }

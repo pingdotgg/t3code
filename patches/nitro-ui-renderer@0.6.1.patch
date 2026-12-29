@@ -1775,7 +1775,7 @@ index 5d76f4497f913f17a6cdc9bb960e27db8483a457..985e210388c9e4816b695920f789d56f
 -  case clear
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce305db8b2 100644
+index 2c888df47875060857e816a82afd7b2c9efb8ae3..35bafa77cab187acca26fb044984993f8bcaff78 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 @@ -32,6 +32,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
@@ -1798,6 +1798,36 @@ index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce
    var isFocused: Bool {
      return view.isFirstResponder
    }
+@@ -99,9 +105,9 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     view.updatePlaceholder()
+   }
+ 
+-  private func acceptedText(text: String, proposedText: String) -> String {
++  private func acceptedText(text: String, proposedText: String, replacement: String?) -> String {
+     guard let beforeTextChange else { return proposedText }
+-    let edit = TextInputEdit(text: text, proposedText: proposedText)
++    let edit = TextInputEdit(text: text, proposedText: proposedText, replacement: replacement)
+     do {
+       return try beforeTextChange.callSync(edit)
+     } catch {
+@@ -115,7 +121,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     let currentText = text
+     let nativeText = currentText as NSString
+     let proposedText = nativeText.replacingCharacters(in: range, with: replacement)
+-    let acceptedText = acceptedText(text: currentText, proposedText: proposedText)
++    let acceptedText = acceptedText(text: currentText, proposedText: proposedText, replacement: replacement)
+     if acceptedText == proposedText { return true }
+     if acceptedText == currentText { return false }
+ 
+@@ -138,7 +144,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     self.compositionStartText = nil
+     let proposedText = text
+     guard proposedText != compositionStartText else { return }
+-    let acceptedText = acceptedText(text: compositionStartText, proposedText: proposedText)
++    let acceptedText = acceptedText(text: compositionStartText, proposedText: proposedText, replacement: nil)
+     if acceptedText != proposedText {
+       replaceText(text: acceptedText)
+     }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 index b71f9da1fab742becc9363b053d78a4cc332ef4b..f1419f62c623635b114091286023e4b92fc2bb61 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
@@ -2517,16 +2547,22 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -3,4 +3,6 @@
+@@ -1,7 +1,9 @@
+ package com.margelo.nitro.renderer
+ 
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
-@@ -32,3 +34,15 @@
+ import com.margelo.nitro.core.Callback
+@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
+   }
+ 
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2542,6 +2578,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.k
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -3770,7 +3807,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..7dd5f8f21239f39bc3d9479983411ebce373cc6f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..e18d4c8ba9f3a1d3e64dd0eb27b6f241d2500604 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,8 +1,9 @@
@@ -3784,6 +3821,20 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..7dd5f8f21239f39bc3d9479983411ebc
  import android.view.inputmethod.InputMethodManager
  import com.margelo.nitro.core.Callback
  import com.margelo.nitro.core.ErrorSource
+@@ -26,11 +27,11 @@ private constructor(
+   init {
+     nativeState.bind(this)
+     previous = snapshot()
+-    editor.decideEdit = { current, proposed ->
++    editor.decideEdit = { current, proposed, replacement ->
+       val callback = beforeChange
+       if (callback == null) proposed
+       else {
+-        val edit = TextInputEdit(current, proposed)
++        val edit = TextInputEdit(current, proposed, replacement)
+         try {
+           callback.callSync(edit)
+         } catch (error: Throwable) {
 @@ -40,6 +41,16 @@ private constructor(
        }
      }
@@ -3858,7 +3909,7 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9fd70b29fa 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..cb61181840d1f79ea4b90f8d23ebfa474a188041 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,6 +1,8 @@
@@ -3870,7 +3921,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
  import android.text.Editable
  import android.text.Selection
  import android.text.SpannableStringBuilder
-@@ -10,6 +12,23 @@ import android.view.inputmethod.EditorInfo
+@@ -10,15 +12,36 @@ import android.view.inputmethod.EditorInfo
  import android.view.inputmethod.InputConnection
  import android.widget.EditText
  import android.widget.TextView
@@ -3893,8 +3944,9 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
 +}
  
  internal class NativeTextInputView(context: Context) : EditText(context) {
-   var decideEdit: ((String, String) -> String)? = null
-@@ -17,8 +36,12 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+-  var decideEdit: ((String, String) -> String)? = null
++  var decideEdit: ((String, String, String?) -> String)? = null
+   var onNativeChange: (() -> Unit)? = null
    var applyingText = false
    private var mutationDepth = 0
    private var compositionStart: String? = null
@@ -3962,6 +4014,36 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9f
    }
  
    val markedRange: TextRange?
+@@ -65,7 +136,7 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+     if (markedRange == null && original != null) {
+       compositionStart = null
+       val proposed = text.toString()
+-      val accepted = decideEdit?.invoke(original, proposed) ?: proposed
++      val accepted = decideEdit?.invoke(original, proposed, null) ?: proposed
+       if (accepted != proposed) replaceText(accepted)
+     }
+     onNativeChange?.invoke()
+@@ -81,9 +152,9 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+     changed()
+   }
+ 
+-  internal fun acceptedText(current: String, proposed: String): String {
++  internal fun acceptedText(current: String, proposed: String, replacement: String? = null): String {
+     if (applyingText || compositionStart != null || markedRange != null) return proposed
+-    return decideEdit?.invoke(current, proposed) ?: proposed
++    return decideEdit?.invoke(current, proposed, replacement) ?: proposed
+   }
+ 
+   fun replaceText(value: String, caret: Int? = null) {
+@@ -122,7 +193,7 @@ private class DecisionEditable(source: CharSequence, private val editor: NativeT
+     val current = toString()
+     val replacement = source.subSequence(sourceStart, sourceEnd)
+     val proposed = current.replaceRange(start, end, replacement)
+-    val accepted = editor.acceptedText(current, proposed)
++    val accepted = editor.acceptedText(current, proposed, replacement.toString())
+     if (accepted == current && accepted != proposed) return this
+     editor.beginMutation()
+     try {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt b/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
 index 1fdd6db1f29c8de284a8b6a234690ba7922e2989..63141b2e9c039e45c2d4406aa65458eb96c9c33d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
@@ -5058,6 +5140,44 @@ index 09610fe17d5190d73f596ec1cace5e7eae64ef71..64263cbb32370d00b39930b1a6750229
    }
  
  } // namespace margelo::nitro
+diff --git a/nitrogen/generated/android/c++/JTextInputEdit.cpp b/nitrogen/generated/android/c++/JTextInputEdit.cpp
+index 0bae8a5b1718afaab9fe1fdaa34cd0d88e9dab14..9ba7ebe60e5fbb47e5541253afa74814f13ebaa1 100644
+--- a/nitrogen/generated/android/c++/JTextInputEdit.cpp
++++ b/nitrogen/generated/android/c++/JTextInputEdit.cpp
+@@ -8,6 +8,8 @@
+ #include <NitroUIRenderer/private/JTextInputEdit.hpp>
+ #include <NitroModules/JNIConverter+String.hpp>
+ #include <NitroModules/JSIConverter+JString.hpp>
++#include <NitroModules/JNIConverter+Optional.hpp>
++#include <NitroModules/JSIConverter+JOptional.hpp>
+ #include <NitroModules/PropNameIDCache.hpp>
+ #include <NitroModules/JSIHelpers.hpp>
+ 
+@@ -15,13 +17,14 @@ namespace margelo::nitro {
+ 
+   jni::local_ref<margelo::nitro::renderer::JTextInputEdit> JSIConverter<jni::local_ref<margelo::nitro::renderer::JTextInputEdit>>::fromJSI(jsi::Runtime& runtime, const jsi::Value& value) {
+     auto object = value.asObject(runtime);
+-    return margelo::nitro::renderer::JTextInputEdit::create(JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))));
++    return margelo::nitro::renderer::JTextInputEdit::create(JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))), JSIConverter<jni::local_ref<JOptional<jni::JString>>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement"))));
+   }
+ 
+   jsi::Value JSIConverter<jni::local_ref<margelo::nitro::renderer::JTextInputEdit>>::toJSI(jsi::Runtime& runtime, jni::alias_ref<margelo::nitro::renderer::JTextInputEdit> value) {
+     jsi::Object object(runtime);
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<jni::local_ref<jni::JString>>::toJSI(runtime, value->getText()));
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "proposedText"), JSIConverter<jni::local_ref<jni::JString>>::toJSI(runtime, value->getProposedText()));
++    object.setProperty(runtime, PropNameIDCache::get(runtime, "replacement"), JSIConverter<jni::local_ref<JOptional<jni::JString>>>::toJSI(runtime, value->getReplacement()));
+     return object;
+   }
+ 
+@@ -29,7 +32,7 @@ namespace margelo::nitro {
+     if (!value.isObject()) return false;
+     auto object = value.getObject(runtime);
+     if (!isPlainObject(runtime, object)) return false;
+-    return JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText")));
++    return JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))) && JSIConverter<jni::local_ref<JOptional<jni::JString>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement")));
+   }
+ 
+ } // namespace margelo::nitro
 diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JCallback_void_std__string_double.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JCallback_void_std__string_double.hpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..79e09c4612d5757f8aa81854cafec5ad070099dc
@@ -5193,6 +5313,45 @@ index 9e6393f15bac4d47af736d879d91400012919676..be8ba009d00f6ba700438a169001b8d2
 +
 +    jni::local_ref<JOptional<jni::JBoolean>> getReorderable() const {
 +      static const auto field = javaClassStatic()->getField<JOptional<jni::JBoolean>>("reorderable");
++      return getFieldValue(field);
++    }
+   };
+ 
+ } // namespace margelo::nitro::renderer
+diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp
+index 9cfe58f26e08fee177d244dff636aa541b0c7acf..f5efc43fcc8c322b76463face4d937a9c2b63b5c 100644
+--- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp
++++ b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp
+@@ -11,6 +11,8 @@
+ #include <NitroModules/JSIConverter.hpp>
+ #include <NitroModules/JNIConverter+String.hpp>
+ #include <NitroModules/JSIConverter+JString.hpp>
++#include <NitroModules/JNIConverter+Optional.hpp>
++#include <NitroModules/JSIConverter+JOptional.hpp>
+ 
+ namespace margelo::nitro::renderer {
+ 
+@@ -20,10 +22,10 @@ namespace margelo::nitro::renderer {
+   struct JTextInputEdit final : public jni::JavaClass<JTextInputEdit> {
+     static constexpr auto kJavaDescriptor = "Lcom/margelo/nitro/renderer/TextInputEdit;";
+ 
+-    static jni::local_ref<JTextInputEdit> create(jni::alias_ref<jni::JString> text, jni::alias_ref<jni::JString> proposedText) {
++    static jni::local_ref<JTextInputEdit> create(jni::alias_ref<jni::JString> text, jni::alias_ref<jni::JString> proposedText, jni::alias_ref<JOptional<jni::JString>> replacement) {
+       static const auto clazz = javaClassStatic();
+-      static const auto create = clazz->getStaticMethod<JTextInputEdit(jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>)>("fromCpp");
+-      return create(clazz, text, proposedText);
++      static const auto create = clazz->getStaticMethod<JTextInputEdit(jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>, jni::alias_ref<JOptional<jni::JString>>)>("fromCpp");
++      return create(clazz, text, proposedText, replacement);
+     }
+ 
+     jni::local_ref<jni::JString> getText() const {
+@@ -35,6 +37,11 @@ namespace margelo::nitro::renderer {
+       static const auto field = javaClassStatic()->getField<jni::JString>("proposedText");
+       return getFieldValue(field);
+     }
++
++    jni::local_ref<JOptional<jni::JString>> getReplacement() const {
++      static const auto field = javaClassStatic()->getField<JOptional<jni::JString>>("replacement");
 +      return getFieldValue(field);
 +    }
    };
@@ -5366,10 +5525,61 @@ index f3b1880f0cdfb6f86e1dea72759f69e926657a27..bbdcbf5d35857d0230ea7c7153b256ca
      }
    }
  }
+diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt
+index aa56f76ee6285271e1b24cf480edff64b6392301..95f1619a55974e60bc89cfafb132e0d00981c22f 100644
+--- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt
++++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt
+@@ -22,18 +22,23 @@ data class TextInputEdit(
+   val text: String,
+   @DoNotStrip
+   @Keep
+-  val proposedText: String
++  val proposedText: String,
++  @DoNotStrip
++  @Keep
++  val replacement: String?
+ ) {
+   override fun equals(other: Any?): Boolean {
+     if (this === other) return true
+     if (other !is TextInputEdit) return false
+     return this.text == other.text
+       && this.proposedText == other.proposedText
++      && (this.replacement == null && other.replacement == null || this.replacement != null && other.replacement != null && this.replacement == other.replacement)
+   }
+ 
+   override fun hashCode(): Int {
+     var result = this.text.hashCode()
+     result = 31 * result + this.proposedText.hashCode()
++    result = 31 * result + (if (this.replacement != null) this.replacement.hashCode() else 0)
+     return result
+   }
+ 
+@@ -45,8 +50,8 @@ data class TextInputEdit(
+     @Keep
+     @Suppress("unused")
+     @JvmStatic
+-    private fun fromCpp(text: String, proposedText: String): TextInputEdit {
+-      return TextInputEdit(text, proposedText)
++    private fun fromCpp(text: String, proposedText: String, replacement: String?): TextInputEdit {
++      return TextInputEdit(text, proposedText, replacement)
+     }
+   }
+ }
 diff --git a/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp b/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp
-index 242e49f51049765efcfd79433eb51b83f60059fd..5149b63d3af8a43234f6abfdf5a0c77d62d55594 100644
+index 242e49f51049765efcfd79433eb51b83f60059fd..5346534bcfd638ed1bc90aa4a6cab30286dc02d7 100644
 --- a/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp
 +++ b/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp
+@@ -52,9 +52,9 @@
+ #include <NitroUIRenderer/private/HybridScreenSpecSwift.hpp>
+ #include <NitroUIRenderer/private/HybridScrollViewSpecSwift.hpp>
+ #include <NitroUIRenderer/private/HybridScrollViewContentSpecSwift.hpp>
++#include <NitroModules/JSIConverter+SwiftOptional.hpp>
+ #include <NitroUIRenderer/private/TextInputEdit-Swift.hpp>
+ #include <NitroUIRenderer/private/TextRange-Swift.hpp>
+-#include <NitroModules/JSIConverter+SwiftOptional.hpp>
+ #include <NitroUIRenderer/private/TextInputChange-Swift.hpp>
+ #include <NitroUIRenderer/private/HybridViewControllerSpecSwift.hpp>
+ #include <NitroUIRenderer/private/EdgeInsets-Swift.hpp>
 @@ -712,6 +712,34 @@ namespace margelo::nitro::renderer::swift_bridge {
      });
    }
@@ -5524,6 +5734,35 @@ index 6ea9143bd67e2e24131c46ceba49121a0ed97c22..55aaca66eca8c62d87c0d8d25bc2116b
      if (!isPlainObject(runtime, object)) return false;
 -    return JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "id"))) && JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "type"))) && JSIConverter<double>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "version"))) && JSIConverter<swift::Optional<double>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "width"))) && JSIConverter<swift::Optional<double>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "height")));
 +    return JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "id"))) && JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "type"))) && JSIConverter<double>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "version"))) && JSIConverter<swift::Optional<double>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "width"))) && JSIConverter<swift::Optional<double>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "height"))) && JSIConverter<swift::Optional<swift::String>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "reorderGroup"))) && JSIConverter<swift::Optional<bool>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "reorderable")));
+   }
+ 
+ } // namespace margelo::nitro
+diff --git a/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp b/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp
+index 3e22c3cdb254c17015c7da3d31e227d20904b261..67c705fe2588c66bc7ccd1ff257379ba2ab08d42 100644
+--- a/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp
++++ b/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp
+@@ -13,13 +13,14 @@ namespace margelo::nitro {
+ 
+   ::NitroUIRenderer::TextInputEdit JSIConverter<::NitroUIRenderer::TextInputEdit>::fromJSI(jsi::Runtime& runtime, const jsi::Value& value) {
+     auto object = value.asObject(runtime);
+-    return ::NitroUIRenderer::TextInputEdit::init_cxx(JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))));
++    return ::NitroUIRenderer::TextInputEdit::init_cxx(JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))), JSIConverter<swift::Optional<swift::String>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement"))));
+   }
+ 
+   jsi::Value JSIConverter<::NitroUIRenderer::TextInputEdit>::toJSI(jsi::Runtime& runtime, const ::NitroUIRenderer::TextInputEdit& value) {
+     jsi::Object object(runtime);
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<swift::String>::toJSI(runtime, value.getText_cxx()));
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "proposedText"), JSIConverter<swift::String>::toJSI(runtime, value.getProposedText_cxx()));
++    object.setProperty(runtime, PropNameIDCache::get(runtime, "replacement"), JSIConverter<swift::Optional<swift::String>>::toJSI(runtime, value.getReplacement_cxx()));
+     return object;
+   }
+ 
+@@ -27,7 +28,7 @@ namespace margelo::nitro {
+     if (!value.isObject()) return false;
+     auto object = value.getObject(runtime);
+     if (!isPlainObject(runtime, object)) return false;
+-    return JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText")));
++    return JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))) && JSIConverter<swift::Optional<swift::String>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement")));
    }
  
  } // namespace margelo::nitro
@@ -5793,6 +6032,41 @@ index 58054153c15a75219a31476db6c5b0e042760403..1da0c9ccf379f2c8dd8b56492ad80337
 +  // Imported C++ records' metadata is always complete (MetadataState::Complete).
 +  return (unsafeBitCast(margelo.nitro.renderer.swift_bridge.Callback_void_swift__String_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
 +}
+diff --git a/nitrogen/generated/apple/swift/TextInputEdit.swift b/nitrogen/generated/apple/swift/TextInputEdit.swift
+index bb68b4b0c85cc777382e0f4047d17194ed0663aa..4165a9dd6092d870ecdbf68e3da8b24c270ea263 100644
+--- a/nitrogen/generated/apple/swift/TextInputEdit.swift
++++ b/nitrogen/generated/apple/swift/TextInputEdit.swift
+@@ -12,15 +12,17 @@ internal import CxxStdlib
+ public struct TextInputEdit: Equatable, Hashable, Sendable {
+   public let text: String
+   public let proposedText: String
++  public let replacement: String?
+ 
+-  public init(text: String, proposedText: String) {
++  public init(text: String, proposedText: String, replacement: String?) {
+     self.text = text
+     self.proposedText = proposedText
++    self.replacement = replacement
+   }
+ 
+   @_spi(NitroCxx)
+-  public static func init_cxx(_ text: String, _ proposedText: String) -> Self {
+-    return Self(text: text, proposedText: proposedText)
++  public static func init_cxx(_ text: String, _ proposedText: String, _ replacement: String?) -> Self {
++    return Self(text: text, proposedText: proposedText, replacement: replacement)
+   }
+ 
+   @_spi(NitroCxx)
+@@ -32,4 +34,9 @@ public struct TextInputEdit: Equatable, Hashable, Sendable {
+   public borrowing func getProposedText_cxx() -> String {
+     return self.proposedText
+   }
++
++  @_spi(NitroCxx)
++  public borrowing func getReplacement_cxx() -> String? {
++    return self.replacement
++  }
+ }
 diff --git a/src/AndroidFastPath.ts b/src/AndroidFastPath.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..dc1f05d1c6723e520e208e448665e18881793456
@@ -7654,6 +7928,17 @@ index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..0d058137633da16a4f0653b11f1821e4
    /** Whether this input is the first responder. */
    readonly isFocused: boolean
  
+diff --git a/src/specs/TextInput/TextInputEdit.ts b/src/specs/TextInput/TextInputEdit.ts
+index f43510f698658cf94fa338e873924dc40830bb70..36e8fa6fa54f0918744b322078b34f4daa92245b 100644
+--- a/src/specs/TextInput/TextInputEdit.ts
++++ b/src/specs/TextInput/TextInputEdit.ts
+@@ -6,4 +6,6 @@ export interface TextInputEdit {
+   text: string
+   /** The full text that would result from accepting the edit. */
+   proposedText: string
++  /** The text the edit inserts. Missing when the edit ends a composition. */
++  replacement?: string
+ }
 diff --git a/src/types/ReactRoot.ts b/src/types/ReactRoot.ts
 index fc727f6f58749db4c83bafbd057e0d0f61c53d35..eda375bad04b76489a092e46f533c1002bd52ec0 100644
 --- a/src/types/ReactRoot.ts

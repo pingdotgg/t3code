@@ -1,10 +1,10 @@
 import { resolveBrowserAddressEdit } from "@t3tools/client-runtime/browser-address-edit";
 import { isDarkThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef } from "react";
+import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -57,7 +57,6 @@ export function BrowserChrome(props: {
 function BrowserBar(
   props: BrowserBarProps & { readonly surface: string; readonly topInset: number },
 ) {
-  const input = useRef<TextInputRef | null>(null);
   const m = useMessages();
   const dark = isDarkThemeColor(props.surface);
   const ink = dark ? "#ffffff" : "#000000";
@@ -105,17 +104,12 @@ function BrowserBar(
           <TextInput
             // A new page resets what the field shows; typing keeps its draft until then.
             key={props.url}
-            ref={input}
             multiline
             defaultValue={props.url}
             placeholder={m(msg("Enter a URL"))}
             // Return submits instead of adding a line; pasted line breaks are stripped.
             onBeforeTextChange={(edit) => {
-              const result = resolveBrowserAddressEdit({
-                text: edit.text,
-                proposedText: edit.proposedText,
-                getSelection: () => input.current?.selectedTextRange,
-              });
+              const result = resolveBrowserAddressEdit(edit);
               if (result.submit !== null) props.onSubmit(result.submit);
               return result.nextText;
             }}
