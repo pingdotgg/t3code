@@ -658,6 +658,29 @@ function UsageOverview({
     { selectedEnvironmentIds, hiddenProviders },
     m,
   );
+  // Keep the status first in both views so period changes update the same live region.
+  const coverageStatus = (
+    <div role="status" className="flex flex-col gap-6 empty:sr-only">
+      {coverage.unavailable !== null ? (
+        <p
+          dir={textDirection(coverage.unavailable)}
+          className="text-sm whitespace-pre-line text-muted-foreground"
+        >
+          {coverage.unavailable}
+        </p>
+      ) : (
+        coverage.messages.map((message) => (
+          <p
+            key={message}
+            dir={textDirection(message)}
+            className="mb-4 text-sm text-muted-foreground"
+          >
+            {message}
+          </p>
+        ))
+      )}
+    </div>
+  );
   const chatGptSharing = showChatGptSharing ? (
     <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>
@@ -669,12 +692,7 @@ function UsageOverview({
   if (coverage.unavailable !== null) {
     return (
       <div className="flex flex-col gap-5">
-        <p
-          dir={textDirection(coverage.unavailable)}
-          className="text-sm whitespace-pre-line text-muted-foreground"
-        >
-          {coverage.unavailable}
-        </p>
+        {coverageStatus}
         {chatGptSharing && <div className="lg:max-w-72">{chatGptSharing}</div>}
       </div>
     );
@@ -712,15 +730,7 @@ function UsageOverview({
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
-      {coverage.messages.map((message) => (
-        <p
-          key={message}
-          dir={textDirection(message)}
-          className="mb-4 text-sm text-muted-foreground"
-        >
-          {message}
-        </p>
-      ))}
+      {coverageStatus}
       <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
