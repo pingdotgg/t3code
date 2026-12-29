@@ -97,9 +97,11 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   // Replies from "Load more" live only here, outside the activity an edit refreshes. After one
   // is edited, drop the loaded pages so the next load reads the new body instead of the old one.
   const extraEdited = useRef(false);
+  const extraGeneration = useRef(0);
   useFocusEffect(() => {
     if (!extraEdited.current) return;
     extraEdited.current = false;
+    extraGeneration.current += 1;
     setExtra([]);
     setCursor(undefined);
   });
@@ -150,10 +152,12 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return undefined;
+      const generation = extraGeneration.current;
       const response = await loadMore({
         ...target,
         input: { ...target.input, threadId: thread.id, cursor: nextCursor },
       });
+      if (generation !== extraGeneration.current) return undefined;
       if (AsyncResult.isFailure(response)) return response;
       setExtra((comments) => [...comments, ...response.value.comments]);
       setCursor(response.value.nextCursor);

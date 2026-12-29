@@ -89,19 +89,18 @@ export function PullRequestDiscussionScreen() {
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // Replies from "Load more" live only here, outside the activity an edit refreshes. After one
-  // is edited, drop the loaded pages so the next load reads the new body instead of the old one.
+  // Drop paginated replies after editing one so the next load refetches its updated body.
   const extraEdited = useRef(false);
-  useEffect(
-    () =>
-      navigation.addListener("focus", () => {
-        if (!extraEdited.current) return;
-        extraEdited.current = false;
-        setExtra([]);
-        setCursor(undefined);
-      }),
-    [navigation],
-  );
+  const extraGeneration = useRef(0);
+  useEffect(() => {
+    return navigation.addListener("focus", () => {
+      if (!extraEdited.current) return;
+      extraEdited.current = false;
+      extraGeneration.current += 1;
+      setExtra([]);
+      setCursor(undefined);
+    });
+  }, [navigation]);
   const refresh = () => appAtomRegistry.refresh(pullRequests.activity(target));
 
   const operation = async (run: () => Promise<string | null>) => {
@@ -134,12 +133,14 @@ export function PullRequestDiscussionScreen() {
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return null;
+      const generation = extraGeneration.current;
       const result = await runAtomCommand(
         appAtomRegistry,
         pullRequests.threadComments,
         { ...target, input: { ...target.input, threadId: thread.id, cursor: nextCursor } },
         { reportFailure: false },
       );
+      if (generation !== extraGeneration.current) return null;
       if (result._tag === "Success") {
         setExtra((comments) => [...comments, ...result.value.comments]);
         setCursor(result.value.nextCursor);
