@@ -40,9 +40,10 @@ private val recognitionModes = listOf(
 
 // ML Kit may reject a region (es-MX) and the bare language (es) but offer es-ES.
 private fun fallbackSpeechLocale(locale: Locale): Locale? {
-  if (locale.language.isEmpty()) return null
+  // Hong Kong and Macau mostly speak Cantonese; the zh-Hant-TW model writes Mandarin.
+  val cantonese = locale.language == "zh" && locale.country in setOf("HK", "MO")
   val script = ULocale.addLikelySubtags(ULocale.forLocale(locale)).script
-  if (script.isEmpty()) return null
+  if (cantonese || locale.language.isEmpty() || script.isEmpty()) return null
   // Keep non-default scripts explicit. ML Kit also requires Hans in cmn-Hans-CN.
   val defaultScript = ULocale.addLikelySubtags(ULocale(locale.language)).script
   val language = if (script == defaultScript && locale.language != "cmn") {
@@ -51,9 +52,8 @@ private fun fallbackSpeechLocale(locale: Locale): Locale? {
     "${locale.language}-$script"
   }
   val region = ULocale.addLikelySubtags(ULocale.forLanguageTag(language)).country
-  if (region.isEmpty()) return null
   val fallback = speechLocale(Locale.forLanguageTag("$language-$region"))
-  return fallback.takeUnless { it == locale }
+  return fallback.takeUnless { region.isEmpty() || it == locale }
 }
 
 private suspend fun findSpeechModel(

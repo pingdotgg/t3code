@@ -129,8 +129,16 @@ class GoogleVoiceTranscriberTest {
   fun prefersExactRegionsAndFallsBackWithinTheSameLanguageAndScript() = runBlocking {
     val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
     val models = setOf(
-      "en-US", "en-GB", "es-ES", "fr-FR", "fr-CA", "de-DE", "hi-IN", "zh-Hant-TW"
+      "en-US",
+      "en-GB",
+      "es-ES",
+      "fr-FR",
+      "fr-CA",
+      "de-DE",
+      "hi-IN",
+      "zh-Hant-TW"
     )
+
     fun client(locale: Locale, mode: Int): GoogleSpeechClient =
       if (mode == basic && locale.toLanguageTag() in models) {
         Client(FeatureStatus.DOWNLOADABLE)
@@ -145,7 +153,7 @@ class GoogleVoiceTranscriberTest {
       "fr-SN" to "fr-FR",
       "fr-CA" to "fr-CA",
       "de-LU" to "de-DE",
-      "zh-Hant-HK" to "zh-Hant-TW"
+      "zh-Hant-SG" to "zh-Hant-TW"
     )) {
       val locale = Locale.forLanguageTag(requested)
       assertTrue(requested, isGoogleVoiceTranscriptionSupported(locale, ::client))
@@ -153,12 +161,14 @@ class GoogleVoiceTranscriberTest {
       assertEquals(requested, Locale.forLanguageTag(expected) to basic, model)
     }
     assertFalse(isGoogleVoiceTranscriptionSupported(Locale.forLanguageTag("hi-Latn-IN"), ::client))
-    for (tag in listOf("ka-GE", "cmn-Hans-CN")) {
+    for (tag in listOf("ka-GE", "cmn-Hans-CN", "zh-Hant-HK", "zh-HK", "zh-Hant-MO")) {
       val locale = Locale.forLanguageTag(tag)
-      assertFalse(isGoogleVoiceTranscriptionSupported(locale) { candidate, mode ->
-        assertEquals(locale, candidate)
-        client(candidate, mode)
-      })
+      assertFalse(
+        isGoogleVoiceTranscriptionSupported(locale) { candidate, mode ->
+          assertEquals(locale, candidate)
+          client(candidate, mode)
+        }
+      )
     }
   }
 
