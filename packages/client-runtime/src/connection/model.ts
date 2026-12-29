@@ -140,6 +140,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** Another T3 Code install answered at the route's address. */
+    environmentMismatch: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
