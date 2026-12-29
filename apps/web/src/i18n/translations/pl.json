@@ -8399,7 +8399,7 @@
   "89db2c7440f09a28": "Napraw uwagi w tym wątku",
   "de362c885cc0eb94": "Napraw uwagi w wątku",
   "1e4cf3ff5b623253": [["pending"], " z ", ["total"], " uruchomionych"],
-  "d9d94f6262580527": [["actionRequired"], " z ", ["total"], " oczekuje na działania"],
+  "d9d94f6262580527": [["actionRequired"], " z ", ["total"], " ", ["actionRequired", "plural", { "few": "oczekują", "other": "oczekuje" }], " na działania"],
   "e9b143ff56fcc911": [["failed"], " nieudanych"],
   "65188586054eb059": [["failed"], " z ", ["total"], " nieudanych"],
   "6ec90227c1607200": "Wszystkie sprawdzenia zakończyły się powodzeniem",

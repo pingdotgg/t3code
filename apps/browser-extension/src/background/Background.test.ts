@@ -261,7 +261,13 @@ const bodyText = (body: { readonly _tag: string }): string => {
   return "";
 };
 
-const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
+/** The exchange of the one-time token `slow`: when it was asked for, and leave to answer. */
+interface SlowExchange {
+  readonly asked: Deferred.Deferred<void>;
+  readonly answer: Deferred.Deferred<void>;
+}
+
+const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, slow: SlowExchange) =>
   HttpClient.make((request, url) => {
     requests.push({
       method: request.method,
@@ -292,13 +298,18 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
           capabilities: { repositoryIdentity: false, accessTokenRenewal: true },
         });
       case "/oauth/token":
-        return respond({
-          access_token: "access-1",
-          issued_token_type: AuthAccessTokenType,
-          token_type: "DPoP",
-          expires_in: 3600,
-          scope: "browser-host:serve",
-        });
+        return Effect.andThen(
+          bodyText(request.body).includes("slow")
+            ? Effect.andThen(Deferred.succeed(slow.asked, undefined), Deferred.await(slow.answer))
+            : Effect.void,
+          respond({
+            access_token: "access-1",
+            issued_token_type: AuthAccessTokenType,
+            token_type: "DPoP",
+            expires_in: 3600,
+            scope: "browser-host:serve",
+          }),
+        );
       case "/api/auth/websocket-ticket/browser-host":
         return respond({ ticket: "ws-ticket-1", expiresAt: "2026-12-11T13:00:00.000Z" });
       default:
@@ -317,6 +328,10 @@ const makeStorage = Effect.map(
 const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeof makeStorage>) {
   const browser = makeFakeBrowser();
   const requests: Array<RecordedRequest> = [];
+  const slow: SlowExchange = {
+    asked: yield* Deferred.make<void>(),
+    answer: yield* Deferred.make<void>(),
+  };
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
   // Every socket's frames land here; a test only reads them while one socket is open.
   const sent = yield* Queue.unbounded<ClientMessage>();
@@ -334,14 +349,14 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
           storage,
-          Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests)),
+          Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, slow)),
           webSocketConstructor,
         ),
       ),
     ),
   );
   const popup = yield* RpcTest.makeClient(PopupRpcs).pipe(Effect.provideContext(context));
-  return { browser, requests, sockets, dials, popup };
+  return { browser, requests, slow, sockets, dials, popup };
 });
 
 const startWorker = Effect.flatMap(makeStorage, startWorkerOn);
@@ -576,6 +591,46 @@ it.effect("a tab the user takes back while a request waits is left alone", () =>
     });
     assert.include((yield* responseTo(socket, evaluating)).error?.message, "took this tab back");
     assert.isTrue((yield* responseTo(socket, navigating)).ok);
+
+    // Taken back while the browser is asked where the tab is, it raises no question of its own.
+    const next = yield* responseTo(
+      socket,
+      request(socket, {
+        threadId,
+        operation: "open",
+        input: { url: "https://example.com/next", reuseExistingTab: false },
+      }),
+    );
+    const looked = (next.result as { readonly tabId: string }).tabId;
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.update(worker.browser.tabs()[2]?.id ?? 0, {
+        url: "https://third.example/",
+      }),
+    );
+    const answerNow = worker.browser.api.tabs.get;
+    const asking = yield* Deferred.make<void>();
+    let letAnswer = () => {};
+    const held = new Promise<void>((resolve) => {
+      letAnswer = resolve;
+    });
+    worker.browser.api.tabs.get = (id) => {
+      Deferred.doneUnsafe(asking, Effect.void);
+      return held.then(() => answerNow(id));
+    };
+    const looking = request(socket, {
+      threadId,
+      tabId: looked,
+      operation: "evaluate",
+      input: { expression: "1" },
+      autoAllowOrigins,
+    });
+    yield* Deferred.await(asking);
+    yield* worker.popup.TakeBackAgentTab({ tabId: looked });
+    worker.browser.api.tabs.get = answerNow;
+    letAnswer();
+    assert.include((yield* responseTo(socket, looking)).error?.message, "took this tab back");
+    yield* settle;
+    assert.deepStrictEqual((yield* now(worker)).environments[0]?.pendingApprovals, []);
 
     // A new tab is taken back before its first page is asked for.
     const { tabs } = worker.browser.api;
@@ -978,6 +1033,13 @@ it("a script run without the debugger answers its last statement's value, and ru
     assert.deepStrictEqual(await run("const a = 1;\nconst b = 2;\na + b"), { ok: true, value: 3 });
     assert.deepStrictEqual(await run("await Promise.resolve(4)"), { ok: true, value: 4 });
     assert.deepStrictEqual(await run("return 5;"), { ok: true, value: 5 });
+    // Told not to wait, it does not, in whichever form the script runs.
+    for (const pending of ["new Promise(() => {})", "return new Promise(() => {})"]) {
+      assert.deepStrictEqual(
+        await PageEngineDom.evaluateInPage(pending, "https://example.com", false),
+        { ok: true, value: {} },
+      );
+    }
     // A script that throws a SyntaxError of its own is not run again in another form.
     const runs = await run(
       "globalThis.__t3Runs = (globalThis.__t3Runs ?? 0) + 1;\nJSON.parse('{')",
@@ -1039,6 +1101,12 @@ it.effect("a capture of what a window shows is dropped unless the tab was in fro
       api.tabs.get = (id) => get(id).then((known) => ({ ...known, windowId: 2 }));
     };
     assert.isTrue(Option.isSome(yield* capture(screenshot, () => {})));
+    // The tab itself goes to another site and comes back.
+    const wander = () => {
+      const known = { id: tab.id, windowId: 1, url: "", title: "", active: true } as const;
+      api.tabs.onUpdated.fire(tab.id, { status: "loading" }, { ...known, status: "loading" });
+    };
+    assert.isTrue(Option.isNone(yield* capture(screenshot, wander)));
     for (const meanwhile of [glance, move]) {
       assert.isTrue(Option.isNone(yield* capture(screenshot, meanwhile)));
       api.tabs.get = get;
@@ -1169,8 +1237,16 @@ it.effect("a browser the user removed or disconnected waits to be paired by hand
     const storage = yield* makeStorage;
     const first = yield* startWorkerOn(storage);
     yield* pairAndConnect(first);
+    // Removed while it pairs again: the server still has to answer, and does not bring it back.
+    const again = yield* first.popup
+      .PairFromLink({ link: `${SERVER}/pair#token=slow` })
+      .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(first.slow.asked);
     yield* first.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
+    yield* Deferred.succeed(first.slow.answer, undefined);
+    yield* Fiber.join(again);
     yield* settle;
+    assert.deepStrictEqual(yield* pairedIds(first), []);
 
     // The browser stops the worker at will. The same T3 Code may also answer on another port.
     const second = yield* startWorkerOn(storage);
@@ -1219,5 +1295,45 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
 
     const again = yield* visitToPair(worker, `${REMOTE}/pair-browser#token=y`);
     assert.strictEqual(urlOf(worker, again), `${REMOTE}/pair-browser#paired`);
+
+    // One the user paused is not said to be paired, nor resumed, until they accept the offer.
+    const environmentId = EnvironmentId.make("env-remote");
+    const isEnabled = Effect.map(now(worker), ({ environments }) => environments[0]?.enabled);
+    yield* worker.popup.SetEnvironmentEnabled({ environmentId, enabled: false });
+    const paused = yield* visit(worker, `${REMOTE}/pair-browser#token=z`);
+    assert.strictEqual(urlOf(worker, paused), `${REMOTE}/pair-browser#token=z`);
+    assert.isFalse(yield* isEnabled);
+    const local = yield* visitToPair(worker, withRemote("fresh"));
+    assert.include(urlOf(worker, local), "#error=");
+    assert.isFalse(yield* isEnabled);
+    yield* worker.popup.AcceptPairingOffer({ origin: REMOTE });
+    assert.strictEqual(urlOf(worker, paused), `${REMOTE}/pair-browser#paired`);
+    assert.isTrue(yield* isEnabled);
+  }),
+);
+
+it.effect("a page that takes the place of the one that offered to pair supplies no link", () =>
+  Effect.gen(function* () {
+    const hosted = "https://app.t3.codes";
+    const worker = yield* startWorker;
+    worker.browser.apps.add(hosted);
+    yield* visit(worker, `${hosted}/`);
+    assert.deepStrictEqual((yield* now(worker)).pairingOffers, [{ origin: hosted }]);
+
+    // The hosted app may offer any server, so a page mistaken for it could as well.
+    const { scripting } = worker.browser.api;
+    scripting.executeScript = async (injection) => {
+      const link = `${REMOTE}/pair#token=planted`;
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("location", { origin: REMOTE, href: link, hash: "#token=planted" });
+      const read = injection.func as unknown as (...args: ReadonlyArray<unknown>) => unknown;
+      try {
+        return [{ result: await read(...injection.args) }];
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin: hosted }));
+    assert.deepStrictEqual(yield* pairedIds(worker), []);
   }),
 );

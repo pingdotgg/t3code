@@ -667,27 +667,33 @@ export const layer = (
           ]);
         }),
         screenshot: Effect.fnUntraced(function* (page, size) {
-          // A document of the same site is a new one all the same: another site's may have shown
-          // between the two.
-          const shown = evaluateRaw(
-            page.tabId,
-            `${originGuard(page.origin)}\nperformance.timeOrigin`,
-            false,
+          // The browser's own id of the document, new for each one: between two of the same site,
+          // another site's may have shown.
+          const shown = send(page.tabId, "Page.getFrameTree").pipe(
+            Effect.map(
+              (tree) =>
+                (tree as { frameTree?: { frame?: { loaderId?: string } } }).frameTree?.frame
+                  ?.loaderId,
+            ),
           );
           const before = yield* shown;
+          yield* input(page);
           const captured = (yield* send(page.tabId, "Page.captureScreenshot", {
             format: "png",
           })) as { readonly data?: string };
           // The debugger captures this tab whatever the window shows, so only the document can
           // have changed under it.
-          if ((yield* shown) !== before) return yield* movedFailure;
+          if (!before || (yield* shown) !== before) return yield* movedFailure;
           return yield* toScreenshot(captured.data ?? "", size);
         }),
         evaluate,
         setColorScheme: Effect.fnUntraced(function* (tabId, colorScheme) {
           if (colorScheme === "system") {
-            yield* send(tabId, "Emulation.setEmulatedMedia", { features: [] });
-            return yield* unpin(colorSchemes, tabId);
+            // Let go of even when it fails: once detached, the tab is back to its own anyway.
+            yield* send(tabId, "Emulation.setEmulatedMedia", { features: [] }).pipe(
+              Effect.ensuring(unpin(colorSchemes, tabId)),
+            );
+            return;
           }
           yield* pin(colorSchemes, tabId);
           yield* send(tabId, "Emulation.setEmulatedMedia", {
@@ -699,8 +705,10 @@ export const layer = (
           if (setting._tag === "fill") {
             // An override lasts only while attached, so a tab that holds none has none.
             if (!viewports.has(tabId)) return;
-            yield* send(tabId, "Emulation.clearDeviceMetricsOverride");
-            return yield* unpin(viewports, tabId);
+            yield* send(tabId, "Emulation.clearDeviceMetricsOverride").pipe(
+              Effect.ensuring(unpin(viewports, tabId)),
+            );
+            return;
           }
           yield* pin(viewports, tabId);
           yield* send(tabId, "Emulation.setDeviceMetricsOverride", {

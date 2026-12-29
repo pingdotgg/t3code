@@ -254,15 +254,16 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
 
   const hosts = yield* broker.listExternalHosts(scope.environmentId);
   if (chosen === null && hosts.length === 0) return BUILTIN;
-  const access = yield* readAccess;
+  let access = yield* readAccess;
+  const denied = new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: `The user's own browser serves only a turn the user started in a thread of this environment. In a linked, workflow, scheduled or agent-started turn, ${useBuiltin}, then pass the returned tabId on every later preview call.`,
+  });
   if (access === undefined) {
     // Only the default may quietly become the built-in preview. A browser the agent named or
     // the thread is bound to is the user's choice, and this turn does not get a different one.
     if (chosen === null) return BUILTIN;
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: `The user's own browser serves only a turn the user started in a thread of this environment. In a linked, workflow, scheduled or agent-started turn, ${useBuiltin}, then pass the returned tabId on every later preview call.`,
-    });
+    return yield* denied;
   }
 
   if (chosen === null) {
@@ -285,6 +286,9 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
     const offline = yield* findOffline(scope.environmentId, chosen);
     if (offline !== undefined) {
       if (yield* awaitReconnect(offline)) {
+        // A minute may have passed, in which the turn can have ended or been steered.
+        access = yield* externalBrowserAccess(scope);
+        if (access === undefined) return yield* denied;
         host = (yield* broker.listExternalHosts(scope.environmentId)).find(
           (candidate) => candidate.clientId === chosen,
         );

@@ -44,8 +44,6 @@ export interface ResponseDetails {
   readonly url: string;
   /** The address the response came from. Absent (Chromium) or null (Firefox) when cached. */
   readonly ip?: string | null;
-  /** Firefox only: the proxy the request went through. */
-  readonly proxyInfo?: unknown;
 }
 
 type ResponseListener = (details: ResponseDetails) => void;

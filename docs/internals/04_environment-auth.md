@@ -220,7 +220,7 @@ model.
   is the agent reading it. Responses the worker was not running for go unseen, as do requests a
   page's service or shared worker makes, which belong to no tab and so match neither the rules
   nor the watcher, and behind a local
-  proxy Chromium reports the proxy's address, which stops every tab until the user allows the
+  proxy the browser reports the proxy's address, which stops every tab until the user allows the
   local network. A browser without both halves (Safari) serves only an environment the user
   allowed on the local network.
 - **What a user allowed belongs to the address they allowed it for.** An environment names

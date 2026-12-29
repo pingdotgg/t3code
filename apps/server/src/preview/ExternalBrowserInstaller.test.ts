@@ -23,7 +23,10 @@ it.effect("keeps only the folders T3 installed at the version the server ships",
           yield* fileSystem.makeDirectory(path.join(shipped, target), { recursive: true });
           yield* fileSystem.writeFileString(
             path.join(shipped, target, "manifest.json"),
-            manifest(version),
+            // Only Chromium's manifest carries the full version.
+            target === "chromium"
+              ? manifest(version)
+              : JSON.stringify({ name: "T3 Code", version: "0.2.0" }),
           );
           yield* fileSystem.writeFileString(path.join(shipped, target, "background.js"), version);
         }
@@ -65,7 +68,9 @@ it.effect("keeps only the folders T3 installed at the version the server ships",
       // Asked to install there: a build from before markers is T3's own, anything else is not.
       yield* installer.install("firefox");
       assert.strictEqual(yield* installed("firefox", "background.js"), "0.2.0-new");
-      yield* fileSystem.remove(path.join(userFolder, ".t3-installed.json"));
+      yield* build("0.2.0-newer");
+      yield* installer.syncInstalled;
+      assert.strictEqual(yield* installed("firefox", "background.js"), "0.2.0-newer");
       for (const theirs of [JSON.stringify({ name: "Mine", version: "1" }), null]) {
         yield* fileSystem.remove(userFolder, { recursive: true });
         yield* fileSystem.makeDirectory(userFolder);

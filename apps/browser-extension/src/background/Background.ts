@@ -30,9 +30,11 @@ const WAKE_ALARM = "t3-redial";
 /**
  * Runs in a T3 Code page, in the page's own world, when the user asks the popup to pair with
  * the open tab. Self-contained: the browser serializes it. The page offers a pairing link
- * through `window.__T3_BROWSER_HOST_BRIDGE__`, or is itself a pairing link.
+ * through `window.__T3_BROWSER_HOST_BRIDGE__`, or is itself a pairing link. The tab can go to
+ * another site before this runs, so the document itself says whether it is on `origin`.
  */
-async function readPairingLinkInPage(): Promise<string | null> {
+async function readPairingLinkInPage(origin: string): Promise<string | null> {
+  if (location.origin !== origin) return null;
   const bridge = (
     window as {
       __T3_BROWSER_HOST_BRIDGE__?: { version?: number; createPairingLink?: () => unknown };
@@ -119,7 +121,10 @@ const layerPopup = PopupRpcs.toLayer(
     // One at a time: each checks the environment against those already paired, and two at once
     // could both find it new and pair it at different addresses.
     const pairing = yield* Semaphore.make(1);
+    /** What the user removed since the pairing now running began, which it must not bring back. */
+    const removedMeanwhile = new Set<string>();
     const pair = Effect.fn("Background.pair")(function* (link: string) {
+      removedMeanwhile.clear();
       const paired = yield* Pairing.pair({
         link,
         clientLabel: browser.label,
@@ -130,6 +135,9 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
       );
+      if (removedMeanwhile.has(paired.environmentId)) {
+        return yield* refuse(`You removed "${paired.label}" while it was being paired.`);
+      }
       const origin = new URL(paired.httpBaseUrl).origin;
       yield* state.update((current) => ({
         ...current,
@@ -168,29 +176,25 @@ const layerPopup = PopupRpcs.toLayer(
       tab: BrowserTab | undefined,
     ) {
       const tabId = tab?.id;
-      if (tabId === undefined) return yield* noLink;
+      const origin = originOf(tab?.url ?? "");
+      if (tabId === undefined || origin === null) return yield* noLink;
       const [frame] = yield* call("scripting.executeScript", () =>
         api.scripting.executeScript({
           target: { tabId },
           world: "MAIN",
-          func: readPairingLinkInPage,
-          args: [],
+          func: readPairingLinkInPage as (...args: Array<never>) => unknown,
+          args: [origin],
         }),
       ).pipe(Effect.mapError(() => noLink));
       const link = frame?.result;
       if (typeof link !== "string") return yield* noLink;
       // Any page can claim to be T3 Code. One that is not the hosted app may only offer itself,
       // which the user is looking at, never some other server.
-      const target = yield* Effect.try({
-        try: () => ({
-          tab: new URL(tab?.url ?? "").origin,
-          environment: new URL(resolveRemotePairingTarget({ pairingUrl: link }).httpBaseUrl).origin,
-        }),
+      const environment = yield* Effect.try({
+        try: () => new URL(resolveRemotePairingTarget({ pairingUrl: link }).httpBaseUrl).origin,
         catch: () => noLink,
       });
-      if (target.tab !== HOSTED_APP_ORIGIN && target.tab !== target.environment) {
-        return yield* noLink;
-      }
+      if (origin !== HOSTED_APP_ORIGIN && origin !== environment) return yield* noLink;
       return link;
     });
 
@@ -277,8 +281,8 @@ const layerPopup = PopupRpcs.toLayer(
       }));
     });
 
-    const isPairedAt = (current: WorkerState.State, origin: string) =>
-      current.environments.some(
+    const pairedAt = (current: WorkerState.State, origin: string) =>
+      current.environments.find(
         (paired) => !paired.revoked && new URL(paired.httpBaseUrl).origin === origin,
       );
 
@@ -305,7 +309,13 @@ const layerPopup = PopupRpcs.toLayer(
           failures.push("One of the links is not a pairing link.");
           continue;
         }
-        if (isPairedAt(current, origin)) continue;
+        const known = pairedAt(current, origin);
+        if (known !== undefined) {
+          if (!known.enabled) {
+            failures.push(`"${known.label}" is paused. Resume it in the T3 Code extension.`);
+          }
+          continue;
+        }
         const result = yield* Effect.result(pair(link));
         if (result._tag === "Failure") failures.push(result.failure.message);
       }
@@ -349,13 +359,14 @@ const layerPopup = PopupRpcs.toLayer(
       const current = yield* state.get;
       if (pairingPage) {
         // The user asked for this page, so it offers whatever they answered before, and in
-        // place of an offer that another tab of this T3 Code made without a link.
-        return isPairedAt(current, origin)
+        // place of an offer that another tab of this T3 Code made without a link. One they
+        // paused is theirs to resume, which accepting the offer does.
+        return pairedAt(current, origin)?.enabled === true
           ? yield* showPairResult(tab.id, origin, undefined)
           : yield* pairOrOffer(tab, origin, url.href);
       }
       if (
-        isPairedAt(current, origin) ||
+        pairedAt(current, origin) !== undefined ||
         current.dismissedOrigins.includes(origin) ||
         current.pairingOffers.some((offer) => offer.origin === origin) ||
         attempted.has(origin)
@@ -499,7 +510,8 @@ const layerPopup = PopupRpcs.toLayer(
           allowedOrigins: paired.allowedOrigins.filter((allowed) => allowed !== origin),
         })),
       RemoveEnvironment: ({ environmentId }) =>
-        connections.disconnect(environmentId).pipe(
+        Effect.sync(() => removedMeanwhile.add(environmentId)).pipe(
+          Effect.andThen(connections.disconnect(environmentId)),
           Effect.andThen(automation.closeEnvironment(environmentId)),
           Effect.andThen(
             state.update((current) => {

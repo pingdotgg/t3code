@@ -82,7 +82,7 @@ Changing the switch closes that environment's agent tabs.
 
 While it is off, an agent tab cannot load those addresses, and neither can the pages in it. An address can also look public and still lead to your network. The browser cannot refuse that request before it is sent, so the extension checks where each answer came from and, if it came from your network, stops the tab: it goes blank, and the agent is told to close it and open another. The request itself was already made.
 
-If a Chromium browser sends its traffic through a proxy on this computer or network, every answer appears to come from the proxy, and agent tabs are stopped until you turn the switch on.
+If the browser sends its traffic through a proxy on this computer or network, every answer appears to come from the proxy, and agent tabs are stopped until you turn the switch on.
 
 Safari has neither protection, so it serves an environment only while the switch is on. Otherwise the popup shows **Not available**, and agents are told why.
 

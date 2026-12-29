@@ -468,7 +468,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         ? HTMLInputElement.prototype
         : HTMLTextAreaElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
-    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   };
 
   const insert = (element: HTMLElement, text: string) => {
@@ -649,9 +649,12 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         metaKey: command.modifiers.includes("Meta"),
         shiftKey: command.modifiers.includes("Shift"),
       };
-      // As a browser does it: through the form's first submit button, or without one only from
-      // a form with a single field.
-      const submitFrom = (form: HTMLFormElement) => {
+      const isTextField = (field: Element) =>
+        field instanceof HTMLInputElement &&
+        /^(text|search|tel|url|email|password|number)$/.test(field.type);
+      // As browsers do it: through the form's first submit button, or without one only from the
+      // form's single text field.
+      const submitFrom = (form: HTMLFormElement, field: Element) => {
         const submits = Array.from(
           (form.getRootNode() as ParentNode).querySelectorAll<HTMLButtonElement | HTMLInputElement>(
             "button,input[type=submit],input[type=image]",
@@ -663,24 +666,70 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
           );
         });
         if (button !== undefined) return button.click();
-        const fields = Array.from(form.elements).filter(
-          (field) =>
-            field instanceof HTMLInputElement &&
-            !/^(hidden|checkbox|radio|range|color|file|button|reset)$/.test(field.type),
+        if (isTextField(field) && Array.from(form.elements).filter(isTextField).length === 1) {
+          form.requestSubmit();
+        }
+      };
+      const isGroupChosen = (radio: HTMLInputElement) =>
+        radio.name !== "" &&
+        Array.from(
+          (radio.getRootNode() as ParentNode).querySelectorAll<HTMLInputElement>(
+            "input[type=radio]:checked",
+          ),
+        ).some((other) => other.name === radio.name && other.form === radio.form);
+      /** What Tab goes to from here: by `tabindex`, then in the page's order, and round again. */
+      const nextInTabOrder = (back: boolean): HTMLElement | undefined => {
+        const modal = Array.from(document.querySelectorAll("dialog:modal")).at(-1);
+        const stops = descendants(modal ?? document).filter(
+          (stop): stop is HTMLElement =>
+            stop instanceof HTMLElement &&
+            (stop.tabIndex >= 0 ||
+              (stop.isContentEditable &&
+                !stop.hasAttribute("tabindex") &&
+                stop.parentElement?.isContentEditable !== true)) &&
+            !stop.matches(":disabled") &&
+            stop.closest("[inert]") === null &&
+            !isHidden(stop) &&
+            hasBox(stop) &&
+            // Of a group of radio buttons, only the chosen one.
+            !(
+              stop instanceof HTMLInputElement &&
+              stop.type === "radio" &&
+              !stop.checked &&
+              isGroupChosen(stop)
+            ),
         );
-        if (fields.length <= 1) form.requestSubmit();
+        const rank = (stop: HTMLElement) => (stop.tabIndex > 0 ? stop.tabIndex : Infinity);
+        const order = stops.toSorted((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
+        if (back) order.reverse();
+        const from = focused();
+        const at = order.findIndex((stop) => stop === from);
+        if (at !== -1 || from === null || from === document.body) {
+          return order[(at + 1) % order.length];
+        }
+        // From something Tab itself does not stop at.
+        const side = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+        return order.find((stop) => (from.compareDocumentPosition(stop) & side) !== 0) ?? order[0];
       };
       const proceed = element.dispatchEvent(new KeyboardEvent("keydown", init));
       const plain = !init.altKey && !init.ctrlKey && !init.metaKey;
       // A scripted key event carries no default action, so the common ones are done by hand.
       if (proceed && plain) {
-        if (
+        if (command.key === "Tab") {
+          const next = nextInTabOrder(init.shiftKey);
+          next?.focus();
+          if (next === undefined || focused() !== next) {
+            return fail("not-found", "Tab moved the focus nowhere. Click the field instead.");
+          }
+          // As a browser does it, so what is typed next replaces what the field holds.
+          if (isEditable(next) && next instanceof HTMLInputElement) next.select();
+        } else if (
           command.key === "Enter" &&
           element instanceof HTMLInputElement &&
           element.form &&
           roleOf(element) !== "button"
         ) {
-          submitFrom(element.form);
+          submitFrom(element.form, element);
         } else if (
           (command.key === "Enter" || command.key === " ") &&
           element instanceof HTMLElement &&
@@ -715,7 +764,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
           }
         }
       }
-      element.dispatchEvent(new KeyboardEvent("keyup", init));
+      (focused() ?? document.body).dispatchEvent(new KeyboardEvent("keyup", init));
       return done();
     }
 
@@ -738,7 +787,8 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       }
       const found = find(command.target);
       if (!(found instanceof Element)) return found;
-      // The element itself may not scroll; the nearest ancestor that does takes the delta.
+      // The element itself may not scroll; the nearest ancestor the delta moves takes it, as one
+      // that scrolls the other way only, or is at its end, passes a wheel's on.
       const scrolls = (element: Element) => {
         const style = getComputedStyle(element);
         return (
@@ -747,14 +797,21 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         );
       };
       let scroller: Element | null = null;
+      let from = { left: 0, top: 0 };
       for (let node: Node | null = found; node !== null; node = parentOf(node)) {
         if (!(node instanceof Element) || !scrolls(node)) continue;
+        const { scrollLeft, scrollTop } = node;
+        node.scrollBy(delta);
+        if (node.scrollLeft === scrollLeft && node.scrollTop === scrollTop) continue;
         scroller = node;
+        from = { left: scrollLeft, top: scrollTop };
         break;
       }
       const target = scroller ?? document.scrollingElement ?? document.documentElement;
-      const from = { left: target.scrollLeft, top: target.scrollTop };
-      target.scrollBy(delta);
+      if (scroller === null) {
+        from = { left: target.scrollLeft, top: target.scrollTop };
+        target.scrollBy(delta);
+      }
       const after = page();
       const container = {
         scrollLeft: Math.round(target.scrollLeft),
@@ -804,7 +861,9 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         option.selected =
           usable.includes(option) && command.values.some((value) => matches(option, value));
       }
-      found.dispatchEvent(new Event("input", { bubbles: true }));
+      // A single select picks an option again once none is selected.
+      if (command.values.length === 0) found.selectedIndex = -1;
+      found.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
       found.dispatchEvent(new Event("change", { bubbles: true }));
       return done({ selected: Array.from(found.selectedOptions, (option) => option.value) });
     }
