@@ -61,6 +61,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -5535,6 +5536,173 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         reply:
           "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nThis step's reply.",
       });
+    }),
+  );
+
+  it.effect("a step cut by a restart gets the result of the turn its answer started", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("workflow-answer");
+      const threadId = ThreadId.make("workflow-answer");
+      yield* projects.create({
+        commandId: CommandId.make(`${threadId}:project`),
+        projectId,
+        title: "Workflow answer",
+        workspaceRoot: "/tmp/workflow-answer",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:thread`),
+        threadId,
+        projectId,
+        title: "Workflow answer",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      const requestId = RuntimeRequestId.make("workflow-answer:color");
+      const answerId = MessageId.make(`async-answer:${requestId}`);
+      const makeRun = (
+        ordinal: number,
+        overrides: Partial<OrchestrationV2Run>,
+      ): OrchestrationV2Run => ({
+        id: RunId.make(`${threadId}:run:${ordinal}`),
+        threadId,
+        ordinal,
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make(`${threadId}:prompt:${ordinal}`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+        outputSchema: { type: "object" },
+        ...overrides,
+      });
+      const runUpdated = (run: OrchestrationV2Run) => ({
+        id: EventId.make(`${run.id}:${run.status}`),
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: run,
+      });
+      const cut = makeRun(1, { status: "cancelled" });
+      const continuation = makeRun(2, { restartContinuationOfRunId: cut.id });
+      const answer = makeRun(3, {
+        userMessageId: answerId,
+        status: "running",
+        completedAt: null,
+      });
+      yield* eventSink.write({ events: [runUpdated(cut), runUpdated(continuation)] });
+
+      const waits = yield* Queue.unbounded<"turn" | "output" | "thread">();
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const layerWatchedThreads = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+        ...threads,
+        waitForThread: (input) =>
+          Queue.offer(
+            waits,
+            input.untilOutput ? "output" : input.runId === undefined ? "thread" : "turn",
+          ).pipe(Effect.andThen(threads.waitForThread(input))),
+      });
+      const passTime = Effect.forever(TestClock.adjust("1 minute"));
+      const step = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents.result({ threadId, turnId: cut.id }, { quiet: Duration.minutes(5) });
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(layerWatchedThreads),
+            Layer.provide(
+              Layer.mergeAll(
+                layerWorkflowAgentThreadsDependencies,
+                Layer.succeed(WorkflowForge, unavailableForge),
+              ),
+            ),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      assert.deepEqual(yield* Queue.takeN(waits, 2), ["turn", "output"]);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:question`),
+            type: "turn-item.updated",
+            threadId,
+            runId: cut.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:question`),
+              threadId,
+              runId: cut.id,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 100,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "user_input_request",
+              requestId,
+              questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:answer`),
+            type: "message.updated",
+            threadId,
+            runId: answer.id,
+            occurredAt: now,
+            payload: {
+              id: answerId,
+              threadId,
+              runId: answer.id,
+              nodeId: null,
+              role: "user",
+              text: "Teal",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          runUpdated(answer),
+        ],
+      });
+      // Quiet runs out while the answer's turn is still under way.
+      assert.equal(yield* Queue.take(waits).pipe(Effect.raceFirst(passTime)), "thread");
+      yield* eventSink.write({
+        events: [
+          runUpdated({
+            ...answer,
+            status: "completed",
+            completedAt: now,
+            output: { value: { color: "Teal" }, submittedAt: DateTime.formatIso(now) },
+          }),
+        ],
+      });
+      const result = yield* Fiber.join(step).pipe(Effect.raceFirst(passTime));
+      assert.deepInclude(result, { ending: "completed", output: { color: "Teal" } });
     }),
   );
 

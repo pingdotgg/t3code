@@ -261,17 +261,18 @@ export const make = Effect.gen(function* () {
     const ended = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
     /** The result a later turn submits, or nothing once the thread has been quiet. */
     const owed = Effect.fn("WorkflowAgentLinks.owed")(function* (
-      turnId: string,
+      endedTurnId: string,
       quiet: Duration.Duration,
     ) {
       let left = Duration.toMillis(quiet);
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
-      let counted = turnId;
+      let counted = endedTurnId;
       while (true) {
         const piece = Math.min(left, Duration.toMillis(WAIT_PIECE));
         const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
           threadId: turn.threadId,
-          runId: turnId,
+          // An answer to a question the step's turn left open is followed only from that turn.
+          runId: turn.turnId,
           untilOutput: true,
           timeoutMs: piece,
         });

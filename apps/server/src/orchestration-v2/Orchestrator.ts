@@ -479,7 +479,6 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
   }
 }
 
-const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -9261,18 +9260,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  /** The run whose question a message answers, for an answer that comes back as a follow-up. */
-  const runAnsweredBy = Effect.fnUntraced(function* (threadId: ThreadId, messageId: MessageId) {
+  /** Which cut run owing its result asked what this message answers, for an answer sent again. */
+  const cutRunAnsweredBy = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    messageId: MessageId,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
     if (!messageId.startsWith("async-answer:")) return undefined;
-    // Clients choose message ids, so the suffix may not be a request id.
-    const requestId = messageId.slice("async-answer:".length);
-    if (!isRuntimeRequestId(requestId)) return undefined;
+    const cutRunIds = runs.flatMap((run) => (wasCutOwingOutput(run) ? [run.id] : []));
+    if (cutRunIds.length === 0) return undefined;
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-      turnItemRequestIds: [requestId],
+      turnItemRunIds: cutRunIds,
       turnItemTypes: ["user_input_request"],
       turnItemStatuses: ["completed"],
     });
-    return turnItems[0]?.runId ?? undefined;
+    return turnItems.find(
+      (item) =>
+        item.type === "user_input_request" && messageId === `async-answer:${item.requestId}`,
+    )?.runId;
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -9901,13 +9906,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const answeredRunId =
-      command.steerFollowUpOfRunId !== undefined && projection.runs.some(wasCutOwingOutput)
-        ? yield* runAnsweredBy(command.threadId, command.messageId).pipe(mapDispatchError(command))
-        : options?.answeredRunId;
+      command.steerFollowUpOfRunId === undefined
+        ? options?.answeredRunId
+        : yield* cutRunAnsweredBy(command.threadId, command.messageId, projection.runs).pipe(
+            mapDispatchError(command),
+          );
     const answeredRun =
-      answeredRunId === undefined
-        ? undefined
-        : projection.runs.find((run) => run.id === answeredRunId);
+      answeredRunId == null ? undefined : projection.runs.find((run) => run.id === answeredRunId);
     const answersCutRun =
       answeredRun !== undefined &&
       wasCutOwingOutput(answeredRun) &&

@@ -485,8 +485,8 @@ it.effect("a turn that ended without its result is waited past until a later tur
   Effect.gen(function* () {
     const there = peer({
       t3_thread_wait: [
-        // The turn ended. The agent is waiting to be woken, and has submitted nothing.
-        { ...waited, timedOut: false },
+        // The turn's restart continuation ended. The agent waits to be woken and submitted nothing.
+        { ...waited, runId: "turn-1-continued", status: "completed", timedOut: false },
         // Quiet for five minutes, in 45 s pieces. A turn that woke in between is under way...
         ...Array.from({ length: 7 }, () => ({ ...waited, timedOut: true })),
         // ...so the wait starts over, and that turn submits.
@@ -509,6 +509,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
     assert.deepStrictEqual(result.output, { head: "abc" });
     const waits = there.calls.filter((call) => call.tool === "t3_thread_wait");
     assert.isTrue(waits.slice(1).every((call) => call.arguments.untilOutput === true));
+    assert.isTrue(waits.every((call) => call.arguments.runId === "turn-1"));
     assert.isTrue(waits.every((call) => Number(call.arguments.timeoutMs) <= 45_000));
   }),
 );
