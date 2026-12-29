@@ -334,7 +334,14 @@ export function evaluatePullRequestWatch(
     // A run awaiting approval waits on a person, like a review, so only running checks count. A
     // required check without a URL can be one of its jobs, which exist only once it is approved.
     // An unfinished baseline read keeps the seed below for the next one.
-    const runHeld = awaitingApproval.some((key) => workflowRunOf(key) !== null);
+    const runHeld = awaitingApproval.some((key) => {
+      const run = workflowRunOf(key);
+      // An approved run stays remembered while a check without a URL is pending, but shows its jobs.
+      return (
+        run !== null &&
+        (awaitingNow.has(key) || !checks.some((check) => workflowRunOf(check.url) === run))
+      );
+    });
     checksPending =
       checks.some(
         (check) =>

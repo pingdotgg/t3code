@@ -550,6 +550,7 @@ describe("evaluatePullRequestWatch", () => {
     assert.isFalse(pendingWith(approval));
     assert.isFalse(pendingWith());
     assert.isTrue(pendingWith({ ...approval, status: "pending" }));
+    assert.isTrue(pendingWith({ ...approval, status: "success" }));
     const later = { ...check("Preview", "action-required"), url: run(2) };
     const another = { ...approval, url: run(3) };
     const batch = detail({ checks: [approval, later, another, later] });
