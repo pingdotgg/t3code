@@ -1,7 +1,8 @@
 import "~/index.css";
 
-import { createRef, type ComponentProps } from "react";
+import { createRef, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -230,4 +231,24 @@ it("previews the action the held modifier selects after paste resets shortcut st
 
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
   expect(send()).toHaveAccessibleName("Steer message");
+});
+
+it("a double click on Steer does not stop the running turn", async () => {
+  const props = setup();
+  function FollowUp() {
+    const [draft, setDraft] = useState(true);
+    return (
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <ComposerPrimaryActions
+          {...props}
+          hasSendableContent={draft}
+          onSubmitMessage={() => setDraft(false)}
+        />
+      </div>
+    );
+  }
+  await using screen = await render(<FollowUp />);
+  await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
+  expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
+  expect(props.onInterrupt).not.toHaveBeenCalled();
 });

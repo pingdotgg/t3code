@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type MouseEventHandler,
   type PointerEventHandler,
@@ -102,8 +103,8 @@ const formatPendingPrimaryActionLabel = (
 };
 
 const STOP_PENDING_MAX_MS = 10_000;
-// The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
-const STOP_LANDED_CLICK_GUARD_MS = 500;
+// Stop and the action it replaces share a spot. A repeated click should only do the first action.
+const STOP_CLICK_GUARD_MS = 500;
 
 const messageActionPillClassName =
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
@@ -147,7 +148,7 @@ function useStopPhase(input: {
       return () => clearTimeout(timeout);
     }
     if (stopPhase === "landed") {
-      const timeout = setTimeout(() => setStopPhase(null), STOP_LANDED_CLICK_GUARD_MS);
+      const timeout = setTimeout(() => setStopPhase(null), STOP_CLICK_GUARD_MS);
       return () => clearTimeout(timeout);
     }
   }, [stopPhase]);
@@ -158,7 +159,23 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  return [stopPhase, requestStop] as const;
+  const lastSend = useRef<{ time: number; x: number; y: number } | null>(null);
+  const rememberSend: MouseEventHandler = (event) => {
+    if (event.detail > 0)
+      lastSend.current = { time: event.timeStamp, x: event.clientX, y: event.clientY };
+  };
+  const clickStop: MouseEventHandler = (event) => {
+    const send = lastSend.current;
+    if (
+      send &&
+      event.detail > 0 &&
+      event.timeStamp - send.time < STOP_CLICK_GUARD_MS &&
+      (event.detail > 1 || (event.clientX === send.x && event.clientY === send.y))
+    )
+      return;
+    requestStop(true);
+  };
+  return [stopPhase, clickStop, rememberSend] as const;
 }
 
 function StopGenerationButton({
@@ -174,7 +191,7 @@ function StopGenerationButton({
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
-  onStop: () => void;
+  onStop: MouseEventHandler;
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
@@ -230,7 +247,7 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, clickStop, rememberSend] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -239,6 +256,7 @@ export function CollapsedComposerStopAction({
   });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
+    else rememberSend(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -263,7 +281,7 @@ export function CollapsedComposerStopAction({
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
-        onStop={() => requestStop(true)}
+        onStop={clickStop}
       />
     </span>
   );
@@ -304,7 +322,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, clickStop, rememberSend] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -365,7 +383,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-      onStop={() => requestStop(true)}
+      onStop={clickStop}
     />
   );
 
@@ -525,6 +543,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
+        rememberSend(event);
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
