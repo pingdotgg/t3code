@@ -70,6 +70,7 @@ export function createCodeViewFileReveal(
   let pending: {
     id: string;
     range?: SelectedLineRange;
+    onPositioned?: () => void;
     positionedFile?: boolean;
     loadingFile?: boolean;
     scrolledFrom?: number | undefined;
@@ -142,10 +143,11 @@ export function createCodeViewFileReveal(
       )
         return;
     }
-    const { id, range } = pending;
+    const { id, range, onPositioned } = pending;
     if (range === undefined) {
       pending = null;
       viewer.scrollTo({ type: "item", id, align: "start" });
+      onPositioned?.();
       return;
     }
     // Rows are measured as they are drawn, which moves the range again, and the diff's first load
@@ -153,6 +155,7 @@ export function createCodeViewFileReveal(
     const top = viewer.getInstance()?.getScrollTop?.();
     if ("scrolledFrom" in pending && pending.scrolledFrom === top) {
       pending = null;
+      onPositioned?.();
       return;
     }
     pending.scrolledFrom = top;
@@ -188,8 +191,12 @@ export function createCodeViewFileReveal(
       }
       viewer = next;
     },
-    request(fileKey: string, range?: SelectedLineRange) {
-      pending = { id: fileKey, ...(range ? { range } : {}) };
+    request(fileKey: string, range?: SelectedLineRange, onPositioned?: () => void) {
+      pending = {
+        id: fileKey,
+        ...(range ? { range } : {}),
+        ...(onPositioned ? { onPositioned } : {}),
+      };
       // The viewer commits pending React state while it draws a scroll, then restores the position
       // from before it, so nothing scrolls until the selection that comes with a range commits.
       if (range && commit) {

@@ -302,9 +302,11 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
   rememberRevealedFile: (scopeKey, requestKey) =>
     set((state) => {
       if (state.revealedFileRequestByScopeKey[scopeKey] === requestKey) return state;
-      const entries = { ...state.revealedFileRequestByScopeKey, [scopeKey]: requestKey };
-      const oldestScopeKey = Object.keys(entries).at(0);
-      if (Object.keys(entries).length > 128 && oldestScopeKey !== undefined) {
+      const { [scopeKey]: _previous, ...others } = state.revealedFileRequestByScopeKey;
+      const entries = { ...others, [scopeKey]: requestKey };
+      const keys = Object.keys(entries);
+      const oldestScopeKey = keys.at(0);
+      if (keys.length > 128 && oldestScopeKey !== undefined) {
         delete entries[oldestScopeKey];
       }
       return { revealedFileRequestByScopeKey: entries };

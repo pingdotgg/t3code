@@ -38,13 +38,48 @@ describe("createCodeViewFileReveal", () => {
   it("applies a reveal asked before the viewer mounted once it holds the file", () => {
     const reveal = createCodeViewFileReveal();
     const view = viewer([]);
+    let positioned = 0;
 
-    reveal.request("a");
+    reveal.request("a", undefined, () => {
+      positioned += 1;
+    });
     reveal.attach(view);
     expect(view.scrolls).toEqual([]);
+    expect(positioned).toBe(0);
 
     view.items.add("a");
+    view.collapsed.add("a");
+    reveal.flush();
+    expect(view.scrolls).toEqual([]);
+    expect(positioned).toBe(0);
+
+    view.collapsed.delete("a");
     reveal.flush();
     expect(view.scrolls).toEqual([{ type: "item", id: "a", align: "start" }]);
+    expect(positioned).toBe(1);
+  });
+
+  it("does not report positioning when cancelled or detached before drawing", () => {
+    const queued: Array<() => void> = [];
+    const reveal = createCodeViewFileReveal(undefined, (run) => queued.push(run));
+    const view = viewer(["a"]);
+    let positioned = 0;
+    const onPositioned = () => {
+      positioned += 1;
+    };
+
+    reveal.attach(view);
+    reveal.request("a", undefined, onPositioned);
+    reveal.attach(null);
+    while (queued.length > 0) queued.shift()?.();
+    expect(view.scrolls).toEqual([]);
+    expect(positioned).toBe(0);
+
+    reveal.attach(view);
+    reveal.request("a", undefined, onPositioned);
+    reveal.cancel();
+    while (queued.length > 0) queued.shift()?.();
+    expect(view.scrolls).toEqual([]);
+    expect(positioned).toBe(0);
   });
 });

@@ -197,6 +197,24 @@ describe("diffPanelStore", () => {
     expect(defaults).toEqual(new Set(["src/app.ts", "src/index.ts"]));
   });
 
+  it("evicts the least recently updated revealed file scope at the 128-entry cap", () => {
+    const store = useDiffPanelSessionStore.getState();
+    for (let index = 0; index < 128; index += 1) {
+      store.rememberRevealedFile(`env:thread:turn:${index}`, `req-1`);
+    }
+    store.rememberRevealedFile("env:thread:turn:0", "req-2");
+    const beforeNoop = useDiffPanelSessionStore.getState().revealedFileRequestByScopeKey;
+    store.rememberRevealedFile("env:thread:turn:0", "req-2");
+    expect(useDiffPanelSessionStore.getState().revealedFileRequestByScopeKey).toBe(beforeNoop);
+
+    store.rememberRevealedFile("env:thread:turn:128", "req-1");
+    const remembered = useDiffPanelSessionStore.getState().revealedFileRequestByScopeKey;
+    expect(Object.keys(remembered)).toHaveLength(128);
+    expect(remembered["env:thread:turn:0"]).toBe("req-2");
+    expect(remembered["env:thread:turn:1"]).toBeUndefined();
+    expect(remembered["env:thread:turn:128"]).toBe("req-1");
+  });
+
   it("keeps a thread's Git repository until another checkout is chosen or the thread is removed", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };

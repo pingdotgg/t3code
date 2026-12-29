@@ -28,7 +28,7 @@ import {
   ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { memo, type MouseEvent, useContext, useEffect, useState } from "react";
+import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -1097,7 +1097,7 @@ export default function DiffPanel({
     codeViewScroll.flushAfterRender();
     codeViewReveal.flush();
   });
-  const revealDiffFile = (filePath: string) => {
+  const revealDiffFile = (filePath: string, onPositioned?: () => void) => {
     const index = renderableFileEntries.findIndex(
       (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
     );
@@ -1119,27 +1119,50 @@ export default function DiffPanel({
       return next;
     });
     if (lazySource) requestFile(filePath);
-    codeViewReveal.request(file.fileKey);
+    codeViewReveal.request(file.fileKey, undefined, onPositioned);
     return true;
   };
 
-  // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
-  // holds the file, then not again until a new request, so it does not undo what the user did since.
+  // A file another view asked to reveal (a chat diff link): retried as the diff loads until the
+  // viewer positions it, then not again until a new request, so it does not undo what the user did since.
   const externalRevealKey =
-    collapseScopeKey === null
+    collapseScopeKey === null || !selectedFilePath
       ? null
       : JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
   const rememberedExternalReveal = useDiffPanelSessionStore((state) =>
     collapseScopeKey === null ? undefined : state.revealedFileRequestByScopeKey[collapseScopeKey],
   );
+  const queuedExternalRevealRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
-    if (!selectedFilePath || collapseScopeKey === null || externalRevealKey === null) return;
-    if (rememberedExternalReveal === externalRevealKey) return;
-    if (revealDiffFile(selectedFilePath)) {
-      useDiffPanelSessionStore.getState().rememberRevealedFile(collapseScopeKey, externalRevealKey);
+    if (!selectedFilePath || collapseScopeKey === null || externalRevealKey === null) {
+      if (queuedExternalRevealRef.current !== null) {
+        queuedExternalRevealRef.current = null;
+        codeViewReveal.cancel();
+      }
+      return;
+    }
+    if (rememberedExternalReveal === externalRevealKey) {
+      queuedExternalRevealRef.current = null;
+      return;
+    }
+    const scopedExternalRevealKey = JSON.stringify([collapseScopeKey, externalRevealKey]);
+    if (queuedExternalRevealRef.current === scopedExternalRevealKey) return;
+    if (queuedExternalRevealRef.current !== null) {
+      queuedExternalRevealRef.current = null;
+      codeViewReveal.cancel();
+    }
+    if (
+      revealDiffFile(selectedFilePath, () => {
+        useDiffPanelSessionStore
+          .getState()
+          .rememberRevealedFile(collapseScopeKey, externalRevealKey);
+      })
+    ) {
+      queuedExternalRevealRef.current = scopedExternalRevealKey;
     }
   }, [
+    codeViewReveal,
     collapseScopeKey,
     externalRevealKey,
     rememberedExternalReveal,
@@ -2199,7 +2222,18 @@ export default function DiffPanel({
                       expansionKey={panelThreadRef ? scopedThreadKey(panelThreadRef) : undefined}
                       selectedPath={selectedFilePath}
                       revealRequestId={selectedFileRevealRequestId}
-                      onSelectFile={revealDiffFile}
+                      onSelectFile={(filePath) => {
+                        revealDiffFile(
+                          filePath,
+                          collapseScopeKey !== null && externalRevealKey !== null
+                            ? () => {
+                                useDiffPanelSessionStore
+                                  .getState()
+                                  .rememberRevealedFile(collapseScopeKey, externalRevealKey);
+                              }
+                            : undefined,
+                        );
+                      }}
                     />
                   </FileExplorerPane>
                 ) : null}

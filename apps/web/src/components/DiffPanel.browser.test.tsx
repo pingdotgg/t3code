@@ -56,25 +56,7 @@ const state = vi.hoisted(() => ({
   checkpointDiffReads: 0,
   turnItemDetailReads: 0,
   editorOpens: [] as string[],
-  scrollDiscards: 0,
 }));
-
-vi.mock("./diffs/useCodeViewScrollRestore", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./diffs/useCodeViewScrollRestore")>();
-  return {
-    createCodeViewScrollRestore: actual.createCodeViewScrollRestore,
-    useCodeViewScrollRestore: (...args: Parameters<typeof actual.useCodeViewScrollRestore>) => {
-      const restore = actual.useCodeViewScrollRestore(...args);
-      return {
-        ...restore,
-        discard: () => {
-          state.scrollDiscards += 1;
-          restore.discard();
-        },
-      };
-    },
-  };
-});
 
 vi.mock("~/state/server", () => ({
   serverEnvironment: { configValueAtom: () => state.config },
@@ -232,7 +214,6 @@ function setup(failedBaseRef: string | null) {
     useDiffPanelSessionStore.setState({
       collapsedFileKeysByScopeKey: {},
       knownFileKeysByScopeKey: {},
-      revealedFileRequestByScopeKey: {},
     });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
     useComposerDraftStore.setState({
@@ -253,7 +234,6 @@ function setup(failedBaseRef: string | null) {
   state.checkpointDiffReads = 0;
   state.turnItemDetailReads = 0;
   state.editorOpens = [];
-  state.scrollDiscards = 0;
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
   );
@@ -609,72 +589,6 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
   await expect
     .element(screen.getByText("This preview exceeds the size limit. Changes shown are incomplete."))
     .toBeVisible();
-});
-
-it("reveals a linked file once, then keeps the panel state on remount", async () => {
-  using context = setup("origin/orphan");
-  state.checkpoints = [
-    {
-      runId: "run",
-      checkpointTurnCount: 1,
-      checkpointRef: "ref",
-      status: "ready",
-      files: [],
-      assistantMessageId: null,
-      completedAt: "2026-01-01T00:00:00Z",
-    },
-  ];
-  state.checkpointDiff = {
-    diff: [
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-before",
-      "+after",
-      "diff --git a/b.txt b/b.txt",
-      "--- a/b.txt",
-      "+++ b/b.txt",
-      "@@ -1 +1 @@",
-      "-before",
-      "+after",
-      "",
-    ].join("\n"),
-  };
-  useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run"), "b.txt");
-  const firstSelection =
-    useDiffPanelStore.getState().byThreadKey[scopedThreadKey(context.threadRef)];
-  if (firstSelection?.kind !== "turn") throw new Error("Expected a turn selection");
-  const firstRevealRequestId = firstSelection.revealRequestId;
-  const panel = () => (
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>
-  );
-  await using screen = await render(panel());
-  await expect.element(screen.getByText("b.txt", { exact: true }).first()).toBeVisible();
-  expect(state.scrollDiscards).toBe(1);
-
-  await screen.rerender(<div />);
-  await screen.rerender(panel());
-  await expect.element(screen.getByText("b.txt", { exact: true }).first()).toBeVisible();
-  expect(state.scrollDiscards).toBe(1);
-
-  useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch");
-  useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run"), "b.txt");
-  const secondSelection =
-    useDiffPanelStore.getState().byThreadKey[scopedThreadKey(context.threadRef)];
-  if (secondSelection?.kind !== "turn") throw new Error("Expected a turn selection");
-  expect(secondSelection.revealRequestId).not.toBe(firstRevealRequestId);
-  expect(typeof secondSelection.revealRequestId).toBe("string");
-  await vi.waitFor(() => expect(state.scrollDiscards).toBe(2));
 });
 
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
