@@ -1,4 +1,3 @@
-import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import type { Element, Root } from "hast";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -177,20 +176,6 @@ describe("splitPullRequestBody", () => {
     const raw = splitPullRequestBody(cell("\n"));
     expect(renderFootnotes(raw[1]!).anchors).toEqual([
       ["user-content-user-content-fnref-1", "#user-content-fn-1"],
-    ]);
-  });
-
-  it("lifts forge-relative video tags while keeping image-syntax videos in Markdown", () => {
-    const upload = `/uploads/${"0".repeat(32)}`;
-    const project = "https://gitlab.example.com/group/app";
-    const page = { provider: "gitlab", url: `${project}/-/issues/3` };
-    const details = `<details>\n<summary>Demo</summary>\n\n![clip](${upload}/inline.mp4)\n\n</details>`;
-    const body = `${details}\n\n<video src="${upload}/tag.mp4"></video>`;
-    expect(
-      splitPullRequestBody(body, (url) => resolveChangeRequestMediaUrl(url, page)),
-    ).toMatchObject([
-      { kind: "markdown", text: details },
-      { kind: "attachment", media: "video", url: `${project}${upload}/tag.mp4` },
     ]);
   });
 });

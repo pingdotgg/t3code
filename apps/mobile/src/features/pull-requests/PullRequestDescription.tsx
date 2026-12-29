@@ -52,7 +52,7 @@ export function PullRequestDescription(props: {
       document,
       splitPullRequestBody(props.markdown, markdownReferenceDefinitions, {
         resolveUrl,
-        liftImageVideos: true,
+        liftRelativeMarkdownMedia: true,
       }),
       messages,
       resolveUrl,

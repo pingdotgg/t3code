@@ -343,7 +343,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     () =>
       splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, {
         resolveUrl,
-        liftImageVideos: true,
+        liftRelativeMarkdownMedia: true,
       }),
     [expanded, resolveUrl],
   );

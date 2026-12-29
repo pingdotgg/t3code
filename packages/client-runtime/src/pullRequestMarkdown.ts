@@ -256,14 +256,14 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
 
 function attachmentFromLine(
   line: string,
-  options: SplitPullRequestBodyOptions | undefined,
+  resolveUrl: ((url: string) => string) | undefined,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
-  const isImage = options?.liftImageVideos === true && trimmed.startsWith("![");
+  const isImage = resolveUrl !== undefined && trimmed.startsWith("![");
   const link = standaloneMarkdownLink(isImage ? trimmed.slice(1) : trimmed);
   const source = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
   if (source === undefined) return null;
-  const url = options?.resolveUrl?.(source) ?? source;
+  const url = resolveUrl?.(source) ?? source;
   // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
   const path = webUrl(url)?.pathname;
   if (path === undefined) return null;
@@ -438,9 +438,13 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
 }
 
 export type SplitPullRequestBodyOptions = {
+  /** Resolves the forge's root-relative links, so a `<video>` tag that uses one is lifted. */
   readonly resolveUrl?: ((url: string) => string) | undefined;
-  /** Lifts a video written as a Markdown image, for clients whose image view cannot play one. */
-  readonly liftImageVideos?: boolean | undefined;
+  /**
+   * Also lifts relative media links and videos written as images, as GitLab writes its uploads: a
+   * native image view cannot play one. Web's Markdown renders both in place.
+   */
+  readonly liftRelativeMarkdownMedia?: boolean;
 };
 
 export function splitPullRequestBody(
@@ -634,7 +638,10 @@ function splitBodyAt(
       }
     }
 
-    const bareAttachment = attachmentFromLine(line, options);
+    const bareAttachment = attachmentFromLine(
+      line,
+      options?.liftRelativeMarkdownMedia ? options.resolveUrl : undefined,
+    );
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
     // settles it; past its budget the line is lifted as before.

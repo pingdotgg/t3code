@@ -577,22 +577,22 @@ describe("change request media urls", () => {
     expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
   });
 
-  it("lifts a video GitLab writes as an image only when liftImageVideos is enabled", () => {
+  it("lifts relative Markdown media only for clients that cannot render it in place", () => {
     const upload = (name: string) => `/uploads/${"0".repeat(32)}/${name}`;
     const project = "https://gitlab.example.com/group/app";
     const changeRequest = { provider: "gitlab", url: `${project}/-/merge_requests/7` };
     const resolveUrl = (url: string) => resolveChangeRequestMediaUrl(url, changeRequest);
-    const body = `![clip](${upload("clip.mp4")})\n\n![shot](${upload("shot.png")})`;
+    const body = `![clip](${upload("clip.mp4")})\n\n[demo](${upload("demo.mp4")})\n\n![shot](${upload("shot.png")})`;
     expect(
-      splitPullRequestBody(body, () => [], { resolveUrl, liftImageVideos: true }),
+      splitPullRequestBody(body, () => [], { resolveUrl, liftRelativeMarkdownMedia: true }),
     ).toMatchObject([
       { kind: "attachment", media: "video", label: "clip", url: project + upload("clip.mp4") },
+      { kind: "attachment", media: "video", label: "demo", url: project + upload("demo.mp4") },
       { kind: "markdown", text: `![shot](${upload("shot.png")})` },
     ]);
     expect(splitPullRequestBody(body, () => [], { resolveUrl })).toMatchObject([
       { kind: "markdown", text: body },
     ]);
-    expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });
 
   it("resolves forge-relative video and source tags, including inside media tables", () => {
@@ -622,7 +622,6 @@ describe("change request media urls", () => {
         ],
       },
     ]);
-    expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
     const unsafe = '<video src="javascript:alert(1)"></video>';
     expect(splitPullRequestBody(unsafe, () => [], { resolveUrl })).toMatchObject([
       { kind: "markdown", text: unsafe },

@@ -146,7 +146,7 @@ export function PullRequestMarkdown(props: {
     () =>
       splitPullRequestBody(props.markdown, markdownReferenceDefinitions, {
         resolveUrl: (url) => resolvePullRequestMediaUrl(url, changeRequest),
-        liftImageVideos: true,
+        liftRelativeMarkdownMedia: true,
       }),
     [props.markdown, changeRequest],
   );

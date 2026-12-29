@@ -32,11 +32,7 @@ export function splitPullRequestBody(
   body: string,
   resolveUrl?: (url: string) => string,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBody(
-    body,
-    markdownReferenceDefinitions,
-    resolveUrl ? { resolveUrl } : undefined,
-  );
+  const segments = splitBody(body, markdownReferenceDefinitions, { resolveUrl });
   if ((segments.length < 2 && segments[0]?.kind !== "table") || !body.includes("[^"))
     return segments;
   const labels = markdownFootnoteLabels(body);
