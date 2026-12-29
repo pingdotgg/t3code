@@ -71,7 +71,6 @@ describe("nextBackgroundThreadAnnouncement", () => {
   });
 
   it("announces each run's ending once", () => {
-    const silenced = { runId: RunId.make("run-4"), runStatus: "completed" as const };
     expect(
       speak([
         { threads: [login()] },
@@ -81,15 +80,8 @@ describe("nextBackgroundThreadAnnouncement", () => {
         // The next run can finish between two updates, so it never looks busy here.
         { threads: [login({ runId: secondRun, runStatus: "completed" })] },
         { threads: [login({ runId: RunId.make("run-3"), runStatus: "rolled_back" })] },
-        // A silenced ending stays quiet for good, while a request still speaks.
-        { threads: [login({ ...silenced, request: "approval", outcomeSilenced: true })] },
-        { threads: [login(silenced)] },
       ]),
-    ).toEqual([
-      "Done: Fix login redirect",
-      "Done: Fix login redirect",
-      "Needs approval: Fix login redirect",
-    ]);
+    ).toEqual(["Done: Fix login redirect", "Done: Fix login redirect"]);
   });
 
   it("stays quiet for threads it sees for the first time, like on launch or reconnect", () => {

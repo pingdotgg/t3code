@@ -728,56 +728,54 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect(
-    "still sweeps watched links of a settled thread, and links its side chat watches or added later",
-    () =>
-      Effect.gen(function* () {
-        const parentId = ThreadId.make("parent");
-        const watch = {
-          startedAt: NOW,
-          headSha: "aaaaaaaaaa",
-          failedChecks: [],
-          passed: false,
-          passedChecks: [],
-          remarksThrough: NOW,
-          remarkIds: [],
-          conflicting: false,
-          wakes: 0,
-        };
-        const fixture = yield* makeHarness({
-          threads: [
-            makeSyncThread("parent", {
-              settledOverride: "settled",
-              settledAt: DateTime.makeUnsafe("2026-08-21T00:00:00.000Z"),
-              pullRequests: [makeLink(9), makeLink(10), makeLink(12, null, { watch })],
-            }),
-            makeSyncThread("side-chat", {
-              createdAt: DateTime.makeUnsafe("2026-08-15T00:00:00.000Z"),
-              lineage: {
-                parentThreadId: parentId,
-                relationshipToParent: "fork",
-                rootThreadId: parentId,
-                sideChat: true,
-              },
-              pullRequests: [
-                makeLink(9, null, { watch }),
-                makeLink(10),
-                makeLink(11, null, { linkedAt: "2026-08-16T00:00:00.000Z" }),
-              ],
-            }),
-          ],
-        });
+  it.effect("still sweeps watched links after settling, and links a side chat added later", () =>
+    Effect.gen(function* () {
+      const parentId = ThreadId.make("parent");
+      const watch = {
+        startedAt: NOW,
+        headSha: "aaaaaaaaaa",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: NOW,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const fixture = yield* makeHarness({
+        threads: [
+          makeSyncThread("parent", {
+            settledOverride: "settled",
+            settledAt: DateTime.makeUnsafe("2026-08-21T00:00:00.000Z"),
+            pullRequests: [makeLink(9), makeLink(10), makeLink(12, null, { watch })],
+          }),
+          makeSyncThread("side-chat", {
+            createdAt: DateTime.makeUnsafe("2026-08-15T00:00:00.000Z"),
+            lineage: {
+              parentThreadId: parentId,
+              relationshipToParent: "fork",
+              rootThreadId: parentId,
+              sideChat: true,
+            },
+            pullRequests: [
+              makeLink(9, null, { watch }),
+              makeLink(10),
+              makeLink(11, null, { linkedAt: "2026-08-16T00:00:00.000Z" }),
+            ],
+          }),
+        ],
+      });
 
-        yield* Effect.gen(function* () {
-          yield* startAndSweep(fixture);
-          assert.deepStrictEqual(
-            (yield* Ref.get(fixture.summaryCalls))
-              .map((call) => call.number)
-              .toSorted((a, b) => a - b),
-            [9, 11, 12],
-          );
-        }).pipe(Effect.provide(fixture.layer));
-      }),
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.summaryCalls))
+            .map((call) => call.number)
+            .toSorted((a, b) => a - b),
+          [9, 11, 12],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   );
 
   it.effect("auto-links missing native stack layers on active threads only", () =>
