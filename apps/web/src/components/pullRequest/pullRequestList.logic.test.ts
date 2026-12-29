@@ -391,6 +391,30 @@ describe("merging the environments' own listings", () => {
     expect(merged?.entries.map((row) => row.number)).toEqual([5, 2, 4, 1, 3]);
   });
 
+  it.each([
+    ["2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500Z", 1],
+    ["2026-01-01T09:00:00+08:00", "2026-01-01T02:00:00Z", 1],
+    ["2026-01-01T02:00:00Z", "2026-01-01T09:00:00+08:00", 0],
+    ["2026-01-01T00:00:00Z", "2026-01-01T08:00:00+08:00", 0],
+    ["not a date", "2026-01-01T00:00:00Z", 1],
+    ["2026-01-01T00:00:00Z", "not a date", 0],
+    ["", "not a date", 0],
+  ] as const)("merges duplicate updates at %s and %s by recency", (first, second, winner) => {
+    const rows = [first, second].map((updatedAt) => entry({ number: 4, updatedAt }));
+    const merged = mergePullRequestLists([[ENV_1, answer({ entries: rows })]]);
+    expect(merged?.entries).toEqual([rows[winner]]);
+  });
+
+  it("keeps the first environment's copy even when another has a newer update", () => {
+    const first = entry({ number: 4, updatedAt: "2026-01-01T00:00:00Z" });
+    const newer = entry({ number: 4, updatedAt: "2026-01-02T00:00:00Z" });
+    const merged = mergePullRequestLists([
+      [ENV_1, answer({ entries: [first] })],
+      [ENV_2, answer({ entries: [newer] })],
+    ]);
+    expect(merged?.entries).toEqual([first]);
+  });
+
   it.each([false])("merges worktree batches without duplicate rows (reversed: %s)", (reverse) => {
     const older = entry({
       projectId: "worktree-1" as ProjectId,
