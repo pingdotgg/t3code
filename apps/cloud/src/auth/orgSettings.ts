@@ -12,6 +12,7 @@ const DEFAULTS: CabriCodeOrgSettings = {
   defaultGrantMaxHours: null,
   allowMemberApiKeys: true,
   usageReportingEnabled: false,
+  mcpPolicyMode: "unrestricted",
   updatedAt: null,
 };
 
@@ -26,6 +27,7 @@ export const loadOrgSettings = async (
       defaultGrantMaxHours: orgSettings.defaultGrantMaxHours,
       allowMemberApiKeys: orgSettings.allowMemberApiKeys,
       usageReportingEnabled: orgSettings.usageReportingEnabled,
+      mcpPolicyMode: orgSettings.mcpPolicyMode,
       updatedAt: orgSettings.updatedAt,
     })
     .from(orgSettings)

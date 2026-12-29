@@ -44,6 +44,7 @@ const orgId = CabriCodeOrgId.make("org_acme");
 const settings = {
   allowPublicShareLinks: true,
   maxShareLinkDays: null,
+  mcpPolicyMode: "unrestricted",
   defaultGrantMaxHours: null,
   allowMemberApiKeys: true,
   usageReportingEnabled: false,

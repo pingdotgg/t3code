@@ -129,6 +129,7 @@ interface Target {
   readonly templateId: string;
   readonly providerId: string;
   readonly keyId: string;
+  readonly serverId: string;
   readonly webhookId: string;
   readonly deliveryId: string;
   readonly tokenId: string;
@@ -188,6 +189,18 @@ const POLICY_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/orgs/:orgId/policy/keys/rotate": undefined,
   "DELETE /v1/admin/orgs/:orgId/policy/keys/:keyId": undefined,
 };
+const MCP_SERVER = {
+  name: "mine",
+  config: { transport: "http", url: "https://mcp.example.com/mcp", headers: [] },
+};
+/** In an order in which one target can take them all, and publishing is the last. */
+const MCP_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/mcp-servers": undefined,
+  "POST /v1/admin/orgs/:orgId/mcp-servers": MCP_SERVER,
+  "PATCH /v1/admin/orgs/:orgId/mcp-servers/:serverId": { enabled: false },
+  "DELETE /v1/admin/orgs/:orgId/mcp-servers/:serverId": undefined,
+  "POST /v1/admin/orgs/:orgId/mcp-servers/sync-policy": undefined,
+};
 /** Nothing answers at this name, and nothing that happens here is sent to it. */
 const WEBHOOK = {
   orgId: ":orgId",
@@ -233,6 +246,7 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   ...TEAM_ROUTES,
   ...ISSUE_ROUTES,
   ...POLICY_ROUTES,
+  ...MCP_ROUTES,
   ...INTEGRATION_ROUTES,
 };
 /** These cover every org the caller manages, or the one in `?orgId=`. */
@@ -329,6 +343,16 @@ const newRetiringKey = async (by: CloudUser, orgId: string): Promise<string> => 
   await done(by.api("PUT", path, { document: POLICY }));
   return (await done(by.api("POST", `${path}/keys/rotate`))).json.keys[1].id;
 };
+let servers = 0;
+const newMcpServer = async (by: CloudUser, orgId: string): Promise<string> =>
+  (
+    await done(
+      by.api("POST", `/v1/admin/orgs/${orgId}/mcp-servers`, {
+        ...MCP_SERVER,
+        name: `server-${++servers}`,
+      }),
+    )
+  ).json.id;
 const newIntegrations = async (by: CloudUser, orgId: string) => {
   const { webhook } = (await done(by.api("POST", "/v1/admin/webhooks", { ...WEBHOOK, orgId })))
     .json;
@@ -385,6 +409,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     ...(await newScope(by, orgId)),
     providerId: await newProvider(),
     keyId: await newRetiringKey(by, orgId),
+    serverId: await newMcpServer(by, orgId),
     ...(await newIntegrations(by, orgId)),
   };
 };
@@ -413,6 +438,9 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   policies: await rows(`select * from cabricode_org_policies where org_id = '${orgId}'`),
   policyKeys: await rows(
     `select * from cabricode_org_policy_keys where org_id = '${orgId}' order by id`,
+  ),
+  mcpServers: await rows(
+    `select * from cabricode_org_mcp_servers where org_id = '${orgId}' order by id`,
   ),
   webhooks: await rows(`select * from cabricode_webhooks where org_id = '${orgId}' order by id`),
   deliveries: await rows("select * from cabricode_webhook_deliveries order by id"),
@@ -545,9 +573,11 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
-        /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId)/u.test(route),
+        /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId|serverId)/u.test(
+          route,
+        ),
       );
-      expect(byChildId).toHaveLength(23);
+      expect(byChildId).toHaveLength(25);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
       );
@@ -562,7 +592,7 @@ describe("the admin API", () => {
     expect(await stateOf(ours)).toEqual(ourState);
   });
 
-  it("lets an org's managers set up its teams, issues, policy and integrations, and a superadmin run the instance", async () => {
+  it("lets an org's managers set up its teams, issues, policy, MCP servers and integrations, and a superadmin run the instance", async () => {
     const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
       Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
         ([, status]) => status >= 300,
@@ -573,12 +603,14 @@ describe("the admin API", () => {
         teamId: await newTeam(who, ours.orgId),
         ...(await newScope(who, ours.orgId)),
         keyId: await newRetiringKey(who, ours.orgId),
+        serverId: await newMcpServer(who, ours.orgId),
         ...(await newIntegrations(who, ours.orgId)),
       };
       const routes = {
         ...TEAM_ROUTES,
         ...ISSUE_ROUTES,
         ...POLICY_ROUTES,
+        ...MCP_ROUTES,
         ...INTEGRATION_ROUTES,
       };
       // Past the role check: this cloud has no https address, which managed-policy.test.ts gives it.
@@ -590,6 +622,9 @@ describe("the admin API", () => {
       // The next one makes them again.
       await cloud.db.execute(
         `delete from cabricode_teams where org_id = '${ours.orgId}' and slug = 'mine'`,
+      );
+      await cloud.db.execute(
+        `delete from cabricode_org_mcp_servers where org_id = '${ours.orgId}' and name = 'mine'`,
       );
       await cloud.db.execute(
         `delete from cabricode_issue_scopes ${own} in ('MINE', '${target.scopeKey}')`,
@@ -662,6 +697,42 @@ describe("the admin API", () => {
     );
     expect((await usage("GET", "/v1/admin/audit-logs")).status).toBe(403);
     expect((await usage("POST", "/v1/usage/report", { buckets: [] })).status).toBe(401);
+  });
+
+  it("lets a token that may read policies read the MCP catalog, and change nothing", async () => {
+    const reader = async (by: CloudUser, orgId: string | null, scopes: ReadonlyArray<string>) => {
+      const input = { ...TOKEN, orgId, scopes };
+      const { token } = (await done(by.api("POST", "/v1/admin/tokens", input))).json;
+      return cloud.client({ authorization: `Bearer ${token}` });
+    };
+    const policies = await reader(owner, ours.orgId, ["policies:read"]);
+    const everywhere = await reader(root, null, ["policies:read"]);
+    const other = await reader(owner, ours.orgId, [
+      "audit:read",
+      "environments:read",
+      "members:read",
+      "usage:read",
+    ]);
+    const READ = "GET /v1/admin/orgs/:orgId/mcp-servers";
+    const { [READ]: _, ...writes } = MCP_ROUTES;
+    const writing = Object.entries(writes);
+    expect(writing).toHaveLength(4);
+    const read = async (by: Api, target: Target) =>
+      (await statusesOf(by, [[READ, undefined]], target))[READ];
+    // Without the tokens, which keep when they were last used.
+    const state = async () => {
+      const { mcpServers, policies } = await stateOf(ours);
+      return { mcpServers, policies };
+    };
+    const before = await state();
+    expect(await read(policies, ours)).toBe(200);
+    expect(await read(policies, theirs)).toBe(404);
+    expect(await read(everywhere, theirs)).toBe(200);
+    expect(await read(other, ours)).toBe(403);
+    for (const token of [policies, everywhere]) {
+      expect(await statusesOf(token, writing, ours)).toEqual(all(writing, 401));
+    }
+    expect(await state()).toEqual(before);
   });
 
   it("shows no manager the instance's audit log, or another org's", async () => {

@@ -135,6 +135,13 @@ export const orgPolicyBootstrapQuery = (orgId: CabriCodeOrgId) =>
       callAdmin((client) => client.orgPolicy.bootstrap({ params: { orgId } }), signal),
   });
 
+export const mcpCatalogQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["mcp-catalog", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.mcpCatalog.get({ params: { orgId } }), signal),
+  });
+
 export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>
   queryOptions({
     queryKey: ["environments", query],

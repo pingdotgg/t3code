@@ -21,6 +21,7 @@ export const policyFingerprint = (document: ManagedPolicyDocument) =>
 const MAX_POLICY_BYTES = 512 * 1024;
 /** `\u0000` and halves of a surrogate pair: JSON can escape them, and `jsonb` stores neither. */
 const UNSTORABLE = /(?:^|[^\\])(?:\\\\)*\\u(?:0000|d[89a-f])/iu;
+export const isStorableJson = (json: string) => !UNSTORABLE.test(json);
 
 /**
  * Why hosts would not start with this policy, as far as the cloud can tell, or undefined. A host
@@ -30,7 +31,7 @@ export const policyProblem = (document: ManagedPolicyDocument): string | undefin
   if (document.remote !== undefined) return "A hosted policy cannot point at another one.";
   const json = encodePolicyJson(document);
   if (Buffer.byteLength(json) > MAX_POLICY_BYTES) return "The policy is larger than 512 KiB.";
-  if (UNSTORABLE.test(json)) return "The policy contains a character that cannot be stored.";
+  if (!isStorableJson(json)) return "The policy contains a character that cannot be stored.";
   // Also refuses retired settings. A host rewrites those, and then reports another fingerprint.
   const setting = Object.keys(document.settings ?? {}).find(
     (path) => !Object.hasOwn(ServerSettings.fields, path.split(".")[0] ?? ""),

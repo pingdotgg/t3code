@@ -4,6 +4,7 @@ import {
   AT,
   buttonTag,
   fakeCloud,
+  formOf,
   openPage,
   refusal,
 } from "../testkit/admin";
@@ -15,6 +16,14 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  createMcpServer,
+  deleteMcpServer,
+  McpCatalog,
+  syncMcpPolicy,
+  updateMcpServer,
+} from "../components/policies/McpCatalog";
+import { mcpServerOf } from "../components/policies/McpServerFields";
 import { deletePolicy, putPolicy } from "../components/policies/PolicyEditor";
 import { PolicyKeys, revokeKey, rotateKey } from "../components/policies/PolicyKeys";
 import { draftOf, EMPTY_PIN, readDraft } from "../lib/policyDraft";
@@ -198,5 +207,133 @@ describe("signing keys", () => {
     expect(buttonTag(html, "Create signing key")).toBeDefined();
     expect(html).not.toContain("MDM bootstrap");
     expect(cloud.to(`GET ${PATH}/bootstrap`)).toEqual([]);
+  });
+});
+
+describe("the MCP catalog", () => {
+  const MCP = "/v1/admin/orgs/org_acme/mcp-servers";
+  const server = (name: string, change: object = {}) => ({
+    id: `id-${name}`,
+    orgId,
+    name,
+    config: {
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+      headers: [{ name: "Authorization", value: "Bearer ${TOKEN}" }],
+    },
+    policyMode: "approved",
+    description: null,
+    enabled: true,
+    createdByUserId: null,
+    createdAt: AT,
+    updatedAt: AT,
+    ...change,
+  });
+  const stdio = { transport: "stdio", command: "npx", args: ["-y", "a b"], env: [] };
+  const catalog = {
+    mcpPolicyMode: "allowlist",
+    servers: [
+      server("github", { policyMode: "required", description: "Code" }),
+      server("tracker", { config: stdio, policyMode: "blocked", enabled: false }),
+    ],
+    compiledSettingPath: "mcpServers",
+    compiledSettings: { mcpServers: { value: { compiled: true }, locked: true } },
+    inSyncWithPolicy: false,
+  };
+  const open = async (state: object, readOnly = false) => {
+    fakeCloud({ ...asOrgAdmin, [`GET ${MCP}`]: () => Response.json(state) });
+    const page = await openPage("/policies", () => (
+      <McpCatalog orgId={orgId} readOnly={readOnly} />
+    ));
+    return page.html();
+  };
+  const publish = (html: string) =>
+    html.match(/<button[^>]*>(?=Sync &amp; publish to policy)/u)?.[0];
+
+  it("shows its servers, and what publishing them writes", async () => {
+    const html = await open(catalog);
+    for (const shown of [
+      "Unpublished MCP changes",
+      "https://mcp.example.com/mcp",
+      "npx -y a b",
+      "Required",
+      "Blocked",
+      "Disabled",
+      "&quot;compiled&quot;: true",
+    ]) {
+      expect(html).toContain(shown);
+    }
+    expect(html.match(/<input[^>]*value="allowlist"[^>]*>/u)?.[0]).toContain("checked");
+    expect(publish(html)).not.toContain("disabled=");
+    const synced = await open({ ...catalog, servers: [], inSyncWithPolicy: true });
+    expect(synced).toContain("In sync with published policy");
+    expect(synced).toContain("the allowlist permits none at all");
+    expect(publish(synced)).toContain("disabled=");
+  });
+
+  it("changes nothing of a suspended organization", async () => {
+    const html = await open(catalog, true);
+    expect(html).toMatch(/<fieldset disabled/u);
+    expect(publish(html)).toBeUndefined();
+    expect(html).not.toContain("Add MCP server");
+    expect(buttonTag(html, "Edit github")).toBeUndefined();
+    expect(buttonTag(html, "Delete github")).toBeUndefined();
+  });
+
+  it("reads each transport from its own fields", () => {
+    const form = { name: " github ", policyMode: "required", description: " ", enabled: "on" };
+    expect(
+      mcpServerOf(
+        formOf({
+          ...form,
+          transport: "http",
+          url: " https://mcp.example.com/ ",
+          variableName: ["X-A ", "X-B"],
+          variableValue: [" kept ", ""],
+        }),
+      ),
+    ).toEqual({
+      name: "github",
+      policyMode: "required",
+      description: null,
+      enabled: true,
+      config: {
+        transport: "http",
+        url: "https://mcp.example.com/",
+        headers: [
+          { name: "X-A", value: " kept " },
+          { name: "X-B", value: "" },
+        ],
+      },
+    });
+    const { enabled: _, ...off } = form;
+    expect(
+      mcpServerOf(
+        formOf({ ...off, transport: "stdio", command: "npx", args: "-y\r\n\n--name=a b\n" }),
+      ),
+    ).toMatchObject({
+      enabled: false,
+      config: { transport: "stdio", command: "npx", args: ["-y", "--name=a b"], env: [] },
+    });
+  });
+
+  it("sends each change to the organization's own catalog", async () => {
+    const saved = server("github");
+    const cloud = fakeCloud({
+      ...asOrgAdmin,
+      [`POST ${MCP}`]: () => refusal("CabriCodeConflictError", 409, "The name is taken."),
+      [`PATCH ${MCP}/id-github`]: () => Response.json(saved),
+      [`DELETE ${MCP}/id-github`]: () => new Response(null, { status: 204 }),
+      [`POST ${MCP}/sync-policy`]: () =>
+        Response.json({ fingerprint: "0123456789ab", version: 2, updatedAt: AT }),
+    });
+    const input = mcpServerOf(
+      formOf({ name: "github", transport: "http", url: "https://mcp.example.com/" }),
+    );
+    await expect(createMcpServer(orgId, input)).rejects.toThrow("The name is taken.");
+    await updateMcpServer(orgId, "id-github", input);
+    await deleteMcpServer(orgId, "id-github");
+    expect(await syncMcpPolicy(orgId)).toMatchObject({ version: 2 });
+    expect(cloud.to(`PATCH ${MCP}/id-github`)).toMatchObject([{ body: input }]);
   });
 });
