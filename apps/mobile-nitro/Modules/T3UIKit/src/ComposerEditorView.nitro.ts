@@ -93,6 +93,7 @@ export declare class ComposerEditorView extends View {
   /**
    * Temporary image URLs, whether more are loading and whether this batch lost any images. On iOS
    * a document copied in another app arrives here too, staged as `<uuid>-<name>`.
+   * Android passes the `content://` URLs of the app the images come from, unread.
    */
   setOnPasteImages(
     listener: ((urls: string[], loading: boolean, providerFailed: boolean) => void) | undefined,

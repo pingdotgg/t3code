@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
+import { withImageReadTimeout } from "@t3tools/client-runtime/image-read-timeout";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
@@ -43,7 +44,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { T3UIKit, type PickedAttachment } from "app-t3uikit";
+import { T3UIKit, type AttachmentPickResult, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -776,6 +777,35 @@ function pastedFileName(stagedName: string): string | null {
  */
 export const addPastedImages = trackImport("paste", importPastedImages);
 
+/** Android pastes the provider's own URIs, and a provider can stall without ever failing. */
+async function importPastedFiles(
+  uiKit: T3UIKit,
+  fileURLs: ReadonlyArray<string>,
+  options: ReturnType<typeof pickerOptions>,
+): Promise<AttachmentPickResult> {
+  if (!fileURLs.some((url) => url.startsWith("content:"))) {
+    return uiKit.importAttachmentFiles([...fileURLs], options);
+  }
+  const attachments: PickedAttachment[] = [];
+  const failedNames: string[] = [];
+  for (const url of fileURLs) {
+    try {
+      const result = await withImageReadTimeout(
+        uiKit.importAttachmentFiles([url], options),
+        (late) => discardAttachmentFiles(late.attachments),
+      );
+      for (const picked of result.attachments) {
+        const extension = picked.path.slice(picked.path.lastIndexOf("."));
+        attachments.push({ ...picked, name: `paste-${randomUUID()}${extension}` });
+      }
+      failedNames.push(...result.failedNames);
+    } catch {
+      failedNames.push(url);
+    }
+  }
+  return { attachments, failedNames };
+}
+
 async function importPastedImages(
   input: {
     readonly key: string;
@@ -808,7 +838,7 @@ async function importPastedImages(
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     picker ??= new T3UIKit();
-    result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
+    result = await importPastedFiles(picker, files, pickerOptions(remaining));
   } catch {
     if (readTarget()) fail(mNow(msg("Try again.")));
     return;
