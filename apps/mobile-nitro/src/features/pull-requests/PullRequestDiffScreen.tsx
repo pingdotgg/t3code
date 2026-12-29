@@ -70,14 +70,15 @@ export function PullRequestDiffScreen() {
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const [folds, setFolds] = useState<FileDiffFoldChoices>(() => new Map());
-  const [revealedTargetId, setRevealedTargetId] = useState<string | null>(null);
+  // The file the diff was opened at stays open, even if its Viewed mark loads late, until marked here.
+  const [markedTargetId, setMarkedTargetId] = useState<string | null>(null);
   // The head the shown diff was read at; line comments anchor to it, as in apps/mobile.
   const scopeKey = pullRequestReviewKey(params);
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail?.headSha ?? null });
   if (diffHead.scopeKey !== scopeKey) {
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
     setFolds(new Map());
-    setRevealedTargetId(null);
+    setMarkedTargetId(null);
   } else if (diffHead.sha === null && detail?.headSha) {
     setDiffHead({ scopeKey, sha: detail.headSha });
   }
@@ -173,12 +174,7 @@ export function PullRequestDiffScreen() {
 
   const targetPath = params.path || null;
   const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
-  const targetId = target?.id ?? null;
-  // Keep the opened file expanded if its Viewed response arrives after the first native draw.
-  if (targetId !== null && targetId !== revealedTargetId) {
-    setRevealedTargetId(targetId);
-    setFolds((current) => withFileDiffFold(current, targetId, false));
-  }
+  const heldOpenId = target?.id === markedTargetId ? null : target?.id;
   const needsTargetPage =
     targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
   const { loadMore } = diff;
@@ -189,9 +185,15 @@ export function PullRequestDiffScreen() {
     if (needsNextPage) loadMore();
   }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
-  const viewedIdSet = new Set(viewedIds);
   const collapsedIds = data.files
-    .filter((file) => isFileDiffCollapsed(file.id, null, folds, viewedIdSet.has(file.id)))
+    .filter((file) =>
+      isFileDiffCollapsed(
+        file.id,
+        null,
+        folds,
+        file.id !== heldOpenId && viewedIds.includes(file.id),
+      ),
+    )
     .map((file) => file.id);
   const focusedRowIds = useMemo(
     () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),
@@ -366,10 +368,11 @@ export function PullRequestDiffScreen() {
             ? {
                 onToggleViewedFile: (fileId: string) => {
                   const file = data.files.find((entry) => entry.id === fileId);
-                  if (file === undefined) return;
+                  if (file === undefined || !viewed.canToggle) return;
                   if (focusIndex >= 0) setFocusShown(true);
                   // Marking a file viewed closes it, as on the host.
                   setFolds((current) => withFileDiffFold(current, fileId, undefined));
+                  if (fileId === target?.id) setMarkedTargetId(fileId);
                   void viewed.toggle(file.path);
                 },
               }
