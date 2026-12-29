@@ -680,6 +680,24 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("cancels an unanswered extension launch when Copilot exits during startup", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          const answer = requestExtensionOnOpen(copilot, false);
+          const start = yield* thread.startTurn("Hello").pipe(Effect.flip, Effect.forkScoped);
+          const pending = yield* harness.awaitRequest();
+          copilot.dead = true;
+          yield* TestClock.adjust("5 seconds");
+          assert.equal((yield* harness.awaitStreamExit())._tag, "Failure");
+          assert.equal(harness.requests().find((r) => r.id === pending.id)?.status, "cancelled");
+          assert.deepEqual(yield* answer, { kind: "user-not-available" });
+          assert.equal((yield* Fiber.join(start))._tag, "ProviderAdapterTurnStartError");
+          assert.notInclude(copilot.session.calls, "send:immediate");
+        }),
+      ),
+    );
+
     it.effect("answers extension launch during session resume before the next turn", () =>
       Effect.scoped(
         Effect.gen(function* () {

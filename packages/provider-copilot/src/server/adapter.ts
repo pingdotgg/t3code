@@ -1824,6 +1824,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* holdForWake(state, input);
       });
 
+      // A session open can be waiting for approval while holding the permit needed by handleLost.
+      const connectionLost = yield* Deferred.make<never, CopilotSdkError>();
+      const reportLost = Effect.fnUntraced(function* (cause: CopilotSdkError) {
+        if (yield* Deferred.fail(connectionLost, cause)) {
+          yield* Queue.offer(inputs, { type: "lost", cause });
+        }
+      });
+
       const handleLost = Effect.fnUntraced(function* (cause: unknown) {
         if (lost) return;
         lost = true;
@@ -1936,11 +1944,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       yield* Effect.sleep(LIVENESS_INTERVAL).pipe(
         Effect.andThen(
           Effect.suspend(() =>
-            !lost && [...threads.values()].some(isBusy)
+            !lost &&
+            (providerSession.startupPhase !== undefined || [...threads.values()].some(isBusy))
               ? copilotCall("ping", () => client.ping()).pipe(
                   // A runtime too busy to answer in time is still there.
                   Effect.timeoutOption("30 seconds"),
-                  Effect.catch((cause) => Queue.offer(inputs, { type: "lost", cause })),
+                  Effect.catch(reportLost),
                 )
               : Effect.void,
           ),
@@ -2459,6 +2468,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             (error) => config.user.sandbox !== undefined && refusesSandbox(error),
             () => openNative({ ...config.user, sandbox: undefined }),
           ),
+          Effect.raceFirst(Deferred.await(connectionLost)),
           Effect.onExit((exit) =>
             startup.permit.withPermit(
               Effect.gen(function* () {
@@ -2719,7 +2729,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       /** A request to a dead runtime fails at once, and only a new session can replace it. */
       const reportIfLost = copilotCall("ping", () => client.ping()).pipe(
         Effect.timeoutOption("2 seconds"),
-        Effect.catch((cause) => Queue.offer(inputs, { type: "lost", cause })),
+        Effect.catch(reportLost),
         Effect.asVoid,
       );
 
