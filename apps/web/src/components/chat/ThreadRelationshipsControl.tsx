@@ -395,7 +395,7 @@ function RemoteSubagentRow(props: {
             driver={provider?.driver}
             provider={provider}
             providerEntries={providerEntries}
-            anyInstanceBadge={props.anyInstanceBadge || hasInstanceBadge(providerEntries)}
+            anyInstanceBadge={props.anyInstanceBadge}
             fallbackIcon={BotIcon}
             status={status}
           />
@@ -806,6 +806,14 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
+  // Local and remote rows share one list, so a tag on either moves every status dot.
+  const anyInstanceBadge =
+    hasInstanceBadge(providerEntries) ||
+    [...remoteByChild.values()].some(({ remoteChild }) =>
+      hasInstanceBadge(
+        deriveProviderInstanceEntries(providersByEnvironment.get(remoteChild.environmentId) ?? []),
+      ),
+    );
   const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     [...remoteByChild.values()].map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
@@ -1066,6 +1074,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           driver={isSubagent && !isParent ? providerDriver : undefined}
           provider={provider}
           providerEntries={providerEntries}
+          anyInstanceBadge={anyInstanceBadge}
           fallbackIcon={RelationshipIcon}
           status={rowStatus}
         />
@@ -1130,6 +1139,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           provider={provider}
           providers={providers}
           providerEntries={providerEntries}
+          anyInstanceBadge={anyInstanceBadge}
           driver={providerDriver}
           onOpenThread={(memberThreadId, intent) =>
             openSideThreadRow(memberThreadId as ThreadId, intent)
@@ -1314,7 +1324,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                 childRef={ref}
                 delegatedFrom={delegatedFrom}
                 fallbackLabel={currentThread?.linkOrigin?.label}
-                anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                anyInstanceBadge={anyInstanceBadge}
               />
             </ThreadLineageRowList>
           )}
@@ -1336,7 +1346,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                       agent={row.remote}
                       parentRef={ref}
                       providers={providersByEnvironment.get(row.remote.remoteChild.environmentId)}
-                      anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                      anyInstanceBadge={anyInstanceBadge}
                     />
                   ) : (
                     renderRelationshipRow(row)
