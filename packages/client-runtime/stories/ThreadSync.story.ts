@@ -13,6 +13,36 @@ const paginatedServerConfig = {
 } as const;
 
 describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolution", () => {
+  it.effect("keeps cached thread data when an opening socket has the wrong environment", () => {
+    const box = Shell.box("env-thread-opening", { serverConfig: paginatedServerConfig });
+    return Story.make({ name: "thread-opening-wrong-environment", hosts: [box] })(
+      Thread.open(box),
+      Thread.mount(box, THREAD_ID),
+      Thread.acceptSub(box),
+      Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live", sequence: 7 }),
+
+      Shell.dropSocket(box, { awaitPhase: "backoff" }),
+      Shell.open(box, { wrongEnvId: "another-environment" }),
+      Story.advance("500 millis"),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(
+        box,
+        Thread.snapshot(99, Thread.projection({ title: "Wrong host" })),
+        Thread.synced(),
+      ),
+      Story.advance("1 millis"),
+      Thread.expect(box, THREAD_ID, { title: "Cached thread", sequence: 7 }),
+      Shell.releaseConfig(box, { awaitPhase: "blocked" }),
+      Thread.expect(box, THREAD_ID, { title: "Cached thread", sequence: 7 }),
+      Thread.unmount(box, THREAD_ID),
+      Story.settle(),
+      Story.do("only the original thread was saved", (state) => {
+        expect([...state.storage.threadCache.values()]).toMatchObject([{ snapshotSequence: 7 }]);
+      }),
+    );
+  });
+
   it.effect(
     "retains warm thread data across remounts and aborts in-flight history loads on unmount",
     () => {

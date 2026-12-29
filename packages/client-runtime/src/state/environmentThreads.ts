@@ -1800,9 +1800,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
+        // A rejected opening session must not fall through to an HTTP snapshot either.
         const config = Option.isSome(current.data)
-          ? Option.none()
-          : yield* Effect.option(session.initialConfig);
+          ? undefined
+          : yield* session.initialConfig.pipe(Effect.catch(() => Effect.never));
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing(session);
         yield* Ref.set(resumingLive, false);
@@ -1813,7 +1814,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           !recheckDeletion &&
           Option.isNone(current.data) &&
           canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
+          config?.threadSnapshotPagination === true &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 

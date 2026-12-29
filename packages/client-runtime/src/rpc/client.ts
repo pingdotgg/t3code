@@ -398,11 +398,22 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         input,
                         Stream.suspend(() => method(input)),
                       ).pipe(
-                        Stream.onFirst(() =>
-                          Effect.sync(() => {
-                            expectedFailureRetries = 0;
-                          }),
-                        ),
+                        Stream.onFirst(() => {
+                          expectedFailureRetries = 0;
+                          if (openingSession === undefined) return Effect.void;
+                          const isActive = (active: Option.Option<RpcSession>) =>
+                            Option.getOrNull(active) === session;
+                          if (isActive(SubscriptionRef.getUnsafe(supervisor.session))) {
+                            return Effect.void;
+                          }
+                          // Send early, but hold the first batch until the supervisor validates and
+                          // publishes this socket. switchMap cancels the wait if the route loses.
+                          return SubscriptionRef.changes(supervisor.session).pipe(
+                            Stream.filter(isActive),
+                            Stream.runHead,
+                            Effect.asVoid,
+                          );
+                        }),
                       );
                       const completedStream =
                         options?.onComplete === undefined
