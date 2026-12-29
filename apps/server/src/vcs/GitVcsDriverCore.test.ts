@@ -2623,6 +2623,7 @@ it.effect.each([
     name: "symlinked submodule path",
     stderr: "error: expected 'nested' in submodule path 'nested/inner' not to be a symbolic link",
     expected: "submodule path",
+    attempts: 2,
   },
   {
     name: "unknown failure",
@@ -2639,10 +2640,12 @@ it.effect.each([
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
+        const rerun =
+          scenario.name === "symlinked submodule path" && (yield* Ref.get(attempts)) === 1;
         assert.deepEqual(command.args, [
           "fetch",
+          ...(rerun ? ["--no-recurse-submodules"] : []),
           "--quiet",
-          "--no-recurse-submodules",
           "--",
           "origin",
         ]);
@@ -11772,6 +11775,39 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(remote, ["--git-dir=.", "rev-parse", "refs/heads/main"]),
         );
       }),
+    );
+
+    it.effect("a fetched branch that moves a submodule checks out with submodule.recurse", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        const library = yield* makeTmpDir("git-library-");
+        const pathService = yield* Path.Path;
+        yield* initRepoWithCommit(library);
+        yield* initRepoWithCommit(remote);
+        yield* git(remote, ["branch", "-M", "main"]);
+        yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(library).href, "lib"]);
+        yield* git(remote, ["commit", "-m", "add submodule"]);
+        yield* git(cwd, ["clone", "--recursive", remote, "."]);
+        yield* git(cwd, ["config", "submodule.recurse", "true"]);
+        yield* git(library, ["commit", "--allow-empty", "-m", "advance"]);
+        yield* git(remote, ["checkout", "-b", "feature"]);
+        yield* git(pathService.join(remote, "lib"), ["pull"]);
+        yield* git(remote, ["commit", "-am", "move submodule"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver.fetchRemoteTrackingBranch({
+          cwd,
+          remoteName: "origin",
+          remoteBranch: "feature",
+        });
+        yield* Effect.scoped(driver.switchRef({ cwd, refName: "origin/feature" }));
+
+        assert.equal(
+          yield* git(pathService.join(cwd, "lib"), ["rev-parse", "HEAD"]),
+          yield* git(library, ["rev-parse", "HEAD"]),
+        );
+      }).pipe(withGitFileProtocol),
     );
 
     it.effect("fetch keeps an unchanged remote HEAD and follows a changed one", () =>

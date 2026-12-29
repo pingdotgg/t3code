@@ -690,7 +690,6 @@ export const make = Effect.gen(function* () {
             cwd: input.cwd,
             args: [
               "fetch",
-              "--no-recurse-submodules",
               "--",
               useSsh ? urls.ssh_url : urls.clone_url,
               `refs/pull/${pull.number}/head`,

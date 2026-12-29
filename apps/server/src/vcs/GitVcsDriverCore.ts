@@ -1128,7 +1128,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
   if (lines.some((line) => /^fatal: bad object refs\//i.test(line))) {
     return "Git found a broken local ref. Check the local repository on the server for a damaged or stray ref, then retry.";
   }
-  if (lines.some((line) => /^error: expected (?:'.+' in )?submodule path '/.test(line))) {
+  if (isSubmodulePathRefusal(stderr)) {
     return "Git refused a submodule path that is or goes through a symbolic link. Replace the link with a real folder, or stop tracking the submodule at that path, then retry.";
   }
   return undefined;
@@ -1185,6 +1185,17 @@ function isSshConnectionDrop(stderr: string): boolean {
         line.trim(),
       ),
     );
+}
+
+// Recent Git refuses a submodule path that is a symbolic link or goes through one.
+function isSubmodulePathRefusal(stderr: string): boolean {
+  return /^error: expected (?:'.+' in )?submodule path '/m.test(stderr);
+}
+
+function fetchArgIndex(args: ReadonlyArray<string>): number | null {
+  let index = 0;
+  while (args[index] === "-c" || args[index] === "--git-dir") index += 2;
+  return args[index] === "fetch" ? index : null;
 }
 
 interface Trace2Monitor {
@@ -2014,6 +2025,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       // A hook can print more than the cap, which must not stop a push.
       const appendTruncationMarker = input.appendTruncationMarker ?? input.pushes ?? false;
+      const fetchIndex = fetchArgIndex(commandInput.args);
 
       const runGitCommand = Effect.fn("runGitCommand")(function* () {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
@@ -2040,6 +2052,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...unsetInheritedRepositoryEnv(hostEnv, hostPlatform),
           // Concurrent status polls must not take index.lock to save refreshed indexes.
           GIT_OPTIONAL_LOCKS: "0",
+          // The submodule path refusal below is recognized by its English wording.
+          ...(fetchIndex === null ? {} : { LANGUAGE: "C" }),
           ...input.env,
           ...trace2Monitor.env,
         };
@@ -2174,6 +2188,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { concurrency: "unbounded" },
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
+
+        // Only after a refusal: with `submodule.recurse` set, the checkout that follows a fetch
+        // needs the submodule commits a normal fetch downloads.
+        if (
+          exitCode !== 0 &&
+          fetchIndex !== null &&
+          !input.args.includes("--no-recurse-submodules") &&
+          isSubmodulePathRefusal(stderr.text)
+        ) {
+          return yield* executeRaw({
+            ...input,
+            args: input.args.toSpliced(fetchIndex + 1, 0, "--no-recurse-submodules"),
+          });
+        }
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
@@ -2976,7 +3004,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       gitCommonDir,
       "fetch",
       mode,
-      "--no-recurse-submodules",
       "--no-tags",
       // FETCH_HEAD is written without a lock; overlapping a user's `git pull` makes that pull fail.
       "--no-write-fetch-head",
@@ -11996,7 +12023,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       [
         "fetch",
         "--quiet",
-        "--no-recurse-submodules",
         "--no-tags",
         "--",
         remoteName,
@@ -12040,7 +12066,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           "fetch",
           "--quiet",
-          "--no-recurse-submodules",
           "--no-tags",
           "--no-write-fetch-head",
           "--",
@@ -12229,7 +12254,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
-    const args = ["fetch", "--quiet", "--no-recurse-submodules", "--", input.remoteName];
+    const args = ["fetch", "--quiet", "--", input.remoteName];
     const options = {
       env: yield* upstreamRefreshEnvironment,
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
@@ -12309,7 +12334,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const scopedArgs = [
       "fetch",
       "--quiet",
-      "--no-recurse-submodules",
       "--no-tags",
       "--",
       input.remoteName,
@@ -12513,7 +12537,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* runGit("GitVcsDriver.fetchRemoteBranch.fetch", input.cwd, [
       "fetch",
       "--quiet",
-      "--no-recurse-submodules",
       "--no-tags",
       "--",
       input.remoteName,
@@ -12542,7 +12565,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const args = [
         "fetch",
         "--quiet",
-        "--no-recurse-submodules",
         "--no-tags",
         "--",
         input.remoteName,

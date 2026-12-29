@@ -1035,7 +1035,6 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* runGit(input.cwd, "fetchPullRef", [
               "fetch",
-              "--no-recurse-submodules",
               "--quiet",
               "--no-tags",
               "--",
