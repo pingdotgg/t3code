@@ -2164,6 +2164,7 @@ describe("pullCurrentBranch", () => {
         const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
         yield* git(cwd, ["fetch", "origin"]);
         const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        // Git allows a trailing nonbreaking space, so trimming it would name the wrong branch.
         const otherBranch = `${initialBranch}\u00a0`;
         yield* git(cwd, ["branch", otherBranch]);
         const moveStarted = yield* Deferred.make<void>();
