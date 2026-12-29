@@ -245,6 +245,8 @@ interface ThreadResumeSnapshot {
   readonly acceptsBoundedSnapshots?: boolean;
 }
 
+const VIEWER_LEAVE_DELAY = Duration.seconds(2);
+
 export interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
@@ -404,6 +406,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  viewers?: SubscriptionRef.SubscriptionRef<number>,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -1807,6 +1810,28 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  // The server learns who reads the thread from the subscription, which resumes from its cursor.
+  // Leaving waits, so moving between screens of one thread does not resubscribe.
+  let subscribedBackground: boolean | undefined;
+  const viewingResubscriptions =
+    viewers === undefined
+      ? Stream.never
+      : SubscriptionRef.changes(viewers).pipe(
+          Stream.map((count) => count > 0),
+          Stream.changes,
+          Stream.switchMap((viewed) =>
+            Stream.fromEffect(viewed ? Effect.void : Effect.sleep(VIEWER_LEAVE_DELAY)).pipe(
+              Stream.as(viewed),
+            ),
+          ),
+          Stream.filter((viewed) => viewed === subscribedBackground),
+          Stream.tap(() =>
+            Effect.flatMap(SubscriptionRef.get(state), (current) =>
+              Ref.set(resumingLive, current.status === "live"),
+            ),
+          ),
+        );
+
   yield* markSynchronizing();
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
@@ -1926,6 +1951,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
             const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
 
+            subscribedBackground =
+              viewers !== undefined && SubscriptionRef.getUnsafe(viewers) === 0;
             const input = {
               threadId,
               ...(canResume ? { afterSequence: sequence } : {}),
@@ -1945,6 +1972,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptDedupedBodies: true as const,
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
+              ...(subscribedBackground ? { background: true as const } : {}),
             };
             attempt = input;
             return input;
@@ -1974,7 +2002,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
-        resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        resubscribe: foregroundResubscriptions.pipe(
+          Stream.merge(viewingResubscriptions),
+          Stream.merge(Stream.fromQueue(resubscribes)),
+        ),
       },
     ).pipe(
       Stream.runForEachArray((items) =>
@@ -2015,10 +2046,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
-    /** With onlyIfOpen, leave an unopened thread alone and return an empty stream. */
+    /**
+     * With onlyIfOpen, leave an unopened thread alone and return an empty stream. With background,
+     * keep the thread open without telling the server that somebody reads it.
+     */
     readonly changes: (
       ref: ScopedThreadRef,
-      options?: { readonly onlyIfOpen: boolean },
+      options?: { readonly onlyIfOpen?: boolean; readonly background?: boolean },
     ) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
@@ -2136,10 +2170,13 @@ const make = Effect.gen(function* () {
           ? EMPTY_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
+      const viewers = yield* SubscriptionRef.make(0);
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume, viewers).pipe(
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2154,7 +2191,7 @@ const make = Effect.gen(function* () {
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,
       );
-      return state;
+      return { state, viewers };
     }),
     // A thread's subscription and its large projection go when its last reader leaves.
     idleTimeToLive: 0,
@@ -2163,13 +2200,23 @@ const make = Effect.gen(function* () {
     changes: (ref, options) => {
       const key = threadKey(ref);
       if (!options?.onlyIfOpen)
-        return Stream.unwrap(Effect.map(RcMap.get(states, key), SubscriptionRef.changes));
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const { state, viewers } = yield* RcMap.get(states, key);
+            if (!options?.background)
+              yield* Effect.acquireRelease(
+                SubscriptionRef.update(viewers, (count) => count + 1),
+                () => SubscriptionRef.update(viewers, (count) => count - 1),
+              );
+            return SubscriptionRef.changes(state);
+          }),
+        );
       return Stream.unwrap(
         Effect.map(
           RcMap.getOption(states, key),
           Option.match({
             onNone: () => Stream.empty,
-            onSome: (state) => SubscriptionRef.changes(state),
+            onSome: ({ state }) => SubscriptionRef.changes(state),
           }),
         ),
       );

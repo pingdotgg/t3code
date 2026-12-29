@@ -163,6 +163,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastRequestCompletionMarker = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
+  const lastBackground = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const backgroundSaves = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
@@ -186,6 +187,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       readonly requestCompletionMarker?: true;
       readonly acceptBoundedSnapshot?: true;
       readonly acceptCompactTurnItems?: true;
+      readonly background?: true;
     }) =>
       Stream.unwrap(
         Effect.all([
@@ -193,6 +195,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
           Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot),
           Ref.set(lastAcceptCompactTurnItems, input.acceptCompactTurnItems),
+          Ref.set(lastBackground, input.background),
         ]).pipe(
           Effect.andThen(SubscriptionRef.updateAndGet(subscriptionCount, (count) => count + 1)),
           Effect.map(
@@ -368,6 +371,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastRequestCompletionMarker,
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
+    lastBackground,
     supervisorState,
     supervisorSession,
     savedThreads,
@@ -2307,6 +2311,47 @@ describe("EnvironmentThreads", () => {
       yield* unpaged.saveLatestThreadPage(() => true);
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(unpagedLoads);
     }),
+  );
+
+  it.effect(
+    "tells the server when a warm thread gains and loses its reader, without a reload",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
+          },
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+        const threads = yield* harness.threads;
+        const statuses: Array<string> = [];
+        const live = yield* Deferred.make<void>();
+        yield* threads.changes(ref, { background: true }).pipe(
+          Stream.runForEach((value) => {
+            statuses.push(value.status);
+            return value.status === "live" ? Deferred.succeed(live, undefined) : Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(live);
+        expect(yield* Ref.get(harness.lastBackground)).toBe(true);
+        const loads = yield* Ref.get(harness.loaderCalls);
+        statuses.length = 0;
+
+        const reader = yield* threads.changes(ref).pipe(Stream.runDrain, Effect.forkChild);
+        yield* awaitSubscriptionCount(harness, 3);
+        expect(yield* Ref.get(harness.lastBackground)).toBeUndefined();
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(11);
+
+        yield* Fiber.interrupt(reader);
+        yield* TestClock.adjust("2 seconds");
+        yield* awaitSubscriptionCount(harness, 4);
+        expect(yield* Ref.get(harness.lastBackground)).toBe(true);
+        expect(yield* Ref.get(harness.loaderCalls)).toBe(loads);
+        expect(statuses.every((status) => status === "live")).toBe(true);
+      }),
   );
 
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>

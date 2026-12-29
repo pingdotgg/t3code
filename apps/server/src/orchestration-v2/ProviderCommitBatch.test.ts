@@ -55,6 +55,7 @@ const control: ProviderAdapter.ProviderAdapterEvent = {
 const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   beforeCommit: Effect.Effect<void> = Effect.void,
   isViewed?: (threadId: string) => boolean,
+  gatherMillis?: number,
 ) {
   const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
   let current: ProviderAdapter.ProviderAdapterEvent[] = [];
@@ -69,6 +70,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
     true,
     undefined,
     isViewed,
+    gatherMillis,
   );
   const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
@@ -694,5 +696,46 @@ it.effect.each(["failure", "stop"] as const)(
         yield* coordinator.barrier(Effect.succeed("still available")),
         "still available",
       );
+    }),
+);
+
+it.effect(
+  "snapshots nobody watches wait for others, and an event that writes later lets them",
+  () =>
+    Effect.gen(function* () {
+      const recorder = yield* recordBatches(undefined, (threadId) => threadId === "focused", 250);
+      const start = Effect.fnUntraced(function* (threadId: string, waitsElsewhere: boolean) {
+        const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+        yield* recorder
+          .consume(
+            Stream.fromQueue(input),
+            recorder.process,
+            Effect.succeed(false),
+            Effect.succeed(true),
+            { threadId, delegated: false },
+            (raw) => Effect.succeed(waitsElsewhere && raw === control),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        return (...events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
+          Queue.offerAll(input, events).pipe(Effect.andThen(TestClock.adjust(0)));
+      });
+      const [a, b, c] = ["a", "b", "c"].map((id) => snapshot(id, id, id));
+      const quiet = yield* start("a", true);
+      const other = yield* start("b", false);
+      yield* quiet(a!, control);
+      yield* TestClock.adjust(100);
+      yield* other(b!);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[control]]);
+      yield* TestClock.adjust(150);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[a!, b!]]);
+      yield* quiet(c!);
+      yield* TestClock.adjust(250);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[c!]]);
+      // A control that writes, and a thread someone has open, commit at once.
+      yield* other(b!, control);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[b!], [control]]);
+      const focused = yield* start("focused", false);
+      yield* focused(c!);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[c!]]);
     }),
 );

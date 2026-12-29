@@ -17,7 +17,25 @@ export function makeTurnUsageCheckpoints() {
     deadline = Infinity;
     return flush;
   };
+  const holds = ({ providerTurn: turn }: TurnUpdate, now: number) =>
+    turn.status === "running" &&
+    turn.tokenUsage !== undefined &&
+    previous?.tokenUsage !== undefined &&
+    now < deadline &&
+    Equal.equals(
+      {
+        ...turn,
+        tokenUsage: previous.tokenUsage,
+        // A weak ref can move with every reply. It waits with the counters.
+        ...(turn.nativeTurnRef?.strength === "weak"
+          ? { nativeTurnRef: previous.nativeTurnRef }
+          : {}),
+      },
+      previous,
+    );
   return {
+    /** Whether only the counters moved, so the update waits for the next checkpoint. */
+    holds,
     dueAt: () => (pending ? deadline : Infinity),
     takeDue(now: number) {
       if (!pending || now < deadline) return;
@@ -29,24 +47,7 @@ export function makeTurnUsageCheckpoints() {
     finish,
     offer(event: TurnUpdate, now: number, immediate: boolean) {
       const turn = event.providerTurn;
-      if (
-        !immediate &&
-        turn.status === "running" &&
-        turn.tokenUsage &&
-        previous?.tokenUsage &&
-        now < deadline &&
-        Equal.equals(
-          {
-            ...turn,
-            tokenUsage: previous.tokenUsage,
-            // A weak ref can move with every reply. It waits with the counters.
-            ...(turn.nativeTurnRef?.strength === "weak"
-              ? { nativeTurnRef: previous.nativeTurnRef }
-              : {}),
-          },
-          previous,
-        )
-      ) {
+      if (!immediate && holds(event, now)) {
         pending = event;
         return { hold: true };
       }

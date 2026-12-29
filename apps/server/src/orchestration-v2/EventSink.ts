@@ -115,6 +115,7 @@ export interface EventSinkV2Shape {
     after: Effect.Effect<boolean, E2, R2>,
     canBatch: Effect.Effect<boolean, never, R2> | ((event: A) => Effect.Effect<boolean, never, R2>),
     priority?: ProviderCommitBatch.StreamPriority,
+    waitsElsewhere?: (event: A) => Effect.Effect<boolean, never, R2>,
   ) => Effect.Effect<
     void,
     E | E2 | ProviderCommitBatch.CommitBatchError | Schema.SchemaError,
@@ -1859,6 +1860,7 @@ const layerBase: Layer.Layer<
         );
       }),
       threadViewers.isViewed,
+      ProviderCommitBatch.GATHER_MILLIS,
     );
 
     return EventSinkV2.of({
