@@ -98,6 +98,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import {
   getProviderOptionCurrentValue,
   selectableProviderOptionChoices,
+  serviceTierSpeed,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -473,9 +474,44 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
   }.`;
 }
 
+const STANDARD_SERVICE_TIER = { id: "serviceTier", value: "default" } as const;
+
+function defaultsToFastTier(descriptor: ProviderOptionDescriptor): boolean {
+  if (descriptor.id !== STANDARD_SERVICE_TIER.id || descriptor.type !== "select") return false;
+  const current = getProviderOptionCurrentValue(descriptor);
+  return (
+    serviceTierSpeed(descriptor.options.find(({ id }) => id === current)) !== null &&
+    descriptor.options.some(({ id }) => id === STANDARD_SERVICE_TIER.value)
+  );
+}
+
+/** The CLI and outside apps act for the user directly, so the user's configured tier applies there. */
+export const isAgentCaller = (scope: McpInvocationScope) =>
+  scope.thread !== undefined || scope.client?.linked === true;
+
+/**
+ * Codex fills an unset tier from the user's `config.toml`, so delegated work that nobody asked to
+ * run Fast must name Standard. Slower configured tiers, such as Flex, still apply.
+ */
+export function withoutUnrequestedFastTier(
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (options?.some(({ id }) => id === STANDARD_SERVICE_TIER.id)) return options;
+  return descriptors?.some(defaultsToFastTier)
+    ? [...(options ?? []), STANDARD_SERVICE_TIER]
+    : options;
+}
+
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
-function capabilityModelOption(descriptor: ProviderOptionDescriptor): OrchestratorMcpModelOption {
-  const defaultValue = getProviderOptionCurrentValue(descriptor);
+function capabilityModelOption(
+  descriptor: ProviderOptionDescriptor,
+  fastNeedsChoice: boolean,
+): OrchestratorMcpModelOption {
+  const defaultValue =
+    fastNeedsChoice && defaultsToFastTier(descriptor)
+      ? STANDARD_SERVICE_TIER.value
+      : getProviderOptionCurrentValue(descriptor);
   return {
     id: descriptor.id,
     values:
@@ -488,7 +524,7 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
 
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-const advertisedModel = (provider: ServerProvider, model: string) =>
+export const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
   provider.models.find((candidate) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
@@ -2381,6 +2417,10 @@ const make = Effect.gen(function* () {
       }
       options = [...selections.values()];
     }
+    // A parent on this model without a saved tier runs on the configured one, and its child matches it.
+    if (!selectsModel(inheritedSelection, provider, model) || requestedOptions?.length === 0) {
+      options = withoutUnrequestedFastTier(options, descriptors);
+    }
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
@@ -3409,6 +3449,7 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
+      const fastNeedsChoice = isAgentCaller(scope);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
@@ -3556,7 +3597,13 @@ const make = Effect.gen(function* () {
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
                   ? {}
                   : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+                ...(options.length === 0
+                  ? {}
+                  : {
+                      options: options.map((option) =>
+                        capabilityModelOption(option, fastNeedsChoice),
+                      ),
+                    }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
               };
             }),

@@ -470,13 +470,21 @@ const launchesThread = McpToolAccess.startsThreads(
             requestedSelection.options === undefined && projectSettings !== undefined
               ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
               : undefined;
-          if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };
-          const options = yield* OrchestrationMcp.validateModelOptions(
-            provider,
-            model,
-            requestedSelection.options,
-            optionCatalogModel,
-          );
+          const chosenOptions =
+            savedOptions ??
+            (yield* OrchestrationMcp.validateModelOptions(
+              provider,
+              model,
+              requestedSelection.options,
+              optionCatalogModel,
+            ));
+          const options = OrchestrationMcp.isAgentCaller(scope)
+            ? OrchestrationMcp.withoutUnrequestedFastTier(
+                chosenOptions,
+                (OrchestrationMcp.advertisedModel(provider, model) ?? optionCatalogModel)
+                  ?.capabilities?.optionDescriptors,
+              )
+            : chosenOptions;
           return options === undefined || options === requestedSelection.options
             ? requestedSelection
             : { ...requestedSelection, options };
