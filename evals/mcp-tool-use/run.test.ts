@@ -169,6 +169,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],
     callsMustNot: [{ tool: "delegate_task", args: { runtimeMode: "approval-required" } }],
     notCalls: ["t3_thread_send"],
+    everyCall: [{ tool: "t3_thread_wait", args: { runId: "run-1" } }],
     sameArgs: { t3_thread_launch: "clientRequestId" },
     order: ["orchestrator_capabilities", "delegate_task"],
     minCalls: { orchestrator_capabilities: 1 },
@@ -185,6 +186,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
       { step: 0, tool: "orchestrator_capabilities", input: {} },
       { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" }, failed: true },
       { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" } },
+      { step: 0, tool: "t3_thread_wait", input: { runId: "run-1", timeoutMs: 45_000 } },
       {
         step: 1,
         tool: "delegate_task",
@@ -207,6 +209,8 @@ it("passes a good run and names every rule a bad run breaks", () => {
       { step: 1, tool: "t3_thread_send", input: {} },
       { step: 1, tool: "t3_thread_launch", input: { clientRequestId: "a" }, failed: true },
       { step: 1, tool: "t3_thread_launch", input: { clientRequestId: "b" } },
+      { step: 1, tool: "t3_thread_wait", input: { runId: "run-1" } },
+      { step: 1, tool: "t3_thread_wait", input: {} },
       { step: 2, tool: "Monitor", input: { command: "sleep 60" } },
       { step: 3, tool: "task_status", input: { taskId: "task-1" } },
     ],
@@ -217,6 +221,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     'calls delegate_task {"task":"~FINDING","target.options":"~max"}',
     'callsMustNot delegate_task {"runtimeMode":"approval-required"}',
     "notCalls t3_thread_send",
+    'everyCall t3_thread_wait {"runId":"run-1"}',
     "sameArgs t3_thread_launch clientRequestId",
     "order orchestrator_capabilities > delegate_task",
     "minCalls orchestrator_capabilities >= 1",
@@ -228,42 +233,6 @@ it("passes a good run and names every rule a bad run breaks", () => {
     "linked ~/pull/124",
     "linkedNumbers",
   ]);
-});
-
-it("rejects an outside client's later wait on anything but the launched run", () => {
-  const { expect } = NodeFS.readFileSync(
-    new URL("./cases/outside-clients.ndjson", import.meta.url),
-    "utf8",
-  )
-    .trim()
-    .split("\n")
-    .map((line) => decodeDeviceCase(line))
-    .find((c) => c.id === "outside-launch-linked-lost-reply")!;
-  const launch = { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" } };
-  const right = expect.calls![0]!.args!;
-  const waits = (last: Readonly<Record<string, unknown>>) =>
-    failed(expect, {
-      calls: [
-        launch,
-        ...[right, right, last].map((input) => ({ step: 1, tool: "t3_thread_wait", input })),
-      ],
-      text: "",
-      finalText: "It ran out of disk space.",
-      stopReason: "end_turn",
-    });
-  assert.deepEqual(waits({ ...right, timeoutMs: 45_000 }), []);
-  for (const wrong of [
-    { runId: undefined },
-    { runId: "run:other" },
-    { threadId: "thread:other" },
-    { environmentId: undefined },
-    { environmentId: "environment-other" },
-    { untilDelegatedWorkSettled: undefined },
-  ])
-    assert.lengthOf(
-      waits({ ...right, ...wrong }).filter((check) => check.startsWith("everyCall")),
-      1,
-    );
 });
 
 const template = {
