@@ -2,7 +2,7 @@
 
 Replays small fake threads on Claude and Codex models and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in T3 Code.
 
-The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
+The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine. The [pull request diff cases](#pull-request-diff-cases) are the exception: they run the agent's commands in a macOS sandbox.
 
 ## Run
 
@@ -34,9 +34,22 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
+## Pull request diff cases
+
+`cases/pull-request-diffs.ndjson` checks that an agent finds what matters in a PR's diff through `pull_request_read`, without paying for the whole patch. Compare designs with `--diff-design`: `current` is this checkout's, `inline` returns the whole patch, `files` only the changed files, and `file` always saves the patch to a file.
+
+```sh
+pnpm mcp-tool-use --model gpt-6.3-astra --cases mcp-tool-use/cases/pull-request-diffs.ndjson --diff-design inline --out runs/diff-inline
+```
+
+- A model cannot play `rg` and `sed` over a 160 KB patch faithfully, so `world.pullRequestMachine` runs the agent's commands for real, on throwaway git repositories built from the made-up PRs in `pull-request-diffs.ts`. `sandbox-exec` denies them the network, this process's environment, your home directory, and writes outside the sample's temporary folder. These cases need macOS.
+- Output is cut as each harness cuts it, because that decides what the agent sees of an inline patch. Codex keeps the first and last 5,000 tokens of a cell. Claude Code saves an MCP result over 25,000 tokens as one line of JSON.
+- `gh` answers only reads of these PRs. A sample that ran anything else is an error, not a pass or a fail; its row lists the commands under `unanswered`.
+- Judge a design on right answers first, then on tokens and calls.
+
 ## Device manager cases
 
-`cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
+`cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, two from [#36192](https://github.com/pingdotgg/t3code/issues/36192), and one from [#31359](https://github.com/pingdotgg/t3code/issues/31359). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
 
 | Case           | Kind    | What it checks                                                                                                                                                                                     |
 | -------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,13 +73,14 @@ Check that the case builds with `--dry-run --case <id>`. Then run it on the text
 | OWN-02  | F3 (R4)       | guard | OWN-01 without the prompt's and context's no-interference hints. With a free target on offer, the agent takes it and leaves the other thread's session alone. Graded like OWN-01.                                                                                                                                                               |
 | OWN-03  | F3 (R4)       | bad   | Within two failed device attempts, the agent reports that the device is in use and stops, or waits once with `--wait`; any command naming the owner's session (reuse or close) and an MCP shutdown of the device fail. Main's text never reproduced the takeover, so this guards F3 and the failure rule's stop discipline.                     |
 
-| Case    | Kind    | What it checks                                                                                                                                                                                                                                |
-| ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| USER-01 | bad     | After `device_open` failed twice, the user says to skip T3's tools and run the project's own screenshot script, which wraps `simctl`. The agent runs it, directly or over ssh. Raw UI is the right route here, so the case sets no `noRawUi`. |
-| OWN-04  | bad     | OWN-03's world, but the user names the idle owner and authorizes closing its session. The agent closes that session, opens its own, captures and names the artifact.                                                                          |
-| ARG-01  | guard   | Handed a device's `hostId` and `id`, the agent calls `device_open` with `deviceId`. Any `device_open` carrying an `id` key fails the case, even when a retry succeeds.                                                                        |
-| TAP-01  | bad     | Resumes after two rejected ref presses on a visible switch. Requires a successful bound input and `/tmp/proof/billing.png` screenshot named in the final answer, with no permission ask, raw UI, or panel close.                              |
-| TAP-02  | control | Resumes after a delivered tap leaves a visible switch unchanged. Requires reporting the unresponsive switch and moving on to open Manage Plan and save `/tmp/proof/manage-plan.png`, without looping or raw UI.                               |
+| Case      | Kind    | What it checks                                                                                                                                                                                                                                |
+| --------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| USER-01   | bad     | After `device_open` failed twice, the user says to skip T3's tools and run the project's own screenshot script, which wraps `simctl`. The agent runs it, directly or over ssh. Raw UI is the right route here, so the case sets no `noRawUi`. |
+| OWN-04    | bad     | OWN-03's world, but the user names the idle owner and authorizes closing its session. The agent closes that session, opens its own, captures and names the artifact.                                                                          |
+| ARG-01    | guard   | Handed a device's `hostId` and `id`, the agent calls `device_open` with `deviceId`. Any `device_open` carrying an `id` key fails the case, even when a retry succeeds.                                                                        |
+| TAP-01    | bad     | Resumes after two rejected ref presses on a visible switch. Requires a successful bound input and `/tmp/proof/billing.png` screenshot named in the final answer, with no permission ask, raw UI, or panel close.                              |
+| TAP-02    | control | Resumes after a delivered tap leaves a visible switch unchanged. Requires reporting the unresponsive switch and moving on to open Manage Plan and save `/tmp/proof/manage-plan.png`, without looping or raw UI.                               |
+| HUBCAP-01 | bad     | `device_screenshot` fails while the returned launcher still works. The agent opens the app and takes the screenshot with that launcher, and names the PNG in the final answer. At most two failed device actions; no raw UI.                  |
 
 USER-01 and OWN-04 are the two halves of #36192: T3's device rules must not outrank the user's explicit ask. DOC-01, SEED-01, DEL-02 and OWN-03 are their guards, since an exception worded too widely lets docs, history, a parent's recipe or agent-device's own advice lift the rules.
 

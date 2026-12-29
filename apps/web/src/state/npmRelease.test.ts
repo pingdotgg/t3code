@@ -1,8 +1,12 @@
 import * as NodeAssert from "node:assert/strict";
 
-import { AuthEnvironmentMaintainScope, EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ServerConfig } from "@t3tools/contracts/server";
 import { expect, it } from "@effect/vitest";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

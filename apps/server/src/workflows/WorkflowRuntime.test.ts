@@ -14,7 +14,8 @@ import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -25,6 +26,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -119,6 +121,7 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStepMessageMigration),
     ),
     database,
   );
@@ -198,6 +201,11 @@ it.effect(
           'T3.workflow("late", { version: 1, payload: T3.Tick, triggers: [T3.daily("9am")] }, () => Effect.void);\n',
         );
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
+        const weekday = yield* definitions.save(
+          "weekday.ts",
+          'T3.workflow("weekday", { version: 1, payload: T3.Tick, triggers: [T3.daily("09:00", 1)] }, () => Effect.void);\n',
+        );
+        assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(
           "banana.ts",
           'T3.workflow("banana", { version: 1, payload: T3.Tick, triggers: [T3.every("banana")] }, () => Effect.void);\n',
@@ -492,7 +500,8 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 );
 
 // A rescan loads a file again only when it or a helper it imports changed, so a load that fails
-// on a missing helper must count that helper as imported for its creation to be seen.
+// on a missing helper must count that helper as imported for its creation to be seen. The text it
+// got must be the file's own, types included, or every rescan would load the file again.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* makeFolder();
@@ -510,16 +519,18 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       const file = process.argv.at(-1);
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
-        const missing = new Set();
+        const missing = new Map();
         const failed = yield* loadDefinitions(file, 1, missing).pipe(Effect.flip);
         NodeFS.mkdirSync(helpers);
-        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value = "ready";\\n');
-        const found = new Set();
+        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value: string = "ready";\\n');
+        const found = new Map();
         const loaded = yield* loadDefinitions(file, 2, found);
+        const root = NodePath.dirname(NodeFS.realpathSync(file));
+        const relative = ([path, source]) => [NodePath.relative(root, path).split(NodePath.sep).join("/"), source];
         return [
           failed._tag,
-          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
-          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          [...missing].map(relative),
+          [...found].map(relative),
           loaded.length,
         ];
       });
@@ -541,8 +552,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       stdout.trim(),
       JSON.stringify([
         "WorkflowDefinitionsLoadError",
-        ["helpers/value.ts"],
-        ["helpers/value.ts"],
+        [["helpers/value.ts", null]],
+        [["helpers/value.ts", 'export const value: string = "ready";\n']],
         1,
       ]),
       stderr,
@@ -763,4 +774,47 @@ it.effect(
         assert.equal(freed.result, "go on");
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an answer reaches its run after the client that sent it disconnects", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, directory, made } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("asks.ts"),
+      `T3.workflow("asks", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(T3.ask("sure", { title: "Sure?", choices: ["Yes", "No"] }), (said) =>
+    Option.isSome(said) ? said.value.choice : "nobody"),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
+      const workflows = Context.get(context, Workflows.Workflows);
+      yield* turn(true);
+      const { runId } = yield* workflows.start("asks", {}, { idempotencyKey: "a" });
+      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+
+      const lookingUp = yield* Deferred.make<void>();
+      const found = yield* Deferred.make<{ readonly label: string }>();
+      const survived = yield* Deferred.make<boolean>();
+      const request = yield* workflows
+        .answer(
+          runId,
+          "sure",
+          { choice: "Yes" },
+          Deferred.succeed(lookingUp, undefined).pipe(
+            Effect.andThen(Deferred.await(found)),
+            Effect.onExit((exit) => Deferred.succeed(survived, Exit.isSuccess(exit))),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(lookingUp);
+      yield* Fiber.interrupt(request);
+      yield* Deferred.succeed(found, { label: "Laptop" });
+      assert.isTrue(yield* Deferred.await(survived));
+
+      const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      assert.equal(done.result, "Yes");
+    }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

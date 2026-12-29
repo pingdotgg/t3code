@@ -27,6 +27,10 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  /**
+   * Caps a recorded video. Android also stops copying a picked file one byte past it, so a
+   * `sizeBytes` above it means the file is too large and its copy is cut short.
+   */
   readonly maxVideoBytes: number;
   readonly shutterLabel: string;
   readonly recordingLabel: string;
@@ -224,6 +228,17 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
+   * The system color picker (iOS only), without opacity, starting at `color` or at none when that is
+   * empty. Reports each color as `#rrggbb` while the user tries them, then once that it closed.
+   */
+  pickColor(
+    title: string,
+    color: string,
+    onChange: (color: string) => void,
+    onClose: () => void,
+  ): void;
+
+  /**
    * apps/mobile's toast: `message`, an optional `actionTitle` button, swipe to dismiss. Showing
    * another replaces it without its `onDismiss`. `inSidebar` keeps it in a visible sidebar column.
    */
@@ -258,7 +273,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
-   * fitting images to the options; the originals are left alone.
+   * fitting images to the options; the originals are left alone. A document the iOS composer
+   * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
    */
   importAttachmentFiles(
     fileURLs: string[],
@@ -363,10 +379,11 @@ export declare class T3UIKit extends HybridObject {
   setAndroidNavigationStyle(style: string): void;
 
   /**
-   * Android: how far, in dp, above the window's bottom edge an expanded split's sidebar tab bar
-   * sits, so the detail can line its bottom controls up with it. iOS returns 0.
+   * How far, in points/dp, above the window's bottom edge the app's tab bar ends where it sits
+   * beside content rather than below it: the iPhone Duo's rail, or an Android split's sidebar.
+   * Bottom chrome beside it lines up with it. Undefined while no bar sits beside content.
    */
-  androidBottomChromeLine(): number;
+  bottomBarLine(): number | undefined;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

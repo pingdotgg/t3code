@@ -189,6 +189,7 @@ internal class ToolbarSearch(
   private val palette: AndroidNavigationChrome.Palette,
   private val hint: String,
   private val onText: (String) -> Unit,
+  private val onSubmit: (String) -> Unit,
   private val onClosed: () -> Unit,
 ) {
   private val context = toolbar.context
@@ -249,6 +250,7 @@ internal class ToolbarSearch(
       )
       setOnEditorActionListener { _, _, _ ->
         hideKeyboard()
+        onSubmit(text?.toString() ?: "")
         true
       }
     }
@@ -312,7 +314,7 @@ internal class ToolbarSearch(
   }
 
   /** Opens from [segment], the search button the field grows out of. */
-  fun open(segment: View) {
+  fun open(segment: View, initialText: String) {
     if (isOpen) return
     isOpen = true
     animator?.cancel()
@@ -338,9 +340,9 @@ internal class ToolbarSearch(
       it.alpha = 255
       toolbar.overlay.add(it)
     }
-    field.setText("")
     clear.visibility = View.INVISIBLE
     clear.alpha = 0f
+    setText(initialText)
     setProgress(0f)
     container.post {
       animate(0f, 1f, 260L) { done -> if (done) header?.let { toolbar.overlay.remove(it) } }
@@ -373,12 +375,16 @@ internal class ToolbarSearch(
     field.setSelection(field.text.length)
   }
 
-  /** Drops the search at once, for a screen that goes away while it is open. */
+  /**
+   * Drops the search at once, for a screen that goes away while it is open. The text goes with
+   * the field, as it does in `close`: a list left filtered by a search nobody can see has no way out.
+   */
   fun dismissNow() {
     if (!isOpen) return
     isOpen = false
     animator?.cancel()
     hideKeyboard()
+    if (field.text.isNotEmpty()) field.setText("")
     restore()
   }
 
