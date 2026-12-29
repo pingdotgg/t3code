@@ -9260,13 +9260,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const threadId = cut.threadId;
     const cutIds = [cut.id];
     for (let source = cut; cutIds.length <= CUT_RUN_SOURCE_HOPS;) {
-      const sourceId =
-        source.restartContinuationOfRunId ?? (yield* questionRunId(threadId, source.userMessageId));
-      const next =
-        sourceId === undefined || cutIds.includes(sourceId)
-          ? undefined
-          : yield* projectionStore.getRun(threadId, sourceId);
-      if (next?.outputSchema === undefined) break;
+      const restartSourceId = source.restartContinuationOfRunId;
+      const sourceId = restartSourceId ?? (yield* questionRunId(threadId, source.userMessageId));
+      let next =
+        sourceId === undefined ? undefined : yield* projectionStore.getRun(threadId, sourceId);
+      // A rerun of lost work hangs off the thread's latest run, which may be another request's:
+      // the result is owed by the run that awaited the work.
+      if (
+        next !== undefined &&
+        restartSourceId !== undefined &&
+        otherLostWorkOwners(next).length > 0
+      ) {
+        const { providerTurns } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerTurns"],
+          { providerTurnAttemptIds: next.activeAttemptId === null ? [] : [next.activeAttemptId] },
+        );
+        next = yield* lostWorkOwner(next, providerTurns);
+      }
+      if (next?.outputSchema === undefined || cutIds.includes(next.id)) break;
       cutIds.push(next.id);
       source = next;
     }
@@ -9303,8 +9315,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const run of [...chain, ...answerRuns]) {
       if (run.id === cut.id || run.outputSchema === undefined) continue;
       if (run.output !== undefined || run.status === "queued" || isLiveRun(run)) return COVERED;
-      // A run that ended without the result gives nothing, unless Stop ended it.
-      if (run.status === "interrupted" && (yield* stopReachedRun(command, threadId, run.id))) {
+      // A run that ended without the result gives nothing, unless Stop ended a continuation.
+      if (
+        run.status === "interrupted" &&
+        chainIds.has(run.id) &&
+        (yield* stopReachedRun(command, threadId, run.id))
+      ) {
         return COVERED;
       }
       if (endedOwingOutput(run) && run.ordinal > (owedBy?.ordinal ?? -1)) owedBy = run;
@@ -9984,7 +10000,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const outputOwedByRunId = answersCutRun ? cutResult.owedBy?.id : undefined;
+    // A run that carries on one asked for a result owes it to the same earlier run.
+    const outputOwedByRunId = answersCutRun
+      ? cutResult.owedBy?.id
+      : command.outputSchema === undefined
+        ? continuedRun?.outputOwedByRunId
+        : undefined;
     const output =
       outputSchema === undefined
         ? {}

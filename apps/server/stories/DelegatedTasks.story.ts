@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 const remoteChild = {
   environmentId: EnvironmentId.make("box"),
@@ -27,6 +28,23 @@ const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0], id
       })),
   });
 };
+
+/** The running turn hands in its result, as the server does after checking it. */
+const submitResult = (threadId: ThreadId, value: Record<string, string>): CommandBuilder => ({
+  _tag: "CommandBuilder",
+  label: "run.output.submit",
+  threadId,
+  build: Effect.fn("Story.submitResult")(function* (ctx, tid) {
+    const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+    return {
+      type: "run.output.submit" as const,
+      commandId: ctx.nextCommandId("submit"),
+      threadId: tid,
+      runId: runs.at(-1)!.id,
+      value,
+    };
+  }),
+});
 
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
@@ -804,6 +822,91 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  it.effect("[#68572] an answer after Stop ended an earlier answer's turn still owes it", () => {
+    const thread = Thread.ref("stopped-answer");
+    const outputSchema = { type: "object" };
+    return noContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
+      Story.reconcile("startup"),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
+      }),
+    );
+  });
+
+  it.effect("[#68572] a restart of the answer's turn still owes the ended continuation", () => {
+    const thread = Thread.ref("restarted-answer");
+    const outputSchema = { type: "object" };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      // Restarts in quick succession are not continued.
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.projection(thread, (p) => {
+        const ended = p.runs.find((run) => run.status === "completed" && run.outputSchema);
+        const rerun = p.runs.at(-1);
+        assert.isDefined(ended);
+        assert.deepEqual(rerun?.outputSchema, outputSchema);
+        // A wait on the cut run follows the ended continuation, so the result must reach it.
+        assert.equal(rerun?.outputOwedByRunId, ended.id);
+      }),
+    );
+  });
+
+  it.effect("[#68572] another request's result does not answer for a rerun's question", () => {
+    const thread = Thread.ref("rerun-question");
+    const build = { required: ["build"] };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "build and wait", { outputSchema: build })),
+      Story.turnStarts(thread, /build and wait/),
+      Story.emit(
+        Provider.backgroundTasks(thread, [{ taskId: "build", kind: "command", awaited: true }]),
+      ),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "one more note", { outputSchema: { required: ["note"] } })),
+      Story.turnStarts(thread, /one more note/),
+      Story.when(submitResult(thread, { note: "NOTED" })),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      // The rerun of the lost build hangs off the note's run, the thread's latest.
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /build/),
+      askQuestion(thread, "color"),
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs.at(-1)?.outputSchema, build);
+      }),
+    );
+  });
 
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
