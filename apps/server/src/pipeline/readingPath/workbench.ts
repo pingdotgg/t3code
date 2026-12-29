@@ -2,6 +2,7 @@ import type * as Api from "@t3tools/contracts/pipelineReadingPath";
 import { ReadingPathConflict, ReadingPathInvalid } from "@t3tools/contracts/pipelineReadingPath";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import { diffArrays, diffWordsWithSpace } from "diff";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Snapshot keys are computed synchronously from workspace metadata.
@@ -104,6 +105,15 @@ function changedFiles(names: string, stats: string) {
 }
 
 type Snapshot = { projectId: string; cwd: string; data: Api.WorkspaceSnapshot; paths: Set<string> };
+type PullInfo = {
+  readonly number: number;
+  readonly title: string;
+  readonly baseRefName?: string | undefined;
+  readonly baseRefOid?: string | null | undefined;
+};
+const PULL_CACHE_TTL_MS = 60_000;
+const PULL_PROBE_FAILURE_TTL_MS = 30_000;
+const PULL_PROBE_TIMEOUT_MS = 2_500;
 
 export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   targets: Effect.Success<typeof makeTargets>,
@@ -112,6 +122,15 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   const navigation = yield* makeNavigation;
   const entries = yield* WorkspaceEntries.WorkspaceEntries;
   const snapshots = new Map<string, Snapshot>();
+  const pullCache = new Map<
+    string,
+    { readonly expiresAt: number; readonly pull: PullInfo | undefined }
+  >();
+  function cachePull(key: string, pull: PullInfo | undefined, expiresAt: number) {
+    pullCache.delete(key);
+    pullCache.set(key, { expiresAt, pull });
+    if (pullCache.size > 32) pullCache.delete(pullCache.keys().next().value!);
+  }
   function remember(
     input: typeof Api.WorkspaceRequest.Type,
     cwd: string,
@@ -208,38 +227,60 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     if (!repo) return yield* new ReadingPathInvalid({ code: "repository" });
     const { branch, cwd } = repo;
     const head = yield* source.commit(repo, "HEAD");
+    const now = yield* Clock.currentTimeMillis;
     const branches = yield* Effect.forEach(
       repos,
-      (root) =>
-        root.remote?.host === "github.com" && root.branch !== "HEAD" && (root !== repo || head)
-          ? targets
-              .gh(root.cwd, [
-                "pr",
-                "list",
-                "--repo",
-                "github.com/" + root.remote.path,
-                "--state",
-                "open",
-                "--head",
-                root.branch,
-                "--json",
-                "number,title,baseRefName,baseRefOid,headRefName,headRefOid",
-              ])
-              .pipe(
-                Effect.flatMap(pulls),
-                Effect.map((items) =>
-                  items.find(
-                    (item) =>
-                      item.headRefName === root.branch &&
-                      (root !== repo || !input.pullNumber || input.pullNumber === item.number),
-                  ),
-                ),
-                Effect.catch(() => {
-                  if (root !== repo || !input.pullNumber || !head) return Effect.undefined;
-                  return localPull(repo, input.pullNumber, head);
-                }),
-              )
-          : Effect.undefined,
+      (root) => {
+        const explicitPull = root === repo && input.pullNumber !== undefined;
+        const isDefaultBranch = root.branch === "main" || root.branch === "master";
+        if (
+          root.remote?.host !== "github.com" ||
+          root.branch === "HEAD" ||
+          (root === repo && !head) ||
+          (isDefaultBranch && !explicitPull)
+        ) {
+          return Effect.undefined;
+        }
+        const cacheKey = `${root.remote.path}\0${root.branch}\0${explicitPull ? input.pullNumber : ""}`;
+        const cached = pullCache.get(cacheKey);
+        if (cached && cached.expiresAt > now) {
+          return Effect.succeed(cached.pull);
+        }
+        return targets
+          .gh(
+            root.cwd,
+            [
+              "pr",
+              "list",
+              "--repo",
+              "github.com/" + root.remote.path,
+              "--state",
+              "open",
+              "--head",
+              root.branch,
+              "--json",
+              "number,title,baseRefName,baseRefOid,headRefName,headRefOid",
+            ],
+            explicitPull ? undefined : { timeoutMs: PULL_PROBE_TIMEOUT_MS },
+          )
+          .pipe(
+            Effect.flatMap(pulls),
+            Effect.map((items) => {
+              const found = items.find(
+                (item) =>
+                  item.headRefName === root.branch &&
+                  (!explicitPull || input.pullNumber === item.number),
+              );
+              cachePull(cacheKey, found, now + PULL_CACHE_TTL_MS);
+              return found;
+            }),
+            Effect.catch(() => {
+              if (explicitPull && head) return localPull(repo, input.pullNumber!, head);
+              cachePull(cacheKey, undefined, now + PULL_PROBE_FAILURE_TTL_MS);
+              return Effect.undefined;
+            }),
+          );
+      },
       { concurrency: 4 },
     );
     const metadata = branches[repos.indexOf(repo)];

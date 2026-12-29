@@ -279,6 +279,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             key={scopedThreadKey(threadRef)}
             threadRef={props.serverThreadRef}
             workspaceMutationId={props.workspaceRevision}
+            workspaceRoot={props.files.workspaceRoot}
             visible={visible}
             projectId={
               surface.target?.projectId ?? props.files.projectId ?? props.pullRequest.projectId

@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeThread, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -332,5 +333,55 @@ describe("Code workbench", () => {
         "ReadingPathInvalid",
       );
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("skips GitHub PR probes on main and caches feature-branch probes", () =>
+    Effect.gen(function* () {
+      let ghCalls = 0;
+      const recording = Layer.succeed(VcsProcess.VcsProcess, {
+        run: ({ command }) => {
+          if (command === "gh") ghCalls += 1;
+          return Effect.succeed({
+            stdout: "[]",
+            stderr: "",
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          });
+        },
+      });
+      const testLayer = ReadingPath.layer.pipe(
+        Layer.provide(WorkspaceEntries.layer),
+        Layer.provide(WorkspacePaths.layer),
+        Layer.provideMerge(Projects.layer),
+        Layer.provideMerge(GitVcsDriver.layer),
+        Layer.provide(recording),
+        Layer.provideMerge(layerKnowledgeTest),
+      );
+      yield* Effect.gen(function* () {
+        const repo = yield* fixture();
+        const service = yield* ReadingPath.ReadingPathService;
+        yield* repo.run("remote", "add", "origin", "https://github.com/example/reading.git");
+        yield* repo.runIn(
+          repo.secondary,
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/example/client.git",
+        );
+
+        // On main, gh pr list must not run at all.
+        yield* repo.run("switch", "main");
+        yield* service.workspace({ projectId, service: "service" });
+        assert.equal(ghCalls, 0);
+
+        // On a feature branch, gh runs once and subsequent refreshes hit the cache.
+        yield* repo.run("switch", "feature");
+        yield* service.workspace({ projectId, service: "service" });
+        assert.equal(ghCalls, 1);
+        yield* service.workspace({ projectId, service: "service", revision: "rev-2" });
+        assert.equal(ghCalls, 1);
+      }).pipe(Effect.provide(testLayer));
+    }),
   );
 });

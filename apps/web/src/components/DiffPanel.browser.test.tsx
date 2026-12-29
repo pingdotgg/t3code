@@ -12,7 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import DiffPanel from "./DiffPanel";
 import { COMPOSER_MENTION_DRAG_TYPE } from "./chat/composerMentionDrag";
 import { client } from "./workbench/common";
@@ -319,4 +319,117 @@ it("offers restore but never queries a repository without a project", async () =
   await screen.rerender(panel(undefined, { projectId: null, maximized: false }));
   expect(screen.container.querySelector("button")).toBeNull();
   expect(client.workspace).not.toHaveBeenCalled();
+});
+
+it("supports tab pinning, context menu actions, and middle-click close", async () => {
+  using _queries = setup();
+  const onInsert = vi.fn(() => true);
+  await using screen = await render(panel({ path, mode: "review" }, { onInsert }));
+  await editorAt(path, 2);
+  await screen.getByRole("tab", { name: "Files" }).click();
+  await screen.getByRole("button", { name: /README\.md/ }).click();
+  await editorAt("README.md", 1);
+  await screen.getByRole("button", { name: /order\.ts/ }).click();
+  await editorAt(caller, 1);
+
+  const tabPaths = () =>
+    [...screen.container.querySelectorAll("[data-editor-tab]")].map((el) =>
+      el.getAttribute("data-editor-tab"),
+    );
+  expect(tabPaths()).toEqual([path, "README.md", caller]);
+
+  // Pin README.md via context menu -> moves to front and survives Close Unmodified Tabs.
+  screen.container
+    .querySelector('[data-editor-tab="README.md"]')!
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await page.getByRole("menuitem", { name: "Pin Tab" }).click();
+  expect(tabPaths()).toEqual(["README.md", path, caller]);
+
+  // Add to Agent Context from tab context menu.
+  screen.container
+    .querySelector(`[data-editor-tab="${caller}"]`)!
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await page.getByRole("menuitem", { name: "Add to Agent Context" }).click();
+  expect(onInsert).toHaveBeenCalledExactlyOnceWith(serializeComposerFileLink(caller));
+
+  // Close Unmodified Tabs keeps pinned README.md and modified src/price.ts, closes src/order.ts.
+  screen.container
+    .querySelector(`[data-editor-tab="${path}"]`)!
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await page.getByRole("menuitem", { name: "Close Unmodified Tabs" }).click();
+  expect(tabPaths()).toEqual(["README.md", path]);
+
+  // Middle-click closes src/price.ts.
+  await act(() => {
+    screen.container
+      .querySelector(`[data-editor-tab="${path}"]`)!
+      .dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  });
+  expect(tabPaths()).toEqual(["README.md"]);
+});
+
+it("keeps tree scroll on folder toggle, jumps editor instantly, and preserves workbench across revisions", async () => {
+  const stack = new DisposableStack();
+  const manyFiles = [
+    ...Array.from({ length: 30 }, (_, i) => `a-top/file-${String(i).padStart(2, "0")}.ts`),
+    ...Array.from({ length: 40 }, (_, i) => `m-mid/file-${String(i).padStart(2, "0")}.ts`),
+    "z-last/target.ts",
+  ];
+  const workspace: WorkspaceSnapshot = {
+    active: "careera",
+    branch: "main",
+    pull: null,
+    baseRef: "main",
+    mergeBase: "abc",
+    head: "def",
+    snapshot: "c".repeat(64),
+    services: [{ name: "careera", branch: "main" }],
+    files: manyFiles,
+    changes: [],
+  };
+  const longCode = Array.from(
+    { length: 220 },
+    (_, i) => `export const line${i + 1} = ${i + 1};`,
+  ).join("\n");
+  const workspaceAtom = Atom.make(AsyncResult.success(workspace));
+  const docAtom = Atom.make(
+    AsyncResult.success<WorkbenchDocument>({ head: longCode, base: longCode, hunks: [] }),
+  );
+  const infoAtom = Atom.make(AsyncResult.success(inspection));
+  stack.use(vi.spyOn(client, "workspace").mockReturnValue(workspaceAtom));
+  stack.use(vi.spyOn(client, "document").mockReturnValue(docAtom));
+  stack.use(vi.spyOn(client, "inspect").mockReturnValue(infoAtom));
+  using _cleanup = stack;
+
+  await using screen = await render(
+    panel(
+      { path: "z-last/target.ts", line: 160, mode: "source" },
+      { workspaceMutationId: "rev-1" },
+    ),
+  );
+  await editorAt("z-last/target.ts", 160);
+
+  // Instant jump: viewport is already scrolled down to line 160 immediately.
+  const editorScroller = screen.container.querySelector("[data-workbench-editor]")!;
+  expect(editorScroller.scrollTop).toBeGreaterThan(2000);
+  expect(screen.container.querySelector('[data-source-line="160"]')).not.toBeNull();
+
+  // Scroll the file tree back to the top and expand a folder above the opened file: must not jump back down.
+  const treeScroller = screen.container.querySelector("[data-workbench-tree] .overflow-auto")!;
+  treeScroller.scrollTop = 0;
+  treeScroller.dispatchEvent(new Event("scroll"));
+  await screen.getByRole("button", { name: "a-top", exact: true }).click();
+  expect(treeScroller.scrollTop).toBe(0);
+
+  // Open a second tab and bump workspaceMutationId: workbench stays mounted with no Loading repository flash.
+  await screen.getByRole("button", { name: /file-00\.ts/ }).click();
+  await editorAt("a-top/file-00.ts", 1);
+  await screen.rerender(
+    panel(
+      { path: "z-last/target.ts", line: 160, mode: "source" },
+      { workspaceMutationId: "rev-2" },
+    ),
+  );
+  expect(screen.container.textContent).not.toContain("Loading repository");
+  expect(screen.container.querySelectorAll("[data-editor-tab]")).toHaveLength(2);
 });

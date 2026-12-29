@@ -91,14 +91,18 @@ export const makeTargets = Effect.gen(function* () {
     return [...active, ...known.filter((root) => !active.some((item) => item.name === root.name))];
   });
 
-  const gh = Effect.fn("ReadingPath.github")(function* (cwd: string, args: readonly string[]) {
+  const gh = Effect.fn("ReadingPath.github")(function* (
+    cwd: string,
+    args: readonly string[],
+    options?: { readonly timeoutMs?: number },
+  ) {
     const result = yield* vcs
       .run({
         operation: "ReadingPath.github",
         command: "gh",
         cwd,
         args,
-        timeoutMs: 12_000,
+        timeoutMs: options?.timeoutMs ?? 12_000,
         maxOutputBytes: 256_000,
         env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_PAGER: "cat" },
       })

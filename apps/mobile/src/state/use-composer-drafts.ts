@@ -1692,7 +1692,7 @@ export function appendComposerDraftAttachments(
     /** Skips the caps but not the duplicate check; the send guards then ask the user to trim. */
     readonly uncapped?: boolean;
     readonly appendReference?: boolean;
-    readonly skipImageReferencesWithoutText?: boolean;
+    readonly skipImageReferences?: boolean;
     readonly insertion?: ComposerDraftInsertion;
     readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
@@ -1709,9 +1709,7 @@ export function appendComposerDraftAttachments(
   let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const skipImageReferences =
-      options?.skipImageReferencesWithoutText === true &&
-      replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    const skipImageReferences = options?.skipImageReferences === true;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
       voiceMessageDuration(attachment) === null &&

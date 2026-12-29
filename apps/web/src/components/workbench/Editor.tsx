@@ -34,10 +34,61 @@ interface Props extends WorkspaceProps {
   path: string;
   doc: WorkbenchDocument;
   mode: DiffMode;
-  focus: { line: number; column: number };
+  focus: { line: number; column: number; jump?: number };
   onPick: (location: CodeLocation, from: { line: number; column: number }) => void;
   onFind: (name: string) => void;
   onInsert: ((text: string) => boolean) | undefined;
+}
+
+type TokenCacheEntry = {
+  readonly code: string;
+  readonly tokens: readonly (readonly ThemedToken[])[];
+};
+const tokenCache = new Map<string, TokenCacheEntry>();
+let tokenCacheChars = 0;
+const MAX_TOKEN_CACHE_ENTRIES = 24;
+const MAX_TOKEN_CACHE_CHARS = 2_000_000;
+
+function tokenizeLines(
+  highlighter: Awaited<ReturnType<typeof getSyntaxHighlighterPromise>>,
+  cacheKey: string,
+  code: string,
+  lang: ReturnType<typeof getFiletypeFromFileName>,
+  theme: string,
+): readonly (readonly ThemedToken[])[] {
+  if (!code) return [];
+  const hit = tokenCache.get(cacheKey);
+  if (hit && hit.code === code) {
+    tokenCache.delete(cacheKey);
+    tokenCache.set(cacheKey, hit);
+    return hit.tokens;
+  }
+  let tokens: readonly (readonly ThemedToken[])[];
+  try {
+    tokens = highlighter.codeToTokens(code, { lang, theme }).tokens;
+  } catch {
+    return [];
+  }
+  if (code.length <= MAX_TOKEN_CACHE_CHARS) {
+    if (hit) {
+      tokenCache.delete(cacheKey);
+      tokenCacheChars -= hit.code.length;
+    }
+    tokenCache.set(cacheKey, { code, tokens });
+    tokenCacheChars += code.length;
+    while (tokenCache.size > MAX_TOKEN_CACHE_ENTRIES || tokenCacheChars > MAX_TOKEN_CACHE_CHARS) {
+      const oldestKey = tokenCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = tokenCache.get(oldestKey)!;
+      tokenCache.delete(oldestKey);
+      tokenCacheChars -= oldest.code.length;
+    }
+  }
+  return tokens;
+}
+
+function estimatedScrollTop(line: number) {
+  return Math.max(0, (line - 1) * 22 - 280);
 }
 
 function Tokens({
@@ -181,15 +232,6 @@ export function Editor({
   const { highlight: theme, style, id } = useCodeTheme();
   const lang = getFiletypeFromFileName(path);
   const highlighter = use(getSyntaxHighlighterPromise(lang, theme));
-  function tokenize(code: string) {
-    try {
-      return highlighter.codeToTokens(code, { lang, theme }).tokens;
-    } catch {
-      return [];
-    }
-  }
-  const headTokens = tokenize(doc.head);
-  const baseTokens = mode === "unified" ? tokenize(doc.base) : [];
   const [request, setRequest] = useState<Request | null>(null);
   const timer = useRef<number | undefined>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel delayed QuickDoc requests on unmount.
@@ -216,24 +258,38 @@ export function Editor({
         })
       : null,
   );
-  const hints = new Map(vision.data?.vision.map((item) => [item.line, item]));
-  const [pointer, setPointer] = useState(focus);
+  const [pointer, setPointer] = useState({ line: focus.line, column: focus.column });
   const [folded, setFolded] = useState(new Set<number>());
   const [peek, setPeek] = useState<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const [scroll, setScroll] = useState(0);
+  const [scroll, setScroll] = useState(() => estimatedScrollTop(focus.line));
+  const focusKey = `${focus.line}:${focus.column}:${focus.jump ?? 0}`;
+  const [lastFocusKey, setLastFocusKey] = useState(focusKey);
+  const lastScrolledFocusKey = useRef<string | null>(null);
+  const headTokens = tokenizeLines(
+    highlighter,
+    `${theme}\0${lang}\0head\0${path}`,
+    doc.head,
+    lang,
+    theme,
+  );
+  const baseTokens =
+    mode === "unified"
+      ? tokenizeLines(highlighter, `${theme}\0${lang}\0base\0${path}`, doc.base, lang, theme)
+      : [];
+  const hints = new Map(vision.data?.vision.map((item) => [item.line, item]));
   const lines = doc.head.split(/\r?\n/);
   const base = doc.base.split(/\r?\n/);
   const digits = Math.max(3, String(lines.length).length);
   const gutter = { gridTemplateColumns: "20px " + digits + "ch 16px 6px" };
   const folds = foldRanges(lines);
   const rows = workbenchRows(doc, mode);
-  const [lastFocus, setLastFocus] = useState(focus);
-  if (focus !== lastFocus) {
-    setLastFocus(focus);
-    setPointer(focus);
+  if (focusKey !== lastFocusKey) {
+    setLastFocusKey(focusKey);
+    setPointer({ line: focus.line, column: focus.column });
     setPeek(null);
     setRequest(null);
+    setScroll(estimatedScrollTop(focus.line));
     if (folded.size)
       setFolded(
         new Set([...folded].filter((n) => n >= focus.line || (folds.get(n) ?? 0) <= focus.line)),
@@ -256,15 +312,13 @@ export function Editor({
     positioned.find(
       (entry) => !entry.row.old && entry.row.line === Math.min(focus.line, lines.length),
     )?.top ?? 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Move the virtualized viewport after a file or line jump.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Jump the virtualized viewport instantly on mount or explicit navigation.
   useLayoutEffect(() => {
+    if (lastScrolledFocusKey.current === focusKey) return;
+    lastScrolledFocusKey.current = focusKey;
     const el = viewport.current;
-    if (el)
-      el.scrollTo({
-        top: Math.max(0, target - el.clientHeight * 0.34),
-        behavior: focus.line > 1 ? "smooth" : "instant",
-      });
-  }, [focus, target]);
+    if (el) el.scrollTop = Math.max(0, target - el.clientHeight * 0.34);
+  }, [focusKey, target]);
   function leave() {
     window.clearTimeout(timer.current);
     setRequest((current) => (current?.operation === "hover" ? null : current));

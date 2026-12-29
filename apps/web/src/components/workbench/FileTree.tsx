@@ -54,6 +54,7 @@ export function FileTree({
   folder,
   onInsert,
   resizable,
+  revealRequest,
 }: {
   data: WorkspaceSnapshot;
   path: string;
@@ -66,19 +67,36 @@ export function FileTree({
   folder?: string | undefined;
   onInsert?: ((text: string) => boolean) | undefined;
   resizable: boolean;
+  revealRequest?: { readonly path: string; readonly seq: number } | undefined;
 }) {
   const gt = useGT();
   const [hideTests, setHideTests] = useHideTestFiles();
+  const selected = path || folder || "";
   const [expanded, setExpanded] = useState(
-    () => new Set(ancestors(path || (folder ? folder + "/" : ""))),
+    () =>
+      new Set([
+        ...ancestors(path || (folder ? folder + "/" : "")),
+        ...(revealRequest ? ancestors(revealRequest.path) : []),
+      ]),
   );
-
-  const [lastPath, setLastPath] = useState(path);
-  if (lastPath !== path) {
-    setLastPath(path);
-    setExpanded(new Set([...expanded, ...ancestors(path)]));
+  const [lastSelected, setLastSelected] = useState(selected);
+  const [lastRevealRequestSeq, setLastRevealRequestSeq] = useState(revealRequest?.seq ?? 0);
+  const [revealTarget, setRevealTarget] = useState(revealRequest?.path ?? selected);
+  const [revealSeq, setRevealSeq] = useState(0);
+  if (lastSelected !== selected) {
+    setLastSelected(selected);
+    if (path) setExpanded(new Set([...expanded, ...ancestors(path)]));
+    setRevealTarget(selected);
+    setRevealSeq((n) => n + 1);
+  }
+  if (revealRequest && revealRequest.seq !== lastRevealRequestSeq) {
+    setLastRevealRequestSeq(revealRequest.seq);
+    setExpanded(new Set([...expanded, ...ancestors(revealRequest.path)]));
+    setRevealTarget(revealRequest.path);
+    setRevealSeq((n) => n + 1);
   }
   const scroll = useRef<HTMLDivElement>(null);
+  const lastRevealedSeq = useRef(-1);
   const changes = data.changes.filter((item) => !hideTests || !isTestChangedFile(item.path));
   const files = data.files.filter((file) => !hideTests || !isTestChangedFile(file));
   const tree = fileTree(files);
@@ -104,17 +122,21 @@ export function FileTree({
         depth: 0,
         folder: false,
       });
-  const index = rows.findIndex((item) => item.path === (path || folder));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal the selected row after its ancestors mount.
+  const revealIndex = rows.findIndex((item) => item.path === revealTarget);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal only on selection change or explicit reveal, never on folder toggles.
   useLayoutEffect(() => {
-    scrollToRow(scroll.current, index);
-  }, [index]);
+    if (lastRevealedSeq.current === revealSeq) return;
+    lastRevealedSeq.current = revealSeq;
+    scrollToRow(scroll.current, revealIndex);
+  }, [revealSeq, revealIndex]);
   function reveal() {
+    if (!path) return;
     if (hideTests && isTestChangedFile(path)) setHideTests(false);
     if (!byPath.has(path)) setFilesTab(true);
     if (!data.files.includes(path)) setFilesTab(false);
-    setExpanded(new Set([...expanded, ...ancestors(path)]));
-    scrollToRow(scroll.current, index);
+    setExpanded((current) => new Set([...current, ...ancestors(path)]));
+    setRevealTarget(path);
+    setRevealSeq((n) => n + 1);
   }
   const tabs = [
     {

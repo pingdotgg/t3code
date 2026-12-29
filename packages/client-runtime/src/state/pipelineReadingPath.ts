@@ -22,7 +22,7 @@ export function createDiffClient<R, E>(
   return {
     workspace: createEnvironmentQueryAtomFamily(runtime, {
       label: "diff:workspace",
-      idleTtlMs: 0,
+      idleTtlMs: 5 * 60_000,
       execute: (payload: typeof Api.WorkspaceRequest.Type) =>
         request({
           method: "POST",
@@ -33,7 +33,7 @@ export function createDiffClient<R, E>(
     }),
     document: createEnvironmentQueryAtomFamily(runtime, {
       label: "diff:document",
-      idleTtlMs: 0,
+      idleTtlMs: 5 * 60_000,
       execute: (payload: typeof Api.DocumentRequest.Type) =>
         request({
           method: "POST",
@@ -44,7 +44,7 @@ export function createDiffClient<R, E>(
     }),
     inspect: createEnvironmentQueryAtomFamily(runtime, {
       label: "diff:inspect",
-      idleTtlMs: 0,
+      idleTtlMs: 5 * 60_000,
       execute: (payload: typeof Api.InspectRequest.Type) =>
         request({
           method: "POST",
@@ -55,7 +55,7 @@ export function createDiffClient<R, E>(
     }),
     search: createEnvironmentQueryAtomFamily(runtime, {
       label: "diff:search",
-      idleTtlMs: 0,
+      idleTtlMs: 60_000,
       execute: (payload: typeof Api.SearchRequest.Type) =>
         request({
           method: "POST",
@@ -322,4 +322,139 @@ export function usageRows(
     }
     return [{ hit, kind, label: filters.directories ? hit.path : parts.slice(-depth).join("/") }];
   });
+}
+
+export interface WorkbenchTabState<T extends { readonly path: string }> {
+  readonly tabs: readonly T[];
+  readonly pinned: ReadonlySet<string>;
+  readonly active: T | null;
+}
+
+function nextActiveTab<T extends { readonly path: string }>(
+  before: readonly T[],
+  remaining: readonly T[],
+  activePath: string | null,
+): T | null {
+  if (remaining.length === 0) return null;
+  if (activePath !== null) {
+    const kept = remaining.find((tab) => tab.path === activePath);
+    if (kept) return kept;
+    const oldIndex = before.findIndex((tab) => tab.path === activePath);
+    if (oldIndex >= 0) {
+      const remainingPaths = new Set(remaining.map((tab) => tab.path));
+      for (let i = oldIndex + 1; i < before.length; i++) {
+        if (remainingPaths.has(before[i]!.path)) {
+          return remaining.find((tab) => tab.path === before[i]!.path) ?? remaining.at(-1)!;
+        }
+      }
+      for (let i = oldIndex - 1; i >= 0; i--) {
+        if (remainingPaths.has(before[i]!.path)) {
+          return remaining.find((tab) => tab.path === before[i]!.path) ?? remaining[0]!;
+        }
+      }
+    }
+  }
+  return remaining.at(-1) ?? null;
+}
+
+function prunePinned<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const open = new Set(tabs.map((tab) => tab.path));
+  const next = new Set<string>();
+  for (const path of pinned) {
+    if (open.has(path)) next.add(path);
+  }
+  return next;
+}
+
+export function closeWorkbenchTab<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+  activePath: string | null,
+  targetPath: string,
+): WorkbenchTabState<T> {
+  const remaining = tabs.filter((tab) => tab.path !== targetPath);
+  const nextPinned = new Set(pinned);
+  nextPinned.delete(targetPath);
+  return {
+    tabs: remaining,
+    pinned: nextPinned,
+    active: nextActiveTab(tabs, remaining, activePath),
+  };
+}
+
+export function closeOtherWorkbenchTabs<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+  targetPath: string,
+): WorkbenchTabState<T> {
+  const remaining = tabs.filter((tab) => tab.path === targetPath || pinned.has(tab.path));
+  const target = remaining.find((tab) => tab.path === targetPath) ?? remaining.at(-1) ?? null;
+  return { tabs: remaining, pinned: prunePinned(remaining, pinned), active: target };
+}
+
+export function closeAllWorkbenchTabs<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+  activePath: string | null,
+): WorkbenchTabState<T> {
+  const hasUnpinned = tabs.some((tab) => !pinned.has(tab.path));
+  if (!hasUnpinned) {
+    return { tabs: [], pinned: new Set(), active: null };
+  }
+  const remaining = tabs.filter((tab) => pinned.has(tab.path));
+  return {
+    tabs: remaining,
+    pinned: prunePinned(remaining, pinned),
+    active: nextActiveTab(tabs, remaining, activePath),
+  };
+}
+
+export function closeUnmodifiedWorkbenchTabs<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+  changedPaths: ReadonlySet<string>,
+  activePath: string | null,
+): WorkbenchTabState<T> {
+  const remaining = tabs.filter((tab) => pinned.has(tab.path) || changedPaths.has(tab.path));
+  return {
+    tabs: remaining,
+    pinned: prunePinned(remaining, pinned),
+    active: nextActiveTab(tabs, remaining, activePath),
+  };
+}
+
+export function closeWorkbenchTabsToSide<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+  targetPath: string,
+  side: "left" | "right",
+  activePath: string | null,
+): WorkbenchTabState<T> {
+  const index = tabs.findIndex((tab) => tab.path === targetPath);
+  if (index < 0)
+    return { tabs, pinned, active: tabs.find((tab) => tab.path === activePath) ?? null };
+  const remaining = tabs.filter(
+    (tab, i) => pinned.has(tab.path) || (side === "left" ? i >= index : i <= index),
+  );
+  return {
+    tabs: remaining,
+    pinned: prunePinned(remaining, pinned),
+    active: nextActiveTab(tabs, remaining, activePath),
+  };
+}
+
+export function togglePinWorkbenchTab<T extends { readonly path: string }>(
+  tabs: readonly T[],
+  pinned: ReadonlySet<string>,
+  targetPath: string,
+): { readonly tabs: readonly T[]; readonly pinned: ReadonlySet<string> } {
+  const nextPinned = new Set(pinned);
+  if (nextPinned.has(targetPath)) nextPinned.delete(targetPath);
+  else nextPinned.add(targetPath);
+  const pinnedTabs = tabs.filter((tab) => nextPinned.has(tab.path));
+  const unpinnedTabs = tabs.filter((tab) => !nextPinned.has(tab.path));
+  return { tabs: [...pinnedTabs, ...unpinnedTabs], pinned: nextPinned };
 }

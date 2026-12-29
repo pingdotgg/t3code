@@ -673,7 +673,7 @@ describe("mobile composer drafts", () => {
     },
   );
 
-  describe("image chips without prompt text", () => {
+  describe("image attachments stay in the strip while other files get chips", () => {
     const image = {
       id: "photo",
       type: "image" as const,
@@ -707,9 +707,9 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: "file:///notes.txt",
     };
-    const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
+    const options = { appendReference: true, skipImageReferences: true } as const;
 
-    it("adds image chips only once the prompt has text, and always chips other files", () => {
+    it("never adds image chips even when the prompt has text, and always chips other files", () => {
       const key = "environment-1:image-only-draft";
       expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(
         0,
@@ -724,9 +724,8 @@ describe("mobile composer drafts", () => {
       setComposerDraftText(textKey, "Look at ");
       const insertion = captureComposerDraftInsertion(textKey, { start: 8, end: 8 });
       expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
-      expect(getComposerDraftSnapshot(textKey).text).toBe(
-        "Look at ![photo.png](t3-context://v1/image/photo) ",
-      );
+      expect(getComposerDraftSnapshot(textKey).text).toBe("Look at ");
+      expect(getComposerDraftSnapshot(textKey).attachments).toEqual([image]);
     });
   });
 

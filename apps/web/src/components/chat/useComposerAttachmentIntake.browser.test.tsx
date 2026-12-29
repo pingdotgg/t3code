@@ -142,7 +142,6 @@ it.each(["available", "full", "duplicate"] as const)(
             pendingUserInputs: [],
             supportsQuestionAttachments: true,
             isLiteralPendingAnswer: true,
-            projectSelectionRequired: false,
             questionAttachmentTarget: question,
             attachmentTargetKey: question,
             attachmentDraftTarget: question,
@@ -239,7 +238,6 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     pendingUserInputs: [],
     supportsQuestionAttachments: false,
     isLiteralPendingAnswer: false,
-    projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
@@ -303,7 +301,6 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
@@ -364,7 +361,6 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
@@ -410,7 +406,6 @@ it("names folded pastes from the draft's current files", async () => {
     pendingUserInputs: [],
     supportsQuestionAttachments: false,
     isLiteralPendingAnswer: false,
-    projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
@@ -518,7 +513,6 @@ it("falls back to local file paths when files exceed attachment limits", async (
     pendingUserInputs: [],
     supportsQuestionAttachments: false,
     isLiteralPendingAnswer: false,
-    projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
@@ -654,7 +648,6 @@ it.each([
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
@@ -731,7 +724,6 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
@@ -767,10 +759,60 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
 
   const paste = intake.addComposerAttachments([notes("gold"), archive]);
   await fallbackStarted.promise;
-  act(() => store.removeFile(target, original.id));
+  await act(() => store.removeFile(target, original.id));
   fallback.resolve({ insertedCount: 1, failedEntries: [] });
   await act(() => paste);
 
   const files = store.getComposerDraft(target)?.files ?? [];
   expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["gold"]);
+});
+
+it("keeps pasted images out of the text box even when prompt has text, while chipping files", async () => {
+  const target = DraftId.make("intake-no-inline-image-chip");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  compression.prepare.mockReset().mockImplementation(compress);
+  const insertAttachmentReferences = vi.fn(() => true);
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: 1024 * 1024,
+        indirectUploadRoute: null,
+        promptRef: { current: "Check this screenshot " },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => store.addImages(target, [image]),
+        addComposerImagesToDraft: (images) => store.addImages(target, images),
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences,
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+
+  await act(() => intake.addComposerAttachments([pastedImage()]));
+  expect(store.getComposerDraft(target)?.images).toHaveLength(1);
+  expect(insertAttachmentReferences).not.toHaveBeenCalled();
+
+  await act(() =>
+    intake.addComposerAttachments([new File(["notes"], "notes.txt", { type: "text/plain" })]),
+  );
+  expect(insertAttachmentReferences).toHaveBeenCalledOnce();
 });
