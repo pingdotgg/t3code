@@ -42,7 +42,7 @@ export function DefaultEnvironmentSetting({
             }}
           >
             <SelectTrigger aria-label={gt`Default environment`} size="xs" className="max-w-48">
-              <SelectValue />
+              <SelectValue dir="auto" />
             </SelectTrigger>
             <SelectPopup align="end">
               {options.map(({ environmentId, label, disabled }) => (
