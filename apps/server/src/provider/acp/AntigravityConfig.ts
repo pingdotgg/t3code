@@ -171,3 +171,13 @@ export const antigravityExpandsSkillsConfigHome = (version: string | null | unde
     parsed !== undefined && compareAntigravityVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0
   );
 };
+
+// `agy` 1.5.28 added top-level `agy login --no-browser` (unified Google OAuth for personal,
+// Workspace/Team, and Enterprise accounts); `agy acp --login` stays on legacy consumer OAuth.
+const UNIFIED_LOGIN_RELEASE = [1, 5, 28] as const;
+
+/** False for an unknown version, so an unverified runtime keeps `agy acp --login`. */
+export const antigravitySupportsUnifiedLogin = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareAntigravityVersions(parsed, UNIFIED_LOGIN_RELEASE) >= 0;
+};

@@ -83,6 +83,15 @@ const removedEnvironmentKeys = new Set([
   // An inherited pipe whose owner exited makes Electron-as-Node print Crashpad errors to stderr.
   "CHROME_CRASHPAD_PIPE_NAME",
 ]);
+const ANTIGRAVITY_LEGACY_OAUTH_TOKEN = "antigravity-oauth-token";
+const ANTIGRAVITY_UNIFIED_OAUTH_TOKEN = "antigravity-oauth-token-unified";
+const ANTIGRAVITY_UNIFIED_OAUTH_MARKER = "antigravity-oauth-token-unified-session";
+const loginOverriddenEnvironmentKeys = new Set([
+  "HOME",
+  "USERPROFILE",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+]);
 
 export interface AntigravityProfile {
   readonly platform: NodeJS.Platform;
@@ -334,6 +343,143 @@ export function antigravityUsageEnvironment(
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
+
+/**
+ * `agy login --no-browser` ignores `--gemini-dir` and writes file-backed tokens under
+ * `$HOME/.gemini/antigravity-cli`. Isolate `HOME` and strip displays so it prints the unified
+ * Google URL without touching the host's `~/.gemini` or OS keyring.
+ */
+export function antigravityLoginEnvironment(
+  platform: NodeJS.Platform,
+  baseEnv: NodeJS.ProcessEnv,
+  home: string,
+  caBundlePath: string | undefined,
+) {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    const upper = key.toUpperCase();
+    if (!removedEnvironmentKeys.has(upper) && !loginOverriddenEnvironmentKeys.has(upper)) {
+      environment[key] = value;
+    }
+  }
+  return {
+    ...environment,
+    ...(caBundlePath !== undefined &&
+    baseEnv.SSL_CERT_FILE === undefined &&
+    baseEnv.SSL_CERT_DIR === undefined
+      ? { SSL_CERT_FILE: caBundlePath }
+      : {}),
+    ...miseDirectories(platform, baseEnv),
+    HOME: home,
+    USERPROFILE: home,
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
+    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    PYTHONUNBUFFERED: "1",
+    ELECTRON_RUN_AS_NODE: "1",
+  };
+}
+
+/**
+ * Copies file-backed OAuth credentials written by `agy login --no-browser` from its isolated
+ * `HOME` into the instance's `antigravity-acp` directory and removes stale opposite-format files.
+ */
+export const installAntigravityLoginTokens = Effect.fn("installAntigravityLoginTokens")(
+  function* (input: {
+    readonly loginHome: string;
+    readonly profileDirectory: string;
+    readonly platform?: NodeJS.Platform;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = input.platform ?? (yield* HostProcess.Platform);
+    const sourceDirectory = path.join(input.loginHome, ".gemini", "antigravity-cli");
+    const targetDirectory = path.join(input.profileDirectory, "antigravity-acp");
+
+    const readOptional = (filePath: string) =>
+      fs.readFileString(filePath).pipe(
+        Effect.map((contents): string | undefined => contents),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+      );
+    // Untraced: covered by installAntigravityLoginTokens.
+    const writePrivateFile = Effect.fnUntraced(function* (filePath: string, contents: string) {
+      yield* writeFileStringAtomically({ filePath, contents }).pipe(
+        Effect.provideService(HostProcess.Platform, platform),
+      );
+      if (platform !== "win32") {
+        yield* fs.chmod(filePath, 0o600);
+      }
+    });
+    const removeIfPresent = (filePath: string) =>
+      fs.remove(filePath).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
+
+    const unifiedToken = yield* readOptional(
+      path.join(sourceDirectory, ANTIGRAVITY_UNIFIED_OAUTH_TOKEN),
+    );
+    const unifiedMarker = yield* readOptional(
+      path.join(sourceDirectory, ANTIGRAVITY_UNIFIED_OAUTH_MARKER),
+    );
+    const legacyToken = yield* readOptional(
+      path.join(sourceDirectory, ANTIGRAVITY_LEGACY_OAUTH_TOKEN),
+    );
+
+    const targetUnified = path.join(targetDirectory, ANTIGRAVITY_UNIFIED_OAUTH_TOKEN);
+    const targetMarker = path.join(targetDirectory, ANTIGRAVITY_UNIFIED_OAUTH_MARKER);
+    const targetLegacy = path.join(targetDirectory, ANTIGRAVITY_LEGACY_OAUTH_TOKEN);
+
+    const validUnified =
+      unifiedToken !== undefined && unifiedToken.trim().length > 0 ? unifiedToken : undefined;
+    const validLegacy =
+      validUnified === undefined && legacyToken !== undefined && legacyToken.trim().length > 0
+        ? legacyToken
+        : undefined;
+    if (validUnified === undefined && validLegacy === undefined) {
+      return undefined;
+    }
+
+    const previousUnified = yield* readOptional(targetUnified);
+    const previousMarker = yield* readOptional(targetMarker);
+    const previousLegacy = yield* readOptional(targetLegacy);
+
+    const restoreOptional = (filePath: string, contents: string | undefined) =>
+      (contents !== undefined
+        ? writePrivateFile(filePath, contents)
+        : removeIfPresent(filePath)
+      ).pipe(Effect.ignore);
+    const restorePrevious = Effect.gen(function* () {
+      if (previousMarker !== undefined) {
+        // Restore the token before the marker so readers never observe a marker without its token.
+        yield* restoreOptional(targetUnified, previousUnified);
+        yield* restoreOptional(targetMarker, previousMarker);
+      } else {
+        // Remove the marker before restoring or removing the unified token.
+        yield* removeIfPresent(targetMarker).pipe(Effect.ignore);
+        yield* restoreOptional(targetUnified, previousUnified);
+      }
+      yield* restoreOptional(targetLegacy, previousLegacy);
+    });
+
+    return yield* Effect.gen(function* () {
+      if (validUnified !== undefined) {
+        // Write the token before the marker so readers never observe a marker without its token.
+        yield* writePrivateFile(targetUnified, validUnified);
+        yield* writePrivateFile(targetMarker, unifiedMarker ?? "");
+        yield* removeIfPresent(targetLegacy);
+        return "unified" as const;
+      }
+      if (validLegacy !== undefined) {
+        yield* writePrivateFile(targetLegacy, validLegacy);
+        // Remove the marker before the unified token so a partial cleanup never strands the marker.
+        yield* removeIfPresent(targetMarker);
+        yield* removeIfPresent(targetUnified);
+        return "legacy" as const;
+      }
+      return undefined;
+    }).pipe(Effect.onError(() => restorePrevious));
+  },
+);
 
 class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkError>()(
   "AntigravitySkillLinkError",

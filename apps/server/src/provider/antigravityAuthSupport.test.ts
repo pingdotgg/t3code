@@ -19,7 +19,9 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
   type AntigravityProfile,
+  antigravityLoginEnvironment,
   buildAntigravityAcpSpawnInput,
+  installAntigravityLoginTokens,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
@@ -158,6 +160,213 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+  });
+
+  it("isolates HOME and strips ambient credentials and displays for `agy login --no-browser`", () => {
+    const baseEnv = {
+      HOME: "/real/home",
+      home: "/alias/home",
+      USERPROFILE: "/real/profile",
+      userprofile: "/alias/profile",
+      DISPLAY: ":0",
+      WAYLAND_DISPLAY: "wayland-0",
+      PATH: "/usr/bin",
+      GEMINI_API_KEY: "ambient-key",
+      GEMINI_HOME: "/shared-gemini-home",
+      BROWSER: "open-real-browser",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+      AGY_UNIFIED_LOGIN: "0",
+      CUSTOM_SETTING: "keep-this",
+    };
+    const env = antigravityLoginEnvironment("linux", baseEnv, "/tmp/login-home", "/etc/ca.pem");
+    expect(env).toEqual({
+      PATH: "/usr/bin",
+      CUSTOM_SETTING: "keep-this",
+      AGY_UNIFIED_LOGIN: "0",
+      SSL_CERT_FILE: "/etc/ca.pem",
+      MISE_CONFIG_DIR: "/real/home/.config/mise",
+      MISE_DATA_DIR: "/real/home/.local/share/mise",
+      HOME: "/tmp/login-home",
+      USERPROFILE: "/tmp/login-home",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+      PYTHONUNBUFFERED: "1",
+      ELECTRON_RUN_AS_NODE: "1",
+    });
+  });
+});
+
+describe("installAntigravityLoginTokens", () => {
+  it.layer(NodeServices.layer)((it) => {
+    it.effect("installs unified credentials and cleans up stale legacy tokens", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const loginHome = path.join(root, "login-home");
+        const profileDirectory = path.join(root, "profile");
+        const sourceDir = path.join(loginHome, ".gemini", "antigravity-cli");
+        const targetDir = path.join(profileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(sourceDir, { recursive: true });
+        yield* fs.makeDirectory(targetDir, { recursive: true });
+        yield* fs.writeFileString(path.join(targetDir, "antigravity-oauth-token"), "stale-legacy");
+        yield* fs.writeFileString(
+          path.join(sourceDir, "antigravity-oauth-token-unified"),
+          '{"token":{"access_token":"unified"}}',
+        );
+        yield* fs.writeFileString(
+          path.join(sourceDir, "antigravity-oauth-token-unified-session"),
+          "",
+        );
+
+        const installed = yield* installAntigravityLoginTokens({ loginHome, profileDirectory });
+        expect(installed).toBe("unified");
+        expect(
+          yield* fs.readFileString(path.join(targetDir, "antigravity-oauth-token-unified")),
+        ).toBe('{"token":{"access_token":"unified"}}');
+        expect(
+          yield* fs.readFileString(path.join(targetDir, "antigravity-oauth-token-unified-session")),
+        ).toBe("");
+        expect(yield* fs.exists(path.join(targetDir, "antigravity-oauth-token"))).toBe(false);
+        if ((yield* HostProcess.Platform) !== "win32") {
+          const info = yield* fs.stat(path.join(targetDir, "antigravity-oauth-token-unified"));
+          expect(info.mode & 0o777).toBe(0o600);
+        }
+      }),
+    );
+
+    it.effect("installs legacy credentials and cleans up stale unified tokens", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const loginHome = path.join(root, "login-home");
+        const profileDirectory = path.join(root, "profile");
+        const sourceDir = path.join(loginHome, ".gemini", "antigravity-cli");
+        const targetDir = path.join(profileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(sourceDir, { recursive: true });
+        yield* fs.makeDirectory(targetDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(targetDir, "antigravity-oauth-token-unified"),
+          "stale-unified",
+        );
+        yield* fs.writeFileString(
+          path.join(targetDir, "antigravity-oauth-token-unified-session"),
+          "",
+        );
+        yield* fs.writeFileString(
+          path.join(sourceDir, "antigravity-oauth-token"),
+          '{"token":{"access_token":"legacy"}}',
+        );
+
+        const installed = yield* installAntigravityLoginTokens({ loginHome, profileDirectory });
+        expect(installed).toBe("legacy");
+        expect(yield* fs.readFileString(path.join(targetDir, "antigravity-oauth-token"))).toBe(
+          '{"token":{"access_token":"legacy"}}',
+        );
+        expect(yield* fs.exists(path.join(targetDir, "antigravity-oauth-token-unified"))).toBe(
+          false,
+        );
+        expect(
+          yield* fs.exists(path.join(targetDir, "antigravity-oauth-token-unified-session")),
+        ).toBe(false);
+      }),
+    );
+
+    it.effect("returns undefined without touching existing profile tokens when none exist", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const loginHome = path.join(root, "login-home");
+        const profileDirectory = path.join(root, "profile");
+        const sourceDir = path.join(loginHome, ".gemini", "antigravity-cli");
+        const targetDir = path.join(profileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(sourceDir, { recursive: true });
+        yield* fs.makeDirectory(targetDir, { recursive: true });
+        yield* fs.writeFileString(path.join(sourceDir, "antigravity-oauth-token-unified"), "   ");
+        yield* fs.writeFileString(path.join(targetDir, "antigravity-oauth-token"), "keep-me");
+
+        const installed = yield* installAntigravityLoginTokens({ loginHome, profileDirectory });
+        expect(installed).toBeUndefined();
+        expect(yield* fs.readFileString(path.join(targetDir, "antigravity-oauth-token"))).toBe(
+          "keep-me",
+        );
+      }),
+    );
+
+    it.effect("restores previous credentials when token installation fails partway", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const loginHome = path.join(root, "login-home");
+        const profileDirectory = path.join(root, "profile");
+        const sourceDir = path.join(loginHome, ".gemini", "antigravity-cli");
+        const targetDir = path.join(profileDirectory, "antigravity-acp");
+        const sourceUnified = path.join(sourceDir, "antigravity-oauth-token-unified");
+        const sourceMarker = path.join(sourceDir, "antigravity-oauth-token-unified-session");
+        const sourceLegacy = path.join(sourceDir, "antigravity-oauth-token");
+        const targetUnified = path.join(targetDir, "antigravity-oauth-token-unified");
+        const targetMarker = path.join(targetDir, "antigravity-oauth-token-unified-session");
+        const targetLegacy = path.join(targetDir, "antigravity-oauth-token");
+        yield* fs.makeDirectory(sourceDir, { recursive: true });
+        yield* fs.makeDirectory(targetDir, { recursive: true });
+
+        const denyRemove = (target: string): FileSystem.FileSystem => {
+          let failOnce = true;
+          return {
+            ...fs,
+            remove: (filePath, options) => {
+              if (filePath === target && failOnce) {
+                failOnce = false;
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "remove",
+                  }),
+                );
+              }
+              return fs.remove(filePath, options);
+            },
+          };
+        };
+
+        // Unified install failing while removing the old legacy token restores legacy only.
+        yield* fs.writeFileString(targetLegacy, "previous-legacy");
+        yield* fs.writeFileString(sourceUnified, '{"token":{"access_token":"new-unified"}}');
+        yield* fs.writeFileString(sourceMarker, "");
+        const unifiedResult = yield* Effect.result(
+          installAntigravityLoginTokens({ loginHome, profileDirectory }).pipe(
+            Effect.provideService(FileSystem.FileSystem, denyRemove(targetLegacy)),
+          ),
+        );
+        expect(Result.isFailure(unifiedResult)).toBe(true);
+        expect(yield* fs.readFileString(targetLegacy)).toBe("previous-legacy");
+        expect(yield* fs.exists(targetUnified)).toBe(false);
+        expect(yield* fs.exists(targetMarker)).toBe(false);
+
+        // Legacy install failing while removing the old unified token restores unified token + marker.
+        yield* fs.remove(targetLegacy);
+        yield* fs.remove(sourceUnified);
+        yield* fs.remove(sourceMarker);
+        yield* fs.writeFileString(targetUnified, "previous-unified");
+        yield* fs.writeFileString(targetMarker, "");
+        yield* fs.writeFileString(sourceLegacy, '{"token":{"access_token":"new-legacy"}}');
+        const legacyResult = yield* Effect.result(
+          installAntigravityLoginTokens({ loginHome, profileDirectory }).pipe(
+            Effect.provideService(FileSystem.FileSystem, denyRemove(targetUnified)),
+          ),
+        );
+        expect(Result.isFailure(legacyResult)).toBe(true);
+        expect(yield* fs.readFileString(targetUnified)).toBe("previous-unified");
+        expect(yield* fs.readFileString(targetMarker)).toBe("");
+        expect(yield* fs.exists(targetLegacy)).toBe(false);
+      }),
+    );
   });
 });
 

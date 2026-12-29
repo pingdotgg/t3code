@@ -13,6 +13,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { antigravitySupportsUnifiedLogin } from "./AntigravityConfig.ts";
 import {
   applyAntigravityAcpModelSelection,
   antigravityAuthMethodId,
@@ -68,6 +69,19 @@ describe("antigravityServesT3Code", () => {
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
+  });
+});
+
+describe("antigravitySupportsUnifiedLogin", () => {
+  it.each([
+    ["1.5.27", false],
+    ["1.5.28", true],
+    ["1.6.1", true],
+    ["unknown", false],
+    [null, false],
+    [undefined, false],
+  ] as const)("%s → %s", (version, supported) => {
+    expect(antigravitySupportsUnifiedLogin(version)).toBe(supported);
   });
 });
 
