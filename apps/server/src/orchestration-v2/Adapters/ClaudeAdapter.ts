@@ -7276,6 +7276,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 ) {
   // Only keep a digest. Commands, URLs and environment values can contain credentials.
   const stalledMcpServers = new Map<string, number>();
+  // Claude reports a plugin's remote server the user never set up like one whose sign-in ran
+  // out, and its saved sign-ins are in the Keychain on macOS. Only one seen working is reported.
+  const connectedPluginServers = new Set<string>();
   const startupKey = (
     options: ClaudeAgentSdkQueryOptions,
     program: string | undefined,
@@ -11261,14 +11264,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 )
                   stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
               }
-              if (status.status === "connected")
+              if (status.status === "connected") {
+                if (status.source === "plugin") connectedPluginServers.add(status.name);
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
                   adapterOptions.instanceId,
                   status.name,
                   null,
                 );
+              }
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
+              if (
+                status.source === "plugin" &&
+                status.config !== undefined &&
+                "url" in status.config &&
+                !connectedPluginServers.has(status.name)
+              )
+                continue;
               const threadId = context.input.threadId;
               const signIn =
                 status.status === "needs-auth" ||
@@ -17695,6 +17707,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   if (message.type === "system" && message.subtype === "init") {
                     for (const server of message.mcp_servers ?? []) {
                       if (server.status === "connected") {
+                        if (server.name.startsWith("plugin:"))
+                          connectedPluginServers.add(server.name);
                         if (stalledMcpServers.size && queryOptions.mcpServers?.[server.name])
                           stalledMcpServers.delete(startupKey(queryOptions, program, server.name));
                         yield* mcpSessions.reportStartup(

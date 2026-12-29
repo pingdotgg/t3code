@@ -6513,6 +6513,49 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
+        // A plugin's remote server is reported only after it was seen working
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const plugin = (
+              name: string,
+              status: "needs-auth" | "failed" | "connected",
+              config: { type: "http"; url: string } | { type: "stdio"; command: string } = {
+                type: "http",
+                url: "https://mcp.example.com/mcp",
+              },
+            ) => ({ name: `plugin:design:${name}`, status, source: "plugin", config });
+            let statuses = [
+              plugin("never", "needs-auth"),
+              plugin("no-address", "failed", { type: "http", url: "" }),
+              plugin("local", "failed", { type: "stdio", command: "npx" }),
+              plugin("used", "connected"),
+            ];
+            const h = yield* makeClaudeHarness({
+              query: { mcp: { mcpServerStatus: Effect.sync(() => statuses) } },
+            });
+            const failuresAfterTurn = Effect.fn(function* () {
+              yield* h.startTurn("Plan the sprint", {
+                runtimePolicy: {
+                  environment: { RUN: Redacted.make(String(h.claude.processCount())) },
+                },
+              });
+              yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
+              yield* h.finishTurn("Planned");
+              return (yield* sessions.startupFailures).map(({ name, signIn }) => [
+                name,
+                signIn !== undefined,
+              ]);
+            });
+            assert.deepEqual(yield* failuresAfterTurn(), [["plugin:design:local", false]]);
+            statuses = [plugin("never", "needs-auth"), plugin("used", "needs-auth")];
+            assert.deepEqual(yield* failuresAfterTurn(), [
+              ["plugin:design:local", false],
+              ["plugin:design:used", true],
+            ]);
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
         // Gateway sign-in vs generic MCP startup failure
         yield* Effect.scoped(
           Effect.gen(function* () {
