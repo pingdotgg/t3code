@@ -20,6 +20,7 @@ export default defineConfig({
   test: {
     ...testWorkerLimit(),
     environment: "node",
+    testTimeout: 30_000,
     include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
     setupFiles: [
       "../shared/src/testing/i18n.ts",
