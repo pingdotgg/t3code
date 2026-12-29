@@ -6,6 +6,7 @@ import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptS
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  type PullRequestWatchChange,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -757,6 +758,40 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(read(26, [lint, passed, required("merge-gate", "success")]), [
       { kind: "checks-passed", count: 3, required: true },
     ]);
+  });
+
+  // regression: #68674 CI that started after the wake finished without another one
+  it.each([true, false])("wakes again when late CI finishes (CI required: %s)", (required) => {
+    const missing = (name: string): PullRequestCheck => ({
+      name,
+      status: "pending",
+      description: null,
+      url: null,
+      required: true,
+      unreported: true,
+    });
+    const gate = missing("merge-gate");
+    const ci = (status: PullRequestCheck["status"]) => ({ ...check("ci", status), required });
+    const wakes: Array<readonly [number, PullRequestWatchChange]> = [];
+    let state = watch();
+    for (let minute = 0; minute <= 120; minute += 2) {
+      const checks =
+        minute < 18
+          ? required
+            ? [missing("ci"), gate]
+            : [gate]
+          : [ci(minute < 26 ? "pending" : "success"), gate];
+      const now = Date.parse(STARTED) + minute * 60_000;
+      const report = evaluate(state, detail({ checks }), noRemarks, now);
+      wakes.push(...report.changes.map((change) => [minute, change] as const));
+      state = report.next;
+    }
+    const news = { kind: "checks-unreported", failing: [] } as const;
+    assert.deepEqual(wakes, [
+      [16, { ...news, reported: 0, unreported: required ? ["ci", "merge-gate"] : ["merge-gate"] }],
+      [32, { ...news, reported: 1, unreported: ["merge-gate"] }],
+    ]);
+    assert.isFalse(state.checksPending);
   });
 
   // regression: #32276 a pending read on the same head forgot the pass already told

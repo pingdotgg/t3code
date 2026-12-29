@@ -426,19 +426,28 @@ export function evaluatePullRequestWatch(
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     const running = unfinished.some((check) => check.status === "pending" && !check.unreported);
-    const unreported = unfinished.filter((check) => check.unreported).map((check) => check.name);
+    const unreported = running
+      ? []
+      : unfinished.filter((check) => check.unreported).map((check) => check.name);
     const reported = checks.length - unreported.length;
-    // A rerun of a failed check is news again once it finishes.
-    if (unreportedChecks.length > 0 && failedBefore.some((name) => !failedChecks.includes(name))) {
+    // A rerun of a failed check, or the first check to report after a wake that found none, is news
+    // again once it finishes.
+    if (
+      unreportedChecks.length > 0 &&
+      ((checksQuiet?.reported === 0 && reported > 0) ||
+        failedBefore.some((name) => !failedChecks.includes(name)))
+    ) {
       unreportedChecks = [];
     }
-    if (
-      running ||
-      awaitingApproval.length > 0 ||
-      unreported.every((name) => unreportedChecks.includes(name))
-    ) {
+    let waiting = false;
+    if (running || awaitingApproval.length > 0 || unreported.length === 0) {
       checksQuiet = undefined;
-    } else {
+    } else if (
+      // Fewer missing than told means one has since reported and finished, which is news.
+      unreported.length !== unreportedChecks.length ||
+      !unreported.every((name) => unreportedChecks.includes(name))
+    ) {
+      waiting = true;
       if (checksQuiet?.reported !== reported) {
         checksQuiet = { since: DateTime.formatIso(DateTime.makeUnsafe(now)), reported };
       }
@@ -446,14 +455,13 @@ export function evaluatePullRequestWatch(
       if (!unread && now - Date.parse(checksQuiet.since) >= wait) {
         changes.push({ kind: "checks-unreported", reported, failing: failed, unreported });
         unreportedChecks = unreported;
-        checksQuiet = undefined;
+        waiting = false;
+        if (reported > 0) checksQuiet = undefined;
       }
     }
     // An unfinished baseline read keeps the seed for the next one.
     checksPending =
-      running ||
-      checksQuiet !== undefined ||
-      (checksBaseline && unread && watch.checksPending === true);
+      running || waiting || (checksBaseline && unread && watch.checksPending === true);
   }
 
   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;

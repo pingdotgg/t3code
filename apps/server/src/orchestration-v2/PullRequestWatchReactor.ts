@@ -901,9 +901,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const running = detail.checks.some((check) => check.status === "pending");
+    const firstPending = detail.checks.find((check) => check.status === "pending");
+    const running = firstPending !== undefined;
     const onlyUnreported =
-      running && detail.checks.every((check) => check.status !== "pending" || check.unreported);
+      firstPending?.unreported === true &&
+      detail.checks.every((check) => check.status !== "pending" || check.unreported);
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
