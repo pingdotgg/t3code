@@ -130,6 +130,8 @@ export function openNewChatOnProject(
     readonly prompt?: string;
   },
 ): void {
+  // Every caller waited for the server, and the user may have opened another screen since.
+  if (!navigation.isFocused()) return;
   const applyPrompt = () => {
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
