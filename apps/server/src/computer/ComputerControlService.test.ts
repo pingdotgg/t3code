@@ -1144,6 +1144,25 @@ describe("ComputerControlService with a fake driver", () => {
         concurrency: 2,
       });
       expect(t.names()).toEqual(["type_text", "type_text"]);
+
+      const submit = { app: "Notes", batchId: "d", actions: [{ ...type, submit: true }] };
+      const failing = yield* start([window("1", "Notes", 10, { focused: true })], {
+        reply: (name) => (name === "press_key" ? { isError: true, text: "No focus." } : undefined),
+      });
+      const unsent = yield* failing.service.act(failing.caller, submit);
+      expect(unsent).toMatchObject({ ok: false, completedCount: 0 });
+      expect(unsent.error).toContain("already typed");
+      // The window the batch closed is gone by the time it is retried.
+      failing.world.windows = [];
+      expect(yield* failing.service.act(failing.caller, submit)).toMatchObject({
+        ok: false,
+        replayedFromBatchId: true,
+      });
+      expect(failing.names()).toEqual(["type_text", "press_key"]);
+      yield* failing.service.control({ action: "take" });
+      expect((yield* failing.service.act(failing.caller, submit).pipe(Effect.flip)).code).toBe(
+        "control-interrupted",
+      );
     }).pipe(Effect.provide(layerDriver)),
   );
 

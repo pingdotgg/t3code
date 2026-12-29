@@ -1460,7 +1460,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     });
   const idempotencyCache = new Map<
     string,
-    { readonly request: ReadonlyArray<unknown>; readonly output: ComputerActOutput }
+    {
+      /** The target as asked for: its window may be gone when the batch is retried. */
+      readonly request: ReadonlyArray<unknown>;
+      readonly output: ComputerActOutput;
+    }
   >();
   const windowSnapshotDims = new Map<
     string,
@@ -3166,6 +3170,33 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       yield* assertRemoteAllowed(caller);
       yield* ensureControlOrRequestResume(caller, options.app);
 
+      const cacheKey =
+        options.batchId !== undefined ? `${leaseOwnerOf(caller)}:${options.batchId}` : undefined;
+      const request = [
+        options.app?.trim().toLowerCase(),
+        options.windowId?.trim(),
+        options.dispatch,
+        options.actions,
+      ] as const;
+      const replayed = Effect.gen(function* () {
+        yield* assertRemoteAllowed(caller);
+        yield* assertAgentMayOperate(caller);
+        const cached = cacheKey !== undefined ? idempotencyCache.get(cacheKey) : undefined;
+        if (cached === undefined) return undefined;
+        if (!Equal.equals(cached.request, request)) {
+          return yield* new ComputerControlError({
+            code: "invalid-input",
+            detail: `batchId '${options.batchId}' already ran other actions, so nothing was done. Use a new batchId for these.`,
+          });
+        }
+        return { ...cached.output, replayedFromBatchId: true };
+      });
+      // Before the target, which the batch itself may have closed.
+      if (cacheKey !== undefined) {
+        const replay = yield* actMutex.withPermits(1)(replayed);
+        if (replay !== undefined) return replay;
+      }
+
       const resolved = yield* resolveTargetForAgent(options.app, options.windowId);
       const win = resolved.kind === "window" ? resolved.window : undefined;
       if (win !== undefined && win.pid === undefined) {
@@ -3261,31 +3292,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
       return yield* actMutex.withPermits(1)(
         Effect.gen(function* () {
-          yield* assertRemoteAllowed(caller);
-          yield* assertAgentMayOperate(caller);
-
-          const cacheKey =
-            options.batchId !== undefined
-              ? `${leaseOwnerOf(caller)}:${options.batchId}`
-              : undefined;
-          const request = [
-            targetName,
-            options.windowId ?? null,
-            deliveryMode,
-            options.actions,
-          ] as const;
-          if (cacheKey !== undefined) {
-            const cached = idempotencyCache.get(cacheKey);
-            if (cached !== undefined) {
-              if (!Equal.equals(cached.request, request)) {
-                return yield* new ComputerControlError({
-                  code: "invalid-input",
-                  detail: `batchId '${options.batchId}' already ran other actions, so nothing was done. Use a new batchId for these.`,
-                });
-              }
-              return { ...cached.output, replayedFromBatchId: true };
-            }
-          }
+          const replay = yield* replayed;
+          if (replay !== undefined) return replay;
 
           activeRunId = caller.runId;
           yield* updateControl(
@@ -3654,11 +3662,15 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             // The macOS driver waits up to 300 ms after each input to report new windows; only the
             // batch's last action needs that. Linux and Windows drivers reject the argument.
             const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
+            let typedText = false;
             const settle = i < actions.length - 1 ? noWait : {};
             const stepResult = yield* withDriverClient(
               async (client, signal) => {
                 // Return says nothing about whether the text before it arrived.
                 const submitted = async (text: CuaSdk.ToolResult) => {
+                  typedText = true;
+                  const liveErr = await verifyLiveWithinClient(client, signal);
+                  if (liveErr !== null) return { isError: true, text: liveErr, images: [] };
                   const pressed = await client.callTool("press_key", {
                     target: targetPayload,
                     key: "Return",
@@ -3718,12 +3730,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                           })
                         : undefined;
                     if (replaced !== undefined && !replaced.isError) {
-                      if (!action.submit) return replaced;
-                      const afterSetErr = await verifyLiveWithinClient(client, signal);
-                      if (afterSetErr !== null) {
-                        return { isError: true, text: afterSetErr, images: [] };
-                      }
-                      return submitted(replaced);
+                      return action.submit === true ? submitted(replaced) : replaced;
                     }
                     if (resolvedRefPayload !== undefined && linuxToken === undefined) {
                       const focusClick = await client.callTool("click", {
@@ -3762,14 +3769,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                             text: action.text,
                             delivery_mode: deliveryMode,
                           });
-                    if (!typed.isError && action.submit) {
-                      const afterTypeErr = await verifyLiveWithinClient(client, signal);
-                      if (afterTypeErr !== null) {
-                        return { isError: true, text: afterTypeErr, images: [] };
-                      }
-                      return submitted(typed);
-                    }
-                    return typed;
+                    return !typed.isError && action.submit === true ? submitted(typed) : typed;
                   }
                   case "set":
                     return client.callTool("set_value", {
@@ -3810,6 +3810,14 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               () => checkAgentMayOperateSync(caller, startGen),
             ).pipe(Effect.result);
 
+            const toolErr =
+              stepResult._tag === "Success" ? extractToolResultError(stepResult.success) : null;
+            if (typedText && (stepResult._tag === "Failure" || toolErr !== null)) {
+              failedIndex = i;
+              mayStillLand = true;
+              errorDetail = `The text was already typed, but pressing Return after it failed (${toolErr ?? (stepResult._tag === "Failure" ? stepResult.failure.detail : "")}). Don't type it again. Take a computer_snapshot, then press only Return if it is still needed.`;
+              break;
+            }
             if (stepResult._tag === "Failure") {
               failedIndex = i;
               mayStillLand = stepResult.failure.code === "timeout";
@@ -3818,7 +3826,6 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                 : stepResult.failure.detail;
               break;
             }
-            const toolErr = extractToolResultError(stepResult.success);
             if (toolErr !== null) {
               failedIndex = i;
               errorDetail = toolErr;
