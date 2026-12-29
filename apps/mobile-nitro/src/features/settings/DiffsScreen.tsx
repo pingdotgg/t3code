@@ -32,11 +32,13 @@ export function DiffsScreen() {
     <SettingsPage>
       <GroupedSection>
         <ToggleRow
+          icon="text.word.spacing"
           title={m(msg("Ignore whitespace"))}
           value={preferences.diffIgnoreWhitespace}
           onChange={(diffIgnoreWhitespace) => void savePreferences({ diffIgnoreWhitespace })}
         />
         <ToggleRow
+          icon="arrow.down.right.and.arrow.up.left"
           title={m(msg("Collapse files"))}
           value={preferences.diffFilesCollapsed}
           onChange={(diffFilesCollapsed) => void savePreferences({ diffFilesCollapsed })}
