@@ -5772,7 +5772,7 @@
   "14ea8ab4aea36766": [["count", "plural", { "one": [["count"], " kontroll väntar på åtgärd"], "other": [["count"], " kontroller väntar på åtgärd"] }]],
   "1e4cf3ff5b623253": [["pending"], " av ", ["total"], " körs"],
   "6ec90227c1607200": "Alla kontroller godkända",
-  "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
+  "60da053abc3c4c8d": [["passed"], " av ", ["total"], " ", ["passed", "plural", { "one": "godkänd", "other": "godkända" }]],
   "9c002f3e347e2deb": "Kontrolldetaljerna är inaktuella. Uppdatera pull requesten för att uppdatera dem.",
   "0b74a6dd72e244e7": "Läser in kontroller…",
   "5c8f142514066aa3": "Utan skrivbehörighet syns ditt godkännande, men det räknas inte till de obligatoriska granskningarna.",

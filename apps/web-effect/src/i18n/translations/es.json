@@ -6017,7 +6017,7 @@
   "14ea8ab4aea36766": [["count", "plural", { "one": [["count"], " comprobación esperando una acción"], "other": [["count"], " comprobaciones esperando una acción"] }]],
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " en curso"],
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
-  "60da053abc3c4c8d": [["passed"], " de ", ["total"], " superadas"],
+  "60da053abc3c4c8d": [["passed"], " de ", ["total"], " ", ["passed", "plural", { "one": "superada", "other": "superadas" }]],
   "9c002f3e347e2deb": "Los detalles de las comprobaciones están desactualizados. Actualiza la pull request para ponerlos al día.",
   "0b74a6dd72e244e7": "Cargando comprobaciones…",
   "5c8f142514066aa3": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
