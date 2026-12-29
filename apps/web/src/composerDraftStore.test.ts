@@ -94,11 +94,19 @@ import {
   addPreparingComposerImages,
   getPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
-import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { buildMessageContext, terminalContextReference } from "./lib/composerContextRecords";
+import {
+  formatInlineContextReference,
+  insertInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  buildMessageContext,
+  fileContextReference,
+  terminalContextReference,
+} from "./lib/composerContextRecords";
 import {
   environmentContextRecord,
   threadContextRecord,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
@@ -714,6 +722,7 @@ describe("composerDraftStore context persistence", () => {
       sizeBytes: 1,
       dataUrl: "data:image/png;base64,AA==",
     };
+    const savedFile = { id: "report", attachmentId: "uploaded-report" };
     let sharedStorage: ReturnType<typeof createMemoryStorage>;
 
     beforeEach(() => {
@@ -733,12 +742,18 @@ describe("composerDraftStore context persistence", () => {
       return (await import("./composerDraftStore")).useComposerDraftStore;
     };
     const savedDraft = () => readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)];
-    const saveFirstImage = async (uploader: DraftActions) => {
+    const saveFirstAttachments = async (uploader: DraftActions) => {
       uploader.setPrompt(threadRef, "uploader draft");
       uploader.addImages(threadRef, hydrateImagesFromPersisted([image]));
       await uploader.syncPersistedAttachments(threadRef, [image]);
+      uploader.addFiles(threadRef, [makeFile(savedFile.id)]);
+      uploader.setFileUpload(threadRef, savedFile.id, TEST_ENVIRONMENT_ID, savedFile.attachmentId);
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      expect(savedDraft()).toMatchObject({
+        prompt: "uploader draft",
+        attachments: [image],
+        files: [savedFile],
+      });
     };
     /** Both tabs load what `seed` saved. */
     const openTabs = async (seed: (uploader: DraftActions) => void) => {
@@ -750,42 +765,45 @@ describe("composerDraftStore context persistence", () => {
     };
     const openEditorBeforeUpload = async (seed: (uploader: DraftActions) => void) => {
       const { uploader, editor } = await openTabs(seed);
-      await saveFirstImage(uploader);
+      await saveFirstAttachments(uploader);
       return editor;
     };
     const seedText = (uploader: DraftActions) => uploader.setPrompt(threadRef, "draft");
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
-    it("keeps uploaded files added or removed in another tab when editing text", async () => {
-      const { uploader, editor } = await openTabs(seedText);
-      uploader.addFiles(threadRef, [makeFile("file-1")], { appendReference: true });
-      uploader.setFileUpload(threadRef, "file-1", TEST_ENVIRONMENT_ID, "pending-report-pdf");
-      await vi.advanceTimersByTimeAsync(300);
-      editor.setPrompt(threadRef, "review this report");
-      await vi.advanceTimersByTimeAsync(300);
-      const reopened = await openStore();
-      const key = scopedThreadKey(threadRef);
-      const draft = reopened.getState().draftsByThreadKey[key]!;
-      expect(draft).toMatchObject({
-        prompt: expect.stringContaining("review this report [report.pdf]"),
-        files: [{ uploadedAttachmentId: "pending-report-pdf" }],
-      });
-      uploader.removeFile(threadRef, "file-1");
-      await vi.advanceTimersByTimeAsync(300);
-      reopened.getState().setPrompt(threadRef, draft.prompt.replace("this", "the"));
-      await vi.advanceTimersByTimeAsync(300);
-      expect((await openStore()).getState().draftsByThreadKey[key]).toMatchObject({
-        prompt: "review the report",
-        files: [],
-      });
-    });
-
-    it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
+    it("keeps the first image and file the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
+      expect(savedDraft()).toMatchObject({
+        prompt: "edited draft",
+        attachments: [image],
+        files: [savedFile],
+      });
+    });
+
+    it("drops an image and file the other tab removed, with their chips, when this tab edits the prompt", async () => {
+      const { uploader } = await openTabs(seedText);
+      await saveFirstAttachments(uploader);
+      const chips = [
+        formatInlineContextReference({
+          kind: "image",
+          contextId: toKindScopedComposerContextId("image", image.id),
+          label: image.name,
+        }),
+        formatInlineContextReference(fileContextReference(makeFile(savedFile.id))),
+      ].join(" ");
+      uploader.setPrompt(threadRef, `draft ${chips} end`);
+      await vi.advanceTimersByTimeAsync(300);
+      const editor = (await openStore()).getState();
+      uploader.removeImage(threadRef, image.id);
+      uploader.removeFile(threadRef, savedFile.id);
+      await vi.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, `edited draft ${chips} end`);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toMatchObject({ prompt: "edited draft end", attachments: [] });
+      expect(savedDraft()?.files).toBeUndefined();
     });
 
     it.each([
@@ -793,7 +811,7 @@ describe("composerDraftStore context persistence", () => {
       ["no saved draft", () => {}, "follow-up"],
       ["only a runtime mode saved", seedSettings, "follow-up"],
     ])(
-      "does not give the other tab's image to a follow-up typed right after a send: %s",
+      "does not give the other tab's attachments to a follow-up typed right after a send: %s",
       async (_name, seed, followUp) => {
         const editor = await openEditorBeforeUpload(seed);
         editor.setPrompt(threadRef, "sent message");
@@ -801,6 +819,7 @@ describe("composerDraftStore context persistence", () => {
         editor.setPrompt(threadRef, followUp);
         await vi.advanceTimersByTimeAsync(300);
         expect(savedDraft()).toMatchObject({ prompt: followUp, attachments: [] });
+        expect(savedDraft()?.files).toBeUndefined();
       },
     );
 
@@ -808,13 +827,13 @@ describe("composerDraftStore context persistence", () => {
       ["during", false],
       ["after", true],
     ])(
-      "does not give an image saved while a message uploads to a follow-up typed %s the upload",
+      "does not give attachments saved while a message uploads to a follow-up typed %s the upload",
       async (_name, finishUpload) => {
         const { uploader, editor } = await openTabs(seedText);
         const upload = Promise.withResolvers<void>();
         editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
         await vi.advanceTimersByTimeAsync(300);
-        await saveFirstImage(uploader);
+        await saveFirstAttachments(uploader);
         if (finishUpload) {
           upload.resolve();
           await upload.promise;
@@ -822,10 +841,11 @@ describe("composerDraftStore context persistence", () => {
         editor.setPrompt(threadRef, "follow-up");
         await vi.advanceTimersByTimeAsync(300);
         expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
+        expect(savedDraft()?.files).toBeUndefined();
       },
     );
 
-    it("does not give the other tab's image to a follow-up typed after an upload finishes", async () => {
+    it("does not give the other tab's attachments to a follow-up typed after an upload finishes", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       const upload = Promise.withResolvers<void>();
       editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
@@ -835,11 +855,12 @@ describe("composerDraftStore context persistence", () => {
       editor.setPrompt(threadRef, "follow-up");
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
+      expect(savedDraft()?.files).toBeUndefined();
     });
 
     it("keeps the other tab's image when a discarded draft is restored before it is saved", async () => {
       const { uploader, editor, editorStore } = await openTabs(seedText);
-      await saveFirstImage(uploader);
+      await saveFirstAttachments(uploader);
       const key = scopedThreadKey(threadRef);
       const discarded = editorStore.getState().draftsByThreadKey[key]!;
       editor.clearComposerContent(threadRef);
