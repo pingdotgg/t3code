@@ -56,7 +56,13 @@ describe("fallbackTextGenerationModelSelection", () => {
         providerInstances,
         (instanceId, _driver, model) =>
           instanceId === "opencode" && !model.startsWith("opencode-go/"),
-        { defaultModelSelection: threadDefault },
+        {
+          defaultModelSelection: threadDefault,
+          // Hidden from the picker is not unusable.
+          providerModelPreferences: {
+            [threadDefault.instanceId]: { hiddenModels: ["opencode/big-pickle"], modelOrder: [] },
+          },
+        },
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
   });
@@ -96,8 +102,10 @@ describe("fallbackTextGenerationModelSelection", () => {
     const hidden = ["claude-haiku-5-5"];
     expect(withoutCodex([], hidden)).toEqual({ instanceId: claude, model: "custom-a" });
     expect(withoutCodex(["custom-a"], hidden)).toEqual({ instanceId: claude, model: "custom-b" });
-    // The hidden model is never sent to the gateway, so the next provider serves.
-    expect(withoutCodex(["custom-a", "custom-b"], hidden)?.instanceId).toBe("cursor");
+    expect(withoutCodex(["custom-a", "custom-b"], hidden)).toEqual({
+      instanceId: claude,
+      model: "claude-haiku-5-5",
+    });
     expect(withoutCodex([], [])).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
   });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".

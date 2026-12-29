@@ -89,25 +89,27 @@ export function fallbackTextGenerationModelSelection(
     if (instance && instance.driver !== driver) return [];
     const config = instance?.config as { customModels?: unknown } | undefined;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
+    if (!Array.isArray(config?.customModels) || config.customModels.length === 0) {
+      return [driverDefault];
+    }
+    const onThreadDefault = threadDefault?.instanceId === instanceId;
     const defaultHidden =
       options?.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(
         driverDefault.model,
       ) === true;
-    if (threadDefault?.instanceId !== instanceId && !defaultHidden) return [driverDefault];
-    const customModels = readCustomModelEntries(config?.customModels).map((entry) => entry.slug);
+    if (!onThreadDefault && !defaultHidden) return [driverDefault];
+    const customModels = readCustomModelEntries(config.customModels).map((entry) => entry.slug);
     const preferred =
-      threadDefault?.instanceId === instanceId && customModels.includes(threadDefault.model)
-        ? [threadDefault]
-        : [];
-    // A hidden built-in default is how a gateway that does not serve it is set up: its own models stand in.
-    if (!defaultHidden || customModels.length === 0 || customModels.includes(driverDefault.model)) {
-      return [...preferred, driverDefault];
-    }
+      onThreadDefault && customModels.includes(threadDefault.model) ? [threadDefault] : [];
+    if (!defaultHidden) return [...preferred, driverDefault];
+    // A hidden built-in default is how a gateway that does not serve it is set up, so its own
+    // models go first. Hidden does not mean broken: the built-in still serves when they cannot.
     return [
       ...preferred,
       ...customModels
-        .filter((model) => model !== preferred[0]?.model)
+        .filter((model) => model !== preferred[0]?.model && model !== driverDefault.model)
         .map((model) => ({ instanceId, model })),
+      driverDefault,
     ];
   };
   const candidates = [
