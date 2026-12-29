@@ -1285,6 +1285,15 @@ it.effect(
         expect(afterTransientListFailure?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
           100,
         );
+        // An errored snapshot may omit unread accounts, so hubPoolResetAt must return null.
+        expect(
+          UsageLimitSources.hubPoolResetAt(
+            [afterTransientListFailure!],
+            ProviderDriverKind.make("claudeAgent"),
+            null,
+            NOW,
+          ),
+        ).toBeNull();
 
         // If the post-redemption auth-files refresh itself fails, keep cooling healthy siblings
         // while still excluding the redeemed account and exposing the hub error.

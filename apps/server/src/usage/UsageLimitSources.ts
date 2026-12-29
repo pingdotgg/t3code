@@ -481,6 +481,8 @@ export function hubPoolResetAt(
   model: string | null,
   now: number,
 ): string | null {
+  // A source with an active read error may omit unread or newly added accounts, so refill is unknown.
+  if (sources.some((source) => source.error !== undefined)) return null;
   let earliest: number | null = null;
   const routes = hubRoutes(sources, driver, model);
   for (const account of sources.flatMap((source) => source.accounts).filter(routes)) {
