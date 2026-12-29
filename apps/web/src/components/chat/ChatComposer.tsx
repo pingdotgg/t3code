@@ -601,6 +601,7 @@ export interface ChatComposerProps {
   settings: UnifiedSettings;
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: (eventTarget: EventTarget | null) => ShortcutMatchContext;
+  isPasteAsTextShortcutTaken: () => boolean;
   terminalOpen: boolean;
   gitCwd: string | null;
   pullRequestProjectId: ProjectId | null;
@@ -812,6 +813,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     settings,
     keybindings,
     getShortcutContext,
+    isPasteAsTextShortcutTaken,
     terminalOpen,
     gitCwd,
     pullRequestProjectId,
@@ -3987,6 +3989,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertAttachmentReferences,
       createLocalFileFallbackPathResolver,
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
+      isPasteAsTextShortcutTaken,
     });
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {

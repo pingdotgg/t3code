@@ -146,6 +146,8 @@ export function useComposerAttachmentIntake(input: {
     /** The editor moved to another draft before the paths could go in. */
     readonly draftLeft?: boolean;
   }>;
+  /** Whether another command runs on the Paste as Text chord, so it would not paste. */
+  readonly isPasteAsTextShortcutTaken: () => boolean;
 }) {
   const m = useMessages();
   const {
@@ -176,6 +178,7 @@ export function useComposerAttachmentIntake(input: {
     insertAttachmentReferences,
     createLocalFileFallbackPathResolver,
     insertLocalFileFallbackPaths,
+    isPasteAsTextShortcutTaken,
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 
@@ -419,12 +422,15 @@ export function useComposerAttachmentIntake(input: {
       insertFileReferences(storedFiles, addition.later, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
+        const size = formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale());
         toastManager.add({
           type: "info",
           title: m(msg`Large paste attached as ${{ name: attached.name }}`),
-          description: m(
-            msg`${{ size: formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale()) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
-          ),
+          description: isPasteAsTextShortcutTaken()
+            ? size
+            : m(
+                msg`${{ size }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+              ),
           data: { hideCopyButton: true },
         });
       }

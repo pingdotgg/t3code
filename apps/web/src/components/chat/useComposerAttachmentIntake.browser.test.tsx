@@ -160,6 +160,7 @@ it.each(["available", "full", "duplicate"] as const)(
             addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
             removeComposerImageFromDraft: () => {},
             insertAttachmentReferences: () => false,
+            isPasteAsTextShortcutTaken: () => false,
           }}
           ready={(value) => {
             intake = value;
@@ -258,6 +259,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
+    isPasteAsTextShortcutTaken: () => false,
   } satisfies IntakeInput;
   let intake!: Intake;
   await using _screen = await render(
@@ -321,6 +323,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: () => false,
+        isPasteAsTextShortcutTaken: () => false,
       }}
       ready={(value) => {
         intake = value;
@@ -382,6 +385,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: () => false,
+        isPasteAsTextShortcutTaken: () => false,
       }}
       ready={(value) => {
         intake = value;
@@ -433,6 +437,7 @@ it("names folded pastes from the draft's current files", async () => {
     },
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
+    isPasteAsTextShortcutTaken: () => false,
   } satisfies IntakeInput;
   let intake!: Intake;
   await using _screen = await render(
@@ -537,6 +542,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     addComposerFilesToDraft,
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
+    isPasteAsTextShortcutTaken: () => false,
     createLocalFileFallbackPathResolver: () => (file) => pathsByFile.get(file) ?? null,
     insertLocalFileFallbackPaths,
   } satisfies IntakeInput;
@@ -671,6 +677,7 @@ it.each([
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
+        isPasteAsTextShortcutTaken: () => false,
         insertAttachmentReferences: (references, selection) => {
           const prompt = promptRef.current;
           const end = { start: prompt.length, end: prompt.length };
@@ -749,6 +756,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: () => false,
+        isPasteAsTextShortcutTaken: () => false,
         createLocalFileFallbackPathResolver: () => (file) =>
           file === archive ? "/Users/test/Downloads/archive.7z" : null,
         insertLocalFileFallbackPaths: () => {

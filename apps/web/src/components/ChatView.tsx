@@ -271,7 +271,12 @@ import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
-import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import {
+  effectiveShortcutsForCommand,
+  resolveChatShortcutCommand,
+  shortcutLabelForCommand,
+} from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
@@ -3394,6 +3399,35 @@ export default function ChatView(props: ChatViewProps) {
     };
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);
+  const projectScriptForCommand = (command: KeybindingCommand) => {
+    const scriptId = projectScriptIdFromCommand(command);
+    if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
+    return activeProjectScripts.find((entry) => entry.id === scriptId);
+  };
+  const isPasteAsTextShortcutTaken = () => {
+    const macPlatform = isMacPlatform(navigator.platform);
+    const command = resolveChatShortcutCommand(
+      { key: "v", shiftKey: true, altKey: false, metaKey: macPlatform, ctrlKey: !macPlatform },
+      keybindings,
+      scriptKeybindings,
+      {
+        // The chord as pressed in the composer, wherever focus is now.
+        context: {
+          ...getShortcutContext(),
+          composerFocus: true,
+          editableFocus: true,
+          terminalFocus: false,
+          previewFocus: false,
+          modelPickerOpen: false,
+        },
+      },
+    );
+    if (command === null) return false;
+    return (
+      projectScriptIdFromCommand(command) === null || projectScriptForCommand(command) !== undefined
+    );
+  };
+  const isPasteAsTextShortcutTakenStable = useStableCallback(isPasteAsTextShortcutTaken);
   const retainedSkillMentions = useAtomValue(serverEnvironment.skillMentionsAtom(environmentId));
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
@@ -3497,9 +3531,7 @@ export default function ChatView(props: ChatViewProps) {
       },
     },
     fallback: (command) => {
-      const scriptId = projectScriptIdFromCommand(command);
-      if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
-      const script = activeProjectScripts.find((entry) => entry.id === scriptId);
+      const script = projectScriptForCommand(command);
       return script ? () => void runProjectScriptStable(script) : undefined;
     },
   });
@@ -4666,6 +4698,7 @@ export default function ChatView(props: ChatViewProps) {
                                 settings={settings}
                                 keybindings={keybindings}
                                 getShortcutContext={getShortcutContextStable}
+                                isPasteAsTextShortcutTaken={isPasteAsTextShortcutTakenStable}
                                 terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                 gitCwd={gitCwd}
                                 pullRequestProjectId={
