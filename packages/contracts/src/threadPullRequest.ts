@@ -117,8 +117,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   /** Consecutive comment-only wakes; limited to prevent bot loops. */
   wakes: NonNegativeInt,
   /**
-   * Record pre-existing conflicts and check results on the first reliable read.
-   * Checks waiting on a maintainer still need a notification.
+   * Record pre-existing check results on the first reliable read without a notification.
+   * Conflicts, required rebases and checks waiting on a maintainer still need one.
    */
   awaitingBaseline: Schema.optional(Schema.Literals(["all", "checks"])),
   /**

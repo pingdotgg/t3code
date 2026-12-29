@@ -669,4 +669,35 @@ describe("Regressions: Provider turn startup", () => {
       ),
     );
   });
+
+  it.effect(
+    "delivers a deferred retry handoff after a bare /compact on a nearly full thread",
+    () => {
+      const thread = Thread.ref("compact-handoff-budget");
+      return Story.make({ name: "compact-handoff-budget" })(
+        Story.runningTurn(thread, "Fill the context window"),
+        Story.emit(Provider.turnRunning(thread, 195_000)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Interrupted work before compact")),
+        Story.turnStarts(thread, "Interrupted work before compact"),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.advance("1 second"),
+        Story.when(Thread.send(thread, "/compact")),
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Continue after compact")),
+        Story.turnStarts(thread, /Interrupted work before compact[\s\S]*Continue after compact/),
+        Story.projection(thread, ({ providerThreads, contextHandoffs }) => {
+          assert.notMatch(
+            providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+            /:fresh-\d+$/,
+            "a freshly compacted session must not be discarded as full",
+          );
+          assert.equal(contextHandoffs.at(-1)?.strategy, "delta_since_target_last_seen");
+        }),
+      );
+    },
+  );
 });
