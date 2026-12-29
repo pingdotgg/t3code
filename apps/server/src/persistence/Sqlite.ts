@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -35,6 +36,10 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
 ) {
   override get message(): string {
     return `Another T3 Code process, usually a running server, owns ${this.stateDir}, and this CLI would change its database schema. Use the \`t3\` that matches the running server, or stop that server, then retry. The database was not changed.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
