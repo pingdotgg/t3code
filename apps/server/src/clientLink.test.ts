@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -78,6 +79,27 @@ describe("makeClientLink", () => {
       const alone = yield* board(link, "ambient");
       yield* TestClock.adjust("5 seconds");
       yield* alone.done;
+    }),
+  );
+
+  it.effect("wakes a waiting update once per signal", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const clock = yield* Clock.Clock;
+      const counting = new Proxy(clock, {
+        get: (target, key) => {
+          if (key === "currentTimeMillisUnsafe") reads += 1;
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const link = yield* makeClientLink.pipe(Effect.provideService(Clock.Clock, counting));
+      yield* exchange(link, 400);
+      const ambient = yield* board(link, "ambient");
+      reads = 0;
+      yield* exchange(link, 400);
+      assert.isFalse(yield* ambient.left);
+      assert.isBelow(reads, 20);
     }),
   );
 });

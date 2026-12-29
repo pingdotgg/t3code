@@ -40,8 +40,10 @@ export const makeClientLink = Effect.gen(function* () {
   let departures = 0;
   let changed = Deferred.makeUnsafe<void>();
   const signal = () => {
-    Deferred.doneUnsafe(changed, Effect.void);
+    // Replaced first: a waiter can resume inside `doneUnsafe` and wait again right away.
+    const previous = changed;
     changed = Deferred.makeUnsafe<void>();
+    Deferred.doneUnsafe(previous, Effect.void);
   };
 
   const isConstrained = (now: number) => {
