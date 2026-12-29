@@ -75,6 +75,7 @@ const HYPRLAND_MODIFIER_ALIASES = new Map([
   ["logo", "meta"],
 ]);
 
+// Hyprland also accepts `_` between modifiers, but key names such as Super_L contain it.
 function normalizeHyprlandKeys(mods: string, key?: string) {
   const parts = key === undefined ? mods.trim().split(/[\s+]+/) : [mods, key];
   const keyToken = (parts.pop() ?? "").trim();
