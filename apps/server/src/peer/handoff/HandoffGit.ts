@@ -24,6 +24,7 @@ export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 
 /** For each submodule, so a repository with many of them still arrives. */
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
+const SUBMODULE_TAG_LOOKUP_TIMEOUT_MS = 20_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
 const LFS_POINTER_MAX_BYTES = 1024;
@@ -450,7 +451,11 @@ const make = Effect.gen(function* () {
     {
       separator = "\0",
       ...options
-    }: { readonly env?: NodeJS.ProcessEnv; readonly separator?: string } = {},
+    }: {
+      readonly env?: NodeJS.ProcessEnv;
+      readonly separator?: string;
+      readonly timeoutMs?: number;
+    } = {},
   ) =>
     Effect.suspend(() => {
       const decoder = new TextDecoder("utf-8");
@@ -998,6 +1003,29 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** Asks origin, because a local tag does not show whether it was ever pushed. */
+  const isHeadInOriginTag = Effect.fn("HandoffGit.isHeadInOriginTag")(function* (dir: string) {
+    const exclusions: Array<string> = [];
+    yield* streamNullRecords(
+      dir,
+      ["ls-remote", "--tags", "--", "origin"],
+      (line) => exclusions.push(`^${line.split("\t", 1)[0]}\n`),
+      {
+        env: NON_INTERACTIVE_ENV,
+        separator: "\n",
+        timeoutMs: SUBMODULE_TAG_LOOKUP_TIMEOUT_MS,
+      },
+    );
+    if (exclusions.length === 0) return false;
+    // Origin can have tags this clone never fetched.
+    const unpublished = yield* git(
+      dir,
+      ["rev-list", "--ignore-missing", "-n", "1", "--stdin", "HEAD"],
+      { stdin: exclusions.join(""), env: { GIT_NO_LAZY_FETCH: "1" } },
+    );
+    return unpublished.stdout.trim() === "";
+  });
+
   const verifyCleanSubmodule: (
     dir: string,
     displayPath: string,
@@ -1056,12 +1084,15 @@ const make = Effect.gen(function* () {
           detail: `Submodule ${displayPath} has uncommitted changes. Commit and push them in the submodule, then move again.`,
         });
       }
-      // Require remote-tracking evidence for both full and shallow clones (excluding local
+      // Require evidence from a remote for both full and shallow clones (excluding local
       // tags) so Skip/Top-level moves cannot record a source-only submodule commit.
       const unpushed = yield* git(dir, ["rev-list", "-n", "1", "HEAD", "--not", "--remotes"], {
         allowNonZeroExit: true,
       });
-      if (unpushed.exitCode !== 0 || unpushed.stdout.trim() !== "") {
+      if (
+        (unpushed.exitCode !== 0 || unpushed.stdout.trim() !== "") &&
+        !(yield* isHeadInOriginTag(dir).pipe(Effect.orElseSucceed(() => false)))
+      ) {
         const headSha = expectedSha ?? (yield* out(dir, ["rev-parse", "--verify", "HEAD"]));
         return yield* new HandoffGitStepError({
           step: "submodule",
