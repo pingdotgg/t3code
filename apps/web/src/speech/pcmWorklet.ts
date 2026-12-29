@@ -18,7 +18,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private monoScratch = new Float32Array(128);
   private length = 0;
   private recording = false;
-  private hasInput = false;
+  private flushed = false;
   private levelSamples = 0;
   private levelEnergy = 0;
   private level = 0;
@@ -41,11 +41,11 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       }
       if (data === "stop") {
         this.recording = false;
-        if (this.hasInput) {
+        if (!this.meterOnly && !this.flushed) {
           const tail = this.resampler.flush();
           if (tail.length > 0) this.append(tail, tail.length);
-          this.hasInput = false;
         }
+        this.flushed = true;
         if (this.length) this.publish();
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
         this.port.postMessage("stopped");
@@ -110,10 +110,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         this.levelSamples = 0;
       }
     }
-    if (!this.meterOnly) {
-      this.hasInput = true;
-      this.resampler.pushInto(mono, this.emitChunk);
-    }
+    if (!this.meterOnly) this.resampler.pushInto(mono, this.emitChunk);
     return true;
   }
 }
