@@ -14,6 +14,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -209,15 +210,27 @@ const clientLaunchHarness = (input: {
           const launchedThreadId = launch.threadId ?? ThreadId.make("thread:launched");
           return Effect.succeed({
             threadId: launchedThreadId,
-            projection: idleThreadProjection({
-              ...liveThreadShell(launchedThreadId, {
-                runtimeMode: launch.runtimeMode,
-                interactionMode: launch.interactionMode,
+            projection: {
+              ...idleThreadProjection({
+                ...liveThreadShell(launchedThreadId, {
+                  runtimeMode: launch.runtimeMode,
+                  interactionMode: launch.interactionMode,
+                }),
+                projectId: launch.projectId,
+                title: launch.title,
+                modelSelection: launch.modelSelection ?? modelSelection,
               }),
-              projectId: launch.projectId,
-              title: launch.title,
-              modelSelection: launch.modelSelection ?? modelSelection,
-            }),
+              runs:
+                launch.initialMessage === undefined
+                  ? []
+                  : [
+                      {
+                        id: RunId.make("run:launched"),
+                        userMessageId: launch.initialMessage.messageId,
+                        status: "preparing",
+                      } as OrchestrationV2Run,
+                    ],
+            },
             resumed: false,
           });
         },
@@ -1191,6 +1204,24 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       const result = yield* call("t3_project_read", { projectId });
 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
+    }),
+  ),
+);
+
+it.effect("a client asking for a completion notice is told to wait for the run itself", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        title: "Job",
+        message: "Long work",
+        notifyOnCompletion: true,
+      });
+      expect(JSON.stringify(result.at(-1)?.result)).toContain("t3_thread_wait");
     }),
   ),
 );
