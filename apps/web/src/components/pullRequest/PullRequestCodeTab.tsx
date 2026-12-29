@@ -1570,7 +1570,6 @@ function PullRequestCodeTab({
       : null;
   const changeIgnoreWhitespace = (next: boolean) => {
     setIgnoreWhitespaceOverride(next);
-    setDraft(null);
     setSelectedLines(null);
   };
   const toolbar = (
