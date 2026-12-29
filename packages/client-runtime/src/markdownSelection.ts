@@ -13,14 +13,26 @@ function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
-    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?=\S)|\\([!-/:-@[-`{-~])|^( {0,3}\[\^[^\]\n]+\]:)|<!--|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
+    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?=\S)|\\([!-/:-@[-`{-~])|^( {0,3}\[\^[^\]\n]+\]:)|<!--|<\/?[a-z][\w-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|\]\(|\n(?=[ \t>])|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
   let match = tokens.exec(markdown);
   if (!match) return markdown;
+  const links = new Map<number, number>();
+  const spans = [...inlineCodeRanges(markdown, (_, start, end) => links.set(start, end))];
+  const inCode = ascendingRangeLookup(spans);
+  const continuations = new Map<number, number>();
   const blocks: MarkdownRange[] = [];
   const rows: MarkdownRange[] = [];
   visitMarkdownLines(
     markdown,
-    (line, start, code, boundary) => {
+    (line, start, code, boundary, _, columns) => {
+      // Container indentation is measured in columns, but tokens use UTF-16 offsets.
+      if (columns && inCode(start) && markdown[start - 1] === "\n") {
+        let offset = 0;
+        for (let col = 0; col < columns; offset++) {
+          col += line[offset] === "\t" ? 4 - (col % 4) : 1;
+        }
+        continuations.set(start, start + offset);
+      }
       // The scanner marks block comments as code with a start boundary.
       // Leave them to the masking pass below, including any fences inside.
       if (code && boundary !== "start") blocks.push([start, start + line.length]);
@@ -30,10 +42,18 @@ function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number
   );
   const inTable = ascendingRangeLookup(rows);
   const inBlock = ascendingRangeLookup(blocks);
-  const inSpan = ascendingRangeLookup([...inlineCodeRanges(markdown)]);
+  const inSpan = ascendingRangeLookup(spans);
   let result = "";
   let cursor = 0;
   for (; match; match = tokens.exec(markdown)) {
+    if (match[0] === "\n") {
+      const end = continuations.get(tokens.lastIndex);
+      if (end !== undefined) {
+        result += markdown.slice(cursor, tokens.lastIndex);
+        cursor = tokens.lastIndex = end;
+      }
+      continue;
+    }
     if (inBlock(match.index)) continue;
     // GFM unescapes a table separator even inside inline code.
     if (inSpan(match.index) && !(match[1] === "|" && inTable(match.index))) continue;
@@ -54,9 +74,20 @@ function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number
       } else {
         result += match[0];
       }
-    } else if (match[0] === "<!--") {
-      const end = markdown.indexOf("-->", match.index + 2);
-      tokens.lastIndex = end < 0 ? markdown.length : end + 3;
+    } else if (match[0] === "](") {
+      // A hidden destination or title must not compete with visible prose.
+      const end = links.get(match.index + 1);
+      if (end === undefined) {
+        result += match[0];
+      } else {
+        result += "]" + markdown.slice(match.index + 1, end).replace(/[^\n]/g, " ");
+        tokens.lastIndex = end;
+      }
+    } else if (match[0].startsWith("<")) {
+      if (match[0] === "<!--") {
+        const end = markdown.indexOf("-->", match.index + 2);
+        tokens.lastIndex = end < 0 ? markdown.length : end + 3;
+      }
       // Adjacent text nodes merge without a separator. Keep the omitted line
       // breaks at their join so a selection still maps to the original lines.
       for (let i = match.index; i < tokens.lastIndex; i++) {

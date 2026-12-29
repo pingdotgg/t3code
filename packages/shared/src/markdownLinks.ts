@@ -854,6 +854,7 @@ export function visitMarkdownLines(
     code: boolean,
     boundary?: "start" | "around",
     containerLine?: number,
+    containerColumns?: number,
   ) => void,
   blankHtmlComments = false,
   onTableRow?: (start: number, end: number) => void,
@@ -951,7 +952,7 @@ export function visitMarkdownLines(
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
       ) {
-        visit(line, start, false, undefined, index);
+        visit(line, start, false, undefined, index, position);
         continue;
       }
       containers.length = matched;
@@ -1058,6 +1059,7 @@ export function visitMarkdownLines(
         false,
         heading ? "around" : paragraph ? undefined : "start",
         containers.length > 0 ? index : undefined,
+        position,
       );
       if (heading) {
         paragraph = false;
@@ -1280,11 +1282,14 @@ export function maskMultilineCodeSpans(text: string): string {
 }
 
 /** Where each inline code span starts and ends, including spans that run over line breaks. */
-export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
+export function inlineCodeRanges(
+  text: string,
+  onLinkTail?: (href: string, from: number, to: number) => void,
+): ReadonlyMap<number, number> {
   const markdown = normalizeLoneCarriageReturns(text);
   const ranges = new Map<number, number>();
   const visitCode = (start: number, end: number) => ranges.set(start, end);
-  visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
+  visitLinkTails(markdown, onLinkTail, visitCode, linkScanSource(markdown, true));
   return ranges;
 }
 
