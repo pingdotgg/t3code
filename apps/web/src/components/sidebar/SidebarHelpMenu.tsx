@@ -17,8 +17,11 @@ import { useStartTriage } from "~/hooks/useStartTriage";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { announce } from "~/lib/announce";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
-import { serverEnvironment } from "~/state/server";
-import { readRouteEnvironmentId, resolveTriageTarget, supportsTriage } from "~/state/triageTarget";
+import {
+  readRouteEnvironmentId,
+  resolveTriageTarget,
+  triageEnvironmentIdsAtom,
+} from "~/state/triageTarget";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
@@ -67,10 +70,8 @@ function DebugMenuItem({ onNavigate }: { onNavigate: () => void }) {
   const { environments } = useEnvironments();
   const primary = usePrimaryEnvironmentId();
   const onScreen = readRouteEnvironmentId(useThreadRouteTarget());
-  const target = resolveTriageTarget({ environments, primary, onScreen });
-  const permitted = useAtomValue(
-    serverEnvironment.prepareTriage.permissionAtom(target?.environmentId ?? null),
-  );
+  const canTriage = useAtomValue(triageEnvironmentIdsAtom);
+  const target = resolveTriageTarget({ environments, canTriage, primary, onScreen });
   const startTriage = useStartTriage();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
@@ -87,7 +88,13 @@ function DebugMenuItem({ onNavigate }: { onNavigate: () => void }) {
   });
   const connected = target?.connection.phase === "connected";
 
-  if (target !== null && connected && permitted && supportsTriage(target)) {
+  if (
+    target !== null &&
+    connected &&
+    canTriage.includes(target.environmentId) &&
+    // Triage opens a No project thread, which some machines cannot start.
+    target.serverConfig?.scratchWorkspaceRoot
+  ) {
     return (
       <MenuItem
         onClick={() => {

@@ -39,14 +39,14 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
       pickTriageEnvironment({
         onScreen: null,
         connected: ["env-1", "env-2"],
-        supportsTriage: (id) => id === "env-2",
+        canTriage: (id) => id === "env-2",
       }),
     ).toBe("env-2");
     expect(
       pickTriageEnvironment({
         onScreen: "env-1",
         connected: ["env-1", "env-2"],
-        supportsTriage: () => true,
+        canTriage: () => true,
       }),
     ).toBe("env-1");
 

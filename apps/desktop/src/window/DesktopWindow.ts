@@ -1,3 +1,4 @@
+import { START_TRIAGE_MENU_ACTION, START_TRIAGE_PARAM } from "@t3tools/client-runtime/help";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1626,9 +1627,15 @@ export const make = Effect.gen(function* () {
     const targetWindow = window.value;
     const send = Effect.sync(() => {
       if (targetWindow.isDestroyed()) return;
-      if (Option.isNone(existingWindow) && payload === "open-settings") {
+      const newWindowAddress =
+        payload === "open-settings"
+          ? "#/settings"
+          : payload === START_TRIAGE_MENU_ACTION
+            ? `?${START_TRIAGE_PARAM}=1#/`
+            : undefined;
+      if (Option.isNone(existingWindow) && newWindowAddress !== undefined) {
         // A new window starts listening only after this load, so its address carries the request.
-        const url = `${getDesktopUrl(environment.isDevelopment)}#/settings`;
+        const url = `${getDesktopUrl(environment.isDevelopment)}${newWindowAddress}`;
         void targetWindow.loadURL(url).catch(() => undefined);
         return;
       }

@@ -679,6 +679,13 @@ describe("DesktopWindow", () => {
         yield* openSettingsWhileLoading;
         assert.equal(fakeWindow.send.mock.calls.length, 2);
         assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/#/settings");
+        yield* Ref.set(mainWindow, Option.none());
+        yield* desktopWindow.dispatchMenuAction("help.triage");
+        fakeWindow.webContentsOnce.mock.calls.findLast(
+          ([name]) => name === "did-finish-load",
+        )?.[1]();
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/?startTriage=1#/");
       }).pipe(Effect.provide(layer));
     }),
   );

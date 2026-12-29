@@ -148,7 +148,7 @@ import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { resolveTriageTarget, supportsTriage } from "../state/triageTarget";
+import { resolveTriageTarget, triageEnvironmentIdsAtom } from "../state/triageTarget";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
@@ -926,15 +926,16 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
+  const triageEnvironmentIds = useAtomValue(triageEnvironmentIdsAtom);
   const triageTarget = resolveTriageTarget({
     environments,
+    canTriage: triageEnvironmentIds,
     primary: primaryEnvironmentId,
     onScreen: currentProjectEnvironmentId,
   });
   const triageEnvironmentId = triageTarget?.environmentId ?? null;
   const canTriage =
-    useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
-    supportsTriage(triageTarget);
+    triageEnvironmentId !== null && triageEnvironmentIds.includes(triageEnvironmentId);
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1622,7 +1623,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (triageEnvironmentId !== null && canTriage) {
+  if (canTriage) {
     actionItems.push({
       kind: "action",
       value: "action:triage",

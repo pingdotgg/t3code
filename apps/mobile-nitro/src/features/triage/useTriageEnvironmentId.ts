@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import {
+  createTriageEnvironmentIdsAtom,
+  pickTriageEnvironment,
+} from "@t3tools/client-runtime/state/triage-target";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { serverEnvironment } from "../../state/server.ts";
@@ -8,15 +11,19 @@ import {
   environmentServerConfigsAtom,
 } from "../../state/threadList.ts";
 
+const triageEnvironmentIdsAtom = createTriageEnvironmentIdsAtom({
+  serverConfigsAtom: environmentServerConfigsAtom,
+  permissionAtom: (environmentId) => serverEnvironment.prepareTriage.permissionAtom(environmentId),
+});
+
 /** The machine triage would start on, or null when none can. */
 export function useTriageEnvironmentId(onScreen: EnvironmentId | null): EnvironmentId | null {
-  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const canTriage = useAtomValue(triageEnvironmentIdsAtom);
   const connected = useAtomValue(connectedEnvironmentIdsAtom);
-  const supportsTriage = (environmentId: EnvironmentId) =>
-    serverConfigs.get(environmentId)?.environment.capabilities.triage === true;
-  const environmentId = pickTriageEnvironment({ onScreen, connected, supportsTriage });
-  const permitted = useAtomValue(serverEnvironment.prepareTriage.permissionAtom(environmentId));
-  return environmentId !== null && permitted && supportsTriage(environmentId)
-    ? environmentId
-    : null;
+  const environmentId = pickTriageEnvironment({
+    onScreen,
+    connected,
+    canTriage: (id) => canTriage.includes(id),
+  });
+  return environmentId !== null && canTriage.includes(environmentId) ? environmentId : null;
 }

@@ -1,29 +1,51 @@
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import {
+  createTriageEnvironmentIdsAtom,
+  pickTriageEnvironment,
+} from "@t3tools/client-runtime/state/triage-target";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
 import type { EnvironmentPresentation } from "./environments";
+import { environmentPresentations, environmentSummaries } from "./presentation";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import { serverEnvironment } from "./server";
 
-export const supportsTriage = (environment: EnvironmentPresentation | null) =>
-  environment?.serverConfig?.environment.capabilities.triage === true;
+export const triageEnvironmentIdsAtom = createTriageEnvironmentIdsAtom({
+  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  permissionAtom: (environmentId) => serverEnvironment.prepareTriage.permissionAtom(environmentId),
+});
+
+/** Whether a window that just opened knows which machine triage starts on. */
+export const triageLaunchReadyAtom = Atom.make((get) => {
+  const canTriage = get(triageEnvironmentIdsAtom);
+  const primary = get(primaryEnvironmentIdAtom);
+  if (primary !== null) {
+    const phase = get(environmentPresentations.presentationAtom(primary))?.connection.phase;
+    // A remote machine may connect first and must not be picked over this one.
+    if (phase === "available" || phase === "connecting") return false;
+    if (phase === "connected") return canTriage.includes(primary);
+  }
+  return get(environmentSummaries.connectedEnvironmentIdsAtom).some((id) => canTriage.includes(id));
+}).pipe(Atom.withLabel("web-triage-launch-ready"));
 
 export function resolveTriageTarget(input: {
   readonly environments: ReadonlyArray<EnvironmentPresentation>;
+  readonly canTriage: ReadonlyArray<EnvironmentId>;
   readonly primary: EnvironmentId | null;
   readonly onScreen: EnvironmentId | null;
 }): EnvironmentPresentation | null {
-  const find = (environmentId: EnvironmentId | null) =>
-    input.environments.find((environment) => environment.environmentId === environmentId) ?? null;
-  return find(
-    pickTriageEnvironment({
-      onScreen: input.onScreen,
-      primary: input.primary,
-      connected: input.environments
-        .filter((environment) => environment.connection.phase === "connected")
-        .map((environment) => environment.environmentId),
-      supportsTriage: (environmentId) => supportsTriage(find(environmentId)),
-    }),
+  const environmentId = pickTriageEnvironment({
+    onScreen: input.onScreen,
+    primary: input.primary,
+    connected: input.environments
+      .filter((environment) => environment.connection.phase === "connected")
+      .map((environment) => environment.environmentId),
+    canTriage: (id) => input.canTriage.includes(id),
+  });
+  return (
+    input.environments.find((environment) => environment.environmentId === environmentId) ?? null
   );
 }
 
