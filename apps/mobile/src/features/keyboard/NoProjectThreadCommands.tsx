@@ -45,10 +45,10 @@ export function NoProjectThreadCommands(props: {
   const currentEnvironmentId = () => {
     const state = rootStackState(navigation);
     const page = workspaceRoutesOf(state?.routes.slice(0, state.index + 1) ?? []).workspace.at(-1);
-    const params =
-      page?.name === "Thread"
-        ? (page.params as ReactNavigation.RootParamList["Thread"])
-        : undefined;
+    // A thread's own pages (ThreadFiles, ThreadTerminal) name its machine as `Thread` does.
+    const params = page?.name.startsWith("Thread")
+      ? (page.params as ReactNavigation.RootParamList["Thread"])
+      : undefined;
     const threadEnvironmentId = [params?.environmentId].flat()[0];
     return threadEnvironmentId
       ? EnvironmentId.make(threadEnvironmentId)
