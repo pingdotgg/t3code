@@ -3,6 +3,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel, ServerProviderSkill } from "@t3tools/contracts/server";
+import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -207,8 +208,9 @@ function makeAntigravitySkillRewriter(
     readonly inlineContextLength?: number | undefined;
   }) {
     if (input.createdBy !== "user") return input.text;
-    // Mentions in inline handoff history were invoked on an earlier turn.
-    const ownText = input.text.slice(input.inlineContextLength ?? 0);
+    // Mentions in inline handoff history were invoked on an earlier turn, and a quoted reply's
+    // mentions are the agent's own. Only the message and its citation comments invoke skills.
+    const ownText = userTextOfExpandedCitations(input.text.slice(input.inlineContextLength ?? 0));
     if (
       options.discoverSkills === undefined ||
       !input.cwd ||

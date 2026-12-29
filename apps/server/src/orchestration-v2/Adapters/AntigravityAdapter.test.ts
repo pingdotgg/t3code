@@ -35,6 +35,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
@@ -1108,7 +1112,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
 
 describe("AntigravityAdapter skill mentions", () => {
   it.effect(
-    "inlines mentioned skills only on user-authored turns outside inline handoff history",
+    "inlines skills the user mentioned, not ones in inline handoff history or quoted replies",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1168,6 +1172,29 @@ describe("AntigravityAdapter skill mentions", () => {
         assert.include(sentPrompts[3]!, `${history}Fix X. $ship and $ship${expectedBlock}`);
         assert.lengthOf(sentPrompts[3]!.split(`<skill name="ship"`), 2);
         assert.include(sentPrompts[4]!, `${history}Fix X. €ship${expectedBlock}`);
+
+        const cite = (text: string, comment: string) =>
+          expandAssistantCitationsForProvider(
+            serializeAssistantCitation({
+              version: 1,
+              environmentId: EnvironmentId.make("environment:cited"),
+              threadId: ThreadId.make("thread:cited"),
+              messageId: MessageId.make("message:cited"),
+              text,
+              start: 0,
+              end: text.length,
+              prefix: "",
+              suffix: "",
+              comment,
+            }),
+          );
+        const quotedMention = cite("I could not run $ship here.", "Why?");
+        yield* agy.thread.turn(quotedMention);
+        assert.include(sentPrompts[5]!, quotedMention);
+        assert.notInclude(sentPrompts[5]!, `<skill name="ship"`);
+        const commentMention = cite("The build passed.", "$ship it");
+        yield* agy.thread.turn(commentMention);
+        assert.include(sentPrompts[6]!, `${commentMention}${expectedBlock}`);
       }).pipe(Effect.provide(layerSession)),
   );
 });
