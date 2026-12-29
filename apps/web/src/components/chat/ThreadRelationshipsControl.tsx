@@ -57,7 +57,7 @@ import {
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -195,6 +195,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 }) {
+  const gt = useGT();
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
   const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
   const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
@@ -221,9 +222,13 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           </span>
           {failedCount > 0 ? (
             <SectionHeaderStatus>
-              <T>
-                <Var>{failedCount}</Var> failed
-              </T>
+              {gt({ context: "number of agents that failed" })`${plural(
+                { count: failedCount },
+                {
+                  one: part`${{ count: failedCount }} failed`,
+                  other: part`${{ count: failedCount }} failed`,
+                },
+              )}`}
             </SectionHeaderStatus>
           ) : null}
           {expanded ? null : (

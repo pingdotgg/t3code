@@ -495,7 +495,10 @@ export function workflowOpeningParentThreadId(input: {
 const WORKFLOW_AGENT_COUNTS = {
   working: ({ count }: { count: number }) => msg`${{ count }} working`,
   done: ({ count }: { count: number }) => msg`${{ count }} done`,
-  failed: ({ count }: { count: number }) => msg`${{ count }} failed`,
+  failed: ({ count }: { count: number }) =>
+    msg({
+      context: "number of agents that failed",
+    })`${plural({ count }, { one: part`${{ count }} failed`, other: part`${{ count }} failed` })}`,
   stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
 };
 
