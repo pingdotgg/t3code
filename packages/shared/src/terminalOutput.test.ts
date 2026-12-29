@@ -86,6 +86,19 @@ describe("appendTerminalOutput", () => {
       expect(fromFeed.text).toBe("X");
       expect(fromFeed.lineOffset).toBeUndefined();
     }
+    for (const chunks of [
+      ["a".repeat(200_000), "\u001b[2KX"],
+      ["a".repeat(200_000), "\u001b[2K", "X"],
+    ]) {
+      const afterErase = feed(chunks, 128);
+      expect(afterErase.text).toBe(`${" ".repeat(127)}X`);
+      expect(afterErase.lineOffset).toBe(199_873);
+    }
+    expect(feed(["a".repeat(300), "\u001b[2K", "X"]).text).toBe(`${" ".repeat(300)}X`);
+    expect(feed(["a".repeat(257), "\u001b[2K", "X", "\u001b[257GY"], 6)).toMatchObject({
+      text: "    YX",
+      lineOffset: 252,
+    });
   });
 
   it("keeps a cropped prefix redraw across a trailing carriage return", () => {
@@ -101,6 +114,37 @@ describe("appendTerminalOutput", () => {
       expect(fromFeed.text).toBe("OK");
       expect(fromFeed.lineOffset).toBeUndefined();
     }
+    for (const chunks of [
+      ["12345678", "\u001b[2GY\u001b[1GX\u001b[3G\u001b[K"],
+      ["12345678", "\u001b[2GY", "\u001b[1GX", "\u001b[3G\u001b[K"],
+    ]) {
+      const merged = feed(chunks, 6);
+      expect(merged.text).toBe("XY");
+      expect(merged.lineOffset).toBeUndefined();
+    }
+    const multi = feed(["123456789", "\u001b[3GZ\u001b[1GXY\u001b[4G\u001b[K"], 6);
+    expect(multi.text).toBe("XYZ");
+    expect(multi.lineOffset).toBeUndefined();
+    for (const chunks of [
+      ["1234567\u001b[3GY\u001b[1GX\u001b[2GA\u001b[4G\u001b[K"],
+      ["1234567", "\u001b[3GY", "\u001b[1GX", "\u001b[2GA", "\u001b[4G\u001b[K"],
+    ]) {
+      const filledGap = feed(chunks, 4);
+      expect(filledGap.text).toBe("XAY");
+      expect(filledGap.lineOffset).toBeUndefined();
+    }
+    expect(feed(["abcdef", "\u001b[3G\u001b[K", "\rAB", "\n"], 4).text).toBe("AB\n");
+    const colored = feed(
+      ["a".repeat(20), "\r\u001b[31mAB\u001b[32mC\u001b[31m", "\u001b[4G\u001b[K"],
+      16,
+    );
+    expect(colored.text).toBe("\u001b[0;31mB\u001b[0;32mC\u001b[0;31m");
+    const splitEmoji = feed(["12345", "\u001b[1G\ud83d", "\ude00b"], 4);
+    expect(splitEmoji.text).toBe(feed(["12345", "\u001b[1G😀b"], 4).text);
+    expect(splitEmoji.text).toBe("b345");
+    expect(
+      feed(["abcdefgh", "\u001b[5G\u001b[K\u001b[2GP\u001b[4GQ", "\u001b[2G\u001b[K"], 4).text,
+    ).toBe("");
   });
 
   it("counts discarded code points without counting colour escapes", () => {

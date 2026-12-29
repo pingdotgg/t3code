@@ -47,6 +47,7 @@ const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
 const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
 const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
+const SAVED_FORWARD_CURSOR = new RegExp(`^${ESC}\\[(\\d+)C`, "u");
 /** How far past a line's end a cursor escape can move. */
 const MAX_COLUMN = 256;
 const TAB_WIDTH = 8;
@@ -61,27 +62,46 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 }
 
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
-function foldLine(raw: string, linePen: Pen, lineOffset: number, maxChars: number) {
+function foldLine(
+  raw: string,
+  linePen: Pen,
+  lineOffset: number,
+  maxChars: number,
+  initialColumn = 0,
+) {
   // Trailing returns may be part of a split CRLF. Only a later write makes them a redraw.
   let end = raw.length;
   while (end > 0 && raw[end - 1] === "\r") end -= 1;
   const trailingReturn = end < raw.length;
   const line = raw.slice(0, end);
   let pen = linePen;
-  if (!CURSOR_MOVE.test(line)) {
+  if (initialColumn === 0 && !CURSOR_MOVE.test(line)) {
     for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
     return { text: line, cursor: trailingReturn ? "\r" : "", pen, lineOffset };
   }
   let characters: Array<string> = [];
   let styles: Array<string> = [];
   // A later erase-to-end can reveal a redraw that began in the discarded prefix.
-  const redraw: Array<string> = [];
-  const redrawStyles: Array<string> = [];
+  let redraw: Array<string | undefined> = [];
+  let redrawStyles: Array<string | undefined> = [];
   let redrawStart = 0;
   let style = penSgr(pen);
   let written = style;
-  let column = 0;
+  let column = initialColumn;
   const padTo = (width: number) => {
+    if (width > characters.length && width > maxChars) {
+      const drop = width - maxChars;
+      if (drop >= characters.length) {
+        characters.length = styles.length = 0;
+      } else {
+        characters = characters.slice(drop);
+        styles = styles.slice(drop);
+      }
+      lineOffset += drop;
+      column -= drop;
+      redrawStart -= drop;
+      width = maxChars;
+    }
     for (let blank = characters.length; blank < width; blank += 1) {
       characters[blank] = " ";
       styles[blank] = PLAIN_SGR;
@@ -105,12 +125,19 @@ function foldLine(raw: string, linePen: Pen, lineOffset: number, maxChars: numbe
         characters.length = Math.max(0, Math.min(characters.length, column));
         styles.length = characters.length;
         const end = Math.min(0, column);
-        const length = end - redrawStart;
-        if (length > 0 && length <= redraw.length) {
-          characters = redraw.slice(0, length).concat(characters);
-          styles = redrawStyles.slice(0, length).concat(styles);
-          lineOffset += redrawStart;
-          column -= redrawStart;
+        const endIndex = end - redrawStart;
+        if (endIndex > 0 && endIndex <= redraw.length) {
+          let first = endIndex;
+          while (first > 0 && redraw[first - 1] !== undefined) first -= 1;
+          if (first < endIndex) {
+            characters = (redraw.slice(first, endIndex) as Array<string>).concat(characters);
+            styles = (redrawStyles.slice(first, endIndex) as Array<string>).concat(styles);
+            lineOffset += redrawStart + first;
+            column -= redrawStart + first;
+          } else if (column < 0) {
+            lineOffset += column;
+            column = 0;
+          }
         } else if (column < 0) {
           lineOffset += column;
           column = 0;
@@ -129,20 +156,38 @@ function foldLine(raw: string, linePen: Pen, lineOffset: number, maxChars: numbe
       // Blanks written past the line's end keep the cursor on text, so the next chunk can find it.
       padTo(column);
     } else if (final !== undefined) {
-      const target =
-        final === "G"
-          ? count - 1 - lineOffset
-          : final === "C"
-            ? column + count
-            : Math.max(-lineOffset, column - count);
-      column = Math.min(target, Math.max(characters.length, MAX_COLUMN - lineOffset));
+      if (final === "D") {
+        column = Math.max(-lineOffset, column - count);
+      } else {
+        const target = final === "G" ? count - 1 - lineOffset : column + count;
+        column = Math.min(target, Math.max(characters.length, MAX_COLUMN - lineOffset));
+      }
     } else {
       padTo(column);
       for (const character of token) {
         if (column < 0) {
-          if (column < redrawStart || column > redrawStart + redraw.length) {
+          if (redraw.length === 0) {
             redrawStart = column;
-            redraw.length = redrawStyles.length = 0;
+          } else if (column < redrawStart) {
+            const shift = redrawStart - column;
+            if (shift + redraw.length <= maxChars) {
+              redraw = new Array<string | undefined>(shift).concat(redraw);
+              redrawStyles = new Array<string | undefined>(shift).concat(redrawStyles);
+              redrawStart = column;
+            } else {
+              redrawStart = column;
+              redraw.length = redrawStyles.length = 0;
+            }
+          } else if (column - redrawStart >= maxChars) {
+            const trim = column - redrawStart - maxChars + 1;
+            if (trim >= redraw.length) {
+              redrawStart = column;
+              redraw.length = redrawStyles.length = 0;
+            } else {
+              redraw = redraw.slice(trim);
+              redrawStyles = redrawStyles.slice(trim);
+              redrawStart += trim;
+            }
           }
           redraw[column - redrawStart] = character;
           redrawStyles[column - redrawStart] = style;
@@ -154,6 +199,20 @@ function foldLine(raw: string, linePen: Pen, lineOffset: number, maxChars: numbe
       }
     }
   }
+  if (redraw.length > 0 && characters.length === 0 && redrawStart + redraw.length === 0) {
+    let first = redraw.length;
+    const limit = Math.max(0, redraw.length - maxChars);
+    while (first > limit && redraw[first - 1] !== undefined) first -= 1;
+    if (first < redraw.length) {
+      const revealed = redraw.length - first;
+      characters = (redraw.slice(first) as Array<string>).concat(characters);
+      styles = (redrawStyles.slice(first) as Array<string>).concat(styles);
+      lineOffset -= revealed;
+      column += revealed;
+      redrawStart += revealed;
+      redraw.length = redrawStyles.length = first;
+    }
+  }
   let text = "";
   for (const [index, character] of characters.entries()) {
     if (styles[index] !== written) text += written = styles[index]!;
@@ -161,22 +220,41 @@ function foldLine(raw: string, linePen: Pen, lineOffset: number, maxChars: numbe
   }
   if (style !== written) text += style;
   if (redraw.length > 0) {
-    let prefix = "";
-    written = style;
-    for (const [index, character] of redraw.entries()) {
-      if (redrawStyles[index] !== written) prefix += written = redrawStyles[index]!;
-      prefix += character;
+    const runs: Array<{ start: number; text: string }> = [];
+    let index = 0;
+    while (index < redraw.length) {
+      if (redraw[index] === undefined) {
+        index += 1;
+        continue;
+      }
+      const runStart = index;
+      let runText = "";
+      let runWritten = PLAIN_SGR;
+      while (index < redraw.length && redraw[index] !== undefined) {
+        if (redrawStyles[index] !== runWritten) runText += runWritten = redrawStyles[index]!;
+        runText += redraw[index]!;
+        index += 1;
+      }
+      if (runWritten !== style) runText += style;
+      runs.push({ start: lineOffset + redrawStart + runStart, text: runText });
     }
-    if (style !== written) prefix += style;
-    const kept = keepTail(prefix, maxChars, lineOffset + redrawStart);
-    const restored =
-      kept.truncated && style !== PLAIN_SGR && !kept.text.startsWith(ESC)
-        ? PLAIN_SGR + kept.text
-        : kept.text;
-    const cursor = `${ESC}[${kept.lineOffset + 1}G${restored}${
-      trailingReturn ? "\r" : `${ESC}[${lineOffset + column + 1}G`
-    }`;
-    return { text, cursor, pen, lineOffset };
+    if (runs.length > 0) {
+      let budget = maxChars;
+      const keptRuns: Array<{ start: number; text: string }> = [];
+      for (let i = runs.length - 1; i >= 0 && budget > 0; i -= 1) {
+        const run = runs[i]!;
+        const kept = keepTail(run.text, budget, run.start);
+        const restored =
+          style !== PLAIN_SGR && !kept.text.startsWith(ESC) ? PLAIN_SGR + kept.text : kept.text;
+        keptRuns.push({ start: kept.lineOffset, text: restored });
+        budget -= kept.text.length;
+        if (kept.truncated) break;
+      }
+      keptRuns.reverse();
+      const serialized = keptRuns.map((run) => `${ESC}[${run.start + 1}G${run.text}`).join("");
+      const cursor = `${serialized}${trailingReturn ? "\r" : `${ESC}[${lineOffset + column + 1}G`}`;
+      return { text, cursor, pen, lineOffset };
+    }
   }
   const offset = column - characters.length;
   const cursor = trailingReturn
@@ -199,14 +277,27 @@ function foldTerminalOutput(
 ) {
   // Only a tab needs to know the line was redrawn, so other chunks do not fold the line again.
   const redrawn = linePending.startsWith(REDRAWN) && !chunk.includes("\t");
-  const raw = line + (redrawn ? linePending.slice(REDRAWN.length) : linePending) + chunk;
+  let activePending = redrawn ? linePending.slice(REDRAWN.length) : linePending;
+  let initialColumn = 0;
+  if (line.replace(SGR, "") === "") {
+    const saved = SAVED_FORWARD_CURSOR.exec(activePending);
+    if (saved) {
+      initialColumn = Number(saved[1]);
+      activePending = activePending.slice(saved[0].length);
+    }
+  }
+  const raw = line + activePending + chunk;
   const controlled = raw.replace(CONTROLS, simplifyControl);
-  const end = controlled.includes(ESC) ? controlled.search(UNFINISHED_ESCAPE) : controlled.length;
+  let end = controlled.includes(ESC) ? controlled.search(UNFINISHED_ESCAPE) : controlled.length;
+  if (end === controlled.length && end > 0) {
+    const lastCode = controlled.charCodeAt(end - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
+  }
   const complete = controlled.slice(0, end);
   const pending = controlled.slice(end);
   let pen = linePen;
   // Ordinary logs need no per-line buffers. Only styles before the last line carry into it.
-  if (!CURSOR_MOVE.test(complete)) {
+  if (initialColumn === 0 && !CURSOR_MOVE.test(complete)) {
     const settled = complete.slice(0, complete.lastIndexOf("\n") + 1);
     for (const [sequence] of settled.matchAll(SGR)) pen = applySgr(pen, sequence);
     return {
@@ -220,12 +311,13 @@ function foldTerminalOutput(
   const last = lines.pop() ?? "";
   let text = "";
   for (const finished of lines) {
-    const folded = foldLine(finished, pen, lineOffset, maxChars);
+    const folded = foldLine(finished, pen, lineOffset, maxChars, initialColumn);
     lineOffset = 0;
+    initialColumn = 0;
     text += `${folded.text}\n`;
     pen = folded.pen;
   }
-  const folded = foldLine(last, pen, lineOffset, maxChars);
+  const folded = foldLine(last, pen, lineOffset, maxChars, initialColumn);
   return {
     text: text + folded.text,
     pending: folded.cursor + pending,
