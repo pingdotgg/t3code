@@ -670,6 +670,27 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("[#68548] Codex gets the message that opens a fresh session in full", () => {
+    const thread = Thread.ref("fresh-inter-thread-receiver");
+    const body = `MARKER_TASK_BODY ${"do this step of the task ".repeat(80)}`;
+    return Story.make({
+      name: "fresh-inter-thread-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, body, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("fresh-inter-thread-sender"),
+          freshContext: true,
+        }),
+      ),
+      Story.turnStarts(thread, /^(?![\s\S]*t3_thread_read )[\s\S]*MARKER_TASK_BODY/),
+    );
+  });
+
   it.effect(
     "delivers a deferred retry handoff after a bare /compact on a nearly full thread",
     () => {
