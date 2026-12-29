@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
+import { traceRenderError } from "~/observability/renderErrorTrace";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { historyWindowsAtom } from "./windows";
 
@@ -20,6 +21,7 @@ export function HistoryWindowsHost() {
     entry.container
       ? createPortal(
           <RenderErrorBoundary
+            onError={(error, info) => traceRenderError("web.gitWindow.render", error, info)}
             fallback={
               <p className="p-4 text-sm text-muted-foreground">
                 {gt("Git window could not be displayed. Close this window and try again.")}
