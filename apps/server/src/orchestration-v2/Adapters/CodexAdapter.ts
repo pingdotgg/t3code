@@ -3368,6 +3368,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        let samplingUnsupported = false;
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
         // Delegated threads share this session but have no one typing, so they never sample.
         const samplePromptSuggestion = Effect.fn("CodexAdapter.samplePromptSuggestion")(
@@ -3377,16 +3378,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeTurnId: string,
           ) {
             const source = promptSuggestionSource(context.input, context.lastRecordedSteer);
-            if (!canSuggestPrompt(source) || !(yield* promptSuggestionsEnabled)) {
+            if (
+              samplingUnsupported ||
+              !canSuggestPrompt(source) ||
+              !(yield* promptSuggestionsEnabled)
+            ) {
               return;
             }
-            const response = yield* client.raw.request("thread/sample", {
-              threadId: nativeThreadId,
-              expectedTurnId: nativeTurnId,
-              turnTrigger: "automation",
-              prompt: PROMPT_SUGGESTION_INSTRUCTION,
-              effort: "low",
-            });
+            const response = yield* client.raw
+              .request("thread/sample", {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                turnTrigger: "automation",
+                prompt: PROMPT_SUGGESTION_INSTRUCTION,
+                effort: "low",
+              })
+              .pipe(
+                Effect.tapError((error) => {
+                  if (
+                    isCodexAppServerRequestError(error) &&
+                    (error.code === -32601 ||
+                      (error.code === -32600 &&
+                        error.errorMessage.startsWith(
+                          "Invalid request: unknown variant `thread/sample`",
+                        )))
+                  ) {
+                    samplingUnsupported = true;
+                  }
+                  return Effect.void;
+                }),
+              );
             yield* adapterOptions.sampleUsage
               .record({
                 instanceId: adapterOptions.instanceId,
