@@ -368,7 +368,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         return result.failure;
       }
       if (result.queued || environmentId === null) {
-        navigation.goBack();
+        if (navigation.isFocused()) navigation.goBack();
+        else setSubmitting(false);
       } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         dismissKeyboard();

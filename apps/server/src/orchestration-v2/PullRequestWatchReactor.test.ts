@@ -1783,6 +1783,20 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal(yield* runOf("raced"), undefined);
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
+
+      // Dropping a wake after a turn ends leaves that turn as the thread's latest.
+      yield* send("last");
+      yield* read("bbbbbbbbbb", "unseen");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: CommandId.make(`${threadId}-push-again`),
+        threadId,
+      });
+      yield* end("last");
+      yield* TestClock.adjust("1 second");
+      yield* read("cccccccccc");
+      assert.equal((yield* runOf("unseen"))?.status, "cancelled");
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "completed");
     }),
   );
 
