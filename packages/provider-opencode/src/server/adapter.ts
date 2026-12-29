@@ -3431,6 +3431,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             threadId,
             providerThreadId: state.providerThread.id,
             driver: OPENCODE_PROVIDER,
+            providerInstanceId: options.instanceId,
             detail: null,
             delivery: "adapter_buffered",
             dispatchIfCurrent: (dispatch) =>

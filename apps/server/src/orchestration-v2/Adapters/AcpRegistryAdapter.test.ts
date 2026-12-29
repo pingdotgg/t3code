@@ -435,6 +435,21 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("[#67886] holds no work for a buffered reply whose wake is retired", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+        runtime: { initializeResult: AGY_INIT, onPrompt: () => Effect.succeed(END_TURN) },
+      });
+      yield* reg.thread.turn("test prompt");
+      yield* emit(reg.controller(), u.chunk("Build finished."));
+      yield* Queue.take(reg.offered);
+      assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);
+      yield* reg.offers[0]!.clearIfCurrent!();
+      assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("continues an agy permission request after the prompt settles", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({

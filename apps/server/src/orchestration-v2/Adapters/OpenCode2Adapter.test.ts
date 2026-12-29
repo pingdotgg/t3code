@@ -6144,6 +6144,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["still runs", "has ended"] as const)(
+    "[#67886] holds no work for a wake retired while its execution %s",
+    (execution) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["reply"]);
+        const offered =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...bgLaunch(CHILD),
+            execOk(),
+            ...bgWake("msg_report", "CHILD_OK"),
+            modelSel(SESSION, "replying", "none", "reply"),
+            textEnded("msg_reply", "REPLY"),
+            execOk(),
+            modelSel(SESSION, "ended"),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+        yield* thread.turn("hi");
+        const offer = yield* Deferred.await(offered);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        if (execution === "still runs") yield* offer.clearIfCurrent!();
+        gate.release("reply");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/ended",
+        );
+        if (execution === "has ended") yield* offer.clearIfCurrent!();
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        assert.isFalse(
+          yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+        );
+      }),
+  );
+
   it.effect("shows external prompts sent while a continuation was pending", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];

@@ -13314,6 +13314,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
             driver: CLAUDE_PROVIDER,
+            providerInstanceId: adapterOptions.instanceId,
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent: retire,

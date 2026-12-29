@@ -1,6 +1,6 @@
 import { MessageId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -14,6 +14,8 @@ export interface ProviderContinuationRequest {
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly driver: ProviderDriverKind;
+  /** The instance that buffered the wake; a thread that moved to another one cannot replay it. */
+  readonly providerInstanceId?: ProviderInstanceId;
   readonly detail: string | null;
   readonly notification?: OrchestrationV2Notification;
   readonly delegatedCompletion?: {
@@ -29,6 +31,7 @@ export interface ProviderContinuationRequest {
   readonly dispatchIfCurrent?: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
+  /** Discards the buffered wake, so it no longer counts as pending work. */
   readonly clearIfCurrent?: () => Effect.Effect<void>;
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;

@@ -629,11 +629,17 @@ describe("ProviderContinuationService", () => {
         yield* send("closing", "start_immediately");
         yield* send("queued", "queue_after_active");
         yield* TestClock.adjust("1 second");
-        const closing = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const { runs, thread } = yield* orchestrator.getThreadProjection(threadId);
+        const closing = runs[0]!;
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 3,
         );
-        yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+        yield* requests.offer({
+          threadId,
+          providerThreadId: thread.activeProviderThreadId!,
+          driver,
+          detail: null,
+        });
         yield* Fiber.join(wakeQueued);
 
         const now = yield* DateTime.now;
@@ -700,23 +706,28 @@ describe("ProviderContinuationService", () => {
             ],
           });
         const retired = yield* Deferred.make<void>();
-        const retire = () => Deferred.succeed(retired, undefined);
         const offerWake = requests.offer({
           threadId,
           providerThreadId,
           driver,
           detail: "Background command finished.",
-          clearIfCurrent: retire,
-          onRunEndedWithoutStarting: retire,
+          clearIfCurrent: () => Deferred.succeed(retired, undefined),
         });
         const newerProviderThreadId = ProviderThreadId.make("provider-thread:newer");
 
         yield* activate(providerThreadId);
         if (superseded === "before its wake is dispatched") {
           yield* activate(newerProviderThreadId);
+          const textDelivered = yield* awaitEvent((event) => event.type === "run.created");
           yield* offerWake;
           yield* Deferred.await(retired);
-          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 0);
+          yield* Fiber.join(textDelivered);
+          const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            messages.map(({ creationSource, text }) => ({ creationSource, text })),
+            [{ creationSource: "server", text: "Background command finished." }],
+          );
+          assert.equal(runs[0]?.providerThreadId, newerProviderThreadId);
           return;
         }
 

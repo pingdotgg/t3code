@@ -7757,11 +7757,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* refreshSettledGoal(sessionId, { allowBufferedWake: true });
             }
           });
-          const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
+          // No run will drain the frames held for this wake.
+          const clearIfCurrent = () =>
+            continuationPermit.withPermit(
+              Effect.gen(function* () {
+                if ((yield* Ref.get(continuationGeneration)) !== generation) return;
+                yield* Ref.set(wakeBuffer, []);
+                yield* Ref.set(wakeReports, noWakeReports);
+                yield* clearOwner;
+              }),
+            );
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
             driver,
+            providerInstanceId: options.instanceId,
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,

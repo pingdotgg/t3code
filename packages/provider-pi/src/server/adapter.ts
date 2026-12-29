@@ -2576,6 +2576,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   threadId: state.providerThread.appThreadId,
                   providerThreadId: state.providerThread.id,
                   driver: PI_PROVIDER,
+                  providerInstanceId: options.instanceId,
                   detail: null,
                   delivery: "adapter_buffered",
                   dispatchIfCurrent: (dispatch) =>

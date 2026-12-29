@@ -2911,15 +2911,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const route = state.providerThread.appThreadId;
       if (route === null || wake.messageId === undefined) return;
       const notification = backgroundWorkNotification(wake.reports);
+      const discard = () => lock.withPermit(discardWake(state, wake));
       yield* continuationRequests.offer({
         threadId: route,
         providerThreadId: state.providerThread.id,
         driver,
+        providerInstanceId: instanceId,
         detail: wake.detail,
         messageId: wake.messageId,
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+        clearIfCurrent: discard,
+        onRunEndedWithoutStarting: discard,
       });
     });
 
@@ -6264,6 +6268,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         { discard: true },
       );
+
+    const discardWake = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
+      const index = state.wakes.indexOf(wake);
+      if (index < 0) return;
+      discardWakes(state, state.wakes.splice(index, 1));
+      // Its execution can still be running; that end belongs to no later turn.
+      if (wake.running) markUnsettled(state);
+      yield* Effect.forkIn(stopStrays(state), sessionScope);
+      yield* syncRosterAncestors(state);
+    });
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {

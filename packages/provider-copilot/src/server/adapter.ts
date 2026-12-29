@@ -1652,6 +1652,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           threadId: state.appThreadId,
           providerThreadId: state.providerThread.id,
           driver: COPILOT_PROVIDER,
+          providerInstanceId: options.instanceId,
           detail: null,
           delivery: "adapter_buffered",
           dispatchIfCurrent: (dispatch) =>

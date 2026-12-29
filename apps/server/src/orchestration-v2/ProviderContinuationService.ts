@@ -112,10 +112,13 @@ export const layer = Layer.effectDiscard(
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
+      const watchesStart =
+        onRunEndedWithoutStarting !== undefined ||
+        (isBufferedProviderWake(request) && request.clearIfCurrent !== undefined);
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
+      if (settle === undefined && !watchesStart) return;
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -135,19 +138,19 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            onRunEndedWithoutStarting === undefined
-              ? !isOnItsWay(run)
-              : startedElsewhere(run) || ThreadManagementService.isTerminalRunStatus(run.status),
+            watchesStart
+              ? startedElsewhere(run) || ThreadManagementService.isTerminalRunStatus(run.status)
+              : !isOnItsWay(run),
           ),
           Stream.runHead,
           // A run cancelled in the queue or started on another provider thread never reads the wake; only the request can release the adapter's latch.
-          Effect.flatMap((ended) =>
-            onRunEndedWithoutStarting !== undefined &&
-            Option.isSome(ended) &&
-            (ended.value.startedAt === null || startedElsewhere(ended.value))
+          Effect.flatMap((ended) => {
+            if (Option.isNone(ended)) return Effect.void;
+            if (startedElsewhere(ended.value)) return clearWake(request);
+            return ended.value.startedAt === null && onRunEndedWithoutStarting !== undefined
               ? onRunEndedWithoutStarting()
-              : Effect.void,
-          ),
+              : Effect.void;
+          }),
           Effect.ensuring(Effect.sync(() => settle?.())),
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
@@ -166,18 +169,12 @@ export const layer = Layer.effectDiscard(
       const completion = request.delegatedCompletion;
       return yield* threads.getThreadRecords(
         request.threadId,
-        ["messages", "runs", "providerTurns", "providerThreads"],
+        ["messages", "runs", "providerTurns"],
         completion === undefined
-          ? {
-              messageIds: [],
-              runIds: [],
-              providerTurnIds: [],
-              providerThreadIds: isBufferedProviderWake(request) ? [request.providerThreadId] : [],
-            }
+          ? { messageIds: [], runIds: [], providerTurnIds: [] }
           : {
               messageIds: [completion.messageId],
               mailboxDelivery: completion,
-              providerThreadIds: [],
             },
       );
     });
@@ -199,24 +196,32 @@ export const layer = Layer.effectDiscard(
           }
           return yield* clearWake(request);
         }
-        // Only the session that buffered a wake can replay it, so it is dropped once the thread moved on.
-        const originProviderThread = projection.providerThreads.find(
-          (candidate) => candidate.id === request.providerThreadId,
-        );
+        // Only the session that buffered a wake can replay it, so another one gets its text instead.
+        const { activeProviderThreadId, modelSelection } = projection.thread;
         if (
-          originProviderThread !== undefined &&
-          ((projection.thread.activeProviderThreadId !== null &&
-            projection.thread.activeProviderThreadId !== request.providerThreadId) ||
-            originProviderThread.providerInstanceId !== projection.thread.modelSelection.instanceId)
+          isBufferedProviderWake(request) &&
+          ((activeProviderThreadId !== null &&
+            activeProviderThreadId !== request.providerThreadId) ||
+            (request.providerInstanceId !== undefined &&
+              request.providerInstanceId !== modelSelection.instanceId))
         ) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.stale-provider-thread", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
-            activeProviderThreadId: projection.thread.activeProviderThreadId,
-            originProviderInstanceId: originProviderThread.providerInstanceId,
-            activeProviderInstanceId: projection.thread.modelSelection.instanceId,
+            activeProviderThreadId,
           });
-          return yield* clearWake(request);
+          const current = yield* (request.dispatchIfCurrent ?? Effect.asSome)(Effect.void);
+          yield* clearWake(request);
+          if (request.detail === null || Option.isNone(current)) return;
+          yield* requests.offer({
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+            driver: request.driver,
+            delivery: "message_text",
+            detail: bufferedWakeText(request.detail),
+            ...(request.notification === undefined ? {} : { notification: request.notification }),
+          });
+          return;
         }
         if (request.delegatedCompletion !== undefined) {
           const completion = request.delegatedCompletion;

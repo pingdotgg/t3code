@@ -1397,6 +1397,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 threadId: thread.appThreadId,
                 providerThreadId: thread.id,
                 driver: MUSE_PROVIDER,
+                providerInstanceId: options.instanceId,
                 detail: null,
                 ...(notification ? { notification } : {}),
                 dispatchIfCurrent: (dispatch) =>
