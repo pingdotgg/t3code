@@ -177,7 +177,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const target = isElementOfAnyWindow(event.target) ? event.target : null;
     if (step !== null && !input.threadFindActive) {
       // Other find bars (terminal, preview, Markdown, PDF) handle Mod+(Shift+)G before chat chords.
-      return target?.closest('[role="search"]') != null;
+      return target?.closest('[role="search"], [data-search-panel]') != null;
     }
     if (step === null && !isUseSelectionForFindShortcut(event)) return false;
 
@@ -192,7 +192,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context.previewFocus ||
       context.modelPickerOpen ||
       doc.querySelector(OPEN_LAYER) ||
-      (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
+      (!inBar &&
+        target?.closest(
+          '[role="search"], [role="searchbox"], input[type="search"], [data-search-panel]',
+        )) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
     ) {
       // Only step shortcuts must bypass the branch picker. Cmd+E can have a custom binding.

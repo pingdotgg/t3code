@@ -685,27 +685,48 @@ it("steps an open find before the branch picker even after focus leaves the inpu
   expect(branchOpens).toEqual(["open"]);
 });
 
-it("steps a non-thread FindBar with Mod+G and Mod+Shift+G without opening the branch picker", async () => {
+it("lets non-thread find bars and code search panels handle Mod+G and Mod+Shift+G", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const branchOpens: string[] = [];
+  const threadSteps: number[] = [];
   const barSteps: boolean[] = [];
-  const view = (query: string) => (
+  const panelKeys: string[] = [];
+  let panelButton: HTMLButtonElement | null = null;
+  const mountSearchPanel = (host: HTMLDivElement | null) => {
+    if (!host) return;
+    const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Match case";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "g" && !event.defaultPrevented) panelKeys.push(event.key);
+    };
+    button.addEventListener("keydown", onKeyDown);
+    shadow.replaceChildren(button);
+    panelButton = button;
+    return () => {
+      button.removeEventListener("keydown", onKeyDown);
+      panelButton = null;
+    };
+  };
+  const view = (closed: boolean) => (
     <>
-      <ChatWithFindBar closed branchOpens={branchOpens} steps={[]} />
+      <ChatWithFindBar closed={closed} branchOpens={branchOpens} steps={threadSteps} />
       <FindBar
         label="Find in page"
-        query={query}
-        countLabel={query ? "1/3" : ""}
+        query="needle"
+        countLabel="1/3"
         noResults={false}
-        navigationDisabled={query.length === 0}
+        navigationDisabled={false}
         focusRequestId={0}
         onQueryChange={() => {}}
         onStep={(forward) => barSteps.push(forward)}
         onClose={() => {}}
       />
+      <div data-search-panel="" ref={mountSearchPanel} />
     </>
   );
-  await using screen = await render(view("needle"), options);
+  await using screen = await render(view(true), options);
   const input = screen.getByRole("searchbox", { name: "Find in page" });
   await userEvent.click(input);
   await userEvent.keyboard("{Control>}g{/Control}");
@@ -719,11 +740,16 @@ it("steps a non-thread FindBar with Mod+G and Mod+Shift+G without opening the br
   expect(barSteps).toEqual([false]);
   expect(branchOpens).toEqual([]);
 
-  await screen.rerender(view(""));
-  barSteps.length = 0;
-  await userEvent.click(input);
-  await userEvent.keyboard("{Control>}g{/Control}");
-  expect(barSteps).toEqual([]);
+  panelButton!.focus();
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(panelKeys).toEqual(["G"]);
+  expect(branchOpens).toEqual([]);
+
+  await screen.rerender(view(false));
+  panelButton!.focus();
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(panelKeys).toEqual(["G", "G"]);
+  expect(threadSteps).toEqual([]);
   expect(branchOpens).toEqual([]);
 });
 
