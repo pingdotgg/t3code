@@ -2758,7 +2758,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
           ...req("job.cancel", { id: "cm_running" }),
         ],
-        { version: "2.3.1", replayGate: gate },
+        { version: "2.3.1", replayGate: gate, processExit: Effect.never },
       );
       const { session } = harness;
       const thread = yield* harness.ensureThread({
@@ -2848,6 +2848,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       // A turn waits for the reconnect, so recovery has settled once it ends.
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+    }),
+  );
+
+  it.effect("lets go of scripts OpenCode still lists after Stop, or no longer lists", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const job = (id: string, started: number) => ({
+        id,
+        kind: "codemode",
+        sessionID: SESSION,
+        status: "running",
+        time: { started },
+      });
+      // Its process ended before this server started.
+      const orphan = job("cm_orphan", 999);
+      const stopped = job("cm_stopped", 1_000);
+      const cleared = job("cm_cleared", 1_001);
+      const resume = (jobs: ReadonlyArray<ReturnType<typeof job>>) => [
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+        ...openRequests(),
+        ...activeSeq(),
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+        ...reqData("job.list", query, jobs),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...resume([orphan, stopped, cleared]),
+          // OpenCode accepts this and changes nothing when another process ran the job.
+          ...req("job.cancel", { id: "cm_stopped" }),
+          ...reqData("job.list", query, [orphan, stopped]),
+          ...resume([orphan, stopped]),
+        ],
+        { version: "2.3.1", processExit: Effect.never, startedAt: 1_000 },
+      );
+      const { session } = harness;
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      const providerThread = thread.currentProviderThread();
+      assert.deepEqual(
+        providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+        ["cm_stopped", "cm_cleared"],
+      );
+      yield* session.stopTask!({ providerThread, taskId: "cm_stopped" });
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      yield* TestClock.adjust("10 seconds");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      yield* session.unloadThread!({ providerThread });
+      const resumed = yield* session.resumeThread({ providerThread });
+      assert.deepEqual(resumed.pendingBackgroundTasks ?? [], []);
     }),
   );
 

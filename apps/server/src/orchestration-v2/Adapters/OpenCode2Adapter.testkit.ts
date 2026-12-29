@@ -240,6 +240,7 @@ export const replayServer = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
+    readonly startedAt?: number;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
@@ -278,6 +279,7 @@ export const replayServer = (
       return {
         ...connection,
         ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
+        ...(options?.startedAt === undefined ? {} : { startedAt: options.startedAt }),
       };
     };
     const borrowers = options?.borrowers;
@@ -307,6 +309,7 @@ const makeReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
+    readonly startedAt?: number;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
@@ -368,6 +371,7 @@ export const openCode2ReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
+    readonly startedAt?: number;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;

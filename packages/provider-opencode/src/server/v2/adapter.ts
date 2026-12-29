@@ -798,6 +798,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const SCRIPT_CHECK_INTERVAL = "10 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
 // Other failures may still have admitted the prompt.
@@ -948,6 +949,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
+  /** OpenCode accepts a cancel for a job another process ran, and keeps listing it as running. */
+  const stoppedScripts = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -2457,6 +2460,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       if (!state.scriptJobs.has(id)) return;
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      stoppedScripts.add(id);
       state.scriptJobs.delete(id);
       state.pendingScriptDiscovery?.add(id);
       state.stoppedChildren.add(id);
@@ -4989,9 +4993,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
       state: ThreadState,
+      serverExited = false,
     ) {
       const discovery = state.pendingScriptDiscovery;
       const known = [...state.scriptJobs];
+      const serverStartedAt = connection.startedAt ?? 0;
       const inventory = yield* connection.runningScripts(state.sessionId).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
@@ -5006,7 +5012,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (inventory !== undefined) {
             const running = new Set(
               inventory.data
-                .filter((job) => job.sessionID === state.sessionId)
+                .filter(
+                  (job) =>
+                    job.sessionID === state.sessionId &&
+                    !stoppedScripts.has(job.id) &&
+                    // A job row outlives the process that ran it.
+                    (job.time === undefined || job.time.started >= serverStartedAt),
+                )
                 .map((job) => job.id),
             );
             if (discovery !== undefined) {
@@ -5019,6 +5031,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (!running.has(id)) state.scriptJobs.delete(id);
             }
           }
+          if (serverExited) for (const id of known) state.scriptJobs.delete(id);
           yield* syncRosterAncestors(state);
         }),
       );
@@ -5054,7 +5067,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (recovered.has(state)) return;
         recovered.add(state);
         if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
-          yield* recoverScripts(state);
+          yield* recoverScripts(state, serverExited);
         }
         yield* lock
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
@@ -5365,6 +5378,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { concurrency: 4, discard: true },
       );
     }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
+
+    // No event says that another OpenCode process cleared a job.
+    yield* Effect.suspend(() =>
+      Effect.forEach(
+        streamFailure === undefined && compareSemverVersions(connection.version, "2.3.1") >= 0
+          ? [...threads.values()].filter((state) => state.scriptJobs.size > 0)
+          : [],
+        (state) => recoverScripts(state),
+        { concurrency: 4, discard: true },
+      ),
+    ).pipe(Effect.delay(SCRIPT_CHECK_INTERVAL), Effect.forever, Effect.forkScoped);
 
     // External servers outlive T3; stop their turns before losing observation.
     if (connection.external) {
