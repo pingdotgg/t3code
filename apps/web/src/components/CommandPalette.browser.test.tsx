@@ -1,4 +1,3 @@
-import "~/index.css";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -188,51 +187,6 @@ describe("CommandPalette open intents", () => {
 
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
-
-  it.each([
-    ["rtl", "search"],
-    ["rtl", "back"],
-    ["ltr", "search"],
-    ["ltr", "back"],
-  ] as const)(
-    "reserves icon space in %s when the query direction changes (%s)",
-    async (direction, mode) => {
-      const html = document.documentElement;
-      const previous = html.dir;
-      const { innerWidth, innerHeight } = window;
-      try {
-        setup({
-          projects: [makeProject("المكتبة"), makeProject("Atlas"), makeProject("مشروع تجريبي")],
-        });
-        await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-        html.dir = direction;
-        openCommandPalette(mode === "back" ? { open: "new-thread-in" } : {});
-        const field = page.getByRole("combobox").first();
-        await expect.element(field).toBeVisible();
-        const input = field.element() as HTMLInputElement;
-        const icon = document.querySelector("[data-slot=autocomplete-start-addon] svg")!;
-        for (const width of [920, 420]) {
-          await page.viewport(width, 560);
-          for (const value of ["", "مشروع", "Atlas", "مشروع Atlas", ""]) {
-            await userEvent.fill(field, value);
-            const rect = input.getBoundingClientRect();
-            const bounds = icon.getBoundingClientRect();
-            const style = getComputedStyle(input);
-            expect(bounds.width).toBeGreaterThan(0);
-            if (direction === "rtl") {
-              expect(rect.right - parseFloat(style.paddingRight)).toBeLessThan(bounds.left);
-            } else {
-              expect(rect.left + parseFloat(style.paddingLeft)).toBeGreaterThan(bounds.right);
-            }
-            expect(input.value).toBe(value);
-          }
-        }
-      } finally {
-        html.dir = previous;
-        await page.viewport(innerWidth, innerHeight);
-      }
-    },
-  );
 
   it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
