@@ -16,24 +16,16 @@ export const DesktopAppActivationRequest = Schema.Struct({
 });
 export type DesktopAppActivationRequest = typeof DesktopAppActivationRequest.Type;
 
-const DesktopFrontendSource = Schema.Union([
-  Schema.Struct({ server: TrimmedNonEmptyString }),
-  Schema.Struct({ directory: TrimmedNonEmptyString }),
-]);
-export type DesktopFrontendSource = typeof DesktopFrontendSource.Type;
-
 export const DesktopFrontendRequest = Schema.Struct({
   version: Schema.Literal(DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION),
   requestId: TrimmedNonEmptyString,
   type: Schema.Literal("frontend"),
-  action: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("use"), source: DesktopFrontendSource }),
-    Schema.Struct({ type: Schema.Literals(["status", "restore"]) }),
-  ]),
+  /** A server URL or build folder to use, null to restore the bundled one, absent to only report. */
+  source: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  platform: DesktopAppActivationPlatform,
 });
 export type DesktopFrontendRequest = typeof DesktopFrontendRequest.Type;
 
-/** What the desktop app's local control socket accepts. Only activation requests reach the renderer. */
 export const DesktopAppControlRequest = Schema.Union([
   DesktopAppActivationRequest,
   DesktopFrontendRequest,
@@ -47,8 +39,7 @@ export const DesktopAppActivationErrorCode = Schema.Literals([
   "platform-mismatch",
   "project-create-failed",
   "thread-open-failed",
-  "frontend-unavailable",
-  "frontend-declined",
+  "frontend-failed",
   "request-timeout",
   "internal-error",
 ]);
@@ -78,15 +69,13 @@ export const DesktopAppActivationResponse = Schema.Union([
 ]);
 export type DesktopAppActivationResponse = typeof DesktopAppActivationResponse.Type;
 
-export const DesktopFrontendResponse = Schema.Union([
+export const DesktopAppControlResponse = Schema.Union([
+  DesktopAppActivationResponse,
   Schema.Struct({
     version: Schema.Literal(DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION),
     requestId: TrimmedNonEmptyString,
     ok: Schema.Literal(true),
-    saved: Schema.NullOr(DesktopFrontendSource),
-    /** False with a saved source means it could not be opened, so the bundled frontend is showing. */
-    active: Schema.Boolean,
+    message: TrimmedNonEmptyString,
   }),
-  DesktopAppActivationFailure,
 ]);
-export type DesktopFrontendResponse = typeof DesktopFrontendResponse.Type;
+export type DesktopAppControlResponse = typeof DesktopAppControlResponse.Type;

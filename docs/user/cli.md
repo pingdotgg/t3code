@@ -6,16 +6,16 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 
 ## Running and connecting
 
-| Command                  | Description                                                                                                                                                                   |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 [path]` / `t3 start` | Start a foreground server and open the web app (optionally in a project directory).                                                                                           |
-| `t3 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                                                                  |
-| `t3 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                                                              |
-| `t3 frontend`            | Switch the running desktop app to a custom frontend (`use <url or folder>`, `status`, `restore`). See [Custom frontends](./custom-frontends.md#switch-from-the-command-line). |
-| `t3 up`                  | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`).                                              |
-| `t3 connect`             | Manage T3 Connect (`t3 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                                                                  |
-| `t3 status`              | Show how other devices can reach this host (`--json`).                                                                                                                        |
-| `t3 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                                                                 |
+| Command                  | Description                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `t3 [path]` / `t3 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
+| `t3 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
+| `t3 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
+| `t3 frontend`            | Switch the running desktop app to a [custom frontend](./custom-frontends.md) (`use <url or folder>`, `status`, `restore`).       |
+| `t3 up`                  | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
+| `t3 connect`             | Manage T3 Connect (`t3 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
+| `t3 status`              | Show how other devices can reach this host (`--json`).                                                                           |
+| `t3 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
 
 ## Background service and updates
 

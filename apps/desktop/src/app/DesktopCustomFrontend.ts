@@ -29,7 +29,7 @@ export class DesktopCustomFrontend extends Context.Service<
       input: FrontendInput,
       approve: (candidate: Selection) => Effect.Effect<boolean>,
     ) => Effect.Effect<string | undefined>;
-    readonly restore: Effect.Effect<string | undefined>;
+    readonly restore: Effect.Effect<void>;
     readonly onChange: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@t3tools/desktop/app/DesktopCustomFrontend") {}
@@ -197,19 +197,16 @@ const make = Effect.gen(function* () {
     }
     const saved = yield* settings.setCustomFrontend(null).pipe(Effect.isSuccess);
     yield* notify;
-    if (saved) return;
-    const message = m(msg("Could not save the frontend preference"));
-    // Detached so a command gets its answer without waiting for someone to dismiss this.
-    yield* dialog
-      .showMessageBox({ type: "warning", message, buttons: [m(msg("OK"))] })
-      .pipe(Effect.ignore, Effect.forkDetach);
-    return message;
-  }).pipe(
-    // Interrupted halfway, the custom page would stay loaded and a retry would skip the reload.
-    Effect.uninterruptible,
-    switches.withPermits(1),
-    Effect.withSpan("desktop.customFrontend.restore"),
-  );
+    if (!saved) {
+      yield* dialog
+        .showMessageBox({
+          type: "warning",
+          message: m(msg("Could not save the frontend preference")),
+          buttons: [m(msg("OK"))],
+        })
+        .pipe(Effect.ignore);
+    }
+  }).pipe(switches.withPermits(1), Effect.withSpan("desktop.customFrontend.restore"));
 
   return DesktopCustomFrontend.of({ current: () => current, start, choose, restore, onChange });
 });

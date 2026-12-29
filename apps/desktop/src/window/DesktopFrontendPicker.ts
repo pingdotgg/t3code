@@ -2,7 +2,6 @@ import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassifi
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
-import type * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import type { DesktopCustomFrontend } from "../app/DesktopCustomFrontend.ts";
@@ -17,59 +16,15 @@ import * as Pages from "./DesktopFrontendPages.ts";
 
 const PICKER_HEIGHT = 355;
 
-/** Asks before using a server on another device, or one whose identity changed since it was saved. */
-export const approveFrontend = Effect.fn("desktop.menu.approveFrontend")(
-  function* <E, R>(
-    candidate: CustomFrontend,
-    getSaved: Effect.Effect<CustomFrontend | null>,
-    getOwner: Effect.Effect<Electron.BrowserWindow, E, R>,
-  ) {
-    if (!("server" in candidate)) return true;
-    // Another picker may have saved a different checkout since this one opened.
-    const saved = yield* getSaved;
-    const known = saved && "server" in saved && saved.server === candidate.server;
-    const changed = known && saved.publicKey !== candidate.publicKey;
-    const url = new URL(candidate.server);
-    const local = isLocalLoopbackHost(url.hostname);
-    if (!changed && (known || local)) return true;
-
-    const details = [candidate.server];
-    if (url.protocol === "http:" && !local && !isTailnetHost(url.hostname)) {
-      details.push(
-        m(
-          msg(
-            "Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.",
-          ),
-        ),
-      );
-    }
-    details.push(
-      m(
-        msg(
-          "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
-        ),
-      ),
-      serverFingerprint(candidate.publicKey),
-    );
-    const dialog = yield* ElectronDialog.ElectronDialog;
-    const confirmation = yield* dialog.showMessageBox(
-      {
-        type: "warning",
-        message: changed
-          ? m(msg("The frontend server identity has changed"))
-          : m(msg("Trust this frontend server?")),
-        detail: details.join("\n\n"),
-        buttons: [m(msg("Cancel")), m(msg("Trust and Use"))],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      },
-      yield* getOwner,
-    );
-    return confirmation.response === 1;
-  },
-  Effect.orElseSucceed(() => false),
-);
+/** Null when the user does not have to approve the candidate. */
+export function frontendApproval(candidate: CustomFrontend, saved: CustomFrontend | null) {
+  if (!("server" in candidate)) return null;
+  const known = saved && "server" in saved && saved.server === candidate.server;
+  const changed = known && saved.publicKey !== candidate.publicKey;
+  const url = new URL(candidate.server);
+  const local = isLocalLoopbackHost(url.hostname);
+  return !changed && (known || local) ? null : { ...candidate, changed, url, local };
+}
 
 export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(function* (
   getSaved: Effect.Effect<CustomFrontend | null>,
@@ -104,10 +59,49 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
 
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runSubmit = yield* FiberHandle.makeRuntime<never>();
-  const approve = (candidate: CustomFrontend) =>
-    approveFrontend(candidate, getSaved, Effect.succeed(picker)).pipe(
-      Effect.provideService(ElectronDialog.ElectronDialog, dialog),
-    );
+  const approve = Effect.fn("desktop.menu.approveFrontend")(
+    function* (candidate: CustomFrontend) {
+      // Another picker may have saved a different checkout since this one opened.
+      const approval = frontendApproval(candidate, yield* getSaved);
+      if (!approval) return true;
+      const { server, publicKey, changed, url, local } = approval;
+
+      const details = [server];
+      if (url.protocol === "http:" && !local && !isTailnetHost(url.hostname)) {
+        details.push(
+          m(
+            msg(
+              "Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.",
+            ),
+          ),
+        );
+      }
+      details.push(
+        m(
+          msg(
+            "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
+          ),
+        ),
+        serverFingerprint(publicKey),
+      );
+      const confirmation = yield* dialog.showMessageBox(
+        {
+          type: "warning",
+          message: changed
+            ? m(msg("The frontend server identity has changed"))
+            : m(msg("Trust this frontend server?")),
+          detail: details.join("\n\n"),
+          buttons: [m(msg("Cancel")), m(msg("Trust and Use"))],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        },
+        picker,
+      );
+      return confirmation.response === 1;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   yield* Effect.callback<void>((resume) => {
     const render = (value: string, error?: string) => {

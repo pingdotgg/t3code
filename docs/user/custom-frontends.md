@@ -13,35 +13,22 @@ I want to see your UI edits live in my running T3 Code desktop app.
 Reuse the Vite server for the worktree you're editing, or start one
 with `vp run dev:web` from that worktree's root. Don't start a backend.
 As soon as Vite is ready, run `t3 frontend use <Local URL>` to switch
-my app to it, and keep Vite running while you work. If that command is
-missing or can't reach the app, send me the URL to paste into
-View → Use Custom Frontend… instead. If the app asks me to compare a
-fingerprint, send me the one from the Vite terminal and wait for me.
+my app to it. If that fails, send me the URL. Keep Vite running while
+you work.
 ```
 
-**If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. If the app asks the user to compare a fingerprint, `t3 frontend use` waits for their answer. Run it in the background and send them the fingerprint from the server terminal. This happens for [Tailscale or LAN](#connect-over-tailscale-or-a-lan) addresses, and when a different checkout now runs at your saved localhost address.
+**If you’re an agent following this guide**, and `t3 frontend use` fails or is missing, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. For [Tailscale or LAN](#connect-over-tailscale-or-a-lan), also send the fingerprint when it appears in the server terminal so the user can compare it before confirming.
 
 ## Choose a frontend
 
 Open **View → Use Custom Frontend…** in the desktop app. On Windows and Linux, tap **Alt** to show the menu. Paste a development server URL or a build folder path, then choose **Trust and Use**. T3 Code remembers this choice on this device.
 
+From a terminal on the same machine, `t3 frontend use <URL or folder>` does the same without asking, `t3 frontend status` shows what’s in use, and `t3 frontend restore` switches back. Servers that need a fingerprint check still go through the menu.
+
 - **Live edits** — In a compatible T3 Code checkout, run `vp run dev:web` and paste the **Local** URL. React and CSS changes usually appear without a page reload. Changes outside a component can reload the whole window.
 - **Built files** — Paste the full path to the folder containing `index.html`, such as `~/projects/t3code/apps/web/dist`, or choose **Browse…**. T3 Code watches the folder and reloads when the build changes.
 
 Use a checkout compatible with your desktop app and servers. The URL option requires T3 Code’s Vite plugin. For other build tools, use a build folder.
-
-## Switch from the command line
-
-Run these on the same machine as the desktop app, while it’s open. You can also ask an agent running there to do it for you.
-
-```sh
-t3 frontend use http://127.0.0.1:5733     # A development server
-t3 frontend use ~/projects/t3code/apps/web/dist   # A build folder
-t3 frontend status
-t3 frontend restore                       # Back to the bundled frontend
-```
-
-`t3 frontend use` switches right away for build folders and `localhost` or `127.0.0.1` servers. T3 Code still asks you to compare the fingerprint for a new server at any other address, including this device’s own LAN or Tailscale address, or when the server at your saved address has a new identity.
 
 ## Run your own fork
 
@@ -97,7 +84,7 @@ Paste the server’s root URL, without a path, pairing code or query string. Com
 
 ## Switch back or recover
 
-**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so you can use it even if the custom page is blank or stuck. `t3 frontend restore` does the same from a terminal.
+**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so you can use it even if the custom page is blank or stuck.
 
 If the current build disappears, the window reloads when `index.html` returns. You can also choose **Try again** after fixing a failed load. Both the load error page and the app’s crash screen offer **Use bundled frontend** to switch back.
 

@@ -130,12 +130,11 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   to the server or its clients stays in scope.
 - A custom frontend selected in the native desktop menu, or with
   `t3 frontend use` on the same machine, is trusted app code, including future
-  edits, until the user clears or replaces it. The command switches without a
-  prompt for build folders and new loopback servers, so an agent that can run
-  it can switch the app. Below full access, the provider's command approval or
-  sandbox is what stops it. Loading a frontend any other way, or accepting a
-  new server at another address or a different server identity at a saved
-  address without approval, crosses that boundary.
+  edits, until the user clears or replaces it. The command does not ask, so an
+  agent below full access is held back only by its provider's command approval
+  or sandbox. It refuses any server the menu would ask about. Loading a
+  frontend any other way, or accepting a different server
+  identity at a saved address without approval, crosses that boundary.
 - An attacker already running code as the same OS user. That includes one whose
   only move is to rewrite files that user owns outside a workspace: T3 Code's
   data directory, its installed helpers, the user's own config. Another OS

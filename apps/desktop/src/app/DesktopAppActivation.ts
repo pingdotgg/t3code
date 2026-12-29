@@ -11,10 +11,9 @@ import * as NodeTimersPromises from "node:timers/promises";
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppControlRequest,
-  type DesktopAppActivationFailure,
   type DesktopAppActivationResponse,
+  type DesktopAppControlResponse,
   type DesktopFrontendRequest,
-  type DesktopFrontendResponse,
 } from "@t3tools/contracts/desktopAppActivation";
 import {
   MACOS_SOCKET_RECLAIM_INTERVAL_MS,
@@ -31,11 +30,10 @@ import * as Scope from "effect/Scope";
 
 import type * as Electron from "electron";
 
-import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import { approveFrontend } from "../window/DesktopFrontendPicker.ts";
+import { frontendApproval } from "../window/DesktopFrontendPicker.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
 import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
@@ -45,7 +43,6 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const MAX_REQUEST_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 15_000;
 const isDesktopAppControlRequest = Schema.is(DesktopAppControlRequest);
-type DesktopAppControlResponse = DesktopAppActivationResponse | DesktopFrontendResponse;
 
 export class DesktopAppActivationStartError extends Schema.TaggedError<DesktopAppActivationStartError>()(
   "DesktopAppActivationStartError",
@@ -64,7 +61,7 @@ interface RunningControlServer {
   readonly close: () => Promise<void>;
 }
 
-function invalidResponse(requestId: string, message: string): DesktopAppControlResponse {
+function invalidResponse(requestId: string, message: string): DesktopAppActivationResponse {
   return {
     version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
     requestId,
@@ -72,14 +69,6 @@ function invalidResponse(requestId: string, message: string): DesktopAppControlR
     code: "invalid-request",
     message,
   };
-}
-
-function frontendFailure(
-  requestId: string,
-  code: DesktopAppActivationFailure["code"],
-  message: string,
-): DesktopAppActivationFailure {
-  return { version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION, requestId, ok: false, code, message };
 }
 
 function requestIdFromUnknown(value: unknown): string {
@@ -130,10 +119,7 @@ export async function startDesktopAppControlServer(input: {
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
-  readonly handle: (
-    request: DesktopAppControlRequest,
-    disconnected: AbortSignal,
-  ) => Promise<DesktopAppControlResponse>;
+  readonly handle: (request: DesktopAppControlRequest) => Promise<DesktopAppControlResponse>;
   readonly cancel: (requestId: string) => void;
   readonly onReclaimError: (error: unknown) => void;
 }): Promise<RunningControlServer> {
@@ -145,7 +131,6 @@ export async function startDesktopAppControlServer(input: {
     let handled = false;
     let responseSent = false;
     let activeRequestId: string | null = null;
-    const disconnected = new AbortController();
 
     socket.setTimeout(5_000, () => socket.destroy());
 
@@ -185,7 +170,7 @@ export async function startDesktopAppControlServer(input: {
         return;
       }
       activeRequestId = parsed.requestId;
-      void input.handle(parsed, disconnected.signal).then(finish, () => {
+      void input.handle(parsed).then(finish, () => {
         finish(
           invalidResponse(parsed.requestId, "T3 Code could not process the desktop app request."),
         );
@@ -194,7 +179,6 @@ export async function startDesktopAppControlServer(input: {
     socket.on("error", () => socket.destroy());
     socket.on("close", () => {
       sockets.delete(socket);
-      disconnected.abort();
       if (!responseSent && activeRequestId !== null) input.cancel(activeRequestId);
     });
   };
@@ -343,7 +327,6 @@ export const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const path = yield* Path.Path;
   const userId = yield* HostProcess.UserId;
-  const dialog = yield* ElectronDialog.ElectronDialog;
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -370,60 +353,49 @@ export const make = Effect.gen(function* () {
 
   // Handled here, not in the renderer, so a broken custom page can still be replaced.
   const handleFrontend = Effect.fn("DesktopAppActivation.handleFrontend")(
-    function* ({ action, requestId }: DesktopFrontendRequest) {
-      const getSaved = settings.get.pipe(Effect.map((current) => current.customFrontend));
-      if (action.type === "use") {
-        let declined = false;
-        let windowMissing = false;
-        // macOS cannot close a prompt without a parent window when the command disconnects.
-        const owner = desktopWindow.activate.pipe(
-          Effect.andThen(electronWindow.main),
-          Effect.flatMap(Effect.fromOption),
-          Effect.tapError(() => Effect.sync(() => (windowMissing = true))),
-        );
-        const error = yield* frontend.choose(action.source, (candidate) =>
-          approveFrontend(candidate, getSaved, owner).pipe(
-            Effect.provideService(ElectronDialog.ElectronDialog, dialog),
-            Effect.tap((approved) => Effect.sync(() => (declined = !approved))),
-          ),
-        );
-        if (error !== undefined) return frontendFailure(requestId, "frontend-unavailable", error);
-        if (windowMissing) {
-          return frontendFailure(
-            requestId,
-            "frontend-unavailable",
-            "T3 Code has no open window to ask for your approval. If it is still starting, try again in a moment.",
-          );
-        }
-        if (declined) {
-          return frontendFailure(
-            requestId,
-            "frontend-declined",
-            "The frontend server was not trusted in T3 Code. Nothing changed.",
-          );
-        }
-      } else if (action.type === "restore") {
-        const error = yield* frontend.restore;
-        if (error !== undefined) return frontendFailure(requestId, "internal-error", error);
-      }
-      const saved = yield* getSaved;
-      return {
-        version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-        requestId,
-        ok: true as const,
-        saved: saved && "server" in saved ? { server: saved.server } : saved,
-        active: frontend.current() !== undefined,
-      };
-    },
-    (effect, { requestId }) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          logWarning("failed to handle a frontend request", { cause }).pipe(
-            Effect.as(
-              frontendFailure(requestId, "internal-error", "T3 Code could not switch frontends."),
+    function* ({ source }: DesktopFrontendRequest) {
+      if (source === null) yield* frontend.restore;
+      else if (source !== undefined) {
+        let approved = true;
+        const error = yield* frontend.choose(
+          /^https?:\/\//i.test(source) ? { server: source } : { directory: source },
+          (candidate) =>
+            settings.get.pipe(
+              Effect.map(
+                ({ customFrontend }) =>
+                  (approved = frontendApproval(candidate, customFrontend) === null),
+              ),
             ),
-          ),
-        ),
+        );
+        if (error !== undefined) return yield* Effect.fail(error);
+        if (!approved) {
+          return yield* Effect.fail(
+            "This server needs your approval. In T3 Code, open View → Use Custom Frontend… and paste its URL.",
+          );
+        }
+      }
+      const active = frontend.current();
+      if (!active) return "T3 Code is using its bundled frontend.";
+      return `T3 Code is using the custom frontend at ${"assetDirectory" in active ? active.assetDirectory : active.targetOrigin.origin}.`;
+    },
+    // An open prompt holds the frontend lock. Never switch after the command has given up.
+    Effect.timeoutOrElse({
+      duration: REQUEST_TIMEOUT_MS,
+      orElse: () =>
+        Effect.fail("T3 Code did not switch in time. Close any open prompt in it, then try again."),
+    }),
+    (effect, { version, requestId }) =>
+      effect.pipe(
+        Effect.match({
+          onSuccess: (message) => ({ version, requestId, ok: true as const, message }),
+          onFailure: (message) => ({
+            version,
+            requestId,
+            ok: false as const,
+            code: "frontend-failed" as const,
+            message,
+          }),
+        }),
       ),
   );
 
@@ -442,10 +414,9 @@ export const make = Effect.gen(function* () {
             ...address,
             platform: desktopEnvironment.platform,
             userId,
-            // A command that disconnects while waiting must not switch frontends later.
-            handle: (request, disconnected) =>
+            handle: (request) =>
               request.type === "frontend"
-                ? runPromise(handleFrontend(request), { signal: disconnected })
+                ? runPromise(handleFrontend(request))
                 : broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),
             onReclaimError: (cause) =>
