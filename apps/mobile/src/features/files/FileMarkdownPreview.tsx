@@ -74,7 +74,7 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
       codeColor: codeText,
       codeBackgroundColor: codeBackground,
       codeBlockBackgroundColor: codeBackground,
-      surfaceColor: theme["--color-screen"],
+      surfaceColor: theme["--color-thread-canvas"],
       fileTextColor: codeText,
       quoteMarkerColor: blockquoteBorder,
       dividerColor: horizontalRule,

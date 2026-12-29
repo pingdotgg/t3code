@@ -2089,11 +2089,20 @@ code {
   --pele-critical: var(--destructive);
 }
 
-/* The default dark surfaces are translucent, so lifelines would show through notes. */
+/* The default dark surfaces are translucent, so lifelines would show through notes.
+   Mix the same tones into what is behind the diagram; message bubbles set --markdown-surface. */
 html:not([data-theme-id]) .pele {
   @variant dark {
-    --pele-surface: color-mix(in srgb, var(--color-white) 3%, var(--background));
-    --pele-surface-alt: color-mix(in srgb, var(--color-white) 4%, var(--background));
+    --pele-surface: color-mix(
+      in srgb,
+      var(--color-white) 3%,
+      var(--markdown-surface, var(--background))
+    );
+    --pele-surface-alt: color-mix(
+      in srgb,
+      var(--color-white) 4%,
+      var(--markdown-surface, var(--background))
+    );
   }
 }
 
