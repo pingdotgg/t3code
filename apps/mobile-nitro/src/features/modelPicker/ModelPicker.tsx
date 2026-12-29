@@ -165,9 +165,7 @@ export function useTaskRuntimeModes(
   const limits = useAtomValue(runtimeModeLimitsAtom(environmentId, instanceId, cwd));
   return scheduledTaskRuntimeModeChoices(
     RUNTIME_MODE_CHOICES.filter(
-      (choice) =>
-        managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
-        choice.mode === mode,
+      (choice) => managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined,
     ),
     mode,
     config?.providers.find((entry) => entry.instanceId === instanceId)?.supportedRuntimeModes,
