@@ -1,3 +1,4 @@
+import { turnChangeNote } from "@t3tools/client-runtime/handoff";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -57,7 +58,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
+import { FreshSessionRow, useTurnChangeNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -431,8 +432,7 @@ function UserVideoAttachment({
 export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
-  const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
-  const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
+  const note = useTurnChangeNote(ctx.activeThreadEnvironmentId, turnChangeNote(item));
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock

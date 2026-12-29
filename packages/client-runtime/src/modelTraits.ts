@@ -13,6 +13,15 @@ import type { M } from "gt-i18n";
 
 export { selectableProviderOptionChoices, serviceTierSpeed } from "@t3tools/shared/model";
 
+/** A saved choice can outlive the catalog that supplied its label. */
+export function providerOptionName(id: string, resolve: M): string {
+  if (id === "contextWindow") return resolve(msg("Context window"));
+  return id
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
 /** The model's reasoning control: a known effort id, or a select its agent marked as reasoning. */
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
   return (

@@ -22,6 +22,8 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderGoalStatus,
+  type OrchestrationV2TurnChanges,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -72,6 +74,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
 } from "@t3tools/provider-core/server/failure";
+import { goalChanged, goalState, reportedTurnChanges } from "./turnContext.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -784,6 +787,11 @@ export const RunExecutionServiceV2Error = Schema.Union([
 export type RunExecutionServiceV2Error = typeof RunExecutionServiceV2Error.Type;
 
 export interface RunExecutionServiceV2StartRootRunInput {
+  readonly promptContext?: {
+    readonly previousWindow: number | undefined;
+    readonly changes: OrchestrationV2TurnChanges | undefined;
+    readonly read: Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  };
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
@@ -952,6 +960,7 @@ export const layer: Layer.Layer<
         readonly checkpointScope: OrchestrationV2CheckpointScope;
         readonly providerThread: OrchestrationV2ProviderThread;
         readonly attempt: OrchestrationV2RunAttempt;
+        readonly changedPrompt?: OrchestrationV2TurnItem;
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
@@ -1151,6 +1160,19 @@ export const layer: Layer.Layer<
           events: [
             ...cascadedSubagentEvents,
             ...handoffEvents,
+            ...(input.changedPrompt
+              ? [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    providerInstanceId: input.run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: { ...input.changedPrompt, updatedAt: completedAt },
+                  },
+                ]
+              : []),
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -1508,6 +1530,9 @@ export const layer: Layer.Layer<
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
+        const goals: Array<OrchestrationV2ProviderGoalStatus | null> = [];
+        let reportedModel: string | undefined;
+        let reportedWindow: number | undefined;
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
         const analyticsContext = {
@@ -1670,12 +1695,35 @@ export const layer: Layer.Layer<
                 input.loadDroppedInlineHandoffs !== undefined
                   ? yield* input.loadDroppedInlineHandoffs()
                   : undefined;
+              const { promptContext, attempt } = input;
+              const report =
+                promptContext && attempt.turnContext && !settledTerminal.promptDropped
+                  ? reportedTurnChanges({
+                      requested: input.run.modelSelection.model,
+                      model: reportedModel,
+                      maxTokens: reportedWindow,
+                      previousWindow: promptContext.previousWindow,
+                      context: attempt.turnContext,
+                      changes: promptContext.changes,
+                      goals,
+                      goal: goalState(providerThread.goal),
+                    })
+                  : undefined;
+              const prompt =
+                report && promptContext && (report.changes || promptContext.changes)
+                  ? yield* promptContext.read
+                  : null;
               return yield* writeFinalRunEvents({
                 run: input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
                 providerThread,
-                attempt: input.attempt,
+                attempt: report ? { ...attempt, turnContext: report.context } : attempt,
+                ...(report &&
+                  prompt?.type === "user_message" &&
+                  prompt.runId === input.run.id && {
+                    changedPrompt: { ...prompt, turnChanges: report.changes },
+                  }),
                 ...(input.shouldFinalizeRun === undefined
                   ? {}
                   : {
@@ -2448,6 +2496,10 @@ export const layer: Layer.Layer<
             event.providerTurn.runAttemptId === input.attempt.id &&
             event.providerTurn.providerThreadId === input.providerThread.id
           ) {
+            // The final snapshot can omit usage or model information the turn already reported.
+            reportedModel = event.providerTurn.model ?? reportedModel;
+            const maxTokens = event.providerTurn.tokenUsage?.maxTokens;
+            if (maxTokens && maxTokens > 0) reportedWindow = maxTokens;
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
@@ -2566,7 +2618,10 @@ export const layer: Layer.Layer<
           }
           if (event.type === "provider_thread.updated") {
             if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
-              yield* Ref.set(latestProviderThread, event.providerThread);
+              const before = yield* Ref.getAndSet(latestProviderThread, event.providerThread);
+              if (goalChanged(goalState(before.goal), goalState(event.providerThread.goal))) {
+                goals.push(event.providerThread.goal?.status ?? null);
+              }
               rootSnapshotPendingWork =
                 event.pendingBackgroundWork === true ||
                 (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0;

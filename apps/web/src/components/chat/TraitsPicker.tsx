@@ -2,6 +2,7 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   getTraitSelectChange,
+  providerOptionName,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
@@ -61,11 +62,7 @@ const SAVED_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
 
 function savedOptionLabel(id: string, resolve: MessageResolver): string {
   const saved = SAVED_OPTION_LABELS[id];
-  return saved !== undefined
-    ? resolve(saved)
-    : id
-        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-        .replace(/^./, (character) => character.toUpperCase());
+  return saved !== undefined ? resolve(saved) : providerOptionName(id, resolve);
 }
 
 function buildUnavailableModelOptionDescriptors(

@@ -31,7 +31,8 @@ import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
-  resolveModelSwitchLabel,
+  resolveTurnChangeLabel,
+  type TurnChangeNote,
 } from "@t3tools/client-runtime/handoff";
 import {
   formatSubagentDisplayTitle,
@@ -40,7 +41,6 @@ import {
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  OrchestrationV2ModelSwitch,
   OrchestrationV2Notification,
   OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
@@ -821,21 +821,21 @@ export function FreshSessionRow() {
 
 const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
 
-/** A same-harness model or effort change. Shows only what changed. */
-export function useModelSwitchNote(
-  environmentId: EnvironmentId,
-  modelSwitch: OrchestrationV2ModelSwitch | undefined,
-) {
+/** Show the settings and provider reports attached to this prompt. */
+export function useTurnChangeNote(environmentId: EnvironmentId, note: TurnChangeNote | undefined) {
+  const m = useMessages();
   const providers = useAtomValue(
-    modelSwitch ? providersIgnoringCheckedAtAtom(environmentId) : noSwitchProviders,
+    note ? providersIgnoringCheckedAtAtom(environmentId) : noSwitchProviders,
   );
-  if (!modelSwitch) return null;
-  const label = resolveModelSwitchLabel(modelSwitch, providers, (model, provider) =>
+  if (!note) return null;
+  const label = resolveTurnChangeLabel(note, providers, m, (model, provider) =>
     getTriggerDisplayModelName(model, provider?.driver),
   );
   if (label === null) return null;
   return (
-    <span className="min-w-0 text-end text-xs text-muted-foreground wrap-break-word">{label}</span>
+    <span className="min-w-0 text-end text-xs text-balance text-muted-foreground wrap-anywhere">
+      {label}
+    </span>
   );
 }
 

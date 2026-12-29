@@ -1,3 +1,4 @@
+import { turnChangeNote } from "@t3tools/client-runtime/handoff";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
@@ -2745,12 +2746,9 @@ function renderFeedEntry(
         unsettledRunId: props.unsettledTurnId,
         runlessWorkActive: props.runlessWorkActive,
       });
-    const modelSwitch =
-      message.projectedItem?.item.type === "user_message"
-        ? message.projectedItem.item.modelSwitch
-        : undefined;
-    const modelSwitchNote = modelSwitch ? (
-      <ThreadModelSwitchNote environmentId={props.environmentId} modelSwitch={modelSwitch} />
+    const change = turnChangeNote(message.projectedItem?.item);
+    const changeNote = change ? (
+      <ThreadModelSwitchNote environmentId={props.environmentId} note={change} />
     ) : null;
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
@@ -2761,7 +2759,7 @@ function renderFeedEntry(
             threadId={props.threadId}
             opening={props.workflowOpening}
           />
-          {modelSwitchNote ? <View className="items-end">{modelSwitchNote}</View> : null}
+          {changeNote ? <View className="items-end">{changeNote}</View> : null}
         </>
       );
     }
@@ -2773,7 +2771,7 @@ function renderFeedEntry(
             toEnvironmentId={props.environmentId}
             iconColor={iconSubtleColor}
           />
-          {modelSwitchNote ? <View className="items-end">{modelSwitchNote}</View> : null}
+          {changeNote ? <View className="items-end">{changeNote}</View> : null}
         </>
       );
     }
@@ -2854,7 +2852,7 @@ function renderFeedEntry(
           note={
             <>
               {collapsedProblem}
-              {modelSwitchNote}
+              {changeNote}
             </>
           }
         />
@@ -3126,7 +3124,7 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? null : collapsedProblem}
-          {modelSwitchNote}
+          {changeNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (

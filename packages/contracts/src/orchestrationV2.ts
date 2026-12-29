@@ -1049,6 +1049,35 @@ export function orchestrationV2RunWorkStartedAt(
   return run.workStartedAt ?? run.startedAt ?? run.requestedAt;
 }
 
+export const OrchestrationV2ProviderGoalStatus = Schema.Literals([
+  "active",
+  "paused",
+  "blocked",
+  "usage_limited",
+  "budget_limited",
+  "complete",
+]);
+export type OrchestrationV2ProviderGoalStatus = typeof OrchestrationV2ProviderGoalStatus.Type;
+
+/** A comparison baseline for the next visible turn. Never include instruction text or server credentials. */
+export const OrchestrationV2TurnContext = Schema.Struct({
+  branch: Schema.NullOr(Schema.String),
+  workspace: Schema.String,
+  environment: Schema.optional(Schema.String),
+  instructions: Schema.optional(Schema.String),
+  skills: Schema.optional(Schema.String),
+  tools: Schema.optional(Schema.Array(Schema.String)),
+  version: Schema.optional(Schema.String),
+  window: Schema.optional(PositiveInt),
+  goal: Schema.NullOr(
+    Schema.Struct({
+      status: OrchestrationV2ProviderGoalStatus,
+      digest: Schema.String,
+    }),
+  ),
+});
+export type OrchestrationV2TurnContext = typeof OrchestrationV2TurnContext.Type;
+
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
   // Provider-thread rows can be reused after recovery; retain the native input destination.
@@ -1071,6 +1100,7 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  turnContext: Schema.optional(OrchestrationV2TurnContext),
   /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
   startedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
@@ -1455,16 +1485,6 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;
-
-export const OrchestrationV2ProviderGoalStatus = Schema.Literals([
-  "active",
-  "paused",
-  "blocked",
-  "usage_limited",
-  "budget_limited",
-  "complete",
-]);
-export type OrchestrationV2ProviderGoalStatus = typeof OrchestrationV2ProviderGoalStatus.Type;
 
 export const OrchestrationV2ProviderGoal = Schema.Struct({
   objective: TrimmedNonEmptyString,
@@ -2126,6 +2146,29 @@ export const OrchestrationV2ModelSwitch = Schema.Struct({
 });
 export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 
+/** Deltas live with the prompt so they survive paging, forks and reconnects. */
+export const OrchestrationV2TurnChanges = Schema.Struct({
+  interactionMode: Schema.optional(
+    Schema.Tuple([ProviderInteractionMode, ProviderInteractionMode]),
+  ),
+  runtimeMode: Schema.optional(Schema.Tuple([RuntimeMode, RuntimeMode])),
+  branch: Schema.optional(
+    Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)]),
+  ),
+  workspace: Schema.optional(Schema.Literal(true)),
+  environment: Schema.optional(Schema.Literal(true)),
+  instructions: Schema.optional(Schema.Literal(true)),
+  skills: Schema.optional(Schema.Literal(true)),
+  enabledTools: Schema.optional(Schema.Array(Schema.String)),
+  disabledTools: Schema.optional(Schema.Array(Schema.String)),
+  version: Schema.optional(Schema.Tuple([Schema.String, Schema.String])),
+  window: Schema.optional(Schema.Tuple([PositiveInt, PositiveInt])),
+  goals: Schema.optional(Schema.Array(Schema.NullOr(OrchestrationV2ProviderGoalStatus))),
+  reportedModel: Schema.optional(Schema.Tuple([Schema.String, Schema.String])),
+  handoffOptions: Schema.optional(OrchestrationV2ModelSwitch),
+});
+export type OrchestrationV2TurnChanges = typeof OrchestrationV2TurnChanges.Type;
+
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 const OrchestrationV2TurnItemBaseFields = {
@@ -2330,6 +2373,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),
       modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
+      turnChanges: Schema.optional(OrchestrationV2TurnChanges),
     }),
     Schema.Struct({
       ...base,

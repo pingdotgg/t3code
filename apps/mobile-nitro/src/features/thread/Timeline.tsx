@@ -1,3 +1,4 @@
+import { turnChangeNote } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -667,10 +668,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const { message } = props.entry;
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
-  const modelSwitch =
-    message.projectedItem?.item.type === "user_message"
-      ? message.projectedItem.item.modelSwitch
-      : undefined;
+  const change = turnChangeNote(message.projectedItem?.item);
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
   const body = splitUserMessageFileQuotes(
@@ -750,11 +748,8 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           ) : null}
         </View>
         <DeliveryBadge message={message} continuesSteer={props.continuesSteer} note />
-        {modelSwitch ? (
-          <ThreadModelSwitchNote
-            environmentId={threadRef.environmentId}
-            modelSwitch={modelSwitch}
-          />
+        {change ? (
+          <ThreadModelSwitchNote environmentId={threadRef.environmentId} note={change} />
         ) : null}
         {props.expanded ? (
           <View layout={AUTOMATION_META_LAYOUT}>
@@ -792,10 +787,7 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
-  const modelSwitch =
-    message.projectedItem?.item.type === "user_message"
-      ? message.projectedItem.item.modelSwitch
-      : undefined;
+  const change = turnChangeNote(message.projectedItem?.item);
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -803,12 +795,9 @@ const UserMessage = memo(function UserMessage(props: {
           fromEnvironmentId={message.linkedSender?.environmentId}
           toEnvironmentId={threadRef.environmentId}
         />
-        {modelSwitch ? (
+        {change ? (
           <View layout={MOVED_NOTE_LAYOUT}>
-            <ThreadModelSwitchNote
-              environmentId={threadRef.environmentId}
-              modelSwitch={modelSwitch}
-            />
+            <ThreadModelSwitchNote environmentId={threadRef.environmentId} note={change} />
           </View>
         ) : null}
       </View>
@@ -944,11 +933,8 @@ const UserMessage = memo(function UserMessage(props: {
             />
           </View>
         ) : null}
-        {modelSwitch ? (
-          <ThreadModelSwitchNote
-            environmentId={threadRef.environmentId}
-            modelSwitch={modelSwitch}
-          />
+        {change ? (
+          <ThreadModelSwitchNote environmentId={threadRef.environmentId} note={change} />
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />

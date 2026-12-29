@@ -2,19 +2,29 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
+  OrchestrationV2TurnChanges,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
+  getProviderOptionStatedValue,
 } from "@t3tools/shared/model";
+import { mSource, msg, type M } from "gt-i18n";
 
-import { isReasoningSelect } from "./modelTraits.ts";
+import {
+  getDescriptorStringValue,
+  isReasoningSelect,
+  providerOptionName,
+  serviceTierSpeed,
+} from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
 import type { ThreadStructure } from "./state/models.ts";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
@@ -120,70 +130,283 @@ function latestRunModelBefore(
   return latest?.modelSelection.model;
 }
 
+type SwitchLabels = { readonly from: string; readonly to: string };
+
 export interface ModelSwitchChange {
   readonly modelChanged: boolean;
-  /** Effort labels, set only when the effort changed. */
-  readonly effort: { readonly from: string; readonly to: string } | null;
+  readonly effort: SwitchLabels | null;
+  readonly provider?: SwitchLabels;
+  readonly speed?: SwitchLabels;
+  readonly options?: ReadonlyArray<{ id: string; label: string }>;
 }
 
-/**
- * What a recorded model switch visibly changed, or null when it changed neither the model nor the
- * effort. The composer omits an untouched effort, so an unset effort reads as the model's default.
- */
+function distinctLabels(from: string, to: string, fromId: string, toId: string): SwitchLabels {
+  return from === to ? { from: fromId, to: toId } : { from, to };
+}
+
+/** Compare the choices on the two runs, including defaults the composer left implicit. */
 export function resolveModelSwitchChange(
   { from, to }: OrchestrationV2ModelSwitch,
   providers: ReadonlyArray<ServerProvider>,
+  resolve: M = mSource,
 ): ModelSwitchChange | null {
-  const modelsOf = (selection: ModelSelection) =>
-    providers.find((provider) => provider.instanceId === selection.instanceId)?.models;
-  const fromEffort = resolveEffort(from, modelsOf(from));
-  const toEffort = resolveEffort(to, modelsOf(to));
+  const source = providers.find((provider) => provider.instanceId === from.instanceId);
+  const target = providers.find((provider) => provider.instanceId === to.instanceId);
   const modelChanged = from.model !== to.model;
+  const provider =
+    from.instanceId !== to.instanceId
+      ? distinctLabels(
+          source ? resolveProviderInstanceDisplayName(source) : from.instanceId,
+          target ? resolveProviderInstanceDisplayName(target) : to.instanceId,
+          from.instanceId,
+          to.instanceId,
+        )
+      : null;
+  const fromModel = source?.models.find((model) => model.slug === from.model);
+  const toModel = target?.models.find((model) => model.slug === to.model);
+  const fallback =
+    modelChanged || provider
+      ? undefined
+      : { value: DEFAULT_VARIANT_CHOICE_ID, label: resolve(msg("Default")) };
+  const fromEffort = resolveEffort(from, fromModel, resolve) ?? fallback;
+  const toEffort = resolveEffort(to, toModel, resolve) ?? fallback;
   const effort =
     fromEffort && toEffort && fromEffort.value !== toEffort.value
-      ? { from: fromEffort.label, to: toEffort.label }
+      ? distinctLabels(fromEffort.label, toEffort.label, fromEffort.value, toEffort.value)
       : null;
-  return modelChanged || effort ? { modelChanged, effort } : null;
+  const fromSpeed = resolveSpeed(from, fromModel, resolve);
+  const toSpeed = resolveSpeed(to, toModel, resolve);
+  const speed =
+    fromSpeed.value !== toSpeed.value
+      ? distinctLabels(fromSpeed.label, toSpeed.label, fromSpeed.value, toSpeed.value)
+      : null;
+  const options = otherOptionChanges(from, to, fromModel, toModel, resolve);
+  if (!modelChanged && !provider && !effort && !speed && !options.length) return null;
+  return {
+    modelChanged,
+    effort,
+    ...(provider && { provider }),
+    ...(speed && { speed }),
+    ...(options.length && { options }),
+  };
 }
 
-/**
- * The note under the message that switched models, such as `GPT-5 → Mini` or `Medium → High`,
- * or null when the switch changed nothing visible.
- */
-export function resolveModelSwitchLabel(
-  modelSwitch: OrchestrationV2ModelSwitch,
+function otherOptionChanges(
+  from: ModelSelection,
+  to: ModelSelection,
+  source: ServerProviderModel | undefined,
+  target: ServerProviderModel | undefined,
+  resolve: M,
+) {
+  const descriptor = (model: ServerProviderModel | undefined, id: string) =>
+    model?.capabilities?.optionDescriptors?.find((option) => option.id === id);
+  const choice = (selection: ModelSelection, option: ReturnType<typeof descriptor>, id: string) => {
+    const value =
+      getProviderOptionStatedValue(id, selection) ??
+      getProviderOptionCurrentValue(option, selection);
+    const saved =
+      id === "contextWindow" && typeof value === "string" && /^\d+[km]$/i.test(value)
+        ? value.toUpperCase()
+        : value;
+    const label =
+      saved === undefined
+        ? resolve(msg("Default"))
+        : typeof saved === "boolean"
+          ? resolve(saved ? msg("On") : msg("Off"))
+          : option?.type === "select"
+            ? (option.options.find((row) => row.id === value)?.label ?? saved)
+            : saved;
+    return { value, label };
+  };
+  const labels: Array<{ id: string; label: string }> = [];
+  const effortIds = [source, target].map(
+    (model) => model?.capabilities?.optionDescriptors?.find(isReasoningSelect)?.id,
+  );
+  const ids = new Set([...(from.options ?? []), ...(to.options ?? [])].map((option) => option.id));
+  for (const id of ids) {
+    const before = descriptor(source, id);
+    const after = descriptor(target, id);
+    if (
+      id === "fastMode" ||
+      id === "serviceTier" ||
+      effortIds.includes(id) ||
+      (!before && !after && REASONING_EFFORT_OPTION_IDS.includes(id))
+    )
+      continue;
+    const a = choice(from, before, id);
+    const b = choice(to, after, id);
+    if (a.value === b.value) continue;
+    const label = after?.label ?? before?.label ?? providerOptionName(id, resolve);
+    const pair = distinctLabels(
+      a.label,
+      b.label,
+      String(a.value ?? a.label),
+      String(b.value ?? b.label),
+    );
+    labels.push({ id, label: [label, pair.from, "→", pair.to].join(" ") });
+  }
+  return labels;
+}
+
+export type TurnChangeNote = Pick<
+  Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+  "modelSwitch" | "turnChanges"
+>;
+
+export function turnChangeNote(
+  item: (TurnChangeNote & { readonly type: string }) | undefined,
+): TurnChangeNote | undefined {
+  return item?.type === "user_message" && (item.modelSwitch || item.turnChanges) ? item : undefined;
+}
+
+const permissions = {
+  "approval-required": msg({ context: "permission mode, agent asks before acting" })`Supervised`,
+  "auto-accept-edits": msg("Auto-accept edits"),
+  auto: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
+  "full-access": msg("Full access"),
+};
+const goalLabels = {
+  active: msg("Goal set"),
+  paused: msg("Goal paused"),
+  blocked: msg("Goal blocked"),
+  usage_limited: msg("Goal hit a usage limit"),
+  budget_limited: msg("Goal reached its token budget"),
+  complete: msg("Goal complete"),
+};
+
+function windowSize(value: number) {
+  return value % 1_000_000 === 0
+    ? String(value / 1_000_000) + "M"
+    : value % 1000 === 0
+      ? String(value / 1000) + "K"
+      : String(value);
+}
+
+function contextLabels(changes: OrchestrationV2TurnChanges, resolve: M) {
+  const labels: string[] = [];
+  const { interactionMode, runtimeMode, branch, version, window, reportedModel } = changes;
+  if (interactionMode)
+    labels.push(
+      interactionMode
+        .map((mode) => resolve(mode === "plan" ? msg("Plan") : msg("Default")))
+        .join(" → "),
+    );
+  if (runtimeMode) labels.push(runtimeMode.map((mode) => resolve(permissions[mode])).join(" → "));
+  if (reportedModel) {
+    const [requested, reported] = reportedModel;
+    labels.push(
+      "⚠ " + resolve(msg`Requested ${{ requested }} · Provider reported ${{ reported }}`),
+    );
+  }
+  if (changes.instructions) labels.push(resolve(msg("Instructions changed")));
+  if (changes.skills) labels.push(resolve(msg("Skills changed")));
+  const toolName = (id: string) =>
+    id === "preview"
+      ? resolve(msg("Browser"))
+      : id === "device"
+        ? resolve(msg("Device"))
+        : id.startsWith("mcp:") || id.startsWith("off:")
+          ? "MCP " + id.slice(4)
+          : id;
+  if (changes.enabledTools) labels.push("+ " + changes.enabledTools.map(toolName).join(", "));
+  if (changes.disabledTools) labels.push("− " + changes.disabledTools.map(toolName).join(", "));
+  if (window)
+    labels.push([resolve(msg("Context window")), window.map(windowSize).join(" → ")].join(" "));
+  if (branch)
+    labels.push(
+      [
+        resolve(msg("Branch")),
+        branch.map((value) => value ?? resolve(msg("None"))).join(" → "),
+      ].join(" "),
+    );
+  if (changes.workspace) labels.push(resolve(msg("Workspace changed")));
+  if (changes.environment) labels.push(resolve(msg("Machine changed")));
+  if (changes.goals)
+    labels.push(
+      changes.goals
+        .map((goal) => resolve(goal ? goalLabels[goal] : msg("Goal cleared")))
+        .join(" → "),
+    );
+  if (version) labels.push([resolve(msg("Provider version")), version.join(" → ")].join(" "));
+  return labels;
+}
+
+/** One note per affected prompt. A handoff already names its providers and models. */
+export function resolveTurnChangeLabel(
+  note: TurnChangeNote,
   providers: ReadonlyArray<ServerProvider>,
+  resolve: M = mSource,
   displayModelName: (model: ServerProviderModel, provider: ServerProvider | undefined) => string = (
     model,
     provider,
   ) => resolveModelShortName(model, provider?.driver) ?? model.name,
 ): string | null {
-  const change = resolveModelSwitchChange(modelSwitch, providers);
-  if (change === null) return null;
+  const extra = note.turnChanges ? contextLabels(note.turnChanges, resolve) : [];
+  const modelSwitch = note.modelSwitch ?? note.turnChanges?.handoffOptions;
+  const change = modelSwitch && resolveModelSwitchChange(modelSwitch, providers, resolve);
+  if (!modelSwitch || !change) return extra.join(" · ") || null;
   const nameOf = (selection: ModelSelection) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
     return model ? displayModelName(model, provider) : selection.model;
   };
-  const describe = (selection: ModelSelection, effort: string | undefined) =>
-    [change.modelChanged ? nameOf(selection) : null, effort].filter(Boolean).join(" ");
-  return `${describe(modelSwitch.from, change.effort?.from)} → ${describe(modelSwitch.to, change.effort?.to)}`;
+  const { from, to } = modelSwitch;
+  const model =
+    note.modelSwitch && change.modelChanged
+      ? distinctLabels(nameOf(from), nameOf(to), from.model, to.model)
+      : null;
+  const describe = (side: "from" | "to") =>
+    [
+      note.modelSwitch && change.provider?.[side],
+      model?.[side],
+      change.effort?.[side],
+      change.speed?.[side],
+    ]
+      .filter(Boolean)
+      .join(" ");
+  const selection = describe("from") ? [describe("from"), describe("to")].join(" → ") : null;
+  const optionLabels =
+    change.options?.flatMap(({ id, label }) =>
+      id === "contextWindow" && note.turnChanges?.window ? [] : [label],
+    ) ?? [];
+  return [selection, ...optionLabels, ...extra].filter(Boolean).join(" · ") || null;
+}
+
+function resolveSpeed(
+  selection: ModelSelection,
+  model: ServerProviderModel | undefined,
+  resolve: M,
+) {
+  const descriptor = model?.capabilities?.optionDescriptors?.find(({ id }) => id === "serviceTier");
+  const tier = descriptor?.type === "select" ? descriptor : null;
+  const fast = getModelSelectionBooleanOptionValue(selection, "fastMode");
+  const id =
+    getModelSelectionStringOptionValue(selection, "serviceTier") ??
+    (fast === undefined ? getDescriptorStringValue(tier) : fast ? "fast" : "default") ??
+    "default";
+  const choice = tier?.options.find((option) => option.id === id);
+  const speed = serviceTierSpeed(choice ?? { id, label: id });
+  const value = speed ?? id;
+  if (choice) return { value, label: choice.label };
+  if (value === "fast") return { value, label: resolve(msg({ context: "speed tier" })`Fast`) };
+  if (value === "default")
+    return { value, label: resolve(msg({ context: "speed tier" })`Standard`) };
+  return { value, label: value === "ultrafast" ? resolve(msg("Ultrafast")) : value };
 }
 
 /** The composer's reasoning control for the model; stated values only when the catalog lacks it. */
 function resolveEffort(
   selection: ModelSelection,
-  models: ReadonlyArray<ServerProviderModel> | undefined,
+  model: ServerProviderModel | undefined,
+  resolve: M,
 ): { readonly value: string; readonly label: string } | undefined {
-  const model = models?.find((candidate) => candidate.slug === selection.model);
-  if (model === undefined) {
+  const descriptor = model?.capabilities?.optionDescriptors?.find(isReasoningSelect);
+  if (descriptor === undefined) {
     const value = REASONING_EFFORT_OPTION_IDS.map((id) =>
       getModelSelectionStringOptionValue(selection, id),
     ).find((candidate) => candidate !== undefined);
-    return value === undefined ? undefined : { value, label: statedEffortLabel(value) };
+    return value === undefined ? undefined : { value, label: statedEffortLabel(value, resolve) };
   }
-  const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);
-  if (descriptor === undefined) return undefined;
   const value =
     getModelSelectionStringOptionValue(selection, descriptor.id) ??
     getProviderOptionCurrentValue(descriptor, selection);
@@ -191,9 +414,10 @@ function resolveEffort(
   return {
     value,
     label:
-      descriptor.options.find((option) => option.id === value)?.label ?? statedEffortLabel(value),
+      descriptor.options.find((option) => option.id === value)?.label ??
+      statedEffortLabel(value, resolve),
   };
 }
 
-const statedEffortLabel = (value: string) =>
-  value === DEFAULT_VARIANT_CHOICE_ID ? "Default" : value;
+const statedEffortLabel = (value: string, resolve: M) =>
+  value === DEFAULT_VARIANT_CHOICE_ID ? resolve(msg("Default")) : value;
