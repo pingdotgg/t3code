@@ -944,6 +944,416 @@ export function makeAntigravityUpdateStepsPlans() {
   };
 }
 
+const SYSTEM_MESSAGE_PREAMBLE_HEAD =
+  "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+const SYSTEM_MESSAGE_PREAMBLE_TAIL =
+  " It is provided by the system as important information to pay attention to.";
+const SYSTEM_MESSAGE_OPEN = "<SYSTEM_MESSAGE>";
+const SYSTEM_MESSAGE_CLOSE = "</SYSTEM_MESSAGE>";
+const SYSTEM_MESSAGE_INLINE_BODY = "[Message] ";
+const SYSTEM_MESSAGE_MAX_TRAILING_SPACES = 8;
+const SYSTEM_MESSAGE_BOUNDARIES = new Set<string>([
+  "usage_update",
+  "state_update",
+  "user_message_chunk",
+  "user_message",
+  "agent_message",
+]);
+
+function consumeLiteral(
+  text: string,
+  pos: number,
+  literal: string,
+): number | "prefix" | "mismatch" {
+  const remaining = text.length - pos;
+  if (remaining === 0) return "prefix";
+  if (remaining < literal.length) {
+    return literal.startsWith(text.slice(pos)) ? "prefix" : "mismatch";
+  }
+  return text.startsWith(literal, pos) ? pos + literal.length : "mismatch";
+}
+
+function consumeNewline(text: string, pos: number): number | "prefix" | "mismatch" {
+  if (pos === text.length) return "prefix";
+  const ch = text[pos];
+  if (ch === "\n") return pos + 1;
+  if (ch === "\r") {
+    if (pos + 1 === text.length) return "prefix";
+    return text[pos + 1] === "\n" ? pos + 2 : "mismatch";
+  }
+  return "mismatch";
+}
+
+function skipHorizontalSpaces(text: string, pos: number): number {
+  let cursor = pos;
+  const limit = Math.min(text.length, pos + SYSTEM_MESSAGE_MAX_TRAILING_SPACES);
+  while (cursor < limit && (text[cursor] === " " || text[cursor] === "\t")) {
+    cursor += 1;
+  }
+  return cursor;
+}
+
+/**
+ * Matches the full Antigravity `<SYSTEM_MESSAGE>` harness opener at index 0 (with optional
+ * `user\n` role delimiter, verbatim preamble, and opening `<SYSTEM_MESSAGE>` tag), or reports
+ * whether `text` is still a valid prefix that needs more chunks before deciding.
+ */
+function matchSystemMessageOpener(
+  text: string,
+  atLineStart: boolean,
+): { readonly kind: "match"; readonly end: number } | { readonly kind: "prefix" | "mismatch" } {
+  let pos = 0;
+  let newlines = 0;
+  while (newlines < 2 && pos < text.length && (text[pos] === "\n" || text[pos] === "\r")) {
+    const nl = consumeNewline(text, pos);
+    if (typeof nl !== "number") return { kind: nl };
+    pos = nl;
+    newlines += 1;
+  }
+  if (pos === text.length) return { kind: "prefix" };
+  if (!atLineStart && newlines === 0) return { kind: "mismatch" };
+
+  if (text[pos] === "u") {
+    const user = consumeLiteral(text, pos, "user");
+    if (typeof user !== "number") return { kind: user };
+    const nl = consumeNewline(text, user);
+    if (typeof nl !== "number") return { kind: nl };
+    pos = nl;
+  }
+
+  const head = consumeLiteral(text, pos, SYSTEM_MESSAGE_PREAMBLE_HEAD);
+  if (typeof head !== "number") return { kind: head };
+  pos = head;
+
+  if (pos === text.length) return { kind: "prefix" };
+  if (text[pos] === " ") {
+    const tail = consumeLiteral(text, pos, SYSTEM_MESSAGE_PREAMBLE_TAIL);
+    if (tail === "prefix") return { kind: "prefix" };
+    if (typeof tail === "number") pos = tail;
+  }
+  pos = skipHorizontalSpaces(text, pos);
+  if (pos === text.length) return { kind: "prefix" };
+
+  const gap1 = consumeNewline(text, pos);
+  if (typeof gap1 !== "number") return { kind: gap1 };
+  pos = gap1;
+  if (pos === text.length) return { kind: "prefix" };
+  if (text[pos] === "\n" || text[pos] === "\r") {
+    const gap2 = consumeNewline(text, pos);
+    if (typeof gap2 !== "number") return { kind: gap2 };
+    pos = gap2;
+    if (pos === text.length) return { kind: "prefix" };
+  }
+
+  const open = consumeLiteral(text, pos, SYSTEM_MESSAGE_OPEN);
+  if (typeof open !== "number") return { kind: open };
+  pos = open;
+  pos = skipHorizontalSpaces(text, pos);
+  if (pos === text.length) return { kind: "prefix" };
+
+  if (text[pos] === "\n" || text[pos] === "\r") {
+    const nl = consumeNewline(text, pos);
+    return typeof nl === "number" ? { kind: "match", end: nl } : { kind: nl };
+  }
+  const inlineBody = consumeLiteral(text, pos, SYSTEM_MESSAGE_INLINE_BODY);
+  return typeof inlineBody === "number" ? { kind: "match", end: inlineBody } : { kind: inlineBody };
+}
+
+function createSystemMessageTextFilter() {
+  let pending = "";
+  let inBlock = false;
+  let emittedAny = false;
+  let trimLeadingNewlines = false;
+
+  // CommonMark fenced code block tracker (O(1) state, fed only emitted text so an
+  // unclosed fence inside a stripped block never suppresses later filtering).
+  let fence: { readonly char: "`" | "~"; readonly len: number } | null = null;
+  let linePhase: "indent" | "marker" | "info" | "close_tail" | "ignore" = "indent";
+  let indentCount = 0;
+  let markerChar: "`" | "~" | null = null;
+  let markerLen = 0;
+  let atLineStart = true;
+
+  const endsOpeningFenceLine = () =>
+    fence === null &&
+    (linePhase === "marker" || linePhase === "info") &&
+    markerChar !== null &&
+    markerLen >= 3;
+
+  const feedFenceChar = (ch: string) => {
+    if (ch === "\n") {
+      if (fence === null) {
+        if (
+          (linePhase === "marker" || linePhase === "info") &&
+          markerChar !== null &&
+          markerLen >= 3
+        ) {
+          fence = { char: markerChar, len: markerLen };
+        }
+      } else if (
+        (linePhase === "marker" || linePhase === "close_tail") &&
+        markerChar === fence.char &&
+        markerLen >= fence.len
+      ) {
+        fence = null;
+      }
+      linePhase = "indent";
+      indentCount = 0;
+      markerChar = null;
+      markerLen = 0;
+      atLineStart = true;
+      return;
+    }
+    atLineStart = false;
+    if (linePhase === "ignore") return;
+    if (linePhase === "indent") {
+      if (ch === " " && indentCount < 3) {
+        indentCount += 1;
+      } else if (ch === "`" || ch === "~") {
+        markerChar = ch;
+        markerLen = 1;
+        linePhase = "marker";
+      } else {
+        linePhase = "ignore";
+      }
+      return;
+    }
+    if (linePhase === "marker") {
+      if (ch === markerChar) {
+        markerLen += 1;
+      } else if (fence === null) {
+        linePhase = markerLen < 3 || (markerChar === "`" && ch === "`") ? "ignore" : "info";
+      } else {
+        linePhase =
+          markerChar === fence.char &&
+          markerLen >= fence.len &&
+          (ch === " " || ch === "\t" || ch === "\r")
+            ? "close_tail"
+            : "ignore";
+      }
+      return;
+    }
+    if (linePhase === "info") {
+      if (markerChar === "`" && ch === "`") linePhase = "ignore";
+      return;
+    }
+    if (ch !== " " && ch !== "\t" && ch !== "\r") {
+      linePhase = "ignore";
+    }
+  };
+
+  const emit = (slice: string, out: Array<string>) => {
+    if (slice.length === 0) return;
+    out.push(slice);
+    emittedAny = true;
+    for (let i = 0; i < slice.length; i += 1) {
+      feedFenceChar(slice[i]!);
+    }
+  };
+
+  const push = (chunk: string): string => {
+    let text = pending + chunk;
+    pending = "";
+    const out: Array<string> = [];
+    while (text.length > 0) {
+      if (inBlock) {
+        const close = text.indexOf(SYSTEM_MESSAGE_CLOSE);
+        if (close === -1) {
+          const tail = SYSTEM_MESSAGE_CLOSE.length - 1;
+          pending = text.length <= tail ? text : text.slice(-tail);
+          break;
+        }
+        inBlock = false;
+        text = text.slice(close + SYSTEM_MESSAGE_CLOSE.length);
+        continue;
+      }
+
+      if (trimLeadingNewlines) {
+        let i = 0;
+        while (i < text.length && (text[i] === "\n" || text[i] === "\r")) i += 1;
+        if (i > 0) text = text.slice(i);
+        if (text.length === 0) break;
+        trimLeadingNewlines = false;
+      }
+
+      if (fence !== null) {
+        const nl = text.indexOf("\n");
+        if (nl === -1) {
+          emit(text, out);
+          break;
+        }
+        emit(text.slice(0, nl + 1), out);
+        text = text.slice(nl + 1);
+        continue;
+      }
+
+      if (endsOpeningFenceLine() && (text[0] === "\r" || text[0] === "\n")) {
+        emit(text[0], out);
+        text = text.slice(1);
+        continue;
+      }
+
+      const first = text[0]!;
+      const canStartHere =
+        first === "\n" || first === "\r" || (atLineStart && (first === "u" || first === "T"));
+
+      if (canStartHere) {
+        const match = matchSystemMessageOpener(text, atLineStart);
+        if (match.kind === "match") {
+          inBlock = true;
+          if (!emittedAny) trimLeadingNewlines = true;
+          text = text.slice(match.end);
+          continue;
+        }
+        if (match.kind === "prefix") {
+          pending = text;
+          break;
+        }
+        emit(first, out);
+        text = text.slice(1);
+        continue;
+      }
+
+      let nextBreak = -1;
+      for (let i = 1; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === "\n" || ch === "\r") {
+          nextBreak = i;
+          break;
+        }
+      }
+      if (nextBreak === -1) {
+        emit(text, out);
+        break;
+      }
+      emit(text.slice(0, nextBreak), out);
+      text = text.slice(nextBreak);
+    }
+    return out.join("");
+  };
+
+  const flush = (): string => {
+    const held = pending;
+    pending = "";
+    if (inBlock) {
+      inBlock = false;
+      return "";
+    }
+    if (held.length === 0) return "";
+    const out: Array<string> = [];
+    emit(held, out);
+    return out.join("");
+  };
+
+  return { push, flush };
+}
+
+/**
+ * Strips model-fabricated `<SYSTEM_MESSAGE>` envelopes from Antigravity reply text outside
+ * Markdown code fences. These spans are hallucinated in `PLANNER_RESPONSE` text while real
+ * background tasks are still running, so they are dropped rather than promoted to notices.
+ */
+export function stripAntigravitySystemMessages(text: string): string {
+  if (!text.includes(SYSTEM_MESSAGE_PREAMBLE_HEAD)) return text;
+  const filter = createSystemMessageTextFilter();
+  return filter.push(text) + filter.flush();
+}
+
+/**
+ * Streaming filter for Antigravity `agent_message_chunk` / `agent_message` updates that silently
+ * drops fabricated `<SYSTEM_MESSAGE>` envelopes outside Markdown code fences. `flush` releases
+ * held non-matching prefix text (and discards any unclosed block) once a session's reply ends,
+ * and `flushAll` releases every session on process exit or session replacement.
+ */
+export function makeAntigravitySystemMessageFilter() {
+  type AgentMessageChunk = EffectAcpSchema.SessionNotification & {
+    readonly update: Extract<
+      EffectAcpSchema.SessionUpdate,
+      { readonly sessionUpdate: "agent_message_chunk" }
+    >;
+  };
+  const sessions = new Map<
+    string,
+    {
+      readonly filter: ReturnType<typeof createSystemMessageTextFilter>;
+      chunk: AgentMessageChunk;
+    }
+  >();
+  const withText = (
+    chunk: AgentMessageChunk,
+    text: string,
+  ): EffectAcpSchema.SessionNotification => ({
+    ...chunk,
+    update: { ...chunk.update, content: { type: "text", text } },
+  });
+  const flush = (sessionId: string): Array<EffectAcpSchema.SessionNotification> => {
+    const state = sessions.get(sessionId);
+    if (state === undefined) return [];
+    sessions.delete(sessionId);
+    const released = state.filter.flush();
+    return released.length === 0 ? [] : [withText(state.chunk, released)];
+  };
+  const transform = (
+    notification: EffectAcpSchema.SessionNotification,
+  ): ReadonlyArray<EffectAcpSchema.SessionNotification> => {
+    const { sessionId, update } = notification;
+    if (update.sessionUpdate === "agent_message") {
+      const flushed = flush(sessionId);
+      const content = update.content;
+      if (content === undefined || content === null) return [...flushed, notification];
+      let changed = false;
+      const nextContent: Array<(typeof content)[number]> = [];
+      for (const block of content) {
+        if (block.type !== "text") {
+          nextContent.push(block);
+          continue;
+        }
+        const stripped = stripAntigravitySystemMessages(block.text);
+        if (stripped === block.text) {
+          nextContent.push(block);
+          continue;
+        }
+        changed = true;
+        if (stripped.length > 0) {
+          nextContent.push({ ...block, text: stripped });
+        }
+      }
+      if (!changed) return [...flushed, notification];
+      return nextContent.length === 0
+        ? flushed
+        : [...flushed, { ...notification, update: { ...update, content: nextContent } }];
+    }
+    if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
+      // Tool and read updates can land inside a split opener or open block; only reply
+      // boundaries release held prefix text or discard an unclosed block.
+      return SYSTEM_MESSAGE_BOUNDARIES.has(update.sessionUpdate)
+        ? [...flush(sessionId), notification]
+        : [notification];
+    }
+    const chunk = { ...notification, update };
+    const previous = sessions.get(sessionId);
+    const out =
+      previous !== undefined &&
+      ((previous.chunk.update.messageId ?? null) !== (update.messageId ?? null) ||
+        Boolean(previous.chunk._meta?.isReplay) !== Boolean(chunk._meta?.isReplay))
+        ? flush(sessionId)
+        : [];
+    let state = sessions.get(sessionId);
+    if (state === undefined) {
+      state = { filter: createSystemMessageTextFilter(), chunk };
+      sessions.set(sessionId, state);
+    } else {
+      state.chunk = chunk;
+    }
+    const emitted = state.filter.push(update.content.text);
+    if (emitted.length > 0) out.push(withText(chunk, emitted));
+    return out;
+  };
+  // Process exit leaves no later update to release child sessions either.
+  const flushAll = () => [...sessions.keys()].flatMap(flush);
+  return Object.assign(transform, { flush, flushAll });
+}
+
 function localImagePath(imagePath: string | undefined): string | undefined {
   if (!imagePath || imagePath.length > TOOL_TEXT_LIMIT) {
     return undefined;

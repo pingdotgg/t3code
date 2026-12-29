@@ -27,6 +27,7 @@ import {
   boundAntigravityToolText,
   isCutAntigravityToolText,
   sanitizeAntigravityToolPayload,
+  stripAntigravitySystemMessages,
 } from "./AntigravityProtocol.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
@@ -873,7 +874,8 @@ export function transcriptToSubagentEntries(
         });
       }
 
-      const content = step.content?.trim();
+      const content =
+        step.content === undefined ? "" : stripAntigravitySystemMessages(step.content).trim();
       if (content) {
         const capped = capText(content, ASSISTANT_TEXT_CAP);
         entries.push({
@@ -977,7 +979,12 @@ function transcriptSteps(
                 status: step.status ?? null,
                 text:
                   step.content !== undefined || step.error !== undefined
-                    ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
+                    ? capText(
+                        step.content !== undefined && step.type === "PLANNER_RESPONSE"
+                          ? stripAntigravitySystemMessages(step.content)
+                          : (step.content ?? step.error ?? ""),
+                        STEP_TEXT_CAP,
+                      )
                     : null,
                 toolCalls: (step.tool_calls ?? []).map((call) => ({
                   name: call.name,
