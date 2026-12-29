@@ -30,6 +30,12 @@ export function resolvePullRequestDetailChecks(
   };
 }
 
+export function reportedPullRequestChecks(
+  checks: ReadonlyArray<PullRequestCheck>,
+): ReadonlyArray<PullRequestCheck> {
+  return checks.filter((check) => check.placeholder !== true);
+}
+
 /** Checks still running are worth a tighter poll than a settled head. */
 export function pullRequestChecksRefreshIntervalMs(
   checks: ReadonlyArray<PullRequestCheck>,

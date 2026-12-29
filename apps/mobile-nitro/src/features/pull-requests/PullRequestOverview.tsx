@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { reportedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -293,7 +294,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const open = expanded.has("checks");
   const checks = pullRequestChecksSummary(pr.checks, m);
   const definition = sourceControlClients.get(pr.provider);
-  const shown = pr.checks.filter((check) => check.placeholder !== true);
+  const shown = reportedPullRequestChecks(pr.checks);
   return (
     <View>
       <CardRow

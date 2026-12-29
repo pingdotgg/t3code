@@ -33,6 +33,7 @@ import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { reportedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 import {
@@ -686,9 +687,10 @@ export function pullRequestChecksCountLabel(
 }
 
 export function summarizePullRequestChecks(
-  checks: ReadonlyArray<PullRequestCheck>,
+  rawChecks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
 ): string {
+  const checks = reportedPullRequestChecks(rawChecks);
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const actionRequired = checks.filter((check) => check.status === "action-required");
   const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;

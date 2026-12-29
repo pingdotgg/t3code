@@ -1,3 +1,4 @@
+import { reportedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   allowedPullRequestMergeMethods,
@@ -134,9 +135,10 @@ export const isFailingCheck = (check: PullRequestCheck) =>
 
 /** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
 export function pullRequestChecksSummary(
-  checks: ReadonlyArray<PullRequestCheck>,
+  rawChecks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver,
 ) {
+  const checks = reportedPullRequestChecks(rawChecks);
   const failed = checks.filter(isFailingCheck).length;
   const required = checks.filter((c) => c.status === "action-required").length;
   const pending = checks.filter((c) => c.status === "pending").length;
