@@ -633,6 +633,13 @@ function ConnectStep({
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
       <CopyRow label={gt`URL`} value={mcpUrl} />
+      {app.handoff.kind === "copy-url" && app.steps.length > 0 ? (
+        <ol className="list-decimal space-y-1 ps-5 text-sm">
+          {app.steps.map((step) => (
+            <li key={step}>{m(step)}</li>
+          ))}
+        </ol>
+      ) : null}
       {code}
       <TextButton onClick={() => setAnotherWay(true)}>
         <T>Set up another way</T>
