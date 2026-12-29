@@ -16,12 +16,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import {
-  planMobileScopedSettingsPatch,
-  resolveMobileSettingsTargets,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
+import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
 
 /** Every save that sends a setting whole goes through this, so none is built from older settings. */
 export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
@@ -82,36 +77,4 @@ export function useSettingsWriter() {
     }
     return failures.length > 0 ? "failed" : interrupted ? "interrupted" : "saved";
   };
-}
-
-/** What the Settings filter selects, and a save to all of it, for a form opened from a page. */
-export function useScopedSettings() {
-  const gt = useGT();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const writeSettings = useSettingsWriter();
-  const targets = resolveMobileSettingsTargets(
-    selectedTargets,
-    selectedProjectKey === null
-      ? null
-      : (projectGroups
-          .find((group) => group.key === selectedProjectKey)
-          ?.members.map((member) => member.project) ?? []),
-  );
-  const save = async (patch: ServerSettingsPatch) => {
-    if (targets.length === 0) {
-      Dialog.alert(
-        gt`Could not save settings`,
-        gt`The environment is not connected. Reconnect it and try again.`,
-      );
-      return false;
-    }
-    const outcome = await writeSettings(targets, (current) =>
-      planMobileScopedSettingsPatch(current, selectedProjectKey !== null, patch),
-    );
-    if (outcome === "interrupted") {
-      Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);
-    }
-    return outcome === "saved";
-  };
-  return { targets, save };
 }

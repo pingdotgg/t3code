@@ -75,6 +75,8 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.newLocal",
   "chat.newWithoutProject",
   "usage.open",
+  "theme.select",
+  "themeEditor.toggle",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
 
 /**
@@ -89,6 +91,8 @@ function startPopoutWindow(view: Window): () => void {
       void window.desktopBridge?.revealWindow();
     };
   }
+  // Runs in place without revealing the main window; mirrored styles and toasts update this pop-out.
+  commands["appearance.cycle"] = (event) => runMainWindowCommand("appearance.cycle", event);
   // The main window's handler acts on the thread of its route. This window's panel hears the
   // action instead, and checks what the user may do.
   commands["preview.toggle"] = (event) => {

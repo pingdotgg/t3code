@@ -184,6 +184,8 @@ export function NavigationBar(props: {
     readonly onChange: (text: string) => void;
     /** Waits this long after the last keystroke, for searches that ask the server. */
     readonly debounceMs?: number;
+    /** Reports a blank field without the wait, so typing again at once cannot keep the old search. */
+    readonly clearsAtOnce?: boolean;
     /** Called with true when the field opens and false when it closes. */
     readonly onActiveChange?: (active: boolean) => void;
     /** Called with the field's text when the keyboard's Search key is pressed. */
@@ -346,7 +348,9 @@ export function NavigationBar(props: {
       ? undefined
       : (text: string) => {
           if (timer.current !== null) clearTimeout(timer.current);
-          if (search.debounceMs === undefined) return search.onChange(text);
+          if (search.debounceMs === undefined || (search.clearsAtOnce && !text.trim())) {
+            return search.onChange(text);
+          }
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
         };
   const baseMinimization = props.minimization ?? "never";
@@ -460,7 +464,10 @@ export function NavigationBar(props: {
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
-  /** Fills the open search field, which then reports the text like typing would. */
+  /**
+   * Fills the search field, which then reports the text like typing would. A closed Android field
+   * takes and reports it on opening.
+   */
   readonly setText: (text: string) => void;
 }
 

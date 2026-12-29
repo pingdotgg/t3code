@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -80,14 +81,14 @@ describe("Spec: Selection Restart & Account Switches", () => {
     );
   });
 
-  const accountSwitchModes = ["active", "pooled", "separate-home"] as const;
+  const accountSwitchModes = ["active", "pooled", "active-pooled", "separate-home"] as const;
 
   it.effect.each(accountSwitchModes)(
     "preserves native history only for compatible account switches (%s)",
     (mode) => {
-      const active = mode === "active";
+      const active = mode === "active" || mode === "active-pooled";
       const separateHome = mode === "separate-home";
-      const pooled = mode === "pooled";
+      const pooled = mode === "pooled" || mode === "active-pooled";
       const capabilities = pooled
         ? {}
         : {
@@ -209,6 +210,51 @@ describe("Spec: Selection Restart & Account Switches", () => {
       );
     },
   );
+
+  it.effect("[#54516] retries the release after the old account keeps a steered thread", () => {
+    const primarySelection = { instanceId: primaryId, model: "gpt-5.4" };
+    const shadowSelection = { instanceId: shadowId, model: "gpt-5.4" };
+    const account = {
+      driver: "codex",
+      scriptResumeThread: true,
+      continuationKey: "codex:home:/shared",
+    } as const;
+    const story = Story.make({
+      name: "account-switch-unreleased",
+      defaultModel: primarySelection,
+      providers: { codex_primary: account, codex_shadow: account },
+    });
+    const { codex_primary: primary, codex_shadow: shadow } = story.providers;
+    const t1 = Thread.ref("switch-unreleased");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.turnStarts(t1, "first", { provider: primary }),
+      Story.when(Thread.restart(t1, "second", { modelSelection: shadowSelection })),
+      Story.turnInterrupts(t1, { provider: primary }),
+      Story.call(primary.unloadThread, { threadId: t1 }),
+      Story.fail(
+        primary.unloadThread,
+        (call) =>
+          new ProviderAdapterProtocolError({ driver: call.driver, detail: "thread not closed" }),
+      ),
+      Story.runs(t1, ["failed"]),
+
+      Story.when(Thread.send(t1, "third", { modelSelection: shadowSelection })),
+      Story.call(primary.unloadThread, { threadId: t1 }),
+      Story.succeed(primary.unloadThread),
+      Story.call(shadow.resumeThread, { threadId: t1 }),
+      Story.succeed(shadow.resumeThread),
+      // The failed run's message never reached a provider, so it goes along with this one.
+      Story.turnStarts(t1, /second[\s\S]*third/, { provider: shadow }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(p.providerThreads, 1);
+        assert.equal(p.providerThreads[0]?.providerInstanceId, shadowId);
+      }),
+    );
+  });
 });
 
 describe("Regressions: Selection Restart & Workspace Handoff", () => {
@@ -374,6 +420,35 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             ["interrupted"],
           );
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66454] recovering a stopped turn keeps a late report that its prompt was dropped",
+    () => {
+      const thread = Thread.ref("stopped-restart-dropped");
+      const restart = Story.tag("restart", Provider.interruptTurn);
+      const reported = Story.projection(thread, ({ providerTurns }) => {
+        assert.isTrue(providerTurns[0]?.promptDropped);
+      });
+      return Story.make({ name: "stopped-restart-dropped" })(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.restart(thread, "second")),
+        Story.call(restart, { threadId: thread }),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(thread, ["interrupted"]),
+        Story.when(Thread.send(thread, "third")),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        reported,
+        Story.succeed(Provider.interruptTurn),
+        reported,
+        Story.turnStarts(thread, /third/),
+        Story.emit(Provider.turnCompleted(thread)),
       );
     },
   );

@@ -3,6 +3,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import azuredevops from "./azure-devops.svg";
 import bitbucket from "./bitbucket.svg";
+import bitbucketdatacenter from "./bitbucket-data-center.svg";
 import cursororigin from "./cursor-origin.svg";
 import forgejo from "./forgejo.svg";
 import gitcafe from "./gitcafe.svg";
@@ -18,6 +19,7 @@ import vcsjj from "./vcs-jj.svg";
 export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: boolean }> = {
   "azure-devops": { image: azuredevops, tinted: false },
   bitbucket: { image: bitbucket, tinted: false },
+  "bitbucket-data-center": { image: bitbucketdatacenter, tinted: false },
   "cursor-origin": { image: cursororigin, tinted: true },
   forgejo: { image: forgejo, tinted: false },
   gitcafe: { image: gitcafe, tinted: false },

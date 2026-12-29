@@ -47,9 +47,10 @@ import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SETTINGS_SECTION_GAP, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
@@ -175,6 +176,7 @@ function IntegrationRow(props: {
         <Switch
           value={props.toggle.value}
           disabled={props.toggle.disabled}
+          accessibilityTitle={props.label}
           onChange={props.toggle.onChange}
         />
       ) : null}
@@ -318,7 +320,7 @@ function EnvironmentProviders(props: {
   }
   const setOffered = (kind: string, value: boolean) => {
     setFailure(null);
-    void runAtomCommand(
+    return runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
       {
