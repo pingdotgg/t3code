@@ -19112,13 +19112,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const kept = path.join(projectDir, `${forked.sessionId}.jsonl`);
           return {
             ...forked,
-            // Unlike a rename, a link never replaces a file that is already there, but some
-            // file systems have no links.
+            // Run uninterrupted. It never replaces a file that is already there: only a new file is
+            // the caller's to discard. Some file systems have no links, so there an empty file
+            // claims the name before the rename.
             keep: fileSystem.link(copy, kept).pipe(
               Effect.catchIf(
                 (error) => error.reason._tag !== "AlreadyExists",
-                () => fileSystem.rename(copy, kept),
+                () =>
+                  fileSystem
+                    .writeFileString(kept, "", { flag: "wx", mode: 0o600 })
+                    .pipe(
+                      Effect.andThen(
+                        fileSystem
+                          .rename(copy, kept)
+                          .pipe(
+                            Effect.onError(() =>
+                              fileSystem.remove(kept, { force: true }).pipe(Effect.ignore),
+                            ),
+                          ),
+                      ),
+                    ),
               ),
+              Effect.as(kept),
             ),
           };
         });
@@ -20363,6 +20378,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 options: forkOptions,
                 threadId: forkInput.targetThreadId,
               };
+              // The caller can still cancel while the inner scope removes the temporary home.
+              const scope = yield* Effect.scope;
               const forked =
                 sourcePath === undefined
                   ? // Nothing to copy; the SDK reports the missing session.
@@ -20372,7 +20389,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       providerSessionId: input.providerSessionId,
                     })
                   : yield* forkInOwnHome(sourcePath, fork).pipe(
-                      Effect.tap(({ keep }) => keep),
+                      Effect.tap(({ keep }) =>
+                        Effect.acquireRelease(keep, (kept, exit) =>
+                          Exit.isFailure(exit)
+                            ? fileSystem
+                                .remove(kept, { force: true })
+                                .pipe(Effect.ignore({ log: "Warn" }))
+                            : Effect.void,
+                        ).pipe(Scope.provide(scope)),
+                      ),
                       Effect.scoped,
                     );
               yield* Ref.update(openedNativeThreads, (current) => {
@@ -20411,6 +20436,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 now,
               });
             },
+            Effect.scoped,
             (effect, forkInput) =>
               effect.pipe(
                 Effect.mapError(
