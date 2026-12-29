@@ -15,6 +15,7 @@ import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { defaultEnvironmentOptions } from "@t3tools/client-runtime/state/presentation";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
@@ -351,36 +352,35 @@ export function WorkingSectionSettings() {
 
 export function NewThreadSettingsSection() {
   const gt = useGT();
+  const m = useMessages();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const { environments } = useEnvironments();
   const preferred = AsyncResult.isSuccess(preferences)
-    ? preferences.value.defaultEnvironmentId
+    ? (preferences.value.defaultEnvironmentId ?? null)
     : null;
+  const options = defaultEnvironmentOptions(environments, preferred, m);
+  const selected = options.find((option) => option.environmentId === preferred);
   const useLastProject =
     AsyncResult.isSuccess(preferences) && preferences.value.useLastProjectForNewThreads !== false;
 
   return (
     <SettingsSection title={gt`New threads`}>
-      {(environments.length > 1 || preferred != null) && (
+      {selected && (
         <SettingsSelectRow
           label={gt`Default environment`}
-          value={
-            environments.find((entry) => entry.environmentId === preferred)?.label ?? gt`Automatic`
-          }
-          actions={[
-            { id: "automatic", title: gt`Automatic` },
-            ...environments.map(({ environmentId, label }) => ({
-              id: environmentId,
-              title: label,
-            })),
-          ]}
-          onSelect={(id) =>
-            void savePreferences({
-              defaultEnvironmentId:
-                environments.find((entry) => entry.environmentId === id)?.environmentId ?? null,
-            })
-          }
+          value={selected.label}
+          actions={options.map(({ environmentId, label, disabled }) => ({
+            id: environmentId ?? "",
+            title: label,
+            attributes: { disabled },
+            state: environmentId === preferred ? "on" : "off",
+          }))}
+          onSelect={(id) => {
+            const option = options.find((entry) => (entry.environmentId ?? "") === id);
+            if (option && !option.disabled)
+              void savePreferences({ defaultEnvironmentId: option.environmentId });
+          }}
         />
       )}
       <SettingsSwitchRow

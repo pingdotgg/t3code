@@ -9,6 +9,7 @@ import {
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { msg, type M } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -255,6 +256,44 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
   };
+}
+
+export function isDefaultEnvironmentCandidate(environment: EnvironmentPresentation) {
+  return environment.entry.enabled && environment.connection.phase !== "unsupported";
+}
+
+export function canChooseDefaultEnvironment(count: number, defaultId: string | null) {
+  return count > 1 || defaultId !== null;
+}
+
+/** Keep a saved machine visible until the user clears it, even if it is disabled or removed. */
+export function defaultEnvironmentOptions(
+  environments: Iterable<EnvironmentPresentation>,
+  defaultId: EnvironmentId | null,
+  resolve: M,
+) {
+  const options: Array<{ environmentId: EnvironmentId | null; label: string; disabled: boolean }> =
+    [];
+  for (const environment of environments) {
+    const { environmentId, label } = environment.entry.target;
+    const disabled = !isDefaultEnvironmentCandidate(environment);
+    if (disabled && environmentId !== defaultId) continue;
+    options.push({
+      environmentId,
+      label: disabled ? resolve(msg`${{ label }} (unavailable)`) : label,
+      disabled,
+    });
+  }
+  if (!canChooseDefaultEnvironment(options.length, defaultId)) return [];
+  if (defaultId !== null && !options.some((option) => option.environmentId === defaultId)) {
+    options.push({
+      environmentId: defaultId,
+      label: resolve(msg("Unavailable environment")),
+      disabled: true,
+    });
+  }
+  options.unshift({ environmentId: null, label: resolve(msg("Automatic")), disabled: false });
+  return options;
 }
 
 export interface EnvironmentConnectionSummary {

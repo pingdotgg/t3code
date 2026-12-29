@@ -1024,6 +1024,7 @@
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
   "16fdda75ed209332": "Miljön har ingen session.",
   "73697a9ce78c8797": "Källmiljön är inte ansluten.",
+  "30bc625b0f991ee2": [["label"], " (inte tillgänglig)"],
   "a4737907fab5726a": "Mappen för trådar utan projekt har inte nått den här enheten än. Försök igen.",
   "6a34c0d17c259cc9": "Inget projekt",
   "c4b7304c1507325a": [["count", "plural", { "one": ["Ta bort utcheckningen ”", ["label"], "” och radera dess ", ["count"], " tråd?"], "other": ["Ta bort utcheckningen ”", ["label"], "” och radera dess ", ["count"], " trådar?"] }]],

@@ -43,7 +43,6 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
-  isEnvironmentChoice,
   isWslSettingsRowVisible,
   isTailscaleDetectionSkipped,
   resolveLocalVersionStatusLabel,
@@ -380,7 +379,10 @@ function ConnectionsSettingsContent({
     },
   );
   const loadBalancingEnvironments = orderPinnedEnvironmentsFirst(
-    environments.filter(isEnvironmentChoice),
+    [
+      ...(primaryEnvironment ? [primaryEnvironment] : []),
+      ...savedEnvironments.filter((environment) => environment.entry.enabled),
+    ].filter((environment) => environment.connection.phase !== "unsupported"),
     (environment) => environment.pinned,
   );
   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<
@@ -1785,7 +1787,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           ))
         : null}
-      <DefaultEnvironmentSetting environments={loadBalancingEnvironments} />
+      <DefaultEnvironmentSetting environments={environments} />
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
     </SettingsPageContainer>

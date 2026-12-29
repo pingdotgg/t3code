@@ -13,10 +13,10 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import {
-  isEnvironmentChoice,
+  isDefaultEnvironmentCandidate,
   canChooseDefaultEnvironment,
-  isWslSettingsRowVisible,
-} from "./ConnectionsSettings.logic";
+} from "@t3tools/client-runtime/state/presentation";
+import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   filterAvailableSettingsSearchItems,
@@ -92,7 +92,7 @@ export function useAvailableSettingsSearchItems() {
   const defaultId = useClientSettings((settings) => settings.defaultEnvironmentId);
   return filterAvailableSettingsSearchItems({
     canChooseDefaultEnvironment: canChooseDefaultEnvironment(
-      environments.filter(isEnvironmentChoice).length,
+      environments.filter(isDefaultEnvironmentCandidate).length,
       defaultId,
     ),
     localEnvironmentDisabled,

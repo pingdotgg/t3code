@@ -1,4 +1,4 @@
-import { canChooseDefaultEnvironment } from "./ConnectionsSettings.logic";
+import { canChooseDefaultEnvironment } from "@t3tools/client-runtime/state/presentation";
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 

@@ -1,6 +1,6 @@
-import { workspaceConnections } from "../../state/threadList.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
+import { defaultEnvironmentOptions } from "@t3tools/client-runtime/state/presentation";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -8,6 +8,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -103,12 +104,15 @@ const GROUPING_OPTIONS: ReadonlyArray<{
 ];
 
 export function GeneralScreen() {
-  const targets = useAtomValue(workspaceConnections.environmentsAtom).filter(
-    (entry) => entry.isEnabled,
-  );
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
+  const environments = useAtomValue(environmentPresentations.presentationsAtom);
+  const options = defaultEnvironmentOptions(
+    environments.values(),
+    preferences.defaultEnvironmentId,
+    m,
+  );
   return (
     <SettingsPage>
       <GroupedSection>
@@ -146,19 +150,13 @@ export function GeneralScreen() {
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
       </GroupedSection>
-      {(targets.length > 1 || preferences.defaultEnvironmentId !== null) && (
+      {options.length > 0 && (
         <GroupedSection title={m(msg("Default environment"))}>
-          <ChoiceRow
-            title={m(msg("Automatic"))}
-            selected={
-              !targets.some((target) => target.environmentId === preferences.defaultEnvironmentId)
-            }
-            onPress={() => void savePreferences({ defaultEnvironmentId: null })}
-          />
-          {targets.map(({ environmentId, environmentLabel: label }) => (
+          {options.map(({ environmentId, label, disabled }) => (
             <ChoiceRow
-              key={environmentId}
+              key={environmentId ?? ""}
               title={label}
+              disabled={disabled}
               selected={preferences.defaultEnvironmentId === environmentId}
               onPress={() => void savePreferences({ defaultEnvironmentId: environmentId })}
             />

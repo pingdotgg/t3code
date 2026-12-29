@@ -5,11 +5,13 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { mSource } from "gt-i18n";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
+  defaultEnvironmentOptions,
 } from "./presentation.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 
@@ -101,6 +103,8 @@ describe("presentations with providers", () => {
   it("leaves out disabled connections until they are re-enabled", () => {
     const h = harness();
     const atom = h.full.presentationsWithProvidersAtom;
+    const defaults = (saved: EnvironmentId | null) =>
+      defaultEnvironmentOptions(h.registry.get(h.full.presentationsAtom).values(), saved, mSource);
     const withSecond = (enabled: boolean): EnvironmentCatalogState => ({
       isReady: true,
       entries: new Map([
@@ -114,7 +118,18 @@ describe("presentations with providers", () => {
       h.registry.set(h.catalog, withSecond(false));
       expect([...h.registry.get(atom).keys()]).toEqual([FIRST]);
       expect(h.registry.get(h.full.presentationsAtom).has(SECOND)).toBe(true);
+      expect(defaults(null)).toEqual([]);
+      expect(defaults(SECOND)).toEqual([
+        { environmentId: null, label: "Automatic", disabled: false },
+        { environmentId: FIRST, label: "first", disabled: false },
+        { environmentId: SECOND, label: "second (unavailable)", disabled: true },
+      ]);
       h.registry.set(h.catalog, withSecond(true));
+      expect(defaults(SECOND).at(-1)).toEqual({
+        environmentId: SECOND,
+        label: "second",
+        disabled: false,
+      });
       expect([...h.registry.get(atom).keys()]).toEqual([FIRST, SECOND]);
       expect(h.registry.get(atom).get(SECOND)?.serverConfig?.cwd).toBe("/second");
     } finally {
