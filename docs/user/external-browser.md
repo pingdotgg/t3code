@@ -24,7 +24,7 @@ Then load it:
 
 Otherwise, open **Other ways to pair**, pick the environment, and pair it in any of these ways:
 
-- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. In the web app, **Pair a browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
+- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. In the web app, **Pair a browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, click the T3 Code icon in the browser's toolbar and choose **Pair** to confirm.
 - Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
 - Choose **Copy pairing link**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
 
@@ -89,4 +89,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
