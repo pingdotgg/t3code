@@ -15,8 +15,6 @@ import { DpopProof } from "@t3tools/client-runtime/relay";
 import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
 import * as Layer from "effect/Layer";
 
-import { CONNECTION_CATALOG_KEY } from "../../connection/catalog-store";
-
 export class CloudDpopError extends Schema.TaggedError<CloudDpopError>()("CloudDpopError", {
   message: Schema.String,
   i18nMessage: Schema.optionalKey(MarkedText),
@@ -38,13 +36,12 @@ const StoredDpopKeyJson = Schema.fromJsonString(
     // Older versions saved keys without this field, and iOS could copy those to another phone.
     // `false` is such a key, since saved for this device only; which phone made it is unknown.
     madeHere: Schema.optionalKey(Schema.Boolean),
+    // The older key a pairing replaced. Sessions from before that pairing are bound to it.
+    previous: Schema.optionalKey(DpopPrivateJwkSchema),
   }),
 );
 const decodeStoredDpopKeyJson = Schema.decodeUnknownEffect(StoredDpopKeyJson);
 const encodeStoredDpopKeyJson = Schema.encodeEffect(StoredDpopKeyJson);
-const decodeSavedTargets = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Unknown) })),
-);
 
 function toExpoDigestAlgorithm(algorithm: Digest.Algorithm): ExpoCrypto.CryptoDigestAlgorithm {
   switch (algorithm.name) {
@@ -87,6 +84,7 @@ type DpopPrivateJwk = typeof DpopPrivateJwkSchema.Type;
 export interface DpopProofKeyPair {
   readonly privateJwk: DpopPrivateJwk;
   readonly publicJwk: DpopPublicJwk;
+  readonly previous?: DpopPrivateJwk;
 }
 
 const DPOP_PROOF_KEY_STORAGE_KEY = "t3code.cloud.dpop-proof-key";
@@ -162,9 +160,9 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
 
 const saveDpopKey = Effect.fn("dpop.saveDpopKey")(function* (
   privateJwk: DpopPrivateJwk,
-  madeHere: boolean,
+  origin: { readonly madeHere: boolean; readonly previous?: DpopPrivateJwk },
 ) {
-  const encoded = yield* encodeStoredDpopKeyJson({ ...privateJwk, madeHere }).pipe(
+  const encoded = yield* encodeStoredDpopKeyJson({ ...privateJwk, ...origin }).pipe(
     Effect.mapError(cloudDpopError(msg("Could not encode the DPoP proof key."))),
   );
   yield* Effect.tryPromise({
@@ -176,19 +174,10 @@ const saveDpopKey = Effect.fn("dpop.saveDpopKey")(function* (
   });
 });
 
-/** Saved environments hold sessions bound to the key. Anything unreadable counts as saved. */
-const hasNoSavedEnvironments = Effect.tryPromise({
-  try: () => SecureStore.getItemAsync(CONNECTION_CATALOG_KEY),
-  catch: cloudDpopError(msg("Could not read the DPoP proof key.")),
-}).pipe(
-  Effect.flatMap(decodeSavedTargets),
-  Effect.map(({ targets }) => targets.length === 0),
-  Effect.orElseSucceed(() => false),
-);
-
 interface StoredDpopKey {
   readonly keyPair: DpopProofKeyPair;
   readonly transferable: boolean;
+  readonly mayBeShared: boolean;
 }
 
 const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
@@ -198,7 +187,7 @@ const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
       catch: cloudDpopError(msg("Could not read the DPoP proof key.")),
     });
     if (!stored) return null;
-    const { madeHere, ...storedPrivateJwk } = yield* decodeStoredDpopKeyJson(stored).pipe(
+    const { madeHere, previous, ...storedPrivateJwk } = yield* decodeStoredDpopKeyJson(stored).pipe(
       Effect.mapError(cloudDpopError(msg("Stored DPoP proof key is invalid."))),
     );
     const { d, ...publicJwk } = storedPrivateJwk;
@@ -215,13 +204,12 @@ const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
         translatableMessage(msg("Stored DPoP proof key is invalid.")),
       );
     }
-    const keyPair = { privateJwk: storedPrivateJwk, publicJwk };
-    if (madeHere === true || !storageCanMoveToAnotherPhone) {
-      return { keyPair, transferable: false };
-    }
-    // Another phone may hold this key too, so it is replaced once no session here needs it.
-    if (yield* hasNoSavedEnvironments) return null;
-    return { keyPair, transferable: madeHere === undefined };
+    const mayBeShared = madeHere !== true && storageCanMoveToAnotherPhone;
+    return {
+      keyPair: { privateJwk: storedPrivateJwk, publicJwk, ...(previous ? { previous } : {}) },
+      transferable: mayBeShared && madeHere === undefined,
+      mayBeShared,
+    };
   },
 );
 
@@ -248,25 +236,28 @@ export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProo
     if (stored !== null) {
       // A failed save leaves the key usable and is tried again on the next launch.
       if (stored.transferable) {
-        yield* saveDpopKey(stored.keyPair.privateJwk, false).pipe(Effect.ignore);
+        yield* saveDpopKey(stored.keyPair.privateJwk, { madeHere: false }).pipe(Effect.ignore);
       }
       return stored.keyPair;
     }
     const generated = yield* generateDpopProofKeyPair();
-    yield* saveDpopKey(generated.privateJwk, true);
+    yield* saveDpopKey(generated.privateJwk, { madeHere: true });
     return generated;
   },
 );
 
-/** The installation's DPoP key, signing with the platform's P-256. */
-export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
-  const keyPair = yield* loadOrCreateDpopProofKeyPair();
+const proofKey = Effect.fn("dpop.proofKey")(function* (
+  privateJwk: DpopPrivateJwk,
+  previous?: DpopProof.DpopProofKey,
+) {
+  const { d, ...publicJwk } = privateJwk;
   const privateKey = yield* Effect.try({
-    try: () => base64UrlToBytes(keyPair.privateJwk.d),
+    try: () => base64UrlToBytes(d),
     catch: cloudDpopError(msg("Could not import DPoP private key.")),
   });
   return {
-    publicJwk: keyPair.publicJwk,
+    publicJwk,
+    previous,
     sign: (signingInput) =>
       Effect.tryPromise({
         try: async () => (await nativeDpopKeys()).signDpop(privateKey, signingInput),
@@ -277,4 +268,28 @@ export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(funct
           }),
       }),
   } satisfies DpopProof.DpopProofKey;
+});
+
+const proofKeyFromPair = Effect.fn("dpop.proofKeyFromPair")(function* (keyPair: DpopProofKeyPair) {
+  const previous = keyPair.previous ? yield* proofKey(keyPair.previous) : undefined;
+  return yield* proofKey(keyPair.privateJwk, previous);
+});
+
+/** The installation's DPoP key, signing with the platform's P-256. */
+export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
+  return yield* proofKeyFromPair(yield* loadOrCreateDpopProofKeyPair());
+});
+
+/**
+ * The key for a new pairing. One another phone may hold is replaced here, and stays saved as
+ * `previous` for the sessions it already signs. T3 Connect moves to the new key at the next launch.
+ */
+export const loadOrCreatePairingKey = Effect.fn("dpop.loadOrCreatePairingKey")(function* () {
+  const stored = yield* loadStoredDpopProofKeyPair();
+  if (stored === null) return yield* loadOrCreateProofKey();
+  if (!stored.mayBeShared) return yield* proofKeyFromPair(stored.keyPair);
+  const { privateJwk, publicJwk } = yield* generateDpopProofKeyPair();
+  const previous = stored.keyPair.privateJwk;
+  yield* saveDpopKey(privateJwk, { madeHere: true, previous });
+  return yield* proofKeyFromPair({ privateJwk, publicJwk, previous });
 });

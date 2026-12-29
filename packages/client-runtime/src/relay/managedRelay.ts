@@ -58,6 +58,10 @@ export interface ManagedRelayDpopProofInput {
   readonly method: HttpMethod.HttpMethod;
   readonly url: string;
   readonly accessToken?: string;
+  /** A token this request sends outside the `authorization` header, signed with the key it names. */
+  readonly boundToken?: string;
+  /** Starts a session no other device shares, so a key another device may hold is not used. */
+  readonly newPairing?: boolean;
 }
 
 export class ManagedRelayDpopKeyLoadError extends Schema.TaggedError<ManagedRelayDpopKeyLoadError>()(

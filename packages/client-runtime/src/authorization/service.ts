@@ -653,6 +653,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           .createProof({
             method: "POST",
             url: environmentEndpointUrl(connection.httpBaseUrl, "/oauth/token"),
+            boundToken: current.accessToken,
           })
           .pipe(
             Effect.mapError(

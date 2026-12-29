@@ -147,7 +147,7 @@ function differentMachineError(label: string) {
 
 const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
-)(function* (input: PairingConnectionInput) {
+)(function* (input: PairingConnectionInput, options?: { readonly codeBoundToSessionKey: boolean }) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
@@ -194,6 +194,7 @@ const preparePairingRegistration = Effect.fn(
           .createProof({
             method: "POST",
             url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
+            newPairing: options?.codeBoundToSessionKey !== true,
           })
           .pipe(Effect.option)
       : Option.none<string>();
@@ -344,11 +345,14 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       )
       .pipe(Effect.ignore);
     // The code is redeemed only after the address answers as this environment.
-    const paired = yield* preparePairingRegistration({
-      host: learned.httpBaseUrl,
-      pairingCode: issued.credential,
-      expectedEnvironmentId: input.environmentId,
-    }).pipe(Effect.tapError(() => revokeUnusedCode));
+    const paired = yield* preparePairingRegistration(
+      {
+        host: learned.httpBaseUrl,
+        pairingCode: issued.credential,
+        expectedEnvironmentId: input.environmentId,
+      },
+      { codeBoundToSessionKey: true },
+    ).pipe(Effect.tapError(() => revokeUnusedCode));
     if (paired.credential._tag !== "DpopConnectionCredential") {
       return yield* directPairingError(msg("This device could not sign the pairing request."));
     }

@@ -72,24 +72,6 @@ describe("mobile DPoP", () => {
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("keeps an older key while an environment is saved, then replaces it", () =>
-    Effect.gen(function* () {
-      secureStore.clear();
-      secureStoreAccess.clear();
-      const older = yield* Dpop.generateDpopProofKeyPair();
-      secureStore.set("t3code.cloud.dpop-proof-key", JSON.stringify(older.privateJwk));
-      secureStore.set("t3code.connection-catalog.v1", JSON.stringify({ targets: [{}] }));
-
-      expect(yield* loadOrCreateDpopProofKeyPair()).toEqual(older);
-      expect([1, 3, 6]).toContain(secureStoreAccess.get("t3code.cloud.dpop-proof-key"));
-
-      secureStore.set("t3code.connection-catalog.v1", JSON.stringify({ targets: [] }));
-      const replaced = yield* loadOrCreateDpopProofKeyPair();
-      expect(replaced.publicJwk).not.toEqual(older.publicJwk);
-      expect(yield* loadOrCreateDpopProofKeyPair()).toEqual(replaced);
-    }).pipe(Effect.provide(Dpop.layer)),
-  );
-
   it.effect("uses the key read at launch, and creates one on first use when none was stored", () =>
     Effect.gen(function* () {
       secureStore.clear();

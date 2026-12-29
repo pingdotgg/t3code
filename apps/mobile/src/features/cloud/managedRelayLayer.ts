@@ -2,12 +2,13 @@ import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
 import { RelayMobileClientId } from "@t3tools/contracts/relay";
 import * as Layer from "effect/Layer";
 
-import { loadOrCreateProofKey } from "./dpop";
+import { loadOrCreatePairingKey, loadOrCreateProofKey } from "./dpop";
 import { managedRelayAccessTokenStore } from "./managedRelayTokenStore";
 
 const layerRelayDpopSigner = DpopProof.layerSigner({
   keyStore: "expo-secure-store",
   loadOrCreateKey: loadOrCreateProofKey(),
+  loadOrCreatePairingKey: loadOrCreatePairingKey(),
 });
 
 export const layer = (relayUrl: string) =>
