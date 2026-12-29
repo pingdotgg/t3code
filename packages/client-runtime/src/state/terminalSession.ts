@@ -11,6 +11,7 @@ import {
   clearOutput,
   EMPTY_TERMINAL_OUTPUT_STATE,
   resetOutput,
+  withoutSavedModifyKeysQuery,
   type TerminalOutputState,
 } from "./terminalOutput.ts";
 
@@ -217,7 +218,11 @@ export function applyTerminalAttachStreamEvent(
           supportsConditionalWrites: event.snapshot.supportsConditionalWrites === true,
           output:
             !alreadyApplied && event.snapshot.history.length > 0
-              ? appendOutput(current.output, event.snapshot.history, maxBufferBytes)
+              ? appendOutput(
+                  current.output,
+                  withoutSavedModifyKeysQuery(event.snapshot.history),
+                  maxBufferBytes,
+                )
               : current.output,
           grid: nextGrid(current.grid, event.snapshot),
           status: event.snapshot.status,

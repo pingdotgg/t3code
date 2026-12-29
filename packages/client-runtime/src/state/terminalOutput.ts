@@ -399,6 +399,16 @@ function appendRetainedOutput(
   };
 }
 
+const MODIFY_KEYS_QUERY = "\u001b[?4m";
+
+/**
+ * Servers that shipped libghostty-vt 1.0.2, which ignored this query, kept it in their history and
+ * saved logs. A newer emulator would answer it into the shell. CAN draws nothing.
+ */
+export function withoutSavedModifyKeysQuery(history: string): string {
+  return history.replaceAll(MODIFY_KEYS_QUERY, "\x18".repeat(MODIFY_KEYS_QUERY.length));
+}
+
 function resetOutput(
   current: TerminalOutputState,
   snapshot: Pick<TerminalSessionSnapshot, "history" | "historySequenceState">,
@@ -406,7 +416,7 @@ function resetOutput(
 ): TerminalOutputState {
   const retained = retainTerminalSnapshotHistory(snapshot.history, maxBufferBytes);
   const reset = splitOutputChunks(
-    retained.history,
+    withoutSavedModifyKeysQuery(retained.history),
     0,
     Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes)),
   );

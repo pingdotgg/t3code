@@ -692,7 +692,7 @@ effectIt.effect(
           yield* Queue.offer(harness.events, {
             type: "snapshot",
             snapshot: makeSnapshot({
-              history: "missed\r\n",
+              history: "\u001b[?4mmissed\r\n",
               incremental: true,
               sessionGeneration: "gen-1",
               sequence: 4,
@@ -703,7 +703,7 @@ effectIt.effect(
       );
       // Replaying a query the first view answered would type its reply into the shell.
       expect(terminalOutputText(afterIncremental.output)).toBe(
-        `hello\r\n${"\u0018".repeat(17)}world\r\nmissed\r\n`,
+        `hello\r\n${"\u0018".repeat(17)}world\r\n${"\u0018".repeat(5)}missed\r\n`,
       );
       expect(afterIncremental.output.generation).toBe(afterSnapshot.output.generation);
       expect(afterIncremental.attachGeneration).toBe(afterSnapshot.attachGeneration + 1);
