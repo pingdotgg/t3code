@@ -208,11 +208,13 @@ export const make = Effect.gen(function* () {
   ).pipe(Effect.forkScoped);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const launcher = yield* resolveServiceLauncherMode();
-  const pacmanManaged =
-    serverConfig.mode !== "desktop" && !launcher.managed && (yield* ArchPacman.isPackagedService());
+  const akcodeService =
+    serverConfig.mode !== "desktop" &&
+    !launcher.managed &&
+    (yield* ArchPacman.isAkcodeUserService());
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
-    launcherManaged: launcher.managed || pacmanManaged,
+    launcherManaged: launcher.managed || akcodeService,
   });
   const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
   // The desktop reports whether it can install updates; requests travel over its control fd.
@@ -325,9 +327,7 @@ export const make = Effect.gen(function* () {
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
         ? { serverSelfUpdateProgress: true }
         : {}),
-      ...(serverSelfUpdate === "boot-service" && !pacmanManaged
-        ? { serverUpdateStaging: true }
-        : {}),
+      ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,

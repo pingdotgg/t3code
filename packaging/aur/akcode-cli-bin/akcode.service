@@ -6,7 +6,6 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=T3CODE_BRAND=akcode
-Environment=T3CODE_ARCH_PACMAN=true
 EnvironmentFile=-%h/.t3/service.env
 ExecStart=/usr/bin/akcode serve
 Restart=on-failure

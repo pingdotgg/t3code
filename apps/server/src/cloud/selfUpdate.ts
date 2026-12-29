@@ -135,9 +135,15 @@ export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(functio
         program.value,
         yield* fs.realPath(program.value).pipe(Effect.orElseSucceed(() => program.value)),
       ];
+  const activeAkcodeVersion = yield* ArchPacman.readActiveAkcodeVersion(input.baseDir);
+  const keep = [
+    packageJson.version,
+    ...(input.staged === undefined ? [] : [input.staged]),
+    ...(activeAkcodeVersion === undefined ? [] : [activeAkcodeVersion]),
+  ];
   const removed = yield* prunePinnedRuntimes({
     baseDir: input.baseDir,
-    keep: input.staged === undefined ? [packageJson.version] : [packageJson.version, input.staged],
+    keep,
     ...(input.managed && input.staged === undefined
       ? { preserveUpdateFor: packageJson.version }
       : {}),
@@ -192,14 +198,16 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Effect.forkScoped,
   );
 
-  const pacmanManaged =
-    serverConfig.mode !== "desktop" && !launcher.managed && (yield* ArchPacman.isPackagedService());
+  const akcodeService =
+    serverConfig.mode !== "desktop" &&
+    !launcher.managed &&
+    (yield* ArchPacman.isAkcodeUserService());
   const capability = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
-    launcherManaged: launcher.managed || pacmanManaged,
+    launcherManaged: launcher.managed || akcodeService,
   });
-  const pacmanServices =
-    yield* Effect.context<Effect.Services<ReturnType<typeof ArchPacman.upgradeService>>>();
+  const akcodeServiceCtx =
+    yield* Effect.context<Effect.Services<ReturnType<typeof ArchPacman.activateAkcodeService>>>();
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -258,25 +266,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
 
     return yield* Effect.gen(function* () {
-      if (pacmanManaged) {
-        if (
-          mirror ||
-          cliReleaseChannelOf(targetVersion) !== "stable" ||
-          compareExactServiceVersions(targetVersion, packageJson.version) <= 0
-        ) {
-          return yield* failWith(
-            "Pacman can only update AK Code to a newer stable release from [akcode].",
-          );
-        }
-        if (!stageOnly) {
-          yield* reportProgress("installing");
-          yield* ArchPacman.upgradeService(targetVersion).pipe(Effect.provide(pacmanServices));
-          yield* onHandoffAccepted();
-        }
-        return { targetVersion, method: "boot-service" as const };
-      }
-      if (launcherProtocol === undefined)
+      if (!akcodeService && launcherProtocol === undefined) {
         return yield* failWith("The service launcher is unavailable.");
+      }
       yield* reportProgress("downloading");
       const paths = yield* ensurePinnedRuntimeInstalled({
         baseDir: serverConfig.baseDir,
@@ -295,7 +287,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
             runtime,
             targetVersion,
             databasePath: serverConfig.dbPath,
-            launcherProtocol,
+            ...(launcherProtocol === undefined ? {} : { launcherProtocol }),
           }),
       }).pipe(
         Effect.mapError((error) => {
@@ -325,6 +317,28 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         return { targetVersion, method: "boot-service" as const };
       }
       yield* reportProgress("installing");
+      if (akcodeService) {
+        yield* Effect.uninterruptible(
+          DesktopUpdateMarker.publish(
+            path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.ignore({ log: true }),
+            Effect.andThen(
+              ArchPacman.activateAkcodeService({
+                baseDir: serverConfig.baseDir,
+                targetVersion,
+                onHandoffAccepted,
+              }).pipe(Effect.provide(akcodeServiceCtx)),
+            ),
+          ),
+        );
+        yield* Effect.logInfo("Server update prepared; restarting akcode.service.", {
+          targetVersion,
+          runtimePath: paths.entryPath,
+        });
+        return { targetVersion, method: "boot-service" as const };
+      }
       const updateId = yield* Effect.uninterruptible(
         launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
           Effect.mapError((error) =>

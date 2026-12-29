@@ -205,10 +205,10 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
       ),
     );
 
-  it.effect("routes packaged Arch updates through Pacman unless --pinned is selected", () =>
+  it.effect("updates packaged Arch CLI directly unless --pacman is selected", () =>
     Effect.gen(function* () {
       const commands: string[] = [];
-      const run = (pinned: boolean) =>
+      const run = (pacman: boolean) =>
         runUpdate({
           baseDir: "/unused",
           logsDir: "/unused",
@@ -218,7 +218,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
           requestedVersion: undefined,
           allowDowngrade: false,
           assumeYes: true,
-          pinned,
+          pacman,
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -236,10 +236,10 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
           ),
         );
       const exercise = Effect.gen(function* () {
-        yield* run(false);
-        assert.deepStrictEqual(commands, ["sudo"]);
-        yield* run(true).pipe(Effect.flip);
-        assert.deepStrictEqual(commands, ["sudo", "lookup"]);
+        yield* run(false).pipe(Effect.flip);
+        assert.deepStrictEqual(commands, ["lookup"]);
+        yield* run(true);
+        assert.deepStrictEqual(commands, ["lookup", "sudo"]);
       });
       const fs = yield* FileSystem.FileSystem;
       yield* exercise.pipe(
@@ -253,6 +253,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
         }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
           ...ChildProcessSpawner.make(() => Effect.die("Unexpected process spawn")),
+          string: () => Effect.succeed(""),
           exitCode: (command) =>
             Effect.sync(() => {
               if (command._tag !== "StandardCommand") throw new Error("Unexpected pipeline");

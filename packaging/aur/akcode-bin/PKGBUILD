@@ -35,13 +35,36 @@ sha256sums=(
 package() {
   install -Dm755 "${srcdir}/AK-Code-${_upstream_ver}-x86_64.AppImage" \
     "${pkgdir}/opt/akcode/AK-Code.AppImage"
+  printf '%s\n' "${_upstream_ver}" > "${pkgdir}/opt/akcode/.pkgver"
+  chmod 644 "${pkgdir}/opt/akcode/.pkgver"
 
   install -dm755 "${pkgdir}/usr/bin"
   cat > "${pkgdir}/usr/bin/akcode-desktop" << 'EOF'
 #!/usr/bin/env sh
+set -eu
 export T3CODE_BRAND=akcode
-export T3CODE_ARCH_PACMAN=true
-exec /opt/akcode/AK-Code.AppImage "$@"
+user_dir="${XDG_DATA_HOME:-$HOME/.local/share}/akcode"
+user_app="$user_dir/AK-Code.AppImage"
+seeded_file="$user_dir/.seeded-pkgver"
+pkg_ver=""
+if [ -r /opt/akcode/.pkgver ]; then
+  read -r pkg_ver < /opt/akcode/.pkgver || true
+fi
+seeded_ver=""
+if [ -r "$seeded_file" ]; then
+  read -r seeded_ver < "$seeded_file" || true
+fi
+if [ ! -x "$user_app" ] || { [ -n "$pkg_ver" ] && [ "$pkg_ver" != "$seeded_ver" ] && [ /opt/akcode/AK-Code.AppImage -nt "$user_app" ]; }; then
+  mkdir -p "$user_dir"
+  tmp_app="$user_dir/.AK-Code.AppImage.tmp.$$"
+  cp --reflink=auto /opt/akcode/AK-Code.AppImage "$tmp_app" 2>/dev/null || cp /opt/akcode/AK-Code.AppImage "$tmp_app"
+  chmod 755 "$tmp_app"
+  mv -f "$tmp_app" "$user_app"
+  if [ -n "$pkg_ver" ]; then
+    printf '%s\n' "$pkg_ver" > "$seeded_file"
+  fi
+fi
+exec "$user_app" "$@"
 EOF
   chmod 755 "${pkgdir}/usr/bin/akcode-desktop"
 

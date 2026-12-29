@@ -31,12 +31,34 @@ package() {
   cp -a --no-preserve=ownership "${srcdir}/t3-linux-x64/." "${pkgdir}/opt/akcode-cli/"
   # Release archives can inherit a private umask. The user service runs without root.
   chmod -R a+rX,go-w "${pkgdir}/opt/akcode-cli"
+  printf '%s\n' "${_upstream_ver}" > "${pkgdir}/opt/akcode-cli/.pkgver"
+  chmod 644 "${pkgdir}/opt/akcode-cli/.pkgver"
 
   install -dm755 "${pkgdir}/usr/bin"
   cat > "${pkgdir}/usr/bin/akcode" << 'EOF'
 #!/usr/bin/env sh
 export T3CODE_BRAND=akcode
-export T3CODE_ARCH_PACMAN=true
+t3_home="${T3CODE_HOME:-$HOME/.t3}"
+active_file="$t3_home/runtime/akcode-active-version"
+pkg_ver=""
+if [ -r /opt/akcode-cli/.pkgver ]; then
+  read -r pkg_ver < /opt/akcode-cli/.pkgver || true
+fi
+if [ -r "$active_file" ]; then
+  read -r active_ver < "$active_file" || true
+  case "$active_ver" in
+    ""|*/*|*..*) ;;
+    *)
+      candidate="$t3_home/runtime/versions/$active_ver/t3"
+      sentinel="$t3_home/runtime/versions/$active_ver/.install-complete"
+      if [ -x "$candidate" ] && [ -f "$sentinel" ]; then
+        if [ -z "$pkg_ver" ] || [ "$(printf '%s\n%s\n' "$pkg_ver" "$active_ver" | sort -V | tail -n 1)" = "$active_ver" ]; then
+          exec "$candidate" "$@"
+        fi
+      fi
+      ;;
+  esac
+fi
 exec /opt/akcode-cli/t3 "$@"
 EOF
   chmod 755 "${pkgdir}/usr/bin/akcode"

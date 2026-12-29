@@ -5,10 +5,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "./HostProcess.ts";
+import { compareSemverVersions, parseSemver } from "./semver.ts";
 import { resolveCommandPath } from "./shell.ts";
 
 const repository = "https://github.com/akshaynexus/akcode/releases/download/pacman-repo";
 const quiet = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const;
+const upgradeQuiet = { stdin: "ignore", stdout: "ignore", stderr: "inherit" } as const;
+const upgradeInteractive = { stdin: "inherit", stdout: "inherit", stderr: "inherit" } as const;
 
 export const isArch = Effect.fn("ArchPacman.isArch")(function* () {
   if ((yield* HostProcess.Platform) !== "linux") return false;
@@ -64,10 +67,25 @@ const hasDesktop = Effect.fn("ArchPacman.hasDesktop")(function* () {
   );
 });
 
+const isRepoConfigured = Effect.fn("ArchPacman.isRepoConfigured")(
+  function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const server = yield* spawner.string(
+      ChildProcess.make("pacman-conf", ["--repo", "akcode", "Server"], { stdin: "ignore" }),
+    );
+    return server.trim() === repository;
+  },
+  Effect.timeout("3 seconds"),
+  Effect.orElseSucceed(() => false),
+);
+
 // Only fixed package names and the compiled-in repository cross the privilege boundary.
 // pacman-conf resolves Include directives too. Never replace an administrator's different server.
-function upgradeScript(desktop: boolean) {
+function upgradeScript(desktop: boolean, repoConfigured: boolean) {
   const packages = desktop ? "akcode-cli-bin akcode-bin" : "akcode-cli-bin";
+  if (repoConfigured) {
+    return `PATH=/usr/bin; exec pacman -Syu --needed --noconfirm ${packages}`;
+  }
   return [
     "PATH=/usr/bin",
     "exec 9>>/etc/pacman.conf",
@@ -80,12 +98,27 @@ function upgradeScript(desktop: boolean) {
   ].join("; ");
 }
 
+function satisfiesTargetVersion(installedVersion: string | undefined, targetVersion: string) {
+  if (!installedVersion) return false;
+  const expected = targetVersion.replaceAll("-", ".");
+  if (installedVersion === expected) return true;
+  if (parseSemver(installedVersion) !== null && parseSemver(targetVersion) !== null) {
+    return compareSemverVersions(installedVersion, targetVersion) >= 0;
+  }
+  return false;
+}
+
 export class ArchUpgradeError extends Schema.TaggedError<ArchUpgradeError>()("ArchUpgradeError", {
   desktop: Schema.Boolean,
+  repoConfigured: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message() {
-    return `Pacman could not upgrade AK Code. Run this command in a terminal:\nsudo /usr/bin/sh -ec '${upgradeScript(this.desktop)}'`;
+    const packages = this.desktop ? "akcode-cli-bin akcode-bin" : "akcode-cli-bin";
+    if (this.repoConfigured) {
+      return `Pacman could not upgrade AK Code. Run this command in a terminal:\nsudo pacman -Syu --needed --noconfirm ${packages}`;
+    }
+    return `Pacman could not upgrade AK Code. Run this command in a terminal:\nsudo /usr/bin/sh -ec '${upgradeScript(this.desktop, false)}'`;
   }
 }
 
@@ -106,18 +139,26 @@ export const upgrade = Effect.fn("ArchPacman.upgrade")(function* (
   targetVersion?: string,
 ) {
   const desktop = mode === "desktop" || (yield* hasDesktop());
+  const repoConfigured = yield* isRepoConfigured();
   const root = (yield* HostProcess.UserId) === 0;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const args = ["/usr/bin/sh", "-ec", upgradeScript(desktop)];
+  const interactiveCli =
+    mode === "cli" && process.stdin.isTTY === true && process.stdout.isTTY === true;
+  const packages = desktop ? ["akcode-cli-bin", "akcode-bin"] : ["akcode-cli-bin"];
+  const args = repoConfigured
+    ? ["/usr/bin/pacman", "-Syu", "--needed", "--noconfirm", ...packages]
+    : ["/usr/bin/sh", "-ec", upgradeScript(desktop, false)];
   const command = root
-    ? ChildProcess.make("/usr/bin/sh", args.slice(1), quiet)
+    ? ChildProcess.make(args[0]!, args.slice(1), upgradeQuiet)
     : mode === "desktop"
-      ? ChildProcess.make("pkexec", ["--disable-internal-agent", ...args], quiet)
-      : ChildProcess.make("sudo", ["-n", ...args], quiet);
+      ? ChildProcess.make("pkexec", ["--disable-internal-agent", ...args], upgradeQuiet)
+      : interactiveCli
+        ? ChildProcess.make("sudo", args, upgradeInteractive)
+        : ChildProcess.make("sudo", ["-n", ...args], upgradeQuiet);
   const code = yield* spawner
     .exitCode(command)
-    .pipe(Effect.mapError((cause) => new ArchUpgradeError({ desktop, cause })));
-  if (code !== 0) return yield* new ArchUpgradeError({ desktop });
+    .pipe(Effect.mapError((cause) => new ArchUpgradeError({ desktop, repoConfigured, cause })));
+  if (code !== 0) return yield* new ArchUpgradeError({ desktop, repoConfigured });
   // GitHub's latest release can advance before the rolling package repository is published.
   if (targetVersion !== undefined) {
     const name = mode === "desktop" ? "akcode-bin" : "akcode-cli-bin";
@@ -127,7 +168,8 @@ export const upgrade = Effect.fn("ArchPacman.upgrade")(function* (
         Effect.timeout("5 seconds"),
         Effect.mapError((cause) => new ArchPackageVersionError({ targetVersion, cause })),
       );
-    if (installed.trim().split(/\s+/)[1]?.split("-")[0] !== targetVersion.replaceAll("-", ".")) {
+    const installedVersion = installed.trim().split(/\s+/)[1]?.split("-")[0];
+    if (!satisfiesTargetVersion(installedVersion, targetVersion)) {
       return yield* new ArchPackageVersionError({ targetVersion });
     }
   }

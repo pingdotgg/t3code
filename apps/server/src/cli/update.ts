@@ -29,7 +29,12 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { isPackagedCli } from "../cloud/archPacman.ts";
+import {
+  hasAkcodeWrapper,
+  isAkcodeUserServiceActive,
+  restartAkcodeUserService,
+  writeActiveAkcodeVersion,
+} from "../cloud/archPacman.ts";
 import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
@@ -512,17 +517,17 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       reason: "Choose either --pinned or --pacman/--migrate-arch.",
     });
   }
-  if (input.pacman || (!input.pinned && (yield* isPackagedCli()))) {
+  if (input.pacman) {
     if (!(yield* ArchPacman.isArch())) {
       return yield* new CliUpdateError({ reason: "Pacman updates require Arch Linux." });
     }
     if (mirror !== undefined || input.requestedVersion !== undefined || channel !== "stable") {
       return yield* new CliUpdateError({
         reason:
-          "Pacman installs the latest stable AK Code release. Use akcode update --pinned for a mirror, another track or an exact version.",
+          "Pacman installs the latest stable AK Code release. Use akcode update for a mirror, another track or an exact version.",
       });
     }
-    yield* Console.log("Registering [akcode] and running a full Pacman system upgrade...");
+    yield* Console.log("Updating AK Code from the [akcode] Pacman repository...");
     yield* ArchPacman.upgrade("cli").pipe(
       Effect.mapError((cause) => new CliUpdateError({ reason: cause.message, cause })),
     );
@@ -733,6 +738,39 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     targetEntryPath: runtime.entryPath,
   });
 
+  const akcodeWrapper = yield* hasAkcodeWrapper();
+  if (akcodeWrapper) {
+    yield* writeActiveAkcodeVersion(input.baseDir, targetVersion).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CliUpdateError({
+            reason: `t3@${targetVersion} is installed but could not update active akcode version: ${cause.message}`,
+            cause,
+          }),
+      ),
+    );
+  }
+  const akcodeServiceActive =
+    !serviceInstalled && akcodeWrapper && (yield* isAkcodeUserServiceActive());
+  let akcodeServiceRestarted = false;
+  if (akcodeServiceActive) {
+    let shouldRestartAkcode = input.assumeYes;
+    if (!shouldRestartAkcode && process.stdin.isTTY && process.stdout.isTTY) {
+      shouldRestartAkcode = yield* Prompt.run(
+        Prompt.Confirm({
+          message: "Restart akcode.service now to switch to the updated version?",
+          initial: true,
+        }),
+      ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+    }
+    if (shouldRestartAkcode) {
+      yield* restartAkcodeUserService().pipe(
+        Effect.mapError((error) => new CliUpdateError({ reason: error.reason, cause: error })),
+      );
+      akcodeServiceRestarted = true;
+    }
+  }
+
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.
   let servicePlan: BootService.BootServicePlan | undefined;
@@ -776,13 +814,20 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
 
   progress.success(`Installed T3 Code ${targetVersion}`);
-  if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+  if (Option.isSome(repointed) || akcodeWrapper) {
+    yield* Console.log("  Run akcode to get started.\n");
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const entry =
       platform === "win32" ? runtime.entryPath : hostShellWord(platform, runtime.entryPath);
     yield* Console.log(`  Run ${entry}\n`);
+  }
+  if (akcodeServiceRestarted) {
+    yield* Console.log(`  Background service (akcode.service) restarted on ${targetVersion}`);
+  } else if (akcodeServiceActive) {
+    yield* Console.log(
+      `  Background service (akcode.service) is still running the previous version. Run \`systemctl --user restart akcode.service\` to switch to ${targetVersion}.`,
+    );
   }
   if (servicePlan?.handedOff === true) {
     yield* Console.log(
