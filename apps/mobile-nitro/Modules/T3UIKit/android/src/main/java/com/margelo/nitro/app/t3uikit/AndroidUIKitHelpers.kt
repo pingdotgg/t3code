@@ -36,6 +36,8 @@ import com.google.android.material.button.MaterialButton
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
@@ -46,6 +48,15 @@ import kotlin.math.sqrt
 internal object AttachmentImporter {
   private const val ATTACHMENTS_REL_DIR = "composer-attachments"
   private const val THUMB_EDGE_PX = 256
+  private val HEIC_MIME_TYPES = setOf("image/heic", "image/heif")
+  // Keep in sync with GENERIC_MIME_TYPES in packages/shared/src/image.ts.
+  private val GENERIC_MIME_TYPES = setOf(
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/unknown",
+    "video/mp2t",
+    "video/vnd.dlna.mpeg-tts",
+  )
 
   fun importUris(
     context: Context,
@@ -90,7 +101,11 @@ internal object AttachmentImporter {
       // held in memory whole and its provider is read once.
       val source = File(outDir, "${UUID.randomUUID()}.import")
       try {
-        copyUriToFile(context, uri, source)
+        // Only a document can be too large: any other image is shrunk to fit.
+        val copyLimit =
+          if (treatImagesOnlyAsImage) 0L
+          else max(options.maxImageBytes.toLong() * 8, options.maxVideoBytes.toLong())
+        copyUriToFile(context, uri, source, copyLimit)
         val sourceBytes = source.length()
         if (sourceBytes <= 0L) return null
         if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && sourceBytes > options.maxImageBytes.toLong() * 8) {
@@ -109,7 +124,7 @@ internal object AttachmentImporter {
       val dest = File(outDir, fileName)
       var attachment: PickedAttachment? = null
       try {
-        copyUriToFile(context, uri, dest)
+        copyUriToFile(context, uri, dest, options.maxVideoBytes.toLong())
         if (dest.length() <= 0L) return null
         val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
         attachment = PickedAttachment(
@@ -131,7 +146,7 @@ internal object AttachmentImporter {
     val ext = extensionFor(displayName, mime, "bin")
     val fileName = "${UUID.randomUUID()}.$ext"
     val dest = File(outDir, fileName)
-    copyUriToFile(context, uri, dest)
+    copyUriToFile(context, uri, dest, options.maxVideoBytes.toLong())
     if (dest.length() <= 0L) {
       dest.delete()
       return null
@@ -380,14 +395,36 @@ internal object AttachmentImporter {
     if (!source.renameTo(dest)) throw IllegalStateException("Could not move ${source.name}")
   }
 
-  private fun copyUriToFile(context: Context, uri: Uri, dest: File) {
+  /**
+   * Stops one byte past a positive [maxBytes], since a provider may not know its size: JS rejects
+   * the copy by its length, and the rest never takes up storage.
+   */
+  private fun copyUriToFile(context: Context, uri: Uri, dest: File, maxBytes: Long) {
     if (uri.scheme == "file" || uri.scheme == null) {
       val src = File(uri.path ?: throw IllegalArgumentException("Missing file path"))
       src.copyTo(dest, overwrite = true)
     } else {
-      context.contentResolver.openInputStream(uri)?.use { input ->
-        dest.outputStream().use { output -> input.copyTo(output) }
-      } ?: throw IllegalStateException("Could not open URI")
+      try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+          dest.outputStream().use { output ->
+            if (maxBytes > 0) copyAtMost(input, output, maxBytes + 1) else input.copyTo(output)
+          }
+        } ?: throw IllegalStateException("Could not open URI")
+      } catch (error: Throwable) {
+        dest.delete()
+        throw error
+      }
+    }
+  }
+
+  private fun copyAtMost(input: InputStream, output: OutputStream, maxBytes: Long) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var remaining = maxBytes
+    while (remaining > 0) {
+      val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+      if (read < 0) return
+      output.write(buffer, 0, read)
+      remaining -= read
     }
   }
 
@@ -407,14 +444,15 @@ internal object AttachmentImporter {
   }
 
   private fun resolveMimeType(context: Context, uri: Uri, displayName: String): String {
-    if (uri.scheme == "content") {
-      context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() }?.let { return it }
-    }
+    val reported =
+      if (uri.scheme == "content") context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } else null
+    val isGeneric = reported?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) in GENERIC_MIME_TYPES
+    if (reported != null && !isGeneric) return reported
     val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    if (ext.isNotEmpty()) {
-      MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
-    }
-    return "application/octet-stream"
+    val inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+    if (reported == null) return inferred ?: "application/octet-stream"
+    // Only HEIC needs conversion: resizing another picture could drop its animation or original bytes.
+    return inferred?.takeIf { it in HEIC_MIME_TYPES } ?: reported
   }
 
   private fun extensionFor(displayName: String, mime: String, fallback: String): String {
@@ -462,7 +500,7 @@ internal object CacheFilePreviewer {
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
-    val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
+    val playable = setOf("mp4", "mov", "webm", "mkv", "wav", "wave")
     val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
@@ -540,7 +578,7 @@ internal object CacheFilePreviewer {
           setOnPreparedListener {
             it.isLooping = false
             start()
-            if (ext == "wav") controller.show(0)
+            if (ext == "wav" || ext == "wave") controller.show(0)
           }
         }
         stage.addView(
