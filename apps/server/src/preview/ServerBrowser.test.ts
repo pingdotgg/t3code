@@ -480,6 +480,7 @@ const dependencies = Layer.mergeAll(
             desktopDetaches.on("shown", onShown);
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
+    awaitRevealDeclined: () => Effect.never,
     loadFailure: () => undefined,
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>

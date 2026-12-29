@@ -51,9 +51,10 @@ export class PreviewManager extends Context.Service<
     readonly announce: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
+    /** Returns the id of the reveal request clients receive. */
     readonly requestReveal: (
       input: PreviewCloseInput & { readonly tabId: string; readonly force: boolean },
-    ) => Effect.Effect<void, PreviewError>;
+    ) => Effect.Effect<string, PreviewError>;
     readonly resize: (
       input: PreviewResizeInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
@@ -67,6 +68,10 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
     readonly events: Stream.Stream<PreviewEvent>;
+    /** `events` for a connected client, counted in `clientCount` while it runs. */
+    readonly clientEvents: Stream.Stream<PreviewEvent>;
+    /** Clients following preview events now: the only ones that can act on a reveal request. */
+    readonly clientCount: () => number;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
 >()("t3/preview/Manager/PreviewManager") {}
@@ -127,6 +132,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
   const events: Stream.Stream<PreviewEvent> = Stream.fromPubSub(eventsPubSub);
+  let clients = 0;
+  const clientEvents = Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        clients += 1;
+      }),
+      () =>
+        Effect.sync(() => {
+          clients -= 1;
+        }),
+    ).pipe(Effect.as(events)),
+  );
   const beforeClose = new Set<
     (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>
   >();
@@ -446,17 +463,15 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
-    yield* mutateExistingSession(
+    return yield* mutateExistingSession(
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.revealSession")(function* (session) {
+        const id = yield* random.uuidV4();
         const snapshot = {
           ...session,
           reveal: true,
-          revealRequest: {
-            id: yield* random.uuidV4(),
-            force: input.force,
-          },
+          revealRequest: { id, force: input.force },
           updatedAt: yield* currentIsoTimestamp,
         };
         return {
@@ -468,7 +483,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             createdAt: snapshot.updatedAt,
             snapshot,
           },
-          result: undefined,
+          result: id,
         };
       }),
     );
@@ -486,6 +501,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     registerBeforeClose,
     list,
     events,
+    clientEvents,
+    clientCount: () => clients,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));

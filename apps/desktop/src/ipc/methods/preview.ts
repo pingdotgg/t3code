@@ -22,6 +22,7 @@ import {
   DesktopPreviewRegisterWebviewInputSchema,
   DesktopPreviewScreenshotArtifactSchema,
   DesktopPreviewSetAudioMutedInputSchema,
+  DesktopPreviewDeclineRevealInputSchema,
   DesktopPreviewSetShownInputSchema,
   DesktopPreviewSetCaptureDrawnInputSchema,
   DesktopPreviewSetColorSchemeInputSchema,
@@ -247,6 +248,15 @@ const setShown = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.setShown")(function* ({ tabId, shown }) {
     const manager = yield* PreviewManager.PreviewManager;
     yield* manager.setShown(tabId, shown);
+  }),
+});
+const declineReveal = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_DECLINE_REVEAL_CHANNEL,
+  payload: DesktopPreviewDeclineRevealInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.declineReveal")(function* ({ tabId, requestId }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.declineReveal(tabId, requestId);
   }),
 });
 const setCaptureDrawn = DesktopIpc.makeIpcMethod({
@@ -585,6 +595,7 @@ export const methods = [
   setZoomFactor,
   setAudioMuted,
   setShown,
+  declineReveal,
   setCaptureDrawn,
   openDevTools,
   closeDevTools,

@@ -3240,7 +3240,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
-              await runPromise(
+              const revealRequestId = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
                   tabId: tab.tabId,
@@ -3260,9 +3260,17 @@ const make = Effect.gen(function* () {
                   await runPromise(
                     Effect.raceFirst(
                       viewer,
-                      desktopChannel.awaitShown(
-                        tab,
-                        Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                      Effect.raceFirst(
+                        desktopChannel.awaitShown(
+                          tab,
+                          Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                        ),
+                        // A client that never declines (a phone, a browser) may still attach a viewer.
+                        desktopChannel.awaitRevealDeclined(
+                          tab,
+                          revealRequestId,
+                          manager.clientCount,
+                        ),
                       ),
                     ),
                   );

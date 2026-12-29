@@ -1039,6 +1039,11 @@ export const DesktopPreviewSetShownInputSchema = Schema.Struct({
   shown: Schema.Boolean,
 });
 
+export const DesktopPreviewDeclineRevealInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  requestId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+});
+
 export const DesktopPreviewSetCaptureDrawnInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   drawn: Schema.Boolean,
@@ -1395,6 +1400,8 @@ export interface DesktopPreviewBridge {
   stopFindInPage: (tabId: string) => Promise<void>;
   /** Tells the tab's server whether its webview is on screen. */
   setShown: (tabId: string, shown: boolean) => Promise<void>;
+  /** Tells the tab's server that this window will not show the tab for a reveal request. */
+  declineReveal: (tabId: string, requestId: string) => Promise<void>;
   /** Tells the tab's server whether its webview is drawn at full detail for a capture. */
   setCaptureDrawn: (tabId: string, drawn: boolean) => Promise<void>;
   /** Closes DevTools when they are already open. */

@@ -109,8 +109,27 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
 
 const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
 
+const presentedThreadKeys = new Set<string>();
+
+// Mounted by a chat or a browser panel only, unlike the sync it holds, which also follows
+// background threads.
+const presentedPreviewSessionAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => {
+    get.mount(previewSessionSyncAtom(threadKey));
+    presentedThreadKeys.add(threadKey);
+    get.addFinalizer(() => {
+      presentedThreadKeys.delete(threadKey);
+    });
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`preview:session-presented:${threadKey}`)),
+);
+
+/** Whether a chat or a browser panel of the thread is mounted, so its browser tabs can show. */
+export function isPreviewThreadPresented(threadRef: ScopedThreadRef): boolean {
+  return presentedThreadKeys.has(scopedThreadKey(threadRef));
+}
+
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
-  useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));
+  useAtomValue(presentedPreviewSessionAtom(scopedThreadKey(threadRef)));
 }
 
 const inactiveAtom = Atom.make(() => undefined);
