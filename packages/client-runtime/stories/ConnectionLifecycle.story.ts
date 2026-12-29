@@ -1135,4 +1135,139 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.awaitConnected(other, { minGeneration: 4 }),
     );
   });
+
+  it.effect(
+    "ignores a reassigned learned LAN address while other routes are offline, reconnects when the host returns, and still blocks mismatched saved routes",
+    () => {
+      const staleLan = "http://192.168.1.242:3773";
+      const freshLan = "http://192.168.1.245:3773";
+      const savedDirect = "http://exper.example.test:3773";
+      const learnedBox = Story.Host.define("env-stale-learned-lan", {
+        label: "Host A",
+        httpBaseUrl: savedDirect,
+        aliasOrigins: [staleLan, freshLan],
+      });
+      const savedMismatchLan = "http://192.168.1.243:3773";
+      const savedMismatchAlt = "http://saved-alt.example.test:3773";
+      const savedMismatchBox = Story.Host.define("env-saved-mismatch", {
+        label: "Saved Mismatch",
+        httpBaseUrl: savedMismatchLan,
+        aliasOrigins: [savedMismatchAlt],
+      });
+
+      return Story.make({
+        name: "stale-learned-lan-mismatch-vs-saved-mismatch",
+        hosts: [learnedBox, savedMismatchBox],
+      })(
+        // Learn a LAN route ahead of the saved direct route and upgrade to it.
+        Story.Client.registerBearer(learnedBox, {
+          httpBaseUrl: savedDirect,
+          connectionId: "bearer:host-a-direct",
+        }),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 1 }),
+        Connection.pushDiscovery(learnedBox, {
+          directEndpoints: [{ httpBaseUrl: staleLan, kind: "lan" }],
+        }),
+        Connection.stepUntil(learnedBox, {
+          step: "100 millis",
+          maxSteps: 10,
+          preparedUrlIncludes: staleLan,
+        }),
+        Connection.expectState(learnedBox, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: staleLan },
+        }),
+
+        // Let the upgraded LAN session stabilize so dropping it does not cool the learned route down.
+        Story.advance("31 seconds"),
+
+        // Host A powers off and DHCP reassigns its learned LAN IP to another T3 Code host.
+        Auth.setIdentity(learnedBox, "env-other-host", { origin: staleLan }),
+        Connection.setEndpoint(learnedBox, {
+          origin: savedDirect,
+          httpSilent: true,
+          socketSilent: true,
+        }),
+        Auth.rememberCounts(learnedBox, { origin: staleLan }),
+        Story.Host.dropSockets(learnedBox),
+        Connection.stepUntil(learnedBox, {
+          step: "1 second",
+          maxSteps: 20,
+          phase: ["backoff", "blocked"],
+        }),
+        Connection.expectState(learnedBox, {
+          phase: "backoff",
+          failure: { tag: "ConnectionTransientError" },
+        }),
+        Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
+
+        // Subsequent retries keep backing off (including across silent-route rotation) instead of blocking.
+        Story.advance("30 seconds"),
+        Connection.stepUntil(learnedBox, {
+          step: "1 second",
+          maxSteps: 20,
+          phase: ["backoff", "blocked"],
+        }),
+        Connection.expectState(learnedBox, {
+          phase: "backoff",
+          minAttempt: 2,
+          failure: { tag: "ConnectionTransientError" },
+        }),
+        Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
+
+        // Host A returns online over its saved route and reports its new LAN IP.
+        Connection.setEndpoint(learnedBox, {
+          origin: savedDirect,
+          httpSilent: false,
+          socketSilent: false,
+        }),
+        Story.advance("30 seconds"),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 3 }),
+        Connection.expectState(learnedBox, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: savedDirect },
+        }),
+        Connection.pushDiscovery(learnedBox, {
+          directEndpoints: [{ httpBaseUrl: freshLan, kind: "lan" }],
+        }),
+        Connection.stepUntil(learnedBox, {
+          step: "100 millis",
+          maxSteps: 10,
+          preparedUrlIncludes: freshLan,
+        }),
+        Connection.expectState(learnedBox, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: freshLan },
+        }),
+        Connection.expectEntry(learnedBox, {
+          alternateRouteCount: 1,
+          hasLearnedBearerRoute: true,
+        }),
+
+        // A user-configured (non-learned) route running another T3 Code install still blocks.
+        Auth.setIdentity(savedMismatchBox, "env-other-host", { origin: savedMismatchLan }),
+        Connection.setEndpoint(savedMismatchBox, {
+          origin: savedMismatchAlt,
+          httpSilent: true,
+        }),
+        Story.Client.registerBearer(savedMismatchBox, {
+          httpBaseUrl: savedMismatchLan,
+          connectionId: "bearer:saved-mismatch-lan",
+        }),
+        Story.Client.registerBearer(savedMismatchBox, {
+          httpBaseUrl: savedMismatchAlt,
+          connectionId: "bearer:saved-mismatch-alt",
+        }),
+        Connection.stepUntil(savedMismatchBox, {
+          step: "1 second",
+          maxSteps: 20,
+          phase: ["blocked", "backoff"],
+        }),
+        Connection.expectState(savedMismatchBox, {
+          phase: "blocked",
+          failure: { tag: "ConnectionBlockedError", reason: "configuration" },
+        }),
+      );
+    },
+  );
 });

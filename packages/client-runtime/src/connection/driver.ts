@@ -24,6 +24,7 @@ import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  isLearned,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -127,6 +128,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     (route) =>
       options?.onlyRouteId === undefined || connectionRouteId(route.target) === options.onlyRouteId,
   );
+  const hasSavedRoute = allRoutes.some((route) => !isLearned(route));
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -150,7 +152,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       // A T3 Connect refusal cannot explain why a direct route failed.
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
-      else blocked ??= result.failure;
+      // A stale learned address reassigned to another host must not block saved routes.
+      else if (!(isLearned(route) && hasSavedRoute && result.failure.environmentMismatch === true))
+        blocked ??= result.failure;
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
     }
