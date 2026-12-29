@@ -249,57 +249,9 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   );
 });
 
-/**
- * The highlighted version last drawn of each file in one scope. It outlives the viewer, which
- * unmounts when the diff becomes empty, so the files that left can still be dropped.
- */
-function createDrawnHighlights() {
-  let currentScopeKey = "";
-  const cacheKeys = new Map<string, string>();
-  const evict = (cacheKey: string, pool: WorkerPoolManager | undefined) => {
-    pool?.evictDiffFromCache(cacheKey);
-    pool?.evictDiffFromCache(`${cacheKey}:hydrated`);
-  };
-  return {
-    replace(
-      scopeKey: string,
-      fileKey: string,
-      fileDiff: FileDiffMetadata,
-      pool: WorkerPoolManager | undefined,
-    ) {
-      // Another scope's highlights stay cached for switching back.
-      if (currentScopeKey !== scopeKey) {
-        currentScopeKey = scopeKey;
-        cacheKeys.clear();
-      }
-      // A placeholder has no highlight; the version before it may be the one that loads again.
-      if (fileDiff.cacheKey?.endsWith(":pending")) return;
-      const cacheKey = buildFileDiffRenderKey(fileDiff);
-      const previous = cacheKeys.get(fileKey);
-      if (previous === cacheKey) return;
-      cacheKeys.set(fileKey, cacheKey);
-      if (previous !== undefined) evict(previous, pool);
-    },
-    dropRemoved(
-      scopeKey: string,
-      files: ReadonlyArray<{ readonly fileKey: string }>,
-      pool: WorkerPoolManager | undefined,
-    ) {
-      if (currentScopeKey !== scopeKey) return;
-      // Drawn files are mostly at the top, so an unchanged list ends the search early.
-      let missing = cacheKeys.size;
-      for (let index = 0; missing > 0 && index < files.length; index += 1) {
-        if (cacheKeys.has(files[index]!.fileKey)) missing -= 1;
-      }
-      if (missing === 0) return;
-      const fileKeys = new Set(files.map((file) => file.fileKey));
-      for (const [fileKey, cacheKey] of cacheKeys) {
-        if (fileKeys.has(fileKey)) continue;
-        cacheKeys.delete(fileKey);
-        evict(cacheKey, pool);
-      }
-    },
-  };
+function evictHighlight(pool: WorkerPoolManager, key: string) {
+  pool.evictDiffFromCache(key);
+  pool.evictDiffFromCache(`${key}:hydrated`);
 }
 
 function useRetainedScopedValue<T>(
@@ -1079,16 +1031,33 @@ export default function DiffPanel({
     diffIgnoreWhitespace,
     repositoryFilter,
   ]);
-  const [drawnHighlights] = useState(createDrawnHighlights);
-  // An incomplete preview does not list untracked files yet.
-  const isFileListComplete =
-    hasNoNetChanges || (renderableFileEntries.length > 0 && preview?.incomplete !== true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shared highlight cache lives outside React and keeps a file that left the diff until told to drop it
-  useEffect(() => {
-    if (!isFileListComplete) return;
-    drawnHighlights.dropRemoved(highlightScopeKey, renderableFileEntries, workerPool);
-  }, [drawnHighlights, highlightScopeKey, isFileListComplete, renderableFileEntries, workerPool]);
+  // Keep other scopes warm. Only a file actually drawn in this scope replaces its highlight.
+  const highlights = useRef<{ scope: string; keys: Map<string, string> } | null>(null);
+  const trackHighlight = useStableCallback((id: string, file: FileDiffMetadata) => {
+    if (!workerPool || !file.cacheKey || file.cacheKey.endsWith(":pending")) return;
+    if (highlights.current?.scope !== highlightScopeKey) {
+      highlights.current = { scope: highlightScopeKey, keys: new Map() };
+    }
+    const { keys } = highlights.current;
+    const key = buildFileDiffRenderKey(file);
+    const previous = keys.get(id);
+    if (previous === key) return;
+    if (previous !== undefined) evictHighlight(workerPool, previous);
+    keys.set(id, key);
+  });
   const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
+  const allDiffFileKeys = new Set(diffFileKeys);
+  const fileListComplete = hasNoNetChanges || (diffFileKeys.length > 0 && !preview?.incomplete);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removed files no longer draw, even when the last file leaves and the viewer unmounts
+  useEffect(() => {
+    if (!workerPool || !fileListComplete || highlights.current?.scope !== highlightScopeKey) return;
+    const { keys } = highlights.current;
+    for (const [id, key] of keys) {
+      if (allDiffFileKeys.has(id)) continue;
+      evictHighlight(workerPool, key);
+      keys.delete(id);
+    }
+  }, [allDiffFileKeys, fileListComplete, highlightScopeKey, workerPool]);
   const testFileCount = renderableFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
@@ -1101,7 +1070,7 @@ export default function DiffPanel({
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
   const defaultCollapsedDiffFileKeys =
     !toolCallSelection && settings.diffFilesCollapsed
-      ? new Set(diffFileKeys)
+      ? allDiffFileKeys
       : EMPTY_COLLAPSED_DIFF_FILE_KEYS;
   const storedCollapsedDiffFileKeys = useDiffPanelSessionStore((state) =>
     collapseScopeKey ? state.collapsedFileKeysByScopeKey[collapseScopeKey] : undefined,
@@ -2282,15 +2251,10 @@ export default function DiffPanel({
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,
-                      onPostRender: (_node, _instance, _phase, { item }) => {
+                      onPostRender: (_node, _instance, phase, { item }) => {
                         flushCodeView();
-                        if (item.type === "diff") {
-                          drawnHighlights.replace(
-                            highlightScopeKey,
-                            item.id,
-                            item.fileDiff,
-                            workerPool,
-                          );
+                        if (phase !== "unmount" && item.type === "diff") {
+                          trackHighlight(item.id, item.fileDiff);
                         }
                       },
                       ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
