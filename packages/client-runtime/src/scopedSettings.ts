@@ -6,8 +6,10 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
-import { resolveProjectSettings, resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Equal from "effect/Equal";
+
+import { projectWorktreeCleanupOverride } from "./worktreeCleanupSettings.ts";
 
 const MODEL_SELECTION_KEYS: ReadonlySet<string> = new Set<ProjectScopedServerSettingKey>([
   "defaultModelSelection",
@@ -32,16 +34,7 @@ export function patchProjectOverrides(
   const next: Record<string, unknown> = { ...settings.projectSettingsOverrides[projectId] };
   for (const [key, value] of Object.entries<unknown>(patch)) {
     if (key === "worktreeCleanup" && patch.worktreeCleanup != null) {
-      next[key] =
-        patch.worktreeCleanup.mode === "custom"
-          ? {
-              mode: "custom",
-              rules: {
-                ...resolveWorktreeCleanup(settings, projectId),
-                ...patch.worktreeCleanup.rules,
-              },
-            }
-          : { mode: "off" };
+      next[key] = projectWorktreeCleanupOverride(settings, projectId, patch.worktreeCleanup);
       continue;
     }
     // Inherit sends null; remove overrides whose keys cannot store null.
