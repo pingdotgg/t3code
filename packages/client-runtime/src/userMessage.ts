@@ -57,7 +57,7 @@ export function withoutVoiceReferences(
   if (!ids?.length) return text;
   let result = "";
   let cursor = 0;
-  for (const ref of collectComposerContextReferences(text, { has: (id) => ids.includes(id) })) {
+  for (const ref of collectComposerContextReferences(text)) {
     if (!ids.includes(ref.contextId)) continue;
     result += text.slice(cursor, ref.start);
     cursor = ref.end;
@@ -92,9 +92,7 @@ export function splitUserMessageFileQuotes(
   }
   let text = "";
   let cursor = 0;
-  for (const ref of collectComposerContextReferences(source, {
-    has: (id) => records.some((record) => record.contextId === id),
-  })) {
+  for (const ref of collectComposerContextReferences(source)) {
     if (ref.kind !== "review-comment") continue;
     const record = records.find((item) => item.contextId === ref.contextId);
     if (

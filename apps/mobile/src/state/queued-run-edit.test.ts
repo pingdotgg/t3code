@@ -8,6 +8,7 @@ import {
   type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { referencedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
@@ -147,6 +148,39 @@ describe("beginQueuedRunEdit", () => {
     expect(getComposerDraftSnapshot(threadKey).text).toBe("");
     expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
+  });
+
+  it("saves a recording's link in a code block when only the text around it changed", () => {
+    const threadKey = "env-edit:thread-fenced-recording";
+    const recording: ChatAttachment = {
+      type: "file",
+      id: ChatAttachmentId.make("voice"),
+      name: "Voice.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 32_044,
+    };
+    const link = record(recording, 0);
+    const queued: QueuedRunEdit = {
+      ...edit([recording]),
+      originalText: `Compare\n\`\`\`\nsample = ${formatComposerContextReference(link)}\n\`\`\``,
+      context: { version: 1, records: [link] },
+    };
+    const draftKey = queuedEditDraftKey(threadKey, queued.runId);
+    beginQueuedRunEdit(threadKey, queued, Atom.make([{ id: queued.runId, status: "queued" }]));
+
+    const opened = getComposerDraftSnapshot(draftKey).text;
+    setComposerDraftText(draftKey, opened.replace("Compare", "Explain"));
+
+    const draft = getComposerDraftSnapshot(draftKey);
+    expect(draft.text).toBe(queued.originalText.replace("Compare", "Explain"));
+    expect(
+      resolveQueuedEditPayload({
+        edit: getQueuedRunEdit(threadKey)!,
+        draftContext: referencedComposerContext(draft.text, draft.context),
+        draftAttachments: [],
+        uploaded: [],
+      }),
+    ).toEqual({ attachments: [recording], context: { version: 1, records: [link] } });
   });
 
   it("recovers changed text into an empty thread draft", async () => {

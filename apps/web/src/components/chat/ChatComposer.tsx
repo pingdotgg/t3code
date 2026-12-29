@@ -622,6 +622,8 @@ export interface ChatComposerProps {
     readonly attachment: ContractChatAttachment;
     readonly url: string | null;
     readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
+    /** Whether the message opened with a chip for it; a link in a code block draws none. */
+    readonly hasChip: boolean;
   }> | null;
   removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
@@ -913,22 +915,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const queuedEditOwnsComposer =
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
-  const prompt = composerDraft.prompt;
-  // Only a recording's tile gives way to its chip.
-  const isQueuedRecording = (attachment: ContractChatAttachment) =>
-    isQueuedFileAttachment(attachment) && voiceMessageDuration(attachment) !== null;
-  const needsChipIds =
-    (questionAttachmentTarget === null && composerDraft.files.length > 0) ||
-    activeEditingQueuedAttachments?.some(({ attachment }) => isQueuedRecording(attachment));
-  // Without record ids: a code block draws no chip, so its attachment keeps the card.
-  const chipIds = new Set<string>(
-    needsChipIds
-      ? collectComposerContextReferences(prompt).map((reference) => reference.contextId)
-      : [],
-  );
   const queuedTiles = activeEditingQueuedAttachments?.filter(
-    ({ attachment, contextIds }) =>
-      !isQueuedRecording(attachment) || !contextIds?.some((contextId) => chipIds.has(contextId)),
+    ({ attachment, hasChip }) =>
+      !hasChip || !isQueuedFileAttachment(attachment) || voiceMessageDuration(attachment) === null,
   );
   const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
     ? removedEditingQueuedAttachments
@@ -984,10 +973,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
   }, []);
   const questionPreparations = useQuestionAttachmentPreparation((state) => state.counts);
+  const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
+    // Without record ids: a code block draws no chip, so its attachment keeps the card.
+    const chipIds = new Set<string>(
+      collectComposerContextReferences(prompt).map((reference) => reference.contextId),
+    );
     return new Set(
       composerFiles
         .filter((file) => chipIds.has(toKindScopedComposerContextId("file", file.id)))
