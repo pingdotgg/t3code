@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -22,7 +23,9 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -33,6 +36,7 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import {
   type AtomCommand,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "./runtime.ts";
@@ -343,6 +347,8 @@ export interface ThreadOutboxControllerHost<T extends OutboxEntryBase> {
   readonly formatFailure: (error: unknown) => string | Promise<string>;
 }
 
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+
 /** Shared reactive FIFO outbox controller used by both web and mobile-nitro. */
 export function createThreadOutboxController<T extends OutboxEntryBase>(
   host: ThreadOutboxControllerHost<T>,
@@ -637,8 +643,18 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
             return;
           }
           const reason = await host.formatFailure(error);
+          // A failed upload or settings change says nothing about a previous send's receipt.
+          const rejected =
+            isDispatchError(error) &&
+            error.commandId === head.commandId &&
+            error.commandType === "message.dispatch" &&
+            !isAtomCommandOutcomeUnknown(AsyncResult.fail(error));
           try {
-            await patchMessage(head.messageId, (m) => ({ ...m, failure: reason }));
+            await patchMessage(head.messageId, (m) => ({
+              ...m,
+              ...(rejected ? { dispatchAttempted: undefined } : {}),
+              failure: reason,
+            }));
             attempts.delete(head.messageId);
             clearRetryTimer(head.messageId);
           } catch {
@@ -764,14 +780,13 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
 
   const prepareRetry = (entry: T) => ({
     ...entry,
-    commandId: CommandId.make(host.randomUUID()),
+    commandId: entry.dispatchAttempted ? entry.commandId : CommandId.make(host.randomUUID()),
     ...(entry.compactBeforeSend
       ? {
           compactCommandId: CommandId.make(host.randomUUID()),
           compactMessageId: MessageId.make(host.randomUUID()),
         }
       : {}),
-    dispatchAttempted: undefined,
     failure: undefined,
   });
 
