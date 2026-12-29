@@ -13,6 +13,7 @@ import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/th
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { askInTurn, resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
+import { decideBulkArchive } from "@t3tools/client-runtime/state/thread-selection";
 import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -1534,33 +1535,21 @@ export async function archiveThreads(
   inputThreads: ReadonlyArray<Thread>,
   onConfirmed?: () => void,
 ): Promise<number> {
-  const selected = deduplicateLiveThreads(inputThreads);
-  if (selected.length === 0) return 0;
-  const request = selected.map(threadKey).sort().join("\n");
-  if (confirmingBulkArchives.has(request)) return 0;
-  confirmingBulkArchives.add(request);
-  const confirmed = await confirmArchiveThreads(
-    selected.filter((thread) => hasPermission(thread) && threadRuntimeCanArchive(thread.runtime)),
-  ).finally(() => {
-    confirmingBulkArchives.delete(request);
+  const decision = await decideBulkArchive({
+    threads: deduplicateLiveThreads(inputThreads),
+    pending: confirmingBulkArchives,
+    liveThread,
+    hasPermission: (thread) => hasPermission(thread),
+    confirm: confirmArchiveThreads,
   });
-  if (!confirmed) return 0;
+  if (decision === null) return 0;
   onConfirmed?.();
-  const failures: string[] = [];
-  const eligible: Thread[] = [];
-  for (const asked of selected) {
-    const thread = liveThread(asked);
-    if (!hasPermission(thread)) {
-      failures.push(m(msg("This connection cannot change threads.")));
-      continue;
-    }
-    // A thread that was working had no part in the question, so its terminals were not named.
-    if (!threadRuntimeCanArchive(asked.runtime) || !threadRuntimeCanArchive(thread.runtime)) {
-      failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
-      continue;
-    }
-    eligible.push(thread);
-  }
+  const { eligible } = decision;
+  const failures = decision.refused.map((reason) =>
+    reason === "permission"
+      ? m(msg("This connection cannot change threads."))
+      : m(msg("This thread is working. Interrupt it first, then try again.")),
+  );
   if (eligible.length > 0) impactHaptic();
   let succeededCount = 0;
   await Promise.all(

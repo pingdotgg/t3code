@@ -235,25 +235,26 @@ export function createTerminalEnvironmentAtoms<R, E>(
   const terminalMetadataSummaries = Atom.family((feed: ReturnType<typeof metadataFeed>) =>
     Atom.mapResult(feed, ({ terminals }) => terminals),
   );
-  const sessionMetadata = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
+  const metadataForRead = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
     const target = { environmentId, input: null };
-    const openFeed = metadataFeed(target);
-    const feedAtom = registry.getNodes().has(openFeed) ? openFeed : metadataRead(target);
-    return Atom.make((get) => {
-      const feed = get(feedAtom);
-      const connection = AsyncResult.getOrElse(
-        get(environmentConnectionAtom(runtime, environmentId)),
-        () => null,
-      );
-      const session = connection === null ? undefined : Option.getOrUndefined(connection[1]);
-      return AsyncResult.isSuccess(feed) && feed.value.session !== session
-        ? AsyncResult.initial(true)
-        : AsyncResult.map(feed, ({ terminals }) => terminals);
-    }).pipe(
-      Atom.setIdleTTL(0),
-      Atom.withLabel(`environment-data:terminal:session-metadata:${environmentId}`),
+    // Peeks: reading the feed itself would keep an idle one subscribed for longer.
+    const held = registry.getNodes().get(metadataFeed(target))?.valueOption() as
+      | Option.Option<Atom.Type<ReturnType<typeof metadataFeed>>>
+      | undefined;
+    const feed = held === undefined ? undefined : Option.getOrUndefined(held);
+    const connection = AsyncResult.getOrElse(
+      registry.get(environmentConnectionAtom(runtime, environmentId)),
+      () => null,
     );
+    const session = connection === null ? undefined : Option.getOrUndefined(connection[1]);
+    return feed !== undefined && AsyncResult.isSuccess(feed) && feed.value.session === session
+      ? Atom.make(feed)
+      : metadataRead(target);
   };
+  const sessionMetadata = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Atom.mapResult(metadataForRead(registry, environmentId), ({ terminals }) => terminals).pipe(
+      Atom.setIdleTTL(0),
+    );
   const atoms = {
     observe: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:observe",
@@ -335,8 +336,8 @@ export function createTerminalEnvironmentAtoms<R, E>(
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
     /**
-     * `metadata` for one read: initial after a reconnect until the new session has sent its own
-     * list, and with no feed open yet, a subscription that closes when the read is done.
+     * The terminals for one read: the open feed's list, or without one from the current session a
+     * subscription that closes when the read is done.
      */
     sessionMetadata,
     open,
@@ -381,7 +382,7 @@ const readTerminalSummaries = <E>(
   Effect.scoped(
     AtomRegistry.mount(registry, atom).pipe(Effect.andThen(AtomRegistry.getResult(registry, atom))),
   ).pipe(
-    // Only the first read of a session waits: an environment that does not answer must not hold up the question.
+    // An environment that does not answer must not hold up the question.
     Effect.timeout("2 seconds"),
     Effect.catchCause(() => Effect.succeed(null)),
   );
@@ -421,16 +422,17 @@ export async function resolveThreadArchiveQuestion<E>(input: {
 }): Promise<ThreadArchiveQuestion | null> {
   const { registry, threads, metadata, settings, resolve } = input;
   if (settings.confirmTerminalClose) {
+    const threadIdsByEnvironment = new Map<EnvironmentId, Set<string>>();
+    for (const { environmentId, threadId } of threads) {
+      const threadIds = threadIdsByEnvironment.get(environmentId);
+      if (threadIds) threadIds.add(threadId);
+      else threadIdsByEnvironment.set(environmentId, new Set([threadId]));
+    }
     const environments = await Promise.all(
-      Array.from(new Set(threads.map((thread) => thread.environmentId)), async (environmentId) => {
+      Array.from(threadIdsByEnvironment, async ([environmentId, threadIds]) => {
         const atom = metadata(environmentId);
         const summaries =
           atom === null ? null : await Effect.runPromise(readTerminalSummaries(registry, atom));
-        const threadIds = new Set<string>(
-          threads
-            .filter((thread) => thread.environmentId === environmentId)
-            .map((thread) => thread.threadId),
-        );
         return (
           summaries?.filter(
             (summary) => summary.hasRunningSubprocess && threadIds.has(summary.threadId),

@@ -48,7 +48,7 @@ import {
   type TerminalLifecycleEvent,
   type TerminalSessionMode,
 } from "./terminal.ts";
-import { runAtomCommand } from "./runtime.ts";
+import { environmentConnectionAtom, runAtomCommand } from "./runtime.ts";
 import {
   EMPTY_TERMINAL_BUFFER_STATE,
   terminalOutputText,
@@ -508,6 +508,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
   );
   return {
+    runtime,
     atoms: createTerminalEnvironmentAtoms(runtime),
     attachInputs,
     observeInputs,
@@ -1613,20 +1614,23 @@ effectIt.effect("asks again about terminals started while the connection was dow
   Effect.gen(function* () {
     const answered = yield* Deferred.make<void>();
     const readClosed = yield* Deferred.make<void>();
+    let subscriptions = 0;
     const harness = yield* makeTerminalAtomsHarness({
-      metadataStream: (attempt) =>
-        Stream.concat(
+      metadataStream: (attempt) => {
+        subscriptions = attempt;
+        return Stream.concat(
           attempt < 3 ? Stream.empty : Stream.drain(Stream.fromEffect(Deferred.await(answered))),
           Stream.concat(
             Stream.make<ReadonlyArray<TerminalMetadataStreamEvent>>({
               type: "snapshot",
-              terminals: [terminalSummary(threadId, attempt === 3)],
+              terminals: [terminalSummary(threadId, attempt >= 3)],
             }),
             Stream.never,
           ),
         ).pipe(
           Stream.ensuring(attempt === 1 ? Deferred.succeed(readClosed, undefined) : Effect.void),
-        ),
+        );
+      },
     });
     const registry = AtomRegistry.make({ defaultIdleTTL: 60_000 });
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
@@ -1642,16 +1646,23 @@ effectIt.effect("asks again about terminals started while the connection was dow
     // Nothing else shows terminals, so the read must not leave a subscription behind.
     yield* Deferred.await(readClosed);
 
-    yield* AtomRegistry.mount(registry, harness.atoms.metadata({ environmentId, input: null }));
+    const connection = environmentConnectionAtom(harness.runtime, environmentId);
+    const metadata = harness.atoms.metadata({ environmentId, input: null });
+    yield* AtomRegistry.mount(registry, connection);
+    yield* AtomRegistry.mount(registry, metadata);
+    yield* AtomRegistry.getResult(registry, connection);
+    yield* AtomRegistry.getResult(registry, metadata);
     expect(yield* Effect.promise(ask)).toBeNull();
-    const metadata = harness.atoms.sessionMetadata(registry, environmentId);
-    const stale = yield* Deferred.make<void>();
-    const unsubscribe = registry.subscribe(metadata, (result) => {
-      if (result._tag === "Initial") Deferred.doneUnsafe(stale, Exit.void);
-    });
+    // An open feed already has the answer.
+    expect(subscriptions).toBe(2);
+
+    const reconnected = yield* Deferred.make<void>();
+    const unsubscribe = registry.subscribe(connection, () =>
+      Deferred.doneUnsafe(reconnected, Exit.void),
+    );
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
     yield* harness.reconnectSession();
-    yield* Deferred.await(stale);
+    yield* Deferred.await(reconnected);
     const pending = ask();
     yield* Deferred.succeed(answered, undefined);
     expect((yield* Effect.promise(() => pending))?.consequence).toContain("npm run dev");

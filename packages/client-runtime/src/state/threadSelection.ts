@@ -248,3 +248,45 @@ export function resolveBulkThreadActions(input: {
     secondaryAction,
   };
 }
+
+export interface BulkArchiveDecision {
+  readonly eligible: ReadonlyArray<EnvironmentThreadShell>;
+  readonly refused: ReadonlyArray<"permission" | "working">;
+}
+
+/**
+ * Asks about a bulk archive, then checks every thread again as it is after the answer. Null when
+ * the user declined, or when the same selection is still being asked about.
+ */
+export async function decideBulkArchive(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  /** Selections still being asked about; the caller keeps one set for all its requests. */
+  readonly pending: Set<string>;
+  readonly liveThread: (thread: EnvironmentThreadShell) => EnvironmentThreadShell;
+  readonly hasPermission: (thread: EnvironmentThreadShell) => boolean;
+  readonly confirm: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<boolean>;
+}): Promise<BulkArchiveDecision | null> {
+  const { threads, pending, liveThread, hasPermission, confirm } = input;
+  const request = threads.map(threadSelectionKey).join("\n");
+  if (threads.length === 0 || pending.has(request)) return null;
+  pending.add(request);
+  try {
+    const asked = threads.filter(
+      (thread) => hasPermission(thread) && threadRuntimeCanArchive(thread.runtime),
+    );
+    if (!(await confirm(asked))) return null;
+    const eligible: EnvironmentThreadShell[] = [];
+    const refused: Array<"permission" | "working"> = [];
+    for (const thread of threads) {
+      const live = liveThread(thread);
+      if (!hasPermission(live)) refused.push("permission");
+      // A thread that was working had no part in the question, so its terminals were not named.
+      else if (!threadRuntimeCanArchive(thread.runtime) || !threadRuntimeCanArchive(live.runtime))
+        refused.push("working");
+      else eligible.push(live);
+    }
+    return { eligible, refused };
+  } finally {
+    pending.delete(request);
+  }
+}

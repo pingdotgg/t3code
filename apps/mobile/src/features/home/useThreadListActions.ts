@@ -8,6 +8,7 @@ import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import { askInTurn, resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
+import { decideBulkArchive } from "@t3tools/client-runtime/state/thread-selection";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -1621,39 +1622,21 @@ export function useThreadListActions(): {
     inputThreads: ReadonlyArray<EnvironmentThreadShell>,
     onConfirmed?: () => void,
   ) => {
-    const selected = deduplicateLiveThreads(inputThreads);
-    if (selected.length === 0) return 0;
-    const request = selected
-      .map((thread) => scopedThreadKey(thread.environmentId, thread.id))
-      .sort()
-      .join("\n");
-    if (confirmingBulkArchives.current.has(request)) return 0;
-    confirmingBulkArchives.current.add(request);
-    const confirmed = await confirmArchiveThreads(
-      m,
-      selected.filter(
-        (thread) => hasThreadOperationPermission(thread) && threadCanArchive(thread.runtime),
-      ),
-    ).finally(() => {
-      confirmingBulkArchives.current.delete(request);
+    const decision = await decideBulkArchive({
+      threads: deduplicateLiveThreads(inputThreads),
+      pending: confirmingBulkArchives.current,
+      liveThread,
+      hasPermission: (thread) => hasThreadOperationPermission(thread),
+      confirm: (threads) => confirmArchiveThreads(m, threads),
     });
-    if (!confirmed) return 0;
+    if (decision === null) return 0;
     onConfirmed?.();
-    const failures: string[] = [];
-    const eligible: EnvironmentThreadShell[] = [];
-    for (const asked of selected) {
-      const thread = liveThread(asked);
-      if (!hasThreadOperationPermission(thread)) {
-        failures.push(m(msg("This connection cannot change threads.")));
-        continue;
-      }
-      // A thread that was working had no part in the question, so its terminals were not named.
-      if (!threadCanArchive(asked.runtime) || !threadCanArchive(thread.runtime)) {
-        failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
-        continue;
-      }
-      eligible.push(thread);
-    }
+    const { eligible } = decision;
+    const failures = decision.refused.map((reason) =>
+      reason === "permission"
+        ? m(msg("This connection cannot change threads."))
+        : m(msg("This thread is working. Interrupt it first, then try again.")),
+    );
     if (eligible.length > 0) selectionHaptic();
     let succeededCount = 0;
     const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
