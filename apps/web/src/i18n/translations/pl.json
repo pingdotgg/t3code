@@ -1547,8 +1547,11 @@
   "cba52a6b34d8905d": "Bezterminowo",
   "2f6c81d757321d23": "teraz",
   "8d962e28492f3fd6": [["minutes"], "m"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostała ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "410d2dafa1c24692": [["hours"], "h"],
+  "1b43172eb12c288d": [["hours", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostała ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "82e06f1c9780e8ed": [["days"], "d"],
+  "fcc134741bd4606a": [["days", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostał ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -6375,7 +6378,6 @@
   "47858a23ae75e538": "Checkout przełączony, ale nie udało się zaktualizować wątku",
   "61538f025c25d18f": "Nie udało się zatrzymać pracy w tle.",
   "7675677d0e0f3d4d": "Ten wątek nie jest już dostępny",
-  "28b9ab2fb372233a": ["Uśpione, pozostało ", ["remaining"]],
   "5d941e754e3b1b2f": "Uśpione",
   "4a837115df4980bb": "Wybudzanie...",
   "623ede11df14bf5a": ["Dokończone ", ["time"]],
@@ -8214,13 +8216,7 @@
   "ee7d53813ea9aa39": "Otwórz komentarz na hoście",
   "bc8ccbc339c3b31e": [["count", "plural", { "few": [["count"], " odpowiedzi"], "many": [["count"], " odpowiedzi"], "one": [["count"], " odpowiedź"], "other": [["count"], " odpowiedzi"] }]],
   "801cd3f59a6edbbd": "Napraw",
-  "0887eae742bd79c9": [
-    [
-      "count",
-      "plural",
-      { "few": ["Pokaż ", ["shown"], " starsze rozmowy (", ["count"], " ukryte)"], "many": ["Pokaż ", ["shown"], " starszych rozmów (", ["count"], " ukrytych)"], "one": ["Pokaż ", ["shown"], " starszą rozmowę (", ["count"], " ukryta)"], "other": ["Pokaż ", ["shown"], " starszych rozmów (", ["count"], " ukrytych)"] }
-    ]
-  ],
+  "0887eae742bd79c9": ["Pokaż ", ["shown"], " ", ["shown", "plural", { "few": "starsze rozmowy", "many": "starszych rozmów", "one": "starszą rozmowę", "other": "starszych rozmów" }], " (", ["count"], " ", ["count", "plural", { "few": "ukryte", "many": "ukrytych", "one": "ukryta", "other": "ukrytych" }], ")"],
   "b834492b2dc4da77": "Odrzucono przegląd",
   "71bd2e95345758b0": "Recenzenci",
   "cc01216ec16e1229": ["Opis ", ["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }]],
@@ -8363,7 +8359,7 @@
   "e9b143ff56fcc911": [["failed"], " nieudanych"],
   "65188586054eb059": [["failed"], " z ", ["total"], " nieudanych"],
   "6ec90227c1607200": "Wszystkie sprawdzenia zakończyły się powodzeniem",
-  "60da053abc3c4c8d": [["passed"], " z ", ["total"], " zakończonych powodzeniem"],
+  "60da053abc3c4c8d": [["passed"], " z ", ["total"], " ", ["passed", "plural", { "few": "zakończone", "one": "zakończone", "other": "zakończonych" }], " powodzeniem"],
   "e8e00a75a64613fd": ["otworzył ten ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }]],
   "3979ff2f2d666a00": "Sprawdź, czy gałąź nadal istnieje i nie jest objęta checkoutem w innym miejscu, a następnie spróbuj ponownie.",
   "458fa3d4db5c5285": ["Osiągnięto limit zapytań ", ["providerName"]],
@@ -8725,6 +8721,7 @@
   "deac3ea8d60804a3": "Wyłącz",
   "568aae4a722512f5": "Nadane zakresy",
   "95e792b0c8b0121a": "Utwórz nowy link do udostępnienia z tego klienta.",
+  "2dd5b32bd8fa8e0e": ["Dostęp sieciowy jest wyłączony, więc ten link nie ma kodu QR. Aby sparować przez sieć lokalną, włącz „Dostęp sieciowy” w sekcji „Udostępnianie i dostęp”. Po ponownym uruchomieniu ", { "i": 1, "v": "v" }, " utwórz nowy link."],
   "c70997735272aa6c": "Skopiuj token i sparuj z innego klienta, używając osiągalnego hosta tego backendu.",
   "13488d9b83ff07dc": "Udostępnij",
   "5adbfd44f824ee4e": "Można dotrzeć do tego komputera przez",
