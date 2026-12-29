@@ -9,7 +9,12 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type { AxNode, Device, ProbeState } from "../../mobile-behavior/device.ts";
+import {
+  findHomeRow,
+  type AxNode,
+  type Device,
+  type ProbeState,
+} from "../../mobile-behavior/device.ts";
 import type { Session } from "../../mobile-behavior/session.ts";
 import { stepOf, type PerfWindow, type Step } from "./report.ts";
 
@@ -113,9 +118,11 @@ const findNode = Effect.fn("metrics.findNode")(function* (
   match: (label: string) => boolean,
 ) {
   for (let attempt = 0; attempt < 10; attempt++) {
-    const node = (yield* ctx.device.nodes).find(
+    const matches = (yield* ctx.device.nodes).filter(
       (entry) => entry.label !== undefined && entry.kind !== "scroll-area" && match(entry.label),
-    ) as (AxNode & { readonly ref?: string }) | undefined;
+    ) as ReadonlyArray<AxNode & { readonly ref?: string }>;
+    // A menu repeats its item's label on the collection and cell around the tappable button.
+    const node = matches.find((entry) => entry.kind === "button") ?? matches[0];
     if (node?.ref) return `@${node.ref}`;
     if (node?.label) return `label="${node.label}"`;
     yield* Effect.sleep("500 millis");
@@ -139,24 +146,40 @@ const pressSwitcher = Effect.fn("metrics.pressSwitcher")(function* (
   return yield* new CaseFailure({ message: `No "${label}" on screen.` });
 });
 
-/** A Home row's label is its title and status, e.g. "Bench short, Done". */
-const isRow = (label: string | undefined, title: string) =>
-  label === title || label?.startsWith(`${title}, `) === true;
+const SLOT = {
+  pullRequests: { tab: "PRs", title: "Pull requests" },
+  issues: { tab: "Issues", title: "Issues" },
+} as const;
 
-/** Waits for a Home row and returns its selector, opening the Working shelf if the row folded into it. */
+/**
+ * Pull requests and issues share one tab, held by whichever was opened last, even across launches.
+ * Gives the slot to `holder`, unmeasured, and returns to Home.
+ */
+const holdSlot = Effect.fn("metrics.holdSlot")(function* (
+  ctx: CaseContext,
+  holder: keyof typeof SLOT,
+) {
+  yield* toHome(ctx);
+  const nodes = yield* ctx.device.nodes;
+  if (nodes.some((node) => node.kind === "button" && node.label === SLOT[holder].tab)) return;
+  const other = SLOT[holder === "issues" ? "pullRequests" : "issues"];
+  yield* ctx.device.press(`role=button label="${other.tab}"`);
+  yield* pressSwitcher(ctx, `${other.title}, switch list`);
+  yield* ctx.device.press(
+    yield* findNode(
+      ctx,
+      `${SLOT[holder].title} menu item`,
+      (label) => label === SLOT[holder].title,
+    ),
+  );
+  yield* Effect.sleep("800 millis");
+  yield* toHome(ctx);
+});
+
+/** Waits for a Home row and returns its selector. */
 const waitForRow = Effect.fn("metrics.waitForRow")(function* (ctx: CaseContext, title: string) {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const nodes = yield* ctx.device.nodes;
-    const row = nodes.find((node) => isRow(node.label, title)) as
-      | (AxNode & { readonly ref?: string })
-      | undefined;
-    // The label ends in a relative time ("Bench short, 4m") that can tick before the press.
-    if (row?.ref) return `@${row.ref}`;
-    if (row?.label) return `label="${row.label}"`;
-    const shelf = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
-    if (shelf?.label && attempt % 4 === 1) yield* ctx.device.press(`label="${shelf.label}"`);
-    yield* Effect.sleep("500 millis");
-  }
+  const row = yield* findHomeRow(ctx.device, title);
+  if (row) return row;
   return yield* new CaseFailure({ message: `Row "${title}" never appeared on Home.` });
 });
 
@@ -344,7 +367,7 @@ export const CASES = {
 
   /** The tab bar: pull requests, usage, then back to chats. */
   tabs: Effect.fn("metrics.tabs")(function* (ctx: CaseContext) {
-    yield* toHome(ctx);
+    yield* holdSlot(ctx, "pullRequests");
     return yield* Effect.forEach(
       [
         ["pulls", "PRs"],
@@ -362,7 +385,7 @@ export const CASES = {
 
   /** The pull request list, then the branch's pull request with its body, files and comments. */
   "pull-request": Effect.fn("metrics.pullRequest")(function* (ctx: CaseContext) {
-    yield* toHome(ctx);
+    yield* holdSlot(ctx, "pullRequests");
     const steps: Step[] = [];
     steps.push(
       yield* measure(
@@ -389,7 +412,7 @@ export const CASES = {
 
   /** The issues list, which shares the pull requests' tab slot through the list switcher. */
   issues: Effect.fn("metrics.issues")(function* (ctx: CaseContext) {
-    yield* toHome(ctx);
+    yield* holdSlot(ctx, "pullRequests");
     yield* ctx.device.press('role=button label="PRs"');
     // The header title (SharedSlotTitle) is a menu trigger whose whole area belongs to its child
     // views, so agent-device will not tap it by ref; tap its centre instead.
@@ -399,11 +422,6 @@ export const CASES = {
       ctx,
       { case: "issues", step: "list", visit: "step" },
       ctx.device.press(target),
-    );
-    // Hand the slot back, so the pull request case finds its tab.
-    yield* pressSwitcher(ctx, "Issues, switch list");
-    yield* ctx.device.press(
-      yield* findNode(ctx, "Pull requests menu item", (label) => label === "Pull requests"),
     );
     return [step];
   }),
@@ -428,6 +446,13 @@ export const CASES = {
   /** From the short thread, its side chat's chip: tap to the side chat's rows. */
   "side-chat": Effect.fn("metrics.sideChat")(function* (ctx: CaseContext) {
     yield* openThread(ctx, ctx.fixtures.short);
+    // Settled side chats sit behind the thread menu's Side chats item.
+    yield* ctx.device.press(
+      yield* findNode(ctx, "Git controls menu", (label) => label === "Git controls"),
+    );
+    yield* ctx.device.press(
+      yield* findNode(ctx, "Side chats menu item", (label) => label === "Side chats"),
+    );
     const chat = ctx.fixtures.sideChat;
     const visit = ctx.visited.has(chat.id) ? "revisit" : "first";
     ctx.visited.add(chat.id);
