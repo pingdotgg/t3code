@@ -898,6 +898,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(question?.answeredBy, sender);
       const reply = messages.find((message) => message.role === "user");
       assert.equal(reply?.text, "Which colour?\nGreen");
+      // hasPersonBehind finds the answerer of such a reply through its question.
+      assert.equal(reply?.id, `async-answer:${requestId}`);
       assert.equal(reply?.createdBy, "agent");
       assert.equal(reply?.creationSource, "mcp");
     }),
