@@ -56,9 +56,9 @@ const QUOTED_PATTERN = new RegExp(
   "gu",
 );
 // An unquoted path from a root may hold spaces, up to its file extension. A dash between two spaces
-// is part of it too, as in `OneDrive - Company`.
+// is part of it too, as in `OneDrive - Company`. The length limit keeps very long lines fast.
 const SPACED_PATTERN = new RegExp(
-  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=(?:- )?[\p{L}\p{N}([]))+?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
+  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=(?:- )?[\p{L}\p{N}([])){1,1024}?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
   "gu",
 );
 // `(3,7)`, `(3:7)` or `(3)`, or `, line 3`, ` on line 3` and `: line 3`, right after a path.
@@ -89,8 +89,13 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
-  for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
+  for (let match; (match = SPACED_PATTERN.exec(line));) {
+    const { 0: path, index } = match;
     if (path.includes(" ")) addPath(path, index);
+    // The dash may also stand between two paths, as in `/build - done (/My App/a.ts)`.
+    const dash = path.indexOf(" - ");
+    if (dash >= 0) SPACED_PATTERN.lastIndex = index + dash + 3;
+  }
   for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
     addPath(path, index);
     // It may be a tag instead, as in `[ERROR]src/a.ts`.
