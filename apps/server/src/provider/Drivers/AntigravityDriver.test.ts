@@ -22,6 +22,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { collectLimitNotices } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -1022,6 +1023,66 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         h.controls.selected = { ...h.second, source: "override", version: null };
         expect(yield* listsHomeSkill).toBe(false);
         expect((yield* h.instance.snapshot.getSnapshot).version).toBe("1.5.30");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost || !symlinksSupported)(
+    "links MCP OAuth tokens into the profile only for runtimes that coordinate refresh",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-oauth-home-" });
+        const userCliTokens = path.join(
+          fakeHome,
+          ".gemini",
+          "antigravity-cli",
+          "mcp_oauth_tokens.json",
+        );
+        yield* fs.makeDirectory(path.dirname(userCliTokens), { recursive: true });
+        yield* fs.writeFileString(
+          userCliTokens,
+          '{"https://example.invalid/mcp":{"client_id":"c"}}',
+        );
+
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: fakeHome }] });
+        const profileTokens = path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "mcp_oauth_tokens.json",
+        );
+        const isLink = fs.readLink(profileTokens).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        const preCoord = yield* h.makeExecutable("1.5.27", { agentVersion: "1.5.27" });
+        const coord = yield* h.makeExecutable("1.5.28", { agentVersion: "1.5.28" });
+
+        h.controls.selected = preCoord;
+        yield* h.refresh();
+        expect(yield* isLink).toBe(false);
+        expect(yield* fs.exists(profileTokens)).toBe(false);
+
+        h.controls.selected = coord;
+        yield* h.refresh();
+        expect(yield* fs.readLink(profileTokens)).toBe(userCliTokens);
+
+        // Switching back to a runtime below 1.5.28 cleans up the managed symlink.
+        h.controls.selected = preCoord;
+        yield* h.refresh();
+        expect(yield* isLink).toBe(false);
+        expect(yield* fs.exists(profileTokens)).toBe(false);
+
+        // An unversioned PATH runtime keeps linking enabled.
+        h.controls.selected = {
+          ...coord,
+          source: "path",
+          version: null,
+          managedVersionDirectory: null,
+        };
+        yield* h.refresh();
+        expect(yield* fs.readLink(profileTokens)).toBe(userCliTokens);
+        yield* h.assertClosed;
       }),
   );
 

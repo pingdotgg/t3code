@@ -171,3 +171,17 @@ export const antigravityExpandsSkillsConfigHome = (version: string | null | unde
     parsed !== undefined && compareAntigravityVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0
   );
 };
+
+// `agy` 1.5.28 locks and atomically updates MCP OAuth token targets across symlinked profiles.
+const MCP_OAUTH_LOCKED_REFRESH_RELEASE = [1, 5, 28] as const;
+
+/** True for an unknown version (e.g. a wrapper shim) or a runtime >= 1.5.28. */
+export const antigravityCoordinatesMcpOAuthRefresh = (
+  version: string | null | undefined,
+): boolean => {
+  const parsed = parseAntigravityVersion(version);
+  return (
+    parsed === undefined ||
+    compareAntigravityVersions(parsed, MCP_OAUTH_LOCKED_REFRESH_RELEASE) >= 0
+  );
+};
