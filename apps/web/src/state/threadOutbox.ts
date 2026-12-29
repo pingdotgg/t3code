@@ -168,7 +168,10 @@ export interface WebOutboxStorage {
     },
   ) => Promise<DeleteWebOutboxResult>;
   readonly getBlob: (blobKey: string) => Promise<Blob | null>;
-  readonly clearEnvironment: (environmentId: EnvironmentId) => Promise<void>;
+  readonly clearEnvironment: (
+    environmentId: EnvironmentId,
+    options?: { readonly shouldStillClear?: () => boolean },
+  ) => Promise<void>;
 }
 
 export function createMemoryWebOutboxStorage(): WebOutboxStorage {
@@ -255,7 +258,8 @@ export function createMemoryWebOutboxStorage(): WebOutboxStorage {
     async getBlob(blobKey) {
       return blobs.get(blobKey) ?? null;
     },
-    async clearEnvironment(environmentId) {
+    async clearEnvironment(environmentId, options) {
+      if (options?.shouldStillClear && !options.shouldStillClear()) return;
       for (const [id, message] of messages) {
         if (message.environmentId !== environmentId) continue;
         messages.delete(id);
@@ -499,13 +503,17 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
       const result = await idbRequest(tx.objectStore(BLOBS_STORE).get(blobKey));
       return result instanceof Blob ? result : null;
     },
-    async clearEnvironment(environmentId) {
+    async clearEnvironment(environmentId, options) {
       const db = await openDb();
       if (!db) return;
+      if (options?.shouldStillClear && !options.shouldStillClear()) return;
       const tx = db.transaction([MESSAGES_STORE, BLOBS_STORE], "readwrite");
       const messageStore = tx.objectStore(MESSAGES_STORE);
       const blobStore = tx.objectStore(BLOBS_STORE);
       const deleteMatches = (items: ReadonlyArray<unknown>) => {
+        // Re-check synchronously inside the exclusive readwrite transaction so an already-started
+        // clear in one tab cannot delete messages enqueued after another tab finished the clear.
+        if (options?.shouldStillClear && !options.shouldStillClear()) return;
         for (const candidate of items) {
           if (!isWebQueuedThreadMessage(candidate) || candidate.environmentId !== environmentId) {
             continue;
@@ -755,8 +763,11 @@ function readPendingClearMap(): {
           }
         }
       }
-      // Shared storage is authoritative across tabs; retire stale local fallback entries.
-      fallbackPendingEnvironmentClears.clear();
+      // Merge only tokens that failed to publish to shared localStorage (never drop unpersisted
+      // local fallbacks when getItem succeeds while setItem failed due to quota).
+      for (const [envId, token] of fallbackPendingEnvironmentClears) {
+        map.set(envId, token);
+      }
       return { shared: true, map };
     }
   } catch {
@@ -775,7 +786,6 @@ function writePendingClearMap(map: ReadonlyMap<EnvironmentId, string>): boolean 
       for (const [envId, token] of map) record[envId] = token;
       localStorage.setItem(OUTBOX_PENDING_CLEARS_KEY, JSON.stringify(record));
     }
-    fallbackPendingEnvironmentClears.clear();
     return true;
   } catch {
     return false;
@@ -786,23 +796,22 @@ function markEnvironmentClearPending(environmentId: EnvironmentId): string {
   const token = randomUUID();
   const { map } = readPendingClearMap();
   map.set(environmentId, token);
-  if (!writePendingClearMap(map)) {
+  if (writePendingClearMap(map)) {
+    fallbackPendingEnvironmentClears.delete(environmentId);
+  } else {
     fallbackPendingEnvironmentClears.set(environmentId, token);
   }
   return token;
 }
 
 function clearEnvironmentClearPending(environmentId: EnvironmentId, expectedToken: string): void {
-  const { shared, map } = readPendingClearMap();
-  if (map.get(environmentId) !== expectedToken) return;
-  map.delete(environmentId);
-  if (shared) {
-    if (!writePendingClearMap(map)) {
-      fallbackPendingEnvironmentClears.delete(environmentId);
-    }
-  } else {
+  if (fallbackPendingEnvironmentClears.get(environmentId) === expectedToken) {
     fallbackPendingEnvironmentClears.delete(environmentId);
   }
+  const { shared, map } = readPendingClearMap();
+  if (!shared || map.get(environmentId) !== expectedToken) return;
+  map.delete(environmentId);
+  writePendingClearMap(map);
 }
 
 async function flushPendingEnvironmentClears(targetEnvironmentId?: EnvironmentId): Promise<void> {
@@ -814,9 +823,9 @@ async function flushPendingEnvironmentClears(targetEnvironmentId?: EnvironmentId
         : []
       : [...map.entries()];
   for (const [environmentId, clearToken] of targets) {
-    // Re-verify another tab did not already complete this clear generation before touching storage.
-    if (readPendingClearMap().map.get(environmentId) !== clearToken) continue;
-    await activeStorage.clearEnvironment(environmentId);
+    const isStillPending = () => readPendingClearMap().map.get(environmentId) === clearToken;
+    if (!isStillPending()) continue;
+    await activeStorage.clearEnvironment(environmentId, { shouldStillClear: isStillPending });
     clearEnvironmentClearPending(environmentId, clearToken);
   }
 }
@@ -1294,8 +1303,9 @@ export function clearWebThreadOutboxEnvironment(environmentId: EnvironmentId): P
   );
   setMessages(remainingInMemory);
   return serialize(async () => {
-    if (readPendingClearMap().map.get(environmentId) === clearToken) {
-      await activeStorage.clearEnvironment(environmentId);
+    const isStillPending = () => readPendingClearMap().map.get(environmentId) === clearToken;
+    if (isStillPending()) {
+      await activeStorage.clearEnvironment(environmentId, { shouldStillClear: isStillPending });
       clearEnvironmentClearPending(environmentId, clearToken);
     }
     const remaining = readWebOutboxMessages().filter(

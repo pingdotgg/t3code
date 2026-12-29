@@ -1036,6 +1036,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
                 }, LEASE_HEARTBEAT_MS);
 
             let dispatched = false;
+            let inStartTurn = false;
             let mintedIds: ReadonlyArray<string> = [];
             let dispatchStarted = claimed.dispatchAttempted === true;
             try {
@@ -1105,12 +1106,14 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
                   // Non-fatal: deterministic compactCommandId deduplicates any retry.
                 }
               }
+              inStartTurn = true;
               await runtime.startTurn(
                 { ...claimed, dispatchAttempted: true },
                 prepared.attachments,
                 context,
                 signal,
               );
+              inStartTurn = false;
               dispatched = true;
             } catch (error) {
               if (signal.aborted) return;
@@ -1139,7 +1142,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               attempts.delete(claimed.messageId);
               clearRetryTimer(claimed.messageId);
               releaseFamily(claimed.messageId);
-              const confirmedRejection = isConfirmedOutboxRejection(error);
+              const confirmedRejection = inStartTurn && isConfirmedOutboxRejection(error);
               const reason = await runtime.formatFailure(error);
               await updateWebOutboxMessage(claimed.messageId, (current) =>
                 ownsClaim(current)

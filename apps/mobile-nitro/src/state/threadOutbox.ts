@@ -663,8 +663,6 @@ const existingOutbox = createExistingThreadOutboxController({
     );
     const effectiveRuntimeMode = message.runtimeMode ?? threadShell?.runtimeMode ?? "full-access";
     const interactionMode = message.interactionMode ?? threadShell?.interactionMode ?? "default";
-    await onBeforeDispatch();
-    if (signal.aborted) return;
     if (
       message.runtimeMode !== undefined &&
       threadShell &&
@@ -755,6 +753,8 @@ const existingOutbox = createExistingThreadOutboxController({
       }
       await onCompacted();
     }
+    await onBeforeDispatch();
+    if (signal.aborted) return;
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,

@@ -351,6 +351,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
     toggle(inFlightIdsAtom, head.messageId, true);
     const signal = host.removalSignal(head.environmentId);
     let shouldRedrain = false;
+    let reachedTurnDispatch = false;
 
     try {
       if (acceptedPendingCleanup.has(head.messageId)) {
@@ -457,18 +458,19 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
             .catch(() => undefined);
         },
         async () => {
-          await host
-            .runSerialized(async () => {
-              const current = readMessages();
-              const target = current.find((entry) => entry.messageId === head.messageId);
-              if (!target || target.dispatchAttempted === true) return;
+          await host.runSerialized(async () => {
+            const current = readMessages();
+            const target = current.find((entry) => entry.messageId === head.messageId);
+            if (!target) return;
+            if (target.dispatchAttempted !== true) {
               const next = current.map((entry) =>
                 entry.messageId === head.messageId ? { ...entry, dispatchAttempted: true } : entry,
               );
-              registry.set(messagesAtom, next);
               await host.persistAll(next);
-            })
-            .catch(() => undefined);
+              registry.set(messagesAtom, next);
+            }
+          });
+          reachedTurnDispatch = true;
         },
       );
       if (signal.aborted) return;
@@ -501,7 +503,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
       await settleMessages(
         (entry) => entry.messageId === head.messageId,
         host.formatFailure(error),
-        isConfirmedOutboxRejection(error),
+        reachedTurnDispatch && isConfirmedOutboxRejection(error),
       );
     } finally {
       toggle(inFlightIdsAtom, head.messageId, false);

@@ -688,12 +688,12 @@ describe("web threadOutbox store and delivery", () => {
     const base = createMemoryWebOutboxStorage();
     const wrapped: WebOutboxStorage = {
       ...base,
-      async clearEnvironment(environmentId) {
+      async clearEnvironment(environmentId, options) {
         if (failClearOnce) {
           failClearOnce = false;
           throw new Error("IndexedDB locked");
         }
-        await base.clearEnvironment(environmentId);
+        await base.clearEnvironment(environmentId, options);
       },
     };
     setWebOutboxStorageForTests(wrapped);
@@ -709,7 +709,45 @@ describe("web threadOutbox store and delivery", () => {
     await enqueueWebOutboxMessage(
       makeDraft({ messageId: MessageId.make("m-new-pairing"), text: "fresh" }),
     );
+    // A stale clear from another tab whose token was already retired must never delete the fresh row.
+    await base.clearEnvironment(env1, { shouldStillClear: () => false });
     const loaded = await base.loadMessages();
     expect(loaded.map((row) => row.messageId)).toEqual(["m-new-pairing"]);
+  });
+
+  it("clears dispatchAttempted on OrchestrationV2DispatchCommandError from startTurn so failed rows remain editable", async () => {
+    const runtime: WebOutboxDeliveryRuntime = {
+      isEnvironmentConnected: () => true,
+      canOperateEnvironment: () => true,
+      readShellStatus: () => "live",
+      threadExistsInShell: () => true,
+      isComposerSendInFlight: () => false,
+      prepareAttachments: async () => ({ attachments: [], idMap: new Map(), mintedIds: [] }),
+      startTurn: async () => {
+        throw Object.assign(new Error("model rejected"), {
+          _tag: "OrchestrationV2DispatchCommandError",
+        });
+      },
+      formatFailure: async () => "model rejected",
+    };
+    const row = await enqueueWebOutboxMessage(makeDraft({ messageId: MessageId.make("m-v2-rej") }));
+    const delivery = createWebThreadOutboxDelivery(runtime);
+    try {
+      await delivery.drainThread(keyA);
+      const failed = appAtomRegistry.get(webOutboxForThreadAtom(keyA))[0];
+      expect(failed?.status).toBe("failed");
+      expect(failed?.dispatchAttempted).toBeUndefined();
+      // Confirmed rejection restores editability and rotates commandId on edit/retry.
+      const edited = await saveEditedWebOutboxMessage(row.messageId, {
+        text: "fixed prompt",
+        draftText: "fixed prompt",
+      });
+      expect(edited._tag).toBe("saved");
+      if (edited._tag === "saved") {
+        expect(edited.message.commandId).not.toBe(row.commandId);
+      }
+    } finally {
+      delivery.dispose();
+    }
   });
 });

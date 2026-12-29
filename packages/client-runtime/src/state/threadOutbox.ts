@@ -237,7 +237,8 @@ export function isConfirmedOutboxRejection(error: unknown): boolean {
     error !== null &&
     typeof error === "object" &&
     "_tag" in error &&
-    error._tag === "OrchestrationDispatchCommandError"
+    (error._tag === "OrchestrationV2DispatchCommandError" ||
+      error._tag === "OrchestrationDispatchCommandError")
   );
 }
 

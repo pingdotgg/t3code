@@ -2415,7 +2415,8 @@ export function useComposerSend(input: ComposerSendInput) {
         capturedToOutbox = false;
       }
     }
-    if (failure !== null && !serverRemoved && !capturedToOutbox) {
+    const serverRemovedAfterCapture = readEnvironmentPresentation(environmentId) === undefined;
+    if (failure !== null && !serverRemovedAfterCapture && !capturedToOutbox) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(
