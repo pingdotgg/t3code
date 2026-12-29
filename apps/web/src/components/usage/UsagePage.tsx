@@ -43,6 +43,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
+import { textDirection } from "../../textDirection";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { useUsage, type UsageView } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -651,7 +652,12 @@ function UsageOverview({
   const coverage = usageCoverage(shownEnvironments, merged, m, hiddenProviders);
   if (coverage.unavailable !== null) {
     return (
-      <p className="text-sm whitespace-pre-line text-muted-foreground">{coverage.unavailable}</p>
+      <p
+        dir={textDirection(coverage.unavailable)}
+        className="text-sm whitespace-pre-line text-muted-foreground"
+      >
+        {coverage.unavailable}
+      </p>
     );
   }
   const shownHourly = shownWindow.resolution === "hour";
@@ -688,7 +694,11 @@ function UsageOverview({
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
       {coverage.messages.map((message) => (
-        <p key={message} className="mb-4 text-sm text-muted-foreground">
+        <p
+          key={message}
+          dir={textDirection(message)}
+          className="mb-4 text-sm text-muted-foreground"
+        >
           {message}
         </p>
       ))}
