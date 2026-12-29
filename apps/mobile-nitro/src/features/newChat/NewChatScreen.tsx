@@ -193,6 +193,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       updateNewChat({
         environmentId: fallbackProject.environmentId,
         projectId: fallbackProject.id,
+        secondaryModel: false,
       });
     }
   }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);

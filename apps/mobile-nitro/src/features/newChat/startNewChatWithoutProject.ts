@@ -22,11 +22,12 @@ import { openScratchProject, reportScratchFailure } from "./scratchProject.ts";
 
 let opening: AbortController | null = null;
 
-/** The machine New thread would open on, else the first one that can take a thread. */
+/** The machine on screen, then New thread's, then the first one that can take a thread. */
 function usualEnvironmentId(isReady: (environmentId: EnvironmentId) => boolean) {
-  const onNewChat = appAtomRegistry.get(activeNavigationRouteAtom).name?.startsWith("NewChat");
-  const draft = onNewChat ? appAtomRegistry.get(newChatDraftAtom) : null;
+  const route = appAtomRegistry.get(activeNavigationRouteAtom);
+  const draft = route.name?.startsWith("NewChat") ? appAtomRegistry.get(newChatDraftAtom) : null;
   const candidates = [
+    route.threadRef?.environmentId,
     draft?.secondaryModel ? null : draft?.environmentId,
     newChatSeed().environmentId,
     ...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
@@ -66,6 +67,7 @@ export async function startNewChatWithoutProject(options: {
   opening = request;
   const openDraftId = () => appAtomRegistry.get(newChatDraftAtom)?.threadId;
   const draftId = openDraftId();
+  const route = appAtomRegistry.get(activeNavigationRouteAtom);
   const result = await openScratchProject(environmentId, request.signal);
   if (opening !== request) return;
   opening = null;
@@ -73,8 +75,8 @@ export async function startNewChatWithoutProject(options: {
     reportScratchFailure(result);
     return;
   }
-  // Another new chat was started while the folder was opening.
-  if (openDraftId() !== draftId) return;
+  // The user went elsewhere, or started another new chat, while the folder was opening.
+  if (openDraftId() !== draftId || appAtomRegistry.get(activeNavigationRouteAtom) !== route) return;
   beginNewChatWithoutProject(
     { environmentId: result.value.environmentId, projectId: result.value.id },
     options.secondaryModel,

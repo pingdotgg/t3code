@@ -59,9 +59,11 @@ export function NoProjectThreadCommands(props: {
 
   const resolveEnvironment = (secondaryModel: boolean) => {
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+    const canStart = (environment: (typeof environments)[number]) =>
+      readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope);
     const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const scratch = resolveNewTaskScratchOption({
-      environments,
+      environments: environments.filter(canStart),
       serverConfigs,
       selectedEnvironmentId: currentEnvironmentId(),
     });
@@ -78,8 +80,7 @@ export function NoProjectThreadCommands(props: {
         availableScratchWorkspaceRoot(
           environment.connectionState,
           serverConfigs.get(environment.environmentId),
-        ) !== null &&
-        readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope),
+        ) !== null && canStart(environment),
     });
     return {
       environmentId,

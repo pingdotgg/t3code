@@ -4,7 +4,7 @@ import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -12,6 +12,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -32,6 +33,7 @@ import {
   phaseColor,
 } from "../settings/environmentStatus.ts";
 import { useNewChatContext } from "./newChatContext.ts";
+import { openScratchProject, reportScratchFailure } from "./scratchProject.ts";
 
 function EnvironmentRow(props: {
   readonly environmentId: EnvironmentId;
@@ -158,11 +160,32 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
-    props.draft,
-  );
+  const { targets, allProjects, environmentId, isScratchDraft, project, workspaceMode } =
+    useNewChatContext(props.draft);
+  const opening = useRef<AbortController | null>(null);
+  useEffect(() => () => opening.current?.abort(), []);
+  /** Keeps a chat without a project that way on a machine that may not have its folder yet. */
+  const moveScratch = async (chosen: EnvironmentId) => {
+    opening.current?.abort();
+    const request = new AbortController();
+    opening.current = request;
+    const result = await openScratchProject(chosen, request.signal);
+    if (request.signal.aborted || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
+    if (result._tag === "Failure") {
+      reportScratchFailure(result);
+      return;
+    }
+    updateNewChat({ environmentId: chosen, projectId: result.value.id });
+    navigation.goBack();
+  };
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
+      const chosenConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(chosen));
+      const connected = targets.find((target) => target.environmentId === chosen)?.connected;
+      if (isScratchDraft && connected && chosenConfig?.scratchWorkspaceRoot != null) {
+        void moveScratch(chosen);
+        return;
+      }
       // The same project on the other machine, matched by title as apps/mobile falls back to.
       const match = allProjects.find(
         (entry) => entry.environmentId === chosen && entry.title === project?.title,

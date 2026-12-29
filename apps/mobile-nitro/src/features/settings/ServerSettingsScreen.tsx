@@ -722,7 +722,9 @@ export function ServerSettingsScreen() {
                 targets={displayTargets}
                 disabled={disabledFor("secondaryModelSelection")}
                 managedReason={managed("secondaryModelSelection")}
-                onChange={(secondaryModelSelection) => write({ secondaryModelSelection })}
+                onChange={(environmentId, secondaryModelSelection) =>
+                  executeWrites([{ environmentId, patch: { secondaryModelSelection } }])
+                }
               />
             )}
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}

@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -17,58 +16,52 @@ import { ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
-const sameSelection = (left: ModelSelection | null, right: ModelSelection | null) =>
-  left === null || right === null ? left === right : modelSelectionsEqual(left, right);
-
+/** One machine's row: each machine has its own models. */
 function SecondaryModelRow(props: {
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
+  readonly target: ScopedMobileSettingsTarget<SettingsTarget>;
+  readonly label: string;
   readonly disabled: boolean;
-  readonly onChange: (selection: ModelSelection | null) => void;
+  readonly onChange: (environmentId: EnvironmentId, selection: ModelSelection | null) => void;
 }) {
   const m = useMessages();
-  const environmentId = props.targets[0]?.environment.environmentId ?? null;
-  const saved = props.targets[0]?.settings.secondaryModelSelection ?? null;
-  const mixed = props.targets.some(
-    (target) => !sameSelection(target.settings.secondaryModelSelection, saved),
-  );
+  const { environmentId } = props.target.environment;
+  const saved = props.target.settings.secondaryModelSelection;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const summary = useModelSummary(
     findModelOption(config, buildModelOptions(config, saved, null), saved),
     saved,
   );
-  const label = m(msg("Secondary model"));
   const defaultLabel = m(msg("Default model"));
-  const value = mixed
-    ? m(msg({ context: "values differ across targets" })`Mixed`)
-    : saved === null
-      ? defaultLabel
-      : [summary.label, summary.effortLabel].filter(Boolean).join(" · ");
-  const pick = (id: string) => {
-    if (id === "default") {
-      if (mixed || saved !== null) props.onChange(null);
-    } else if (environmentId !== null) {
-      openModelPickerForDraft({
-        environmentId,
-        projectId: null,
-        selection: mixed ? null : saved,
-        onSelectModel: props.onChange,
-      });
-    }
-  };
+  const save = (selection: ModelSelection | null) => props.onChange(environmentId, selection);
   return (
     <ValueRow
-      label={label}
-      value={value}
+      label={props.label}
+      value={
+        saved === null
+          ? defaultLabel
+          : [summary.label, summary.effortLabel].filter(Boolean).join(" · ")
+      }
       chevron="down"
       disabled={props.disabled}
       menu={
         <MenuOverlay
-          accessibilityTitle={label}
+          accessibilityTitle={props.label}
           items={[
-            { id: "default", title: defaultLabel, group: "", on: !mixed && saved === null },
+            { id: "default", title: defaultLabel, group: "", on: saved === null },
             { id: "choose", title: m(msg("Choose model")), group: "", on: false },
           ]}
-          onSelect={pick}
+          onSelect={(id) => {
+            if (id === "default") {
+              if (saved !== null) save(null);
+              return;
+            }
+            openModelPickerForDraft({
+              environmentId,
+              projectId: null,
+              selection: saved,
+              onSelectModel: save,
+            });
+          }}
         />
       }
     />
@@ -122,7 +115,7 @@ export function SecondaryThreadSection(props: {
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
   readonly disabled: boolean;
   readonly managedReason: string | undefined;
-  readonly onChange: (selection: ModelSelection | null) => void;
+  readonly onChange: (environmentId: EnvironmentId, selection: ModelSelection | null) => void;
 }) {
   const m = useMessages();
   const hasMachines = useAtomValue(
@@ -134,11 +127,19 @@ export function SecondaryThreadSection(props: {
       separated
       footer={props.managedReason ?? m(msg("Starts a new thread without a project."))}
     >
-      <SecondaryModelRow
-        targets={props.targets}
-        disabled={props.disabled}
-        onChange={props.onChange}
-      />
+      {props.targets.map((target) => (
+        <SecondaryModelRow
+          key={target.environment.environmentId}
+          target={target}
+          label={
+            props.targets.length === 1
+              ? m(msg("Secondary model"))
+              : m(msg`Secondary model · ${{ label: target.environment.label }}`)
+          }
+          disabled={props.disabled}
+          onChange={props.onChange}
+        />
+      ))}
       {hasMachines ? <SecondaryMachineRow /> : null}
     </GroupedSection>
   );
