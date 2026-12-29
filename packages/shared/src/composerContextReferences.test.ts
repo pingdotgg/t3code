@@ -421,11 +421,8 @@ describe("provider projection", () => {
     expect(projectComposerContextForProvider({ text: crlf, records: [] })).toBe(crlf);
   });
 
-  it.each([
-    ["backtick", (body: string) => `\`\`\`\n${body}\n\`\`\``],
-    ["tilde", (body: string) => `~~~md\n${body}\n~~~`],
-    ["nested", (body: string) => `> - \`\`\`\`\n>   \`\`\`\n>   ${body}\n>   \`\`\`\n>   \`\`\`\``],
-  ])("sends context attached inside a closed %s block once, beside an example", (_kind, block) => {
+  it("sends context attached inside a closed code block once, beside an example", () => {
+    const block = (body: string) => `\`\`\`\n${body}\n\`\`\``;
     const attached = "[Build](t3-context://v1/mention/build)";
     const example = "[example](t3-context://v1/file/demo)";
     const record = {

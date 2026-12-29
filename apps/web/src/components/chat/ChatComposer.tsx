@@ -916,7 +916,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const prompt = composerDraft.prompt;
   // Without record ids: a code block draws no chip, so its attachment keeps the card.
   const chipIds = new Set<string>(
-    collectComposerContextReferences(prompt).map((reference) => reference.contextId),
+    activeEditingQueuedAttachments || composerDraft.files.length > 0
+      ? collectComposerContextReferences(prompt).map((reference) => reference.contextId)
+      : [],
   );
   const queuedTiles = activeEditingQueuedAttachments?.filter(
     ({ attachment, contextIds }) =>

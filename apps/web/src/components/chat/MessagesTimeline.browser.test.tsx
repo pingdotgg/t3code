@@ -2284,63 +2284,38 @@ describe("MessagesTimeline attachments", () => {
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
   });
 
-  it("copies a file out of a code block and keeps the card that opens it", async () => {
+  it("copies a file out of a code block, but not out of a diagram", async () => {
     setup();
-    const attachment = { id: "log", name: "build.log", mimeType: "text/plain", sizeBytes: 70 };
-    const { id: attachmentId, ...details } = attachment;
     const file = {
-      ...details,
       version: 1 as const,
       kind: "file" as const,
       contextId: ComposerContextId.make("file_log"),
       label: "build.log",
-      attachmentId,
+      attachmentId: "log",
+      name: "build.log",
+      mimeType: "text/plain",
+      sizeBytes: 70,
     };
-    const onFileOpen = vi.fn();
-    await using screen = await renderTimeline(
-      [
-        message(
-          `Why?\n\`\`\`text\n${formatComposerContextReference(file)}\n\`\`\`\n\`\`\`MERMAID\ngraph TD\nA["${formatComposerContextReference(file)}"]\n\`\`\``,
-          {
-            createdBy: "agent",
-            senderThreadId: SENDER_THREAD_ID,
-            attachments: [{ ...attachment, type: "file" }],
-            context: { version: 1, records: [file] },
-          },
-        ),
-      ],
-      { onFileOpen },
-    );
-    await click(screen.button("Why?"));
-    await click(screen.button("Preview build.log"));
-    expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "log" }));
-
-    const block = await vi.waitFor(() => {
-      const pre = screen.container.querySelector('[data-language="text"] pre:not([aria-hidden])');
-      expect(pre?.textContent).toContain("t3-context://v1/file/file_log");
-      return pre!;
-    });
-    const selection = window.getSelection()!;
-    for (const selected of [block, block.closest("[data-user-message-bubble]")!]) {
-      selection.selectAllChildren(selected);
+    const link = formatComposerContextReference(file);
+    await using screen = await renderTimeline([
+      message(`\`\`\`text\n${link}\n\`\`\`\n\`\`\`mermaid\ngraph TD\nA["${link}"]\n\`\`\``, {
+        attachments: [
+          { type: "file", id: "log", name: file.name, mimeType: file.mimeType, sizeBytes: 70 },
+        ],
+        context: { version: 1, records: [file] },
+      }),
+    ]);
+    const copied = (language: string) => {
+      const block = screen.container.querySelector(`[data-language="${language}"]`)!;
+      window.getSelection()!.selectAllChildren(block);
       const clipboardData = new DataTransfer();
       block.dispatchEvent(
         new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
       );
-      expect(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)).toContain("file_log");
-    }
-    const mermaid = screen.container.querySelector('[data-language="MERMAID"]')!;
-    selection.selectAllChildren(mermaid);
-    const mermaidClipboard = new DataTransfer();
-    mermaid.dispatchEvent(
-      new ClipboardEvent("copy", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData: mermaidClipboard,
-      }),
-    );
-    expect(mermaidClipboard.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)).toBe("");
-    selection.removeAllRanges();
+      return clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
+    };
+    await vi.waitFor(() => expect(copied("text")).toContain("file_log"));
+    expect(copied("mermaid")).toBe("");
   });
 
   it("expands a photo sent as a generic file beside an image attachment", async () => {

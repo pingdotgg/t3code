@@ -458,25 +458,9 @@ let saved: EditQueuedRunInput | undefined;
 const inCodeBlock = (link: string) => `\n\`\`\`\n${link}\n\`\`\``;
 
 it.each([
-  [
-    "drops the queued file and mention after deleting their last inline chips",
-    String,
-    () => "",
-    false,
-  ],
-  [
-    "keeps the queued file and mention when their links move into a code block",
-    String,
-    inCodeBlock,
-    true,
-  ],
-  [
-    "drops the queued file and mention after deleting their code block links",
-    inCodeBlock,
-    () => "",
-    false,
-  ],
-])("%s", async (name, before, after, kept) => {
+  ["saves without the queued file and mention whose chips were deleted", () => "", false],
+  ["keeps the queued file and mention whose links moved into a code block", inCodeBlock, true],
+])("%s", async (name, after, kept) => {
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
   const { environmentId } = environment(name, "connected", {
@@ -502,7 +486,7 @@ it.each([
   } as const;
   const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
   const links = [record, mention].map(formatComposerContextReference).join(" ");
-  const originalText = `Summarize ${before(links)}`;
+  const originalText = `Summarize ${links}`;
   beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),

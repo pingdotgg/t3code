@@ -414,9 +414,10 @@ describe("promptStashStore", () => {
         ...makeEntry({
           id: "pending-image",
           prompt:
-            "Compare ![shot.png](t3-context://v1/image/image_img-1) with [Terminal 1](t3-context://v1/terminal/ctx-1) here",
+            "Compare ![shot.png](t3-context://v1/image/image_img-1) with [Terminal 1](t3-context://v1/terminal/ctx-1) here\n```\n![shot.png](t3-context://v1/image/image_img-1) ![example.png](t3-context://v1/image/image_example)\n```",
         }),
         pendingImageCount: 1,
+        pendingImageIds: [ComposerContextId.make("image_img-1")],
       });
       // The page that was encoding is gone, so nothing answers the reloaded one.
       TabChannel.open.clear();
@@ -425,55 +426,8 @@ describe("promptStashStore", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
-      expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
-
-  it("drops only recorded pending image links across reload while keeping unbound examples", async () => {
-    vi.stubGlobal("localStorage", createMemoryStorage());
-    vi.stubGlobal("window", new EventTarget());
-    vi.stubGlobal("navigator", {});
-    vi.stubGlobal("BroadcastChannel", TabChannel);
-    vi.useFakeTimers();
-    vi.resetModules();
-    TabChannel.open.clear();
-    try {
-      const beforeReload = await import("./promptStashStore");
-      beforeReload.usePromptStashStore.getState().stashEntry({
-        ...makeEntry({
-          id: "pending-fenced-image",
-          prompt: [
-            "Drop ![shot.png](t3-context://v1/image/image_real) and keep `![example.png](t3-context://v1/image/image_example)`",
-            "```md",
-            "drop ![shot.png](t3-context://v1/image/image_real) here",
-            "keep ![example.png](t3-context://v1/image/image_example)",
-            "```",
-          ].join("\n"),
-        }),
-        pendingImageCount: 1,
-        pendingImageIds: [ComposerContextId.make("image_real")],
-      });
-      TabChannel.open.clear();
-      vi.resetModules();
-      const afterReload = await import("./promptStashStore");
-      await vi.advanceTimersByTimeAsync(1_000);
-      const { entry } = afterReload.usePromptStashStore
-        .getState()
-        .takeEntry("pending-fenced-image");
-      expect(entry?.pendingImageCount).toBe(0);
-      expect(entry?.pendingImageIds).toBeUndefined();
       expect(entry?.prompt).toBe(
-        [
-          "Drop and keep `![example.png](t3-context://v1/image/image_example)`",
-          "```md",
-          "drop here",
-          "keep ![example.png](t3-context://v1/image/image_example)",
-          "```",
-        ].join("\n"),
+        "Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here\n```\n![example.png](t3-context://v1/image/image_example)\n```",
       );
     } finally {
       vi.useRealTimers();

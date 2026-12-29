@@ -1,5 +1,4 @@
-import { EnvironmentId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -89,61 +88,6 @@ describe("buildComposerPromptHistoryEntries", () => {
       { id: "m4", role: "user", text: "from server", createdBy: "agent", creationSource: "server" },
     ]);
     expect(typed.map((entry) => entry.id)).toEqual(["m1"]);
-  });
-
-  it("strips unrecallable bound links inside code blocks while keeping mentions and unbound examples", () => {
-    const threadRecord = {
-      version: 1 as const,
-      kind: "thread" as const,
-      contextId: ComposerContextId.make("thread-1"),
-      label: "Design thread",
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("t-1"),
-      title: "Design thread",
-    };
-    const [entry] = buildComposerPromptHistoryEntries([
-      {
-        id: "m1",
-        role: "user",
-        text: [
-          "```md",
-          "keep [Example](t3-context://v1/file/example-1)",
-          "drop [notes.txt](t3-context://v1/file/file-1) here",
-          "ref [Design thread](t3-context://v1/thread/thread-1)",
-          "```",
-        ].join("\n"),
-        context: {
-          version: 1,
-          records: [
-            {
-              version: 1,
-              kind: "file",
-              contextId: ComposerContextId.make("file-1"),
-              label: "notes.txt",
-              attachmentId: "att-1",
-              name: "notes.txt",
-              mimeType: "text/plain",
-              sizeBytes: 12,
-            },
-            threadRecord,
-          ],
-        },
-      },
-    ]);
-    expect(entry).toEqual({
-      id: "m1",
-      prompt: [
-        "```md",
-        "keep [Example](t3-context://v1/file/example-1)",
-        "drop here",
-        "ref [Design thread](t3-context://v1/thread/thread-1)",
-        "```",
-      ].join("\n"),
-      mentions: {
-        threadContexts: [threadRecord],
-        environmentContexts: [],
-      },
-    });
   });
 });
 

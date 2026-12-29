@@ -2074,12 +2074,17 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
     pmBlockStart += block.nodeSize;
   });
 
+  const contextReferences = collectComposerContextReferences(acc.value);
+  // A link in a code block draws no chip but stays attached. Only a fence needs the second scan.
+  const contextIds = /```|~~~/.test(acc.value)
+    ? collectComposerContextIds(acc.value)
+    : new Set(contextReferences.map((reference) => reference.contextId));
   return {
     value: acc.value,
     runs: acc.runs,
     docLength: acc.flat,
-    contextIds: Array.from(collectComposerContextIds(acc.value)),
-    contextReferences: collectComposerContextReferences(acc.value),
+    contextIds: Array.from(contextIds),
+    contextReferences,
   };
 }
 
