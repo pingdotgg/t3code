@@ -433,24 +433,32 @@ export function threadStatusPill(thread: SidebarThread, m: M): ThreadStatusPill 
       );
     case "request":
       return pill(m(msg("Guest Request")), "text-guest-foreground", "bg-guest");
+    // apps/web: the same words as the thread's sidebar row.
     case "preparing":
     case "working":
+      return pill(
+        status === "preparing"
+          ? m(msg("Setting up"))
+          : thread.goalActive === true
+            ? m(msg({ context: "thread status: working on a goal" })`Goal`)
+            : m(msg("Working")),
+        "text-sky-600 dark:text-sky-300/80",
+        "bg-sky-500 dark:bg-sky-300/80",
+        true,
+      );
     case "waiting":
-      return thread.status === "running" || thread.status === "waiting"
-        ? pill(
-            m(msg("Working")),
-            "text-sky-600 dark:text-sky-300/80",
-            "bg-sky-500 dark:bg-sky-300/80",
-            true,
-          )
-        : pill(
-            m(msg("Connecting")),
-            "text-sky-600 dark:text-sky-300/80",
-            "bg-sky-500 dark:bg-sky-300/80",
-            true,
-          );
-    case "failed":
+      return pill(
+        m(msg("Waiting")),
+        "text-sidebar-muted-foreground",
+        "bg-sidebar-muted-foreground",
+      );
     case "limited":
+      return pill(
+        m(msg({ context: "thread status: usage limited" })`Limited`),
+        "text-warning-foreground",
+        "bg-warning",
+      );
+    case "failed":
       return pill(
         m(msg("Failed")),
         "text-red-600 dark:text-red-300/90",
