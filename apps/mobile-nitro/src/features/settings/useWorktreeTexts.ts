@@ -2,6 +2,7 @@ import {
   forgetSavedTextDrafts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
+  withSentTexts,
   withSettingsTextDraft,
 } from "@t3tools/client-runtime/settings-text-drafts";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -42,14 +43,16 @@ export function useWorktreeTexts(props: {
       setDiscards((count) => count + 1);
     },
     save: () => {
-      if (!changed) return;
+      if (!changed || drafts === null) return;
+      const sent = withSentTexts(drafts, patch);
+      setDrafts(sent);
       void write(patch).then((done) => {
-        if (done) setLanded({ drafts, patch });
+        if (done) setLanded({ drafts: sent, patch });
       });
     },
     field: (key: WorktreeTextKey) => ({
       /** Remounts the field, which holds its own text, when what it edits changes. */
-      fieldKey: `${targetsKey}:${discards}:${saved[key] ?? "mixed"}`,
+      fieldKey: `${targetsKey}:${discards}:${JSON.stringify(saved[key])}`,
       text: typed(key) ?? saved[key] ?? "",
       mixed: saved[key] === null,
       setText: (text: string) =>

@@ -668,8 +668,11 @@ export function TextBlock(props: {
 
 /** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
 export function ValueRow(props: {
+  readonly icon?: string;
   readonly label: string;
   readonly value: string;
+  /** One line under the label, such as why the value has no effect. */
+  readonly line?: string;
   readonly chevron: "menu" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
@@ -682,16 +685,30 @@ export function ValueRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: props.icon === undefined ? 12 : 14,
         minHeight: 52,
         paddingLeft: 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
+      {props.icon === undefined ? null : (
+        <Icon name={props.icon} size={22} color={theme.iconMuted} />
+      )}
+      {props.line === undefined ? (
+        <Text fontSize={17} color={theme.foreground}>
+          {props.label}
+        </Text>
+      ) : (
+        <View layout={{ flexShrink: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+          <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+            {props.label}
+          </Text>
+          <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+            {props.line}
+          </Text>
+        </View>
+      )}
       <Text
         fontSize={15}
         color={theme.secondary}
@@ -719,11 +736,14 @@ export function ValueRow(props: {
 
 /** A short fixed choice as a row with its value; the menu explains each option in a second line. */
 export function ChoiceMenuRow<Id extends string>(props: {
+  readonly icon?: string;
   readonly label: string;
   readonly options: ReadonlyArray<{
     readonly id: Id;
     readonly title: string | Msg;
     readonly description?: string | Msg;
+    /** Why it cannot be picked, in place of its description. */
+    readonly denied?: string | undefined;
   }>;
   /** `null` when no option applies; the row then shows `unselected`. */
   readonly selected: Id | null;
@@ -736,6 +756,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
   const value = props.options.find(({ id }) => id === props.selected);
   return (
     <ValueRow
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       label={props.label}
       value={value === undefined ? (props.unselected ?? "") : m(value.title)}
       chevron="menu"
@@ -746,7 +767,9 @@ export function ChoiceMenuRow<Id extends string>(props: {
           items={props.options.map((option) => ({
             id: option.id,
             title: m(option.title),
-            subtitle: option.description === undefined ? "" : m(option.description),
+            subtitle:
+              option.denied ?? (option.description === undefined ? "" : m(option.description)),
+            disabled: option.denied !== undefined,
             group: "",
             on: option.id === props.selected,
           }))}

@@ -126,6 +126,15 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
+vi.mock("../../components/ui/ScopedSwitchRow", () => ({
+  ScopedSwitchRow: (props: { label: string; state: { disabled: boolean } }) => (
+    <button role="switch" disabled={props.state.disabled}>
+      {props.label}
+    </button>
+  ),
+}));
+vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
+vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));
 vi.mock("./WorktreeSettings", () => ({
   BRANCH_NAMING_CHOICES: [{ mode: "custom", label: "Custom", description: "" }],
   BranchNamesSection: (props: { children: ReactNode; texts: WorktreeTexts }) => {
@@ -135,7 +144,6 @@ vi.mock("./WorktreeSettings", () => ({
   WorktreeCleanupSection: () => null,
   WorktreeLocationRow: () => null,
 }));
-vi.mock("../../components/ui/ScopedSwitchRow", () => ({ ScopedSwitchRow: () => null }));
 vi.mock("./components/SettingsSelectRow", () => ({
   SettingsSelectRow: (props: { label: string; onSelect: (id: string) => void }) => {
     mocks.selects.set(props.label, props.onSelect);
@@ -248,7 +256,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Auto-settle merged threads",
+      (button) => button.textContent === "Merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
   });
