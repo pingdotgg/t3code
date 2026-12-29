@@ -854,7 +854,7 @@ export const make = Effect.gen(function* () {
     alwaysOnTopLevel: environment.platform === "linux" ? undefined : "pop-up-menu",
   });
   let linuxFeedback:
-    | { id: string; feedback: LinuxCaptureFeedback; window?: Electron.BrowserWindow | undefined }
+    | { id: string; feedback: LinuxCaptureFeedback; window: Electron.BrowserWindow | undefined }
     | undefined;
   const closeLinuxFeedback = (id?: string) => {
     if (!linuxFeedback || (id !== undefined && linuxFeedback.id !== id)) return;
@@ -966,7 +966,6 @@ export const make = Effect.gen(function* () {
       });
       const capturedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       if (snapshot.linuxActivationFailure) {
-        if (linuxFeedback?.id === id) linuxFeedback.window = undefined;
         yield* Effect.logWarning(
           "The compositor could not activate T3 Code after the snapshot",
           snapshot.linuxActivationFailure.cause,
@@ -1787,7 +1786,7 @@ export const make = Effect.gen(function* () {
         return Effect.promise(async () => {
           const { targetWindow, ...frame } = destination;
           if (linuxFeedback?.id === id) {
-            if (frame.relativeFrame && targetWindow && linuxFeedback.window === targetWindow) {
+            if (frame.relativeFrame && linuxFeedback.window === targetWindow) {
               await linuxFeedback.feedback
                 .animateTo(frame.relativeFrame)
                 .catch(() => closeLinuxFeedback(id));

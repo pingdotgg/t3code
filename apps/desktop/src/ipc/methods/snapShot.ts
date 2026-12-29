@@ -199,16 +199,16 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
       ) {
         return;
       }
-      const window =
-        destination.threadPopoutName === undefined
-          ? main
-          : Option.getOrUndefined(
-              yield* (yield* DesktopWindow.DesktopWindow).threadPopout(
-                destination.threadPopoutName,
-              ),
-            );
-      if (!window || window.isMinimized() || !window.isVisible()) {
-        return;
+      let window = main;
+      if (destination.threadPopoutName !== undefined) {
+        const popout = yield* (yield* DesktopWindow.DesktopWindow).threadPopout(
+          destination.threadPopoutName,
+        );
+        // Capture reveals only the main window, which can still be restoring here.
+        if (Option.isNone(popout) || popout.value.isMinimized() || !popout.value.isVisible()) {
+          return;
+        }
+        window = popout.value;
       }
       yield* (yield* DesktopSnapShot.DesktopSnapShot).setAnimationDestination(destination.id, {
         targetWindow: window,
