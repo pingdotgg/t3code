@@ -29,6 +29,7 @@ const COMMIT_PATH =
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const SOURCE_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
 // Below a mount, a route name alone can be the repository name. Require a number, SHA or ref.
+// The first route wins: a branch or file path contains route names more often than a mount does.
 const MOUNTED_PAGE_PATH =
   /^\/([^/]+(?:\/[^/]+)*?\/(?!-\/)[^/]+)\/(?:(?:pulls|issues)\/\d+(?:\/|$)|commit\/[0-9a-fA-F]+\/?$|(?:src|raw|blame|commits)\/(?:branch|tag|commit)\/[^/])/u;
 // These public servers have no mount path, so a repository is exactly two segments here.
