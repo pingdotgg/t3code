@@ -14,8 +14,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -130,6 +130,8 @@ export function openNewChatOnProject(
     readonly prompt?: string;
   },
 ): void {
+  // Every caller waited for the server, and the user may have opened another screen since.
+  if (!navigation.isFocused()) return;
   const applyPrompt = () => {
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);

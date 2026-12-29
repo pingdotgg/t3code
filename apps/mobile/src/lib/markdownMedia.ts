@@ -13,7 +13,7 @@ import {
   mediaUrlReference,
   mediaReferenceFileName,
 } from "@t3tools/client-runtime/media-reference";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
 
@@ -27,10 +27,13 @@ const DOCUMENT_MIME_TYPES: Readonly<Record<string, string>> = {
   ".tsv": "text/tab-separated-values",
   ".doc": "application/msword",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".docm": "application/vnd.ms-word.document.macroenabled.12",
   ".xls": "application/vnd.ms-excel",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".xlsm": "application/vnd.ms-excel.sheet.macroenabled.12",
   ".ppt": "application/vnd.ms-powerpoint",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".pptm": "application/vnd.ms-powerpoint.presentation.macroenabled.12",
 };
 
 export function resolveMarkdownMediaPreview(
@@ -93,6 +96,7 @@ export function resolveMarkdownMediaPreview(
           source: {
             ...common,
             uri,
+            webLink: true,
             actionsSource: {
               ...(reference ? { reference } : {}),
               uri,

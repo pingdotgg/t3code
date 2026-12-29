@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
 import { isMacPlatform } from "~/lib/utils";
@@ -41,6 +41,8 @@ interface DiffCommentAnnotationProps {
   onDelete?: () => void;
   placeholder?: string;
   submitLabel?: string;
+  /** What `onComment` adds the text to; named in the shortcut hint. */
+  submitTarget?: "draft" | "review";
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
@@ -61,6 +63,7 @@ export function DiffCommentAnnotation({
   onDelete,
   placeholder,
   submitLabel,
+  submitTarget = "draft",
   pending = false,
   secondaryAction,
   focusOnMount = true,
@@ -98,7 +101,7 @@ export function DiffCommentAnnotation({
           {displayedText}
         </p>
         {onDelete ? (
-          <span className="-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+          <span className="-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 max-sm:opacity-100">
             <Button
               variant="ghost-muted"
               size="icon-xs"
@@ -180,7 +183,9 @@ export function DiffCommentAnnotation({
       </TextFieldDictationCover>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
-          {gt`${{ shortcut }} to send`}
+          {submitTarget === "review"
+            ? gt`${{ shortcut }} to add to review`
+            : gt`${{ shortcut }} to add to draft`}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>

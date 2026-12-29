@@ -1,11 +1,9 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -99,6 +97,19 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
         false,
       ),
     ).toEqual([{ name: "compact" }]);
+  });
+
+  it("keeps the first of two commands with one name, which Pi runs", () => {
+    const extension = { name: "review", description: "from an extension" };
+    const template = { name: "review", description: "from a prompt template" };
+
+    expect(
+      getProviderSlashCommandsForSlashMenu(
+        [extension, template],
+        [],
+        ProviderDriverKind.make("pi"),
+      ),
+    ).toEqual([extension]);
   });
 
   it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {

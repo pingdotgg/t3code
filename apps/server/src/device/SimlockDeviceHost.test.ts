@@ -1,12 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DeviceId,
-  SecretProviderId,
-  ThreadId,
-  type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceId, type SimlockDeviceHostConfig } from "@t3tools/contracts/device";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -18,7 +15,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
@@ -457,7 +455,8 @@ describe("Simlock device host", () => {
       expect(String(failure.cause)).toContain("No device matches. Retry.");
       expect(pool.ran("close")).toHaveLength(1);
       // The failed open freed its slot.
-      expect(yield* ready.devices.boot(iphone!).pipe(Effect.flip)).toBeDefined();
+      const retry = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      expect(String(retry.cause)).toContain("No device matches. Retry.");
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
@@ -523,7 +522,10 @@ describe("Simlock device host", () => {
       expect((yield* service.open(open)).deviceId).toBe("lease-2");
 
       expect(Option.isNone(yield* service.locateSession({ threadId, deviceId }))).toBe(true);
-      yield* service.close({ threadId, deviceId, shutdown: true });
+      const ambiguous = yield* service
+        .close({ threadId, deviceId, shutdown: true })
+        .pipe(Effect.flip);
+      expect(ambiguous.message).toContain("no shutdown was attempted");
       expect((yield* service.state).sessions).toHaveLength(2);
 
       yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });

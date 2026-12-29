@@ -10,7 +10,7 @@ import {
 } from "../features/threads/ThreadMarkdownVideo";
 import { AudioFilePreview } from "../features/files/AudioFilePreview";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -232,6 +232,7 @@ vi.mock("../native/SelectableMarkdownText", () => ({
       embeds.map(([, alt, href], index) =>
         createElement(
           Fragment,
+          // oxlint-disable-next-line react/no-array-index-key -- the mock's embeds never reorder
           { key: index },
           props.renderImage?.({ href: href!, alt: alt!, title: null }),
         ),

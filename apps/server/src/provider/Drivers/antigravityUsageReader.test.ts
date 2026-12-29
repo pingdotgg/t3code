@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -28,6 +28,9 @@ import {
   readAntigravityUsage,
   readAntigravityUsageFromCache,
 } from "./antigravityUsageReader.ts";
+
+const encodeCache = (cache: ReturnType<typeof makeAntigravityUsageCache>) =>
+  Array.from(encodeAntigravityUsageCache(cache.databases, "base")).join("");
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
   const context = yield* Layer.build(NodeSqliteClient.layer({ filename }));
@@ -433,16 +436,14 @@ describe("readAntigravityUsage", () => {
         const reloadCache = (source: ReturnType<typeof makeAntigravityUsageCache>) => {
           const next = makeAntigravityUsageCache();
           for (const [canonical, entry] of decodeAntigravityUsageCache(
-            JSON.parse(Array.from(encodeAntigravityUsageCache(source.databases, "base")).join("")),
+            JSON.parse(encodeCache(source)),
           )) {
             next.databases.set(canonical, entry);
           }
           return next;
         };
 
-        const encodedPayload = JSON.parse(
-          Array.from(encodeAntigravityUsageCache(firstCache.databases, "base")).join(""),
-        ) as {
+        const encodedPayload = JSON.parse(encodeCache(firstCache)) as {
           readonly databases: Record<string, { readonly c?: unknown[][] }>;
         };
         const reloadedCache = reloadCache(firstCache);
@@ -685,7 +686,7 @@ describe("readAntigravityUsage", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const dir = yield* fs.realPath(yield* tempDir);
       const file = path.join(dir, "deleted-session.db");
       const stamp = protoNumber(1, 1780000000);
       const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
@@ -711,7 +712,7 @@ describe("readAntigravityUsage", () => {
       assert.deepStrictEqual(records(after), before);
       const reloaded = makeAntigravityUsageCache();
       for (const [canonical, entry] of decodeAntigravityUsageCache(
-        JSON.parse(Array.from(encodeAntigravityUsageCache(cache.databases, "base")).join("")),
+        JSON.parse(encodeCache(cache)),
       )) {
         reloaded.databases.set(canonical, entry);
       }
@@ -719,6 +720,90 @@ describe("readAntigravityUsage", () => {
         records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
         before,
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a deleted database's usage from an unfolded version 3 cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* tempDir);
+      const file = path.join(dir, "deleted-session.db");
+      const sharedKeys = ["antigravity:11:a", "antigravity:12:a", "antigravity:7:a"];
+      const splitKeys = ["antigravity:11:b"];
+      const load = (document: unknown) => {
+        const cache = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          cache.databases.set(canonical, entry);
+        }
+        return cache;
+      };
+      const cache = load({
+        version: 3,
+        strings: ["gemini-3-pro", "deleted-session", ""],
+        databases: {
+          [file]: {
+            f: "deleted",
+            m: [[9002, 0]],
+            c: [
+              [5000, 0, 1, 100, 0, 0, 40, 0, sharedKeys[0], 0, 4, 2, sharedKeys],
+              [1000, 2, 1, 120, 0, 0, 30, 0, sharedKeys[0], 0, 0, 2, sharedKeys],
+              // Only the second model id is known, so folding these rows would lose the model.
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9001, 0, 2, splitKeys],
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9002, 0, 2, splitKeys],
+            ],
+          },
+        },
+      });
+      assert.strictEqual(cache.databases.get(file)?.data?.candidates.length, 3);
+
+      const read = records(yield* readAntigravityUsageFromCache([dir], 0, cache));
+      assert.deepStrictEqual(
+        read.map(({ dedupeKey, model, timestampMs, totals }) => [
+          dedupeKey,
+          model,
+          timestampMs,
+          totals.uncachedInputTokens,
+          totals.outputTokens,
+        ]),
+        [
+          ["antigravity:11:a", "gemini-3-pro", 1000, 120, 40],
+          ["antigravity:11:b", "gemini-3-pro", 3000, 50, 0],
+        ],
+      );
+
+      const encoded = JSON.parse(encodeCache(cache));
+      assert.strictEqual(encoded.version, 4);
+      assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
+      const reloaded = load(encoded);
+      assert.deepStrictEqual(reloaded.databases, cache.databases);
+
+      // A folded row reports its earlier time, but its later raw time still keeps the deleted
+      // database, whose model names price the live one.
+      yield* seedDatabase(path.join(dir, "live-session.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(9, [
+                ...protoNumber(1, 9002),
+                ...protoNumber(2, 10),
+                ...protoText(11, "live"),
+              ]),
+            ),
+          ]);
+        }),
+      );
+      const liveModel = (cutoffMs: number) =>
+        readAntigravityUsage(dir, 0, reloaded, cutoffMs).pipe(
+          Effect.map(
+            (result) =>
+              records(result).find(({ dedupeKey }) => dedupeKey === "antigravity:11:live")?.model,
+          ),
+        );
+      assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
+      assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
@@ -792,19 +877,18 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
     const expired = yield* restart(1001);
     assert.deepStrictEqual(
       expired,
-      updated.filter((key) => key !== "antigravity:11:saved-0"),
+      updated.filter((k) => k !== "antigravity:11:saved-0"),
     );
     const delta = JSON.parse(yield* fs.readFileString(changes));
     assert.deepStrictEqual(delta.removed, [file(0)]);
     const unchanged = yield* fs.stat(base);
-    assert.deepStrictEqual(unchanged.ino, snapshot.ino);
-    assert.strictEqual(unchanged.size, snapshot.size);
+    assert.deepStrictEqual([unchanged.ino, unchanged.size], [snapshot.ino, snapshot.size]);
     assert.deepStrictEqual(yield* restart(), expired);
 
     const compacted = yield* restart(1002);
     assert.deepStrictEqual(
       compacted,
-      expired.filter((key) => key !== "antigravity:11:saved-1"),
+      expired.filter((k) => k !== "antigravity:11:saved-1"),
     );
     assert.isFalse(yield* fs.exists(changes));
     yield* fs.writeFileString(changes, JSON.stringify({ ...delta, removed: [file(11)] }));
@@ -815,33 +899,31 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
   }).pipe(Effect.provide(hostLayer)),
 );
 
-it.effect(
-  "merges history saved during a downgrade, keeping the newer read of each conversation",
-  () =>
-    Effect.gen(function* () {
-      const { fs, changes, legacy, file, history, restart } = yield* persistenceFixture;
-      const updated = yield* restart(1001);
-      assert.isTrue(yield* fs.exists(changes));
-      yield* fs.remove(file(11));
-      const older = history(13);
-      const continued = older.databases[file(5)]!;
-      const nextTurn = [2000, 0, 6, 10, 0, 0, 0, 0, "next-turn", 246, 0, 2, ["next-turn"]];
-      yield* fs.writeFileString(
-        legacy,
-        JSON.stringify({
-          ...older,
-          databases: {
-            ...older.databases,
-            [file(5)]: { ...continued, f: "20:30:30/-", c: [...continued.c, nextTurn] },
-            [file(13)]: null,
-          },
-        }),
-      );
-      const merged = yield* restart(1001);
-      assert.sameMembers(merged, [...updated, "next-turn", "antigravity:11:saved-12"]);
-      assert.isFalse(yield* fs.exists(legacy));
-      assert.deepStrictEqual(yield* restart(), merged);
-    }).pipe(Effect.provide(hostLayer)),
+it.effect("merges downgrade history, keeping the newer read of each conversation", () =>
+  Effect.gen(function* () {
+    const { fs, changes, legacy, file, history, restart } = yield* persistenceFixture;
+    const updated = yield* restart(1001);
+    assert.isTrue(yield* fs.exists(changes));
+    yield* fs.remove(file(11));
+    const older = history(13);
+    const continued = older.databases[file(5)]!;
+    const nextTurn = [2000, 0, 6, 10, 0, 0, 0, 0, "next-turn", 246, 0, 2, ["next-turn"]];
+    yield* fs.writeFileString(
+      legacy,
+      JSON.stringify({
+        ...older,
+        databases: {
+          ...older.databases,
+          [file(5)]: { ...continued, f: "20:30:30/-", c: [...continued.c, nextTurn] },
+          [file(13)]: null,
+        },
+      }),
+    );
+    const merged = yield* restart(1001);
+    assert.sameMembers(merged, [...updated, "next-turn", "antigravity:11:saved-12"]);
+    assert.isFalse(yield* fs.exists(legacy));
+    assert.deepStrictEqual(yield* restart(), merged);
+  }).pipe(Effect.provide(hostLayer)),
 );
 
 it.effect("retries unreadable cache files before allowing writes", () =>
