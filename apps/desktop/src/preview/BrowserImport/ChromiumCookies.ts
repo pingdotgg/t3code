@@ -208,13 +208,9 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
     let hasUnreadableV11 = false;
     const undecryptableHosts = new Set<string>();
     for (const row of result.rows) {
-      if (!hasCookieHost(row.host_key)) {
-        continue;
-      }
+      if (!hasCookieHost(row.host_key)) continue;
       const expirationDate = toUnixSeconds(row.expires_seconds);
-      if (expirationDate !== undefined && expirationDate <= nowSeconds) {
-        continue;
-      }
+      if (expirationDate !== undefined && expirationDate <= nowSeconds) continue;
       if (row.top_frame_site_key !== "") {
         undecryptable += 1;
         undecryptableHosts.add(bareHost(row.host_key));
@@ -231,9 +227,8 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
               platform,
             );
       if (value === null) {
-        if (Buffer.from(row.encrypted_value.subarray(0, 3)).toString("latin1") === "v11") {
-          hasUnreadableV11 = true;
-        }
+        hasUnreadableV11 ||=
+          Buffer.from(row.encrypted_value.subarray(0, 3)).toString("latin1") === "v11";
         undecryptable += 1;
         undecryptableHosts.add(bareHost(row.host_key));
         continue;

@@ -24,9 +24,6 @@ export interface CookieReadResult {
   readonly undecryptableHosts: ReadonlyArray<string>;
 }
 
-const normalizeCookiePath = (path: string): string =>
-  path === "" ? "/" : path.startsWith("/") ? path : `/${path}`;
-
 export const cookieScope = (
   host: string,
   path: string,
@@ -38,7 +35,7 @@ export const cookieScope = (
     unwrappedHost.includes(":") && !(unwrappedHost.startsWith("[") && unwrappedHost.endsWith("]"))
       ? `[${unwrappedHost}]`
       : unwrappedHost;
-  const normalizedPath = normalizeCookiePath(path);
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return {
     url: `${secure ? "https" : "http"}://${authority}${normalizedPath}`,
     domain: isDomainCookie ? host : undefined,

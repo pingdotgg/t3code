@@ -165,9 +165,7 @@ const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
   const skippedDomains = new Set(read.undecryptableHosts);
   for (const cookie of read.cookies) {
     // Electron resolves cookies.set() for expired cookies by deleting any matching live entry.
-    if (cookie.expirationDate !== undefined && cookie.expirationDate <= nowSeconds) {
-      continue;
-    }
+    if (cookie.expirationDate !== undefined && cookie.expirationDate <= nowSeconds) continue;
     const written = yield* Effect.tryPromise({
       try: () =>
         session.cookies.set({

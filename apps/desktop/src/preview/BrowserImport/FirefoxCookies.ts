@@ -95,23 +95,22 @@ export const readFirefoxCookies = Effect.fn("FirefoxCookies.readFirefoxCookies")
       return { rows: yield* decodeCookieRows(raw), schemaVersion };
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath, readonly: true })));
 
-    return rows
-      .filter((row) => hasCookieHost(row.host))
-      .map((row) => {
-        const secure = row.isSecure === 1;
-        const scope = cookieScope(row.host, row.path, secure);
-        return {
-          url: scope.url,
-          name: row.name,
-          value: row.value,
-          domain: scope.domain,
-          path: scope.path,
-          secure,
-          httpOnly: row.isHttpOnly === 1,
-          expirationDate: expiryToSeconds(row.expiry, schemaVersion),
-          sameSite: sameSiteFromColumn(row.sameSite, row.rawSameSite),
-        } satisfies ImportedCookie;
-      });
+    return rows.flatMap((row) => {
+      if (!hasCookieHost(row.host)) return [];
+      const secure = row.isSecure === 1;
+      const scope = cookieScope(row.host, row.path, secure);
+      return {
+        url: scope.url,
+        name: row.name,
+        value: row.value,
+        domain: scope.domain,
+        path: scope.path,
+        secure,
+        httpOnly: row.isHttpOnly === 1,
+        expirationDate: expiryToSeconds(row.expiry, schemaVersion),
+        sameSite: sameSiteFromColumn(row.sameSite, row.rawSameSite),
+      } satisfies ImportedCookie;
+    });
   },
   (effect, cookieDatabasePath) =>
     effect.pipe(
