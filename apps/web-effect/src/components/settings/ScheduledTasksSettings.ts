@@ -1,5 +1,6 @@
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import {
@@ -2079,8 +2080,9 @@ export const ScheduledTasksSettings = Html.component({
                               [
                                 field("gateScript", m(msg("Gate script")), {
                                   hint: m(msg("optional")),
-                                  // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                                  placeholder: 'test -n "$(git status --porcelain)"',
+                                  placeholder: scheduledTaskGateScriptExample(
+                                    tasks?.serverOs[draftEnvironment] ?? "linux",
+                                  ),
                                 }),
                               ],
                               m(msg("optional")),
