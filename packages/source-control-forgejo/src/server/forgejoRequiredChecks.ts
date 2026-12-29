@@ -189,6 +189,7 @@ export function markRequiredForgejoChecks(
             description: null,
             url: null,
             required: true,
+            unreported: true,
           } as const,
         ],
   );

@@ -42,7 +42,6 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   dedupeChecks,
   rollupCheckStatuses,
-  UNREPORTED_CHECK_DESCRIPTION,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
 
@@ -194,6 +193,7 @@ interface CheckFields {
   readonly completedAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
+  readonly unreported?: boolean;
   readonly placeholder?: boolean;
 }
 
@@ -796,6 +796,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
               attemptId: check.id,
             }),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+          ...(check.unreported ? { unreported: true } : {}),
           ...(check.placeholder ? { placeholder: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
@@ -840,7 +841,8 @@ function missingRequiredChecks(
     name,
     state: "EXPECTED",
     isRequired: true,
-    description: UNREPORTED_CHECK_DESCRIPTION,
+    description: "Waiting for this required check to report a status.",
+    unreported: true,
   }));
 }
 

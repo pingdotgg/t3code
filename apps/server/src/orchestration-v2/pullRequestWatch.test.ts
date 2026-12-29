@@ -3,7 +3,6 @@ import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pu
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
-import { UNREPORTED_CHECK_DESCRIPTION } from "@t3tools/source-control-core/server/pullRequestChecks";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -695,6 +694,7 @@ describe("evaluatePullRequestWatch", () => {
       description: "Waiting for this required check to report a status.",
       url: null,
       required: true,
+      unreported: true,
     };
     const running = detail({ checks: [required("ci", "pending"), unreported] });
     const settled = detail({ checks: [required("ci", "success"), unreported] });
@@ -722,9 +722,10 @@ describe("evaluatePullRequestWatch", () => {
     const gate: PullRequestCheck = {
       name: "merge-gate",
       status: "pending",
-      description: UNREPORTED_CHECK_DESCRIPTION,
+      description: null,
       url: null,
       required: true,
+      unreported: true,
     };
     const lint = required("lint", "success");
     let state = watch();

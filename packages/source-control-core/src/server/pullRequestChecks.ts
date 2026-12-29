@@ -118,12 +118,3 @@ export function dedupeChecks<Check extends PullRequestCheck>(
     }),
   );
 }
-
-export const UNREPORTED_CHECK_DESCRIPTION = "Waiting for this required check to report a status.";
-
-/** A required check the host has no result or run for yet, which can wait on someone to act. */
-export const isUnreportedCheck = (check: PullRequestCheck) =>
-  check.status === "pending" &&
-  check.required === true &&
-  check.url === null &&
-  check.description === UNREPORTED_CHECK_DESCRIPTION;

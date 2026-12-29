@@ -46,7 +46,6 @@ import {
   type ProviderRemarkCursor,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { isUnreportedCheck } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -144,6 +143,8 @@ interface LastRead {
   readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  /** The only pending checks have not reported, so reads go on just while a watch waits for them. */
+  readonly onlyUnreported?: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -239,9 +240,12 @@ function planRead(
       (watch.checksAwaitedSince != null &&
         now - Date.parse(watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS),
   );
+  const inFlight =
+    last.inFlight ||
+    (last.onlyUnreported === true && group.targets.some(({ watch }) => watch.checksPending));
   if (fingerprint === null) {
     const read =
-      last.inFlight ||
+      inFlight ||
       !last.remarksComplete ||
       last.fingerprint !== group.fingerprint ||
       now - last.at >= QUIET_REREAD_MS;
@@ -259,7 +263,7 @@ function planRead(
       (fingerprint.checksTruncated === true &&
         now - last.detailAt >= QUIET_REREAD_MS &&
         group.targets.some(({ watch }) => watch.failedAttemptIds !== undefined)) ||
-      (last.inFlight && fingerprint.coversDetail !== true),
+      (inFlight && fingerprint.coversDetail !== true),
     activity,
   };
 }
@@ -897,17 +901,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const reports = new Map(
-      targets.map((target) => [
-        target,
-        evaluatePullRequestWatch(target.watch, detail, remarks, now),
-      ]),
-    );
-    // Once every watch gave up on a check that has not reported, the fingerprint shows it start.
-    const awaited = [...reports.values()].some(({ next }) => next.checksPending);
-    const running = detail.checks.some(
-      (check) => check.status === "pending" && (awaited || !isUnreportedCheck(check)),
-    );
+    const running = detail.checks.some((check) => check.status === "pending");
+    const onlyUnreported =
+      running && detail.checks.every((check) => check.status !== "pending" || check.unreported);
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
@@ -920,8 +916,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       // GitHub's rollup can miss approval changes until the workflow creates jobs.
       inFlight:
         detail.mergeability === "unknown" ||
-        running ||
+        (running && !onlyUnreported) ||
         detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
+      ...(onlyUnreported && { onlyUnreported }),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
@@ -934,7 +931,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget({ ...group, targets }, (target) => {
-      const report = reports.get(target)!;
+      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

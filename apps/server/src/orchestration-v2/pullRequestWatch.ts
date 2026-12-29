@@ -1,5 +1,4 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { isUnreportedCheck } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type {
   OrchestrationV2Notification,
   OrchestrationV2ThreadProjection,
@@ -426,11 +425,13 @@ export function evaluatePullRequestWatch(
   let unreportedChecks = headMoved ? [] : (watch.unreportedChecks ?? []);
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
-    const unreported = checks.filter(isUnreportedCheck).map((check) => check.name);
+    const running = unfinished.some((check) => check.status === "pending" && !check.unreported);
+    const unreported = unfinished.filter((check) => check.unreported).map((check) => check.name);
     const reported = checks.length - unreported.length;
-    const running = checks.some((check) => check.status === "pending" && !isUnreportedCheck(check));
     // A rerun of a failed check is news again once it finishes.
-    if (failedBefore.some((name) => !failedChecks.includes(name))) unreportedChecks = [];
+    if (unreportedChecks.length > 0 && failedBefore.some((name) => !failedChecks.includes(name))) {
+      unreportedChecks = [];
+    }
     if (
       running ||
       awaitingApproval.length > 0 ||

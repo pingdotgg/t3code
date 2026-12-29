@@ -174,11 +174,11 @@ it.effect.each([
       const detail = yield* provider.getChangeRequest(requiredChecksInput);
       for (const checks of [summary.checks, detail.checks]) {
         assert.deepStrictEqual(
-          checks.map((check) => [check.name, check.status, check.required]),
+          checks.map((check) => [check.name, check.status, check.required, check.unreported]),
           [
-            ["ci/optional-lint", "failure", undefined],
-            ["ci/required-build", "success", true],
-            [missing, "pending", true],
+            ["ci/optional-lint", "failure", undefined, undefined],
+            ["ci/required-build", "success", true, undefined],
+            [missing, "pending", true, true],
           ],
         );
       }

@@ -3738,7 +3738,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const detail = yield* cli.getPullRequestDetail(pullRequestInput);
       expect(detail.checksState).toBe("pending");
       expect(detail.checks.filter((check) => check.status === "pending")).toEqual(
-        shards.map((name) => expect.objectContaining({ name, required: true, url: null })),
+        shards.map((name) =>
+          expect.objectContaining({ name, required: true, url: null, unreported: true }),
+        ),
       );
       const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(refresh?.checks).toEqual(detail.checks);
