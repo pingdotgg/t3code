@@ -580,19 +580,20 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           group,
         });
 
-      const localThreads = yield* ThreadManagement.ThreadManagementService;
+      // A failed launch leaves the parent ungrouped, unless the worker was saved before the failure.
+      const threads = yield* ThreadManagement.ThreadManagementService;
       const threadId = ThreadId.make("thread:local-failure");
       const failLaunch = (commit: boolean) =>
         SpawnGroup.withSpawnGroup(
           agent(true),
-          localThreads,
+          threads,
           parent,
           { threadId },
           (group) =>
             Effect.gen(function* () {
               if (!group) return yield* Effect.die("Expected a group");
               if (commit) {
-                yield* localThreads.dispatch({
+                yield* threads.dispatch({
                   type: "thread.create",
                   threadId,
                   commandId: CommandId.make("create:local-failure"),
@@ -679,7 +680,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(later), fresh);
 
       // A linked launch runs its group step once per launched thread, so its retry changes nothing.
-      const threads = yield* ThreadManagement.ThreadManagementService;
       let joins = 0;
       const linked = (join: Effect.Effect<void, string>) =>
         SpawnGroup.groupSpawnedThread(

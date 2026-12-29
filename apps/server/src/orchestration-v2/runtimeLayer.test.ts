@@ -3534,23 +3534,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
-      const blankWorker = yield* orchestrator.dispatch({
+      // So does a worker an agent starts there, and its first message does not wake it.
+      const workerId = ThreadId.make("lifecycle-sleeper-worker");
+      yield* orchestrator.dispatch({
         ...create,
         createdBy: "agent",
         creationSource: "mcp",
-        commandId: CommandId.make("blank-worker-in-snoozed-group"),
-        threadId: ThreadId.make("blank-worker"),
+        commandId: CommandId.make("lifecycle-sleeper-worker-c"),
+        threadId: workerId,
         group: sleepers,
+        initialMessage: {
+          messageId: MessageId.make("lifecycle-sleeper-worker-message"),
+          text: "Start the work.",
+          attachments: [],
+          workspaceStrategy: { type: "root" },
+        },
       });
-      const creation = blankWorker.storedEvents[0]!.event;
-      assert.equal(creation.type, "thread.created");
-      if (creation.type === "thread.created") {
-        assert.equal(
-          DateTime.formatIso(creation.payload.snoozedUntil!),
-          "2099-07-25T09:00:00.000Z",
-        );
-        assert.deepEqual(creation.payload.snoozedAt, creation.occurredAt);
-      }
+      const worker = yield* orchestrator.getThreadProjection(workerId);
+      assert.lengthOf(worker.runs, 1);
+      assert.equal(DateTime.formatIso(worker.thread.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       // A subagent saved while subagents still inherited their parent's group never wakes it.
       const sleeperParent = (yield* orchestrator.getThreadProjection(
         ThreadId.make("lifecycle-sleeper-20"),

@@ -4126,11 +4126,11 @@ const make = Effect.gen(function* () {
               const created = yield* SpawnGroup.withSpawnGroup(
                 scope,
                 threadManagement,
+                // A retry leaves the thread's group to the user.
                 isRetryOfAcceptedCreation ? undefined : scope.thread.threadId,
                 { threadId },
                 (group) =>
                   threadManagement.dispatch({
-                    ...(group === undefined ? {} : { group }),
                     type: "thread.create",
                     createdBy: "agent",
                     creationSource: "mcp",
@@ -4151,6 +4151,7 @@ const make = Effect.gen(function* () {
                       ? {}
                       : { linkOrigin: parent.thread.linkOrigin }),
                     launchedFrom: { threadId: scope.thread.threadId },
+                    ...(group === undefined ? {} : { group }),
                     ...(initialMessage === undefined ? {} : { initialMessage }),
                   }),
                 (result, group) =>

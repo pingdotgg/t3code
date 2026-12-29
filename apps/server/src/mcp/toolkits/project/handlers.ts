@@ -632,6 +632,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const result = yield* SpawnGroup.withSpawnGroup(
         scope,
         context.threads,
+        // A retry leaves the thread's group to the user.
         replaying ? undefined : caller?.id,
         { threadId },
         (group) =>

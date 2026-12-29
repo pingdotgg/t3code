@@ -79,7 +79,10 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     );
   });
 
-/** Resolve membership before creation so the first shell already belongs to its group. */
+/**
+ * An ungrouped parent joins a new group before the launch, so racing launches share it. Pass no
+ * `parentId` for a retry. A linked launch cannot tell, so it passes `once`, one key per thread.
+ */
 export const withSpawnGroup = Effect.fn("SpawnGroup.withSpawnGroup")(function* <A, E, R>(
   scope: McpInvocationScope,
   threads: Threads,
@@ -107,8 +110,8 @@ export const withSpawnGroup = Effect.fn("SpawnGroup.withSpawnGroup")(function* <
                 if (joined(exit.value, group)) batch.joined.add(group.id);
                 return;
               }
-              // A launch can commit the worker and then fail reading its reply. Only undo
-              // the parent when we can establish the worker didn't join.
+              // A launch can save the worker and then fail to read it back, so the parent
+              // leaves only when the worker is known not to have joined.
               const keep =
                 "threadId" in target
                   ? yield* threads.getThreadShell(target.threadId).pipe(
@@ -125,7 +128,7 @@ export const withSpawnGroup = Effect.fn("SpawnGroup.withSpawnGroup")(function* <
   );
 });
 
-/** A linked peer already launched its thread. Claim its group only once across retries. */
+/** Groups a thread that a linked machine already launched. */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
   threads: Threads,
