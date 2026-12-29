@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./thread-message-jump": "./src/threadMessageJump.ts",
+    "./panel-width": "./src/panelWidth.ts",
     "./navigation-history": "./src/navigationHistory.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",
