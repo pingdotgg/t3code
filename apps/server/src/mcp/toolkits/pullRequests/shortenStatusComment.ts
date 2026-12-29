@@ -1,5 +1,7 @@
-// Code comes first so that markup quoted in it stays text.
-const MARKUP = /```[\s\S]*?```|`[^`\n]*`|(<!--[\s\S]*?-->)|(<details\b[^>]*>)|(<\/details\s*>)/gi;
+// Code comes first so that markup quoted in it stays text. A quoted attribute can hold a `>`; the
+// plain `<details` form after it is for a tag with an unclosed quote.
+const MARKUP =
+  /```[\s\S]*?```|`[^`\n]*`|(<!--[\s\S]*?-->)|(<details\b(?:[^<>"']|(?:"[^<"]*"|'[^<']*')(?=[\s/>]))*>|<details\b[^>]*>)|(<\/details\s*>)/gi;
 
 const summaryOf = (details: string) =>
   /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i
