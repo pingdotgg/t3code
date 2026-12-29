@@ -178,6 +178,7 @@ export function PreviewChromeRow({
                     if (event.nativeEvent.isComposing || event.keyCode === 229) {
                       // A trusted Enter would still submit the form implicitly.
                       if (event.key === "Enter") event.preventDefault();
+                      if (event.key === "Escape") event.stopPropagation();
                       return;
                     }
                     if (event.key === "Enter") submit(event);
