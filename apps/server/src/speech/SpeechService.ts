@@ -939,6 +939,7 @@ const make = Effect.gen(function* () {
       translateToEnglish =
         options.speechTranslateToEnglish &&
         !streamModel.supportsStreaming &&
+        definition.supportsTranslation &&
         streamModel.supportsTranslation &&
         language !== "en";
       const vocabulary =

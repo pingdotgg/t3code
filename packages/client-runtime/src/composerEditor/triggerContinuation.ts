@@ -4,6 +4,7 @@ import {
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
+import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 import { composerModelMentionMatcher } from "../composerModelMentions.ts";
 
 export interface ComposerTriggerSnapshot {
@@ -139,6 +140,8 @@ export function settleComposerSearch<
     readonly path?: string;
     /** `searchText` from `rankComposerModelMentions`. */
     readonly modelSearchText?: string;
+    /** From `matchComposerThreadItems`. */
+    readonly matchedByTypo?: boolean;
   },
 >(input: {
   readonly trigger: ComposerTrigger | null;
@@ -147,15 +150,24 @@ export function settleComposerSearch<
   readonly isPending: boolean;
 }): { readonly trigger: ComposerTrigger | null; readonly items: T[] } {
   const { trigger, results } = input;
-  if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
+  if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
     const typed = foldName(text);
+    // File search ignores a leading "./", so its results match without it. A space right after it is prose.
+    const unprefixed = typed.replace(PATH_QUERY_PREFIX_PATTERN, "");
+    const pathQuery = /^\s/u.test(unprefixed) ? typed : unprefixed;
     const matchesModel = composerModelMentionMatcher(text);
     return (item: T) =>
       foldName(item.label).includes(typed) ||
-      (item.path !== undefined && foldName(item.path).includes(typed)) ||
+      (item.path !== undefined && foldName(item.path).includes(pathQuery)) ||
       (item.modelSearchText !== undefined && matchesModel(item.modelSearchText));
   };
+  if (!/\s/u.test(trigger.query)) {
+    // Threads are ranked apart from the other results, so a typo match has not yet given way to them.
+    if (!results.some((item) => item.matchedByTypo)) return { trigger, items: results };
+    const exact = results.filter((item) => !item.matchedByTypo);
+    return { trigger, items: exact.some(named(trigger.query)) ? exact : results };
+  }
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };
   const finished = finishedWords(trigger.query);
