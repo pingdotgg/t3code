@@ -1222,7 +1222,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (fallback === 0 && !/^uc?-?\d/.test(source.slice(i, i + 4))) flush();
       if (next === "\\" || next === "{" || next === "}") {
         i++;
-        emit(next);
+        emitByte(next.charCodeAt(0));
         continue;
       }
       if (next === "*") {
