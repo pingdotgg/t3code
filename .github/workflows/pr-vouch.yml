@@ -1,16 +1,8 @@
 name: PR Vouch
 
+# The fork runs this only when someone starts it (Actions → Run workflow): no automatic checks on pull requests.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
-  issue_comment:
-    types: [created]
-  push:
-    branches:
-      - main
-    paths:
-      - .github/VOUCHED.td
-      - .github/workflows/pr-vouch.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
