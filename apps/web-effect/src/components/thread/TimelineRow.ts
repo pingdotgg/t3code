@@ -139,7 +139,7 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
+import { snoozeRemainingLabel } from "@t3tools/client-runtime/state/thread-settled";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -5006,9 +5006,8 @@ function renderStatus(
   const snoozed = row.snoozedUntil !== null && Date.parse(row.snoozedUntil) > now;
   if (!snoozed && row.settledAt === null) return null;
   const label = snoozed
-    ? m(
-        msg`Snoozed, ${{ remaining: snoozeWakeLabel(row.snoozedUntil!, { now: new Date(now).toISOString() }, m) }} left`,
-      )
+    ? (snoozeRemainingLabel(row.snoozedUntil, { now: new Date(now).toISOString() }, m) ??
+      m(msg({ context: "thread status" })`Snoozed`))
     : row.settledAt
       ? m(msg`Settled ${{ time: formatRelativeTimeLabel(row.settledAt, m, now) }}`)
       : m(msg({ context: "thread status" })`Settled`);
