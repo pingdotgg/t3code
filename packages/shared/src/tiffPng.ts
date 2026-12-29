@@ -163,8 +163,8 @@ export async function tiffToPng(file: Uint8Array): Promise<Uint8Array<ArrayBuffe
   const color = photometric === 2;
   const palette = photometric === 3;
   check(depth === 8 || depth === 16);
-  for (let index = 1; index < samples; index++) check(tag(258, depth, index) === depth);
   check(photometric <= 3 && samples >= (color ? 3 : 1) && samples <= 4);
+  for (let index = 1; index < samples; index++) check(tag(258, depth, index) === depth);
   check(tag(284, 1) === 1 && tag(274, 1) === 1 && tag(339, 1) === 1);
   check(!palette || (depth === 8 && tags.has(320)));
   check(predictor === 1 || predictor === 2);
