@@ -73,3 +73,7 @@ export function routePresentation({ route }: { readonly route: { readonly name: 
 
 export const isPresentedRoute = (name: string) =>
   (routePresentation({ route: { name } }).presentation ?? "card") !== "card";
+
+/** A route drawn as a sheet over the screen below it, not a full-screen page. */
+export const isSheetRoute = (name: string | null) =>
+  name !== null && routePresentation({ route: { name } }).presentation === "formSheet";

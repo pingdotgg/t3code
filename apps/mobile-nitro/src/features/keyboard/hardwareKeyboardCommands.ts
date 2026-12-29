@@ -8,9 +8,11 @@ import {
 } from "./hardwareKeyboardCommands.logic.ts";
 
 export {
+  blockCopyThreadReferenceChord,
   dispatchHardwareKeyboardCommand,
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
+  isCopyThreadReferenceChordBlocked,
   nextEnvironmentId,
   subscribeToHardwareKeyboardCommandRegistrations,
   threadJumpHints,

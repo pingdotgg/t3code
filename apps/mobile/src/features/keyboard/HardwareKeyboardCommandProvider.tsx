@@ -29,6 +29,7 @@ import { CommandPalette } from "./CommandPalette";
 import {
   dispatchHardwareKeyboardCommand,
   getRegisteredHardwareKeyboardCommands,
+  isCopyThreadReferenceChordBlocked,
   parseActiveThreadPath,
   subscribeToHardwareKeyboardCommandRegistrations,
   type HardwareKeyboardCommand,
@@ -199,6 +200,14 @@ export function HardwareKeyboardCommandProvider({
     [messages, copyTarget, navigation, pathname, showCopyFeedback],
   );
 
+  const onKeyCommand = useCallback(
+    (command: HardwareKeyboardCommand) => {
+      if (command === "copyThreadReference" && isCopyThreadReferenceChordBlocked()) return;
+      onCommand(command);
+    },
+    [onCommand],
+  );
+
   const palette = useMemo(
     () =>
       paletteOpen ? (
@@ -209,7 +218,7 @@ export function HardwareKeyboardCommandProvider({
 
   return (
     <CommandPaletteContext value={palette}>
-      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
+      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onKeyCommand}>
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />

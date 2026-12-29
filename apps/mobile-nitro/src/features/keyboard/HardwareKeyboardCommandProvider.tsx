@@ -15,6 +15,7 @@ import {
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
+import { isSheetRoute } from "../../navigation/routePresentations.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -30,6 +31,7 @@ import {
   dispatchHardwareKeyboardCommand,
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
+  isCopyThreadReferenceChordBlocked,
   subscribeToHardwareKeyboardCommandRegistrations,
   threadJumpHints,
   type HardwareKeyboardCommand,
@@ -100,7 +102,10 @@ export function HardwareKeyboardCommandProvider() {
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
-      if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
+      // A sheet over the thread is a dialog: the chord must not copy the thread under it.
+      if (activeRoute.name !== "ThreadTerminal" && !isSheetRoute(activeRoute.name)) {
+        commands.add("copyThreadReference");
+      }
     }
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
@@ -174,6 +179,7 @@ export function HardwareKeyboardCommandProvider() {
 
   useEffect(() => {
     setHardwareKeyboardCommands(enabledCommands, (raw) => {
+      if (raw === "copyThreadReference" && isCopyThreadReferenceChordBlocked()) return;
       onCommand(raw as HardwareKeyboardCommand);
     });
   }, [enabledCommands, onCommand]);

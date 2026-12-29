@@ -59,6 +59,20 @@ export function registerHardwareKeyboardCommand(
   };
 }
 
+// Counted outside the command registry: the command palette runs the same command and must still copy.
+let copyThreadReferenceChordBlocks = 0;
+
+/** Whether a menu drawn in the app's own window is open, so the key chord must not copy the thread under it. */
+export const isCopyThreadReferenceChordBlocked = () => copyThreadReferenceChordBlocks > 0;
+
+/** Blocks the chord until the returned function runs. */
+export function blockCopyThreadReferenceChord(): () => void {
+  copyThreadReferenceChordBlocks += 1;
+  return () => {
+    copyThreadReferenceChordBlocks -= 1;
+  };
+}
+
 export function getRegisteredHardwareKeyboardCommands(): ReadonlySet<HardwareKeyboardCommand> {
   return new Set(handlers.keys());
 }

@@ -68,11 +68,21 @@ export function useHardwareKeyboardCommand(
   }, [command, handler, tabActive]);
 }
 
-const swallowCommand = () => true;
+// Counted outside the command registry: the command palette runs the same command and must still copy.
+let copyThreadReferenceChordBlocks = 0;
 
-/** Mounted while a menu drawn in the app's own window is open, so the chord does not copy the thread under it. */
+/** Whether a menu drawn in the app's own window is open, so the key chord must not copy the thread under it. */
+export const isCopyThreadReferenceChordBlocked = () => copyThreadReferenceChordBlocks > 0;
+
+/** Mounted while such a menu is open. */
 export function CopyThreadReferenceShortcutBlock() {
-  useHardwareKeyboardCommand("copyThreadReference", swallowCommand);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this open menu in the module-level chord block
+  useEffect(() => {
+    copyThreadReferenceChordBlocks += 1;
+    return () => {
+      copyThreadReferenceChordBlocks -= 1;
+    };
+  }, []);
   return null;
 }
 
