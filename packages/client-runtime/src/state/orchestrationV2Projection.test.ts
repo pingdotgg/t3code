@@ -1125,7 +1125,6 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
       updatedAt: now,
       mirrorUpdatedAt: later,
     });
-    expect(mid).not.toBeNull();
     expect(mid?.updatedAt).toEqual(later);
     expect(mid?.messages[0]).toMatchObject({ text: "Hello", streaming: true, updatedAt: now });
     expect(mid?.turnItems[0]).toMatchObject({
