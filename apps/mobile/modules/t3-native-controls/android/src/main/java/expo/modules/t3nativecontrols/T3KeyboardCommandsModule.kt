@@ -63,7 +63,7 @@ class T3KeyboardCommandsView(
     keyCapture = KeyCaptureCallback(current, ::handleKeyEvent).also { window.callback = it }
   }
 
-  private var handledKeyCode: Int? = null
+  private val handledKeyCodes = mutableSetOf<Int>()
 
   private fun handleKeyEvent(event: KeyEvent): Boolean {
     jumpModifier.onKeyEvent(event)
@@ -71,15 +71,12 @@ class T3KeyboardCommandsView(
   }
 
   // Whatever acts on a key's release, such as Expo's dev menu, must not see half a shortcut.
-  private fun endsHandledShortcut(event: KeyEvent): Boolean {
-    val ends = event.action == KeyEvent.ACTION_UP && event.keyCode == handledKeyCode
-    if (ends) handledKeyCode = null
-    return ends
-  }
+  private fun endsHandledShortcut(event: KeyEvent): Boolean =
+    event.action == KeyEvent.ACTION_UP && handledKeyCodes.remove(event.keyCode)
 
   private fun runCommand(event: KeyEvent): Boolean {
     val command = commandFor(event)?.takeIf { enabledCommands.contains(it) } ?: return false
-    handledKeyCode = event.keyCode
+    handledKeyCodes += event.keyCode
     onCommand(mapOf("command" to command))
     return true
   }
@@ -88,7 +85,10 @@ class T3KeyboardCommandsView(
     super.onWindowFocusChanged(hasWindowFocus)
     if (hasWindowFocus) installKeyCapture()
     // A release while another window has focus never arrives.
-    if (!hasWindowFocus) jumpModifier.release()
+    if (!hasWindowFocus) {
+      jumpModifier.release()
+      handledKeyCodes.clear()
+    }
   }
 
   private fun commandFor(event: KeyEvent): String? {

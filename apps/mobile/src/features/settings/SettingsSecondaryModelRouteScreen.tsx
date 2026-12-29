@@ -43,7 +43,9 @@ export function SettingsSecondaryModelRouteScreen({
     setPending(next);
     void writeSettings(resolveMobileSettingsTargets([target], null), [
       { environmentId, patch: { secondaryModelSelection: next } },
-    ]);
+    ]).then((saved) => {
+      if (!saved) setPending((current) => (current === next ? null : current));
+    });
   };
 
   return (
