@@ -172,6 +172,14 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     expect(yield* edit(`${build}, then ${tests}`)).toBe(`${build}, then ${tests}`);
     // The words are the agent's now, so the turn no longer passes for the person's.
     expect(yield* hasPersonBehind(threadId, queuedRunId)).toBe(false);
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("person-edit"),
+      threadId,
+      runId: queuedRunId,
+      text: `${build}, then ${tests}`,
+    });
+    expect(yield* hasPersonBehind(threadId, queuedRunId)).toBe(true);
     // An empty edit stays refused instead of sending the links alone.
     expect(yield* edit(" ")).toBe(`${build}, then ${tests}`);
     // Compaction runs only when the command is the whole text.

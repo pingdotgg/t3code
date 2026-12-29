@@ -174,7 +174,12 @@ export function BrowserEnvironmentsDialog({
         <BrowserEnvironmentsPopup
           browser={browser}
           environments={environments}
-          launchable={launchable && browser.source !== null}
+          // The page that pairs the others pairs this computer first, so it takes access here too.
+          launchable={
+            launchable &&
+            browser.source !== null &&
+            environments.some((environment) => environment.local && environment.blocked === null)
+          }
           busy={busy}
           setBusy={setBusy}
           onDone={() => onOpenChange(false)}
@@ -234,11 +239,7 @@ function BrowserEnvironmentsPopup({
   });
   const localRow = rows.find((row) => row.environment.local);
   const extra = rows.filter((row) => !row.environment.local && row.checked);
-  const canPair =
-    launchable &&
-    localRow !== undefined &&
-    localRow.environment.blocked === null &&
-    (localRow.checked || extra.length > 0);
+  const canPair = launchable && (localRow?.checked === true || extra.length > 0);
   const offersPair = launchable && rows.some((row) => row.pairable);
   const needle = query.trim().toLowerCase();
   const visible =

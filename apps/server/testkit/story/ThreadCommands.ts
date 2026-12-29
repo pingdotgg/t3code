@@ -399,6 +399,7 @@ export const Thread = {
       readonly text: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly rewrittenBy?: Orchestrator.QueuedRunEditCommand["rewrittenBy"];
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -417,6 +418,7 @@ export const Thread = {
         text: input.text,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+        ...(input.rewrittenBy === undefined ? {} : { rewrittenBy: input.rewrittenBy }),
       };
     }),
   }),

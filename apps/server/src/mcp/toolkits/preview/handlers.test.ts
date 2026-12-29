@@ -426,6 +426,44 @@ it.effect(
     }).pipe(withThreadRun({})),
 );
 
+it.effect("a turn that waited for Safari is judged again before it gets the browser", () => {
+  const shell: { runtimeMode: RuntimeMode; activeRunId?: null } = { runtimeMode: "full-access" };
+  return Effect.gen(function* () {
+    const options = externalBrowser("Safari on mac", "Safari", true);
+    const openAfterWait = Effect.fnUntraced(function* (meanwhile: () => void) {
+      yield* connectThenClose("safari-mac", options);
+      const waiting = yield* Effect.forkChild(
+        callTool("preview_open", { url: "https://example.com", browserHostId: "safari-mac" }).pipe(
+          Effect.result,
+        ),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("30 seconds");
+      meanwhile();
+      const session = yield* Scope.make();
+      const requests = yield* connectRecordingHost("safari-mac", options).pipe(
+        Scope.provide(session),
+      );
+      const result = yield* Fiber.join(waiting);
+      yield* Scope.close(session, Exit.void);
+      return { result, requests };
+    });
+
+    const lowered = yield* openAfterWait(() => {
+      shell.runtimeMode = "approval-required";
+    });
+    expect(lowered.requests.map((request) => request.autoAllowOrigins)).toEqual([false]);
+    const ended = yield* openAfterWait(() => {
+      shell.activeRunId = null;
+    });
+    expect(ended.result).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "capability_denied" },
+    });
+    expect(ended.requests).toEqual([]);
+  }).pipe(withThreadRun({ shell }));
+});
+
 it.effect.each([
   {
     caller: "a person in an approval-required thread",

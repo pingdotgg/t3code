@@ -34,17 +34,22 @@ const layerThreads = (
       }
     >
   >,
+  onRead: () => void = () => {},
 ) =>
   threadsLayer({
     getThreadShell: (threadId) =>
-      Effect.succeed(
-        threads[threadId] === undefined
-          ? null
-          : { ...liveThreadShell(threadId), ...threads[threadId].shell },
+      Effect.sync(onRead).pipe(
+        Effect.as(
+          threads[threadId] === undefined
+            ? null
+            : { ...liveThreadShell(threadId), ...threads[threadId].shell },
+        ),
       ),
     getThreadRecords: (threadId, _fields, filter) => {
+      onRead();
       const runs = threads[threadId]!.runs.map((run, index) => ({
         ...run,
+        threadId,
         id: runId(threadId, index + 1),
         ordinal: index + 1,
         startedAt: time(run.start),
@@ -220,3 +225,68 @@ it.effect.each([
     expect(yield* hasPersonBehind(child, runId(child, threads.child.runs.length))).toBe(expected);
   }).pipe(Effect.provide(layerThreads(threads as never))),
 );
+
+const range = (count: number) => Array.from({ length: count }, (_, index) => index);
+const chain = Object.fromEntries(
+  range(8).map((level) => [
+    level === 0 ? "child" : `level-${level}`,
+    {
+      runs: [
+        {
+          start: 100 - level * 10,
+          said:
+            level === 7
+              ? [{ at: 0 }]
+              : range(10).map((index) => ({
+                  at: 100 - level * 10 + index / 10,
+                  ...agent(`level-${level + 1}`),
+                })),
+        },
+      ],
+    },
+  ]),
+);
+
+it.effect.each([
+  { turn: "the user's own", threads: { child: chat }, expected: true, most: 3 },
+  {
+    turn: "one of two agents that exchanged 50 messages",
+    threads: {
+      child: {
+        runs: [{ start: 2, said: range(25).map((i) => ({ at: 2 + i * 2, ...agent("p") })) }],
+      },
+      p: {
+        runs: [
+          {
+            start: 1,
+            said: [{ at: 1 }, ...range(25).map((i) => ({ at: 3 + i * 2, ...agent("child") }))],
+          },
+        ],
+      },
+    },
+    expected: true,
+    most: 7,
+  },
+  { turn: "one eight threads deep", threads: chain, expected: true, most: 25 },
+  {
+    turn: "one that leads back through hundreds of notifications",
+    threads: {
+      child: {
+        runs: [
+          ...chat.runs,
+          ...range(500).map((i) => ({ start: i + 2, said: [{ at: i + 2, ...notice }] })),
+        ],
+      },
+    },
+    expected: false,
+    most: 201,
+  },
+])("reads little to judge $turn turn", ({ threads, expected, most }) => {
+  let reads = 0;
+  return Effect.gen(function* () {
+    const child = ThreadId.make("child");
+    const { runs } = (threads as Readonly<Record<string, typeof chat>>).child!;
+    expect(yield* hasPersonBehind(child, runId(child, runs.length))).toBe(expected);
+    expect(reads).toBeLessThanOrEqual(most);
+  }).pipe(Effect.provide(layerThreads(threads as never, () => (reads += 1))));
+});
