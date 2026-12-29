@@ -62,7 +62,11 @@ const fakePool = (
     /** What `GET /v1/status` answers; no enrolled phones by default. */
     readonly status?: unknown;
     /** What `GET /v1/leases/<id>` answers; the `GET /v1/leases` list carries no `udid`. */
-    readonly leases?: ReadonlyArray<{ readonly id: string; readonly udid: string }>;
+    readonly leases?: ReadonlyArray<{
+      readonly id: string;
+      readonly udid: string;
+      readonly address?: string;
+    }>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -620,5 +624,29 @@ describe("Simlock device host", () => {
         ),
       ),
     ),
+  );
+
+  it.effect("tells a leased emulator from another one with the same adb serial", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool({
+        leases: [{ id: "lease-1", udid: "copy-1", address: "emulator-5554" }],
+      });
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const { devices } = yield* host.ensureReady(() => Effect.void);
+      const emulator = (name: string, id = "emulator-5554"): DeviceHost.HostDevice => ({
+        id,
+        name,
+        platform: "android",
+        version: "Android 16",
+        booted: true,
+        physical: false,
+      });
+      yield* devices.boot({ ...emulator("Pixel 9", "simlock:android:Pixel 9"), booted: false });
+      yield* devices.list;
+
+      expect(host.managesDevice?.(emulator("simlock"))).toBe(true);
+      expect(host.managesDevice?.(emulator("Pixel_9_API_36"))).toBe(false);
+      expect(host.managesDevice?.(emulator("simlock", "emulator-5556"))).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

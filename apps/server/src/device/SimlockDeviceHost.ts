@@ -93,6 +93,12 @@ const LEASABLE_PHONE_STATES = new Set(["ready", "leased", "reclaiming"]);
 const decodeSessionRecord = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ leaseId: Schema.String })),
 );
+const decodeLeasedDevice = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    lease: Schema.Struct({ udid: Schema.String, address: Schema.optional(Schema.String) }),
+  }),
+);
+const SIMLOCK_AVD_NAME = "simlock";
 const CliFailure = Schema.Struct({
   error: Schema.Struct({
     message: Schema.String,
@@ -134,6 +140,8 @@ interface Lease {
   readonly installDirectory: string;
   /** The token the lease was opened with; ending it must not depend on reading the secret again. */
   readonly token: string;
+  /** The device under the lease as its worker knows it; unset until the gateway answers. */
+  readonly leased?: { readonly udid: string; readonly address?: string | undefined };
 }
 
 // An enrolled phone's id carries its OS version: two phones of one model can run different ones.
@@ -482,6 +490,44 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     ),
   );
 
+  /** Reads each lease's device once; a failed read is tried again by the next listing. */
+  const identifyLeases = Effect.suspend(() =>
+    Effect.forEach(
+      [...leases.values()].filter((lease) => lease.leased === undefined),
+      (lease) =>
+        request(lease.token, "GET", `/v1/leases/${encodeURIComponent(lease.leaseId)}`).pipe(
+          Effect.flatMap(decodeLeasedDevice),
+          Effect.tap((response) =>
+            Effect.sync(() => {
+              if (leases.get(lease.leaseId) === lease)
+                leases.set(lease.leaseId, { ...lease, leased: response.lease });
+            }),
+          ),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not identify Simlock lease", {
+              leaseId: lease.leaseId,
+              cause,
+            }),
+          ),
+          Effect.ignore,
+        ),
+      { discard: true, concurrency: 4 },
+    ),
+  );
+
+  // Adb serials repeat across machines, so one counts only on an AVD with Simlock's name:
+  // "simlock", or the device id for those made by older versions.
+  const managesDevice = (device: DeviceHost.HostDevice) =>
+    [...leases.values()].some(
+      ({ platform, leased }) =>
+        leased !== undefined &&
+        platform === device.platform &&
+        (device.id === leased.udid ||
+          (platform === "android" &&
+            device.id === leased.address &&
+            (device.name === SIMLOCK_AVD_NAME || device.name === leased.udid))),
+    );
+
   const forget = (lease: Lease) =>
     Effect.suspend(() => {
       leases.delete(lease.leaseId);
@@ -662,9 +708,9 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   );
 
   const devices: DeviceHost.DeviceOperations = {
-    list: loadCatalog.pipe(
+    list: Effect.all([loadCatalog, identifyLeases], { concurrency: "unbounded" }).pipe(
       Effect.mapError(operationError("list")),
-      Effect.map((available) => ({
+      Effect.map(([available]) => ({
         devices: [
           ...available,
           ...[...leases.values()].map((lease): DeviceHost.HostDevice => ({
@@ -800,6 +846,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     id: hostId,
     label: config.label,
     summary,
+    managesDevice,
     platformAvailability,
     ensureReady,
     ensureAgentReady: Effect.fn("SimlockDeviceHost.ensureAgentReady")(function* (onPhase) {

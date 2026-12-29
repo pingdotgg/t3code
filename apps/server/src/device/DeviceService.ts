@@ -739,7 +739,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   ? device
                   : { ...device, booted };
               }),
-          ],
+          ].filter(
+            (device) =>
+              ![...hosts.values()].some(
+                (other) => other.id !== device.hostId && other.managesDevice?.(device),
+              ),
+          ),
           // A host that ends devices itself (Expo stops sessions at their limits)
           // leaves sessions on devices it no longer lists with nothing to stream.
           // Other hosts can miss a device for one listing, so theirs stay.

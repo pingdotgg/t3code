@@ -200,6 +200,8 @@ export class DeviceHost extends Context.Service<
     readonly label: string;
     readonly summary: Effect.Effect<DeviceHostSummary>;
     readonly inspect?: Effect.Effect<DeviceHostSummary, DeviceHostError>;
+    /** Whether a device another host discovered is one this host holds, and so lists itself. */
+    readonly managesDevice?: (device: HostDevice) => boolean;
     readonly platformAvailability: (
       platform: DevicePlatform,
     ) => Effect.Effect<DevicePlatformAvailability>;
