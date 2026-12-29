@@ -174,6 +174,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   /** Whether a client has the thread open; its streams rank first. */
   isViewed: (threadId: string) => boolean = () => false,
   gatherMillis = 0,
+  whenViewed: (threadId: string) => Effect.Effect<void> = () => Effect.never,
 ) {
   const wake = yield* Queue.sliding<void>(1);
   const backlog = yield* Semaphore.make(MAX_QUEUED);
@@ -341,13 +342,28 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         pending.size >= MAX_EVENTS ||
         stream.finishing ||
         stream.priority === undefined ||
-        isViewed(stream.priority.threadId)
+        isViewed(stream.priority.threadId) ||
+        // A provider stream also carries the threads of its own subagents.
+        stream.jobs.some((job) => isViewed(job.threadId))
       )
         return 0;
       due = Math.min(due, oldest.queuedAt + gatherMillis);
     }
     return due;
   };
+  const someoneOpens = Effect.suspend(() =>
+    Effect.raceAllFirst(
+      Array.from(
+        new Set(
+          Array.from(pending).flatMap((job) => [
+            job.threadId,
+            job.stream.priority?.threadId ?? job.threadId,
+          ]),
+        ),
+        whenViewed,
+      ),
+    ),
+  );
   // Commits a prefix of `units` in one transaction and returns how many it took.
   const commitPrefix = (units: ReadonlyArray<Unit>, reason: Batch["reason"]) =>
     Effect.uninterruptibleMask((restore) =>
@@ -430,7 +446,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         if (gatherMillis > 0) {
           const wait = dueAt() - now;
           if (wait > 0 && wait !== Infinity)
-            return yield* Queue.take(wake).pipe(Effect.timeoutOption(wait));
+            return yield* Queue.take(wake).pipe(
+              Effect.raceFirst(someoneOpens),
+              Effect.timeoutOption(wait),
+            );
         }
         const batch = nextBatch(now);
         if (batch === undefined) return yield* Queue.take(wake);

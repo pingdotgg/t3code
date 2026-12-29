@@ -2573,7 +2573,10 @@ export const layer: Layer.Layer<
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order. With nobody
               // watching the thread, they join the shared commit, which keeps that order too.
-              const watched = viewers.isViewed(input.run.threadId);
+              const watched =
+                viewers.isViewed(input.run.threadId) ||
+                (event.type === "node.updated" && viewers.isViewed(event.node.threadId)) ||
+                (event.type === "turn_item.updated" && viewers.isViewed(event.turnItem.threadId));
               if (watched && event.type === "node.updated" && event.node.kind === "tool_call")
                 return false;
               if (event.type === "turn_item.updated") {

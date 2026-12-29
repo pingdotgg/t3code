@@ -56,6 +56,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   beforeCommit: Effect.Effect<void> = Effect.void,
   isViewed?: (threadId: string) => boolean,
   gatherMillis?: number,
+  whenViewed?: (threadId: string) => Effect.Effect<void>,
 ) {
   const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
   let current: ProviderAdapter.ProviderAdapterEvent[] = [];
@@ -71,6 +72,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
     undefined,
     isViewed,
     gatherMillis,
+    whenViewed,
   );
   const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
@@ -703,7 +705,14 @@ it.effect(
   "snapshots nobody watches wait for others, and an event that writes later lets them",
   () =>
     Effect.gen(function* () {
-      const recorder = yield* recordBatches(undefined, (threadId) => threadId === "focused", 250);
+      const open = new Set(["focused"]);
+      const opened = yield* Deferred.make<void>();
+      const recorder = yield* recordBatches(
+        undefined,
+        (threadId) => open.has(threadId),
+        250,
+        (threadId) => (threadId === "child" ? Deferred.await(opened) : Effect.never),
+      );
       const start = Effect.fnUntraced(function* (threadId: string, waitsElsewhere: boolean) {
         const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* recorder
@@ -737,5 +746,14 @@ it.effect(
       const focused = yield* start("focused", false);
       yield* focused(c!);
       assert.deepEqual(yield* Queue.takeAll(recorder.output), [[c!]]);
+      // Opening the thread of a subagent brings what its parent's stream still holds.
+      const child = snapshot("child", "child", "child");
+      yield* other(child);
+      yield* TestClock.adjust(100);
+      assert.deepEqual(yield* Queue.clear(recorder.output), []);
+      open.add("child");
+      yield* Deferred.succeed(opened, undefined);
+      yield* TestClock.adjust(0);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[child]]);
     }),
 );
