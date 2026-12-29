@@ -10846,6 +10846,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+      "lists and commits the other files when folders hold a file named NUL",
+      () =>
+        Effect.gen(function* () {
+          const root = yield* makeTmpDir();
+          yield* initRepoWithCommit(root);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const cwd = path.join(root, "packages", "app");
+          yield* writeTextFile(root, "packages/lib/ignored.ts", "tracked\n");
+          yield* git(root, ["add", "."]);
+          yield* git(root, ["commit", "-m", "Add a file that is ignored later"]);
+          yield* writeTextFile(root, ".git/info/exclude", "ignored.ts\n");
+          yield* fileSystem.remove(path.join(root, "packages/lib/ignored.ts"));
+          yield* writeTextFile(root, "README.md", "changed\n");
+          yield* writeTextFile(root, "packages/app/a.ts", "a\n");
+          yield* writeTextFile(root, "packages/lib/b.ts", "b\n");
+          for (const stray of ["NUL", "packages/lib/nul"]) {
+            // Only the extended path reaches a file with a device's name.
+            const file = `\\\\?\\${path.join(root, stray)}`;
+            yield* Effect.acquireRelease(fileSystem.writeFileString(file, "stray output\n"), () =>
+              fileSystem.remove(file).pipe(Effect.orDie),
+            );
+          }
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+          assert.isFalse(preview.sources[0]?.truncated);
+          assert.deepEqual(
+            preview.sources[0]?.files?.map((file) => file.path),
+            ["README.md", "packages/app/a.ts", "packages/lib/b.ts", "packages/lib/ignored.ts"],
+          );
+
+          const committed = git(root, ["show", "--pretty=", "--name-only", "HEAD"]);
+          yield* driver.commit(cwd, "Add packages", "", {
+            stage: { filePaths: ["packages/app/", "packages/lib/", "NUL"] },
+          });
+          assert.equal(
+            yield* committed,
+            "packages/app/a.ts\npackages/lib/b.ts\npackages/lib/ignored.ts",
+          );
+          yield* writeTextFile(root, "packages/lib/c.ts", "c\n");
+          yield* driver.commit(cwd, "Add the rest", "", { stage: {} });
+          assert.equal(yield* committed, "README.md\npackages/lib/c.ts");
+          assert.equal(yield* git(root, ["status", "--porcelain"]), "?? NUL\n?? packages/lib/nul");
+        }),
+    );
+
     it.effect.each(["root", "aliased-nested"] as const)(
       "prepares selected files without staging and commits only those files from %s",
       (location) =>
