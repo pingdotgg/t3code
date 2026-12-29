@@ -1493,8 +1493,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const changeRoomOptions = useStableCallback((options: ModelSelection["options"]) => {
     if (!roomMember || !roomMembers || !supportsMultipleModels) return;
-    handleMultipleModelSelectionsChangeStable(
-      updateTeamMemberOptions(roomMembers, roomMember, options),
+    handleMultipleModelSelectionsChangeStable((current) =>
+      current ? updateTeamMemberOptions(current, roomMember, options) : current,
     );
   });
   const selectedModelForPicker = selectedModel;

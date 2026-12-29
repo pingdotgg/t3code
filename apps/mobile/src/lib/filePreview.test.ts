@@ -10,9 +10,7 @@ import {
 } from "../features/threads/ThreadMarkdownVideo";
 import { AudioFilePreview } from "../features/files/AudioFilePreview";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
-import * as DateTime from "effect/DateTime";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -222,10 +220,7 @@ vi.mock("../state/presentation", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("../state/use-atom-command", () => ({}));
-vi.mock("../state/v2-item-support", () => ({ useV2ItemSupport: () => ({}) }));
-vi.mock("../features/threads/useForkFromRun", () => ({
-  useForkFromRun: () => ({ busy: false, fork: vi.fn() }),
-}));
+vi.mock("../state/v2-item-support", () => ({}));
 vi.mock("../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: {
     markdown: string;
@@ -645,42 +640,6 @@ describe("ThreadFeed previews", () => {
                 message: {
                   id: messageId,
                   role: "assistant",
-                  projectedItem: {
-                    position: 0,
-                    visibility: "local",
-                    sourceThreadId: threadId,
-                    sourceItemId: TurnItemId.make("reply"),
-                    item: {
-                      id: TurnItemId.make("reply"),
-                      type: "assistant_message",
-                      threadId,
-                      messageId,
-                      text: "Reply",
-                      streaming: false,
-                      attachments: [],
-                      runId: null,
-                      nodeId: null,
-                      providerThreadId: null,
-                      providerTurnId: null,
-                      nativeItemRef: null,
-                      parentItemId: null,
-                      ordinal: 0,
-                      status: "completed",
-                      title: null,
-                      startedAt: null,
-                      completedAt: null,
-                      updatedAt: DateTime.makeUnsafe(timestamp),
-                      teamPeer: {
-                        modelSelection: {
-                          model: "same-model",
-                          instanceId: ProviderInstanceId.make("account-b"),
-                        },
-                        role: "reviewer",
-                        round: 2,
-                        childThreadId: ThreadId.make("peer"),
-                      },
-                    },
-                  },
                   text: "![Red](./red.png)\n\n![Blue](./blue.png)",
                   attachments: [],
                   createdAt: timestamp,
@@ -708,7 +667,6 @@ describe("ThreadFeed previews", () => {
           }),
         ),
       );
-      expect(container.textContent).toContain("same-model · account-b · Reviewer");
       await act(async () =>
         container.querySelector<HTMLButtonElement>(`[aria-label="Red"]`)!.click(),
       );

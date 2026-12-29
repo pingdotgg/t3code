@@ -15255,7 +15255,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_threads t
             WHERE deleted_at IS NULL
               AND archived_at IS NULL
-              AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+              AND ${indexedField("$.lineage.relationshipToParent")} IN ('subagent', 'peer')
             ORDER BY updated_at
           )
         `;

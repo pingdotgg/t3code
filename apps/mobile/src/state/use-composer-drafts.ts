@@ -1,3 +1,4 @@
+import { RoomSettings } from "@t3tools/client-runtime/state/team-roster";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -540,6 +541,7 @@ export interface ComposerDraft {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
+  readonly room?: RoomSettings | undefined;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
@@ -585,6 +587,7 @@ export interface ComposerDraftWorkspaceSelection {
 
 export type ComposerDraftSettingsUpdate = Pick<
   ComposerDraft,
+  | "room"
   | "modelSelection"
   | "runtimeMode"
   | "interactionMode"
@@ -622,6 +625,7 @@ const ComposerDraftSchema = Schema.Struct({
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
+  room: Schema.optional(RoomSettings),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
@@ -855,6 +859,7 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
   return (
     draft.text.length === 0 &&
     draft.attachments.length === 0 &&
+    draft.room === undefined &&
     draft.modelSelection === undefined &&
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
@@ -2055,6 +2060,7 @@ export function clearComposerDraftContentState(
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,
+    room,
     workspaceSelection,
     project: _project,
     group: _group,
@@ -2062,6 +2068,7 @@ export function clearComposerDraftContentState(
   } = existing;
   const draft = {
     ...retained,
+    ...(options?.clearModelSelection || room === undefined ? {} : { room }),
     ...(options?.clearModelSelection || modelSelection === undefined ? {} : { modelSelection }),
     ...(options?.clearWorkspaceSelection || workspaceSelection === undefined
       ? {}
@@ -2219,6 +2226,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.attachments === b.attachments &&
     a.context === b.context &&
     a.importedShareIds === b.importedShareIds &&
+    a.room === b.room &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
@@ -2249,6 +2257,7 @@ export function undoComposerDraftMergeState(
   );
   const undoSetting = <
     K extends
+      | "room"
       | "modelSelection"
       | "runtimeMode"
       | "interactionMode"
@@ -2270,6 +2279,7 @@ export function undoComposerDraftMergeState(
     attachments: existing.attachments.filter(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),
+    room: undoSetting("room"),
     modelSelection: undoSetting("modelSelection"),
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),

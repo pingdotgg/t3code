@@ -439,11 +439,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           }
         : {})}
       {...(props.multiModelMode !== undefined ? { multiModelMode: props.multiModelMode } : {})}
-      {...(props.onMultiModelModeChange
+      {...(!props.disabled && props.onMultiModelModeChange
         ? { onMultiModelModeChange: props.onMultiModelModeChange }
         : {})}
       {...(props.teamMaxTurns !== undefined ? { teamMaxTurns: props.teamMaxTurns } : {})}
-      {...(props.onTeamMaxTurnsChange ? { onTeamMaxTurnsChange: props.onTeamMaxTurnsChange } : {})}
+      {...(!props.disabled && props.onTeamMaxTurnsChange
+        ? { onTeamMaxTurnsChange: props.onTeamMaxTurnsChange }
+        : {})}
       {...(props.teamDisabledReason !== undefined
         ? { teamDisabledReason: props.teamDisabledReason }
         : {})}

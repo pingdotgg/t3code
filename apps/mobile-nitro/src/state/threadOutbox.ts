@@ -1,3 +1,4 @@
+import { RoomSettings, roomUnavailable } from "@t3tools/client-runtime/state/team-roster";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -67,6 +68,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 const OUTBOX_FILE = "thread-outbox.json";
 
 const QueuedNewChat = Schema.Struct({
+  room: Schema.optionalKey(RoomSettings),
   environmentId: EnvironmentId,
   pairingId: Schema.optional(Schema.String),
   threadId: ThreadId,
@@ -379,6 +381,18 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
+    if (chat.room) {
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(chat.environmentId));
+      if (!config) {
+        scheduleRetry(chat);
+        return;
+      }
+      const unavailable = roomUnavailable(chat.room, config.environment.capabilities, mNow);
+      if (unavailable) {
+        await fail(chat, unavailable);
+        return;
+      }
+    }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
@@ -411,6 +425,7 @@ async function deliver(chat: QueuedNewChat) {
           interactionMode: chat.interactionMode,
           bootstrap: {
             createThread: {
+              ...chat.room,
               projectId: chat.projectId,
               title: chat.title,
               modelSelection: chat.modelSelection,

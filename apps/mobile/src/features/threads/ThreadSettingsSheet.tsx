@@ -1,3 +1,15 @@
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import {
+  roomSummary,
+  roomFromThread,
+  roomActions,
+  toggleRoomMember,
+  teamModelKey,
+  type RoomSettings,
+} from "@t3tools/client-runtime/state/team-roster";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { threadEnvironment } from "../../state/threads";
+import { readEnvironmentScope } from "../../state/session";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -297,6 +309,8 @@ function SwitchRow(props: {
 }
 
 type ThreadSettingsSessionProps = {
+  readonly room?: RoomSettings | undefined;
+  readonly onSaveRoom?: ((room: RoomSettings | undefined) => Promise<boolean>) | undefined;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly cwd: string | null;
@@ -335,6 +349,7 @@ export type ExistingThreadSettingsRouteParams = {
 };
 
 type ThreadSettingsSessionValue = {
+  readonly roomBar: ReactNode;
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -386,9 +401,62 @@ function ThreadSettingsSessionProvider(
   const pendingFavorites = useRef(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
   );
+  const [editing, setEditing] = useState<RoomSettings>();
+  const [saving, setSaving] = useState(false);
+  const roomAllowed =
+    props.onSaveRoom && config?.environment.capabilities.threadTeams && props.selectedModel;
+  const room = roomAllowed ? (editing ?? props.room) : undefined;
+  const actions =
+    roomAllowed && props.selectedModel
+      ? roomActions({
+          saved: props.room,
+          editing,
+          primary: props.selectedModel,
+          turns: config?.environment.capabilities.threadTeamTurns === true,
+          edit: setEditing,
+          m: messages,
+          apply: async (next) => {
+            if (saving || !props.onSaveRoom) return;
+            setSaving(true);
+            const saved = await props.onSaveRoom(next).finally(() => setSaving(false));
+            if (saved) props.onClose();
+          },
+        })
+      : [];
+  const roomBar = actions.length ? (
+    <View className="px-3">
+      <View className="flex-row flex-wrap items-center gap-x-3">
+        {actions.map((action) => (
+          <Pressable
+            key={action.label}
+            disabled={saving}
+            accessibilityRole="button"
+            accessibilityState={{ selected: action.active }}
+            className="min-h-11 justify-center"
+            onPress={action.press}
+          >
+            <Text
+              className={
+                action.active ? "font-t3-semibold text-foreground" : "text-foreground-muted"
+              }
+            >
+              {action.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      {room ? (
+        <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+          {roomSummary(room, messages)}
+        </Text>
+      ) : null}
+    </View>
+  ) : null;
   const isApplied = (option: ModelOption) =>
-    option.selection.instanceId === props.selectedModel?.instanceId &&
-    option.selection.model === props.selectedModel.model;
+    room
+      ? room.teamMembers.some((member) => teamModelKey(member) === teamModelKey(option.selection))
+      : option.selection.instanceId === props.selectedModel?.instanceId &&
+        option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
   const { offersProvider } = props;
@@ -577,6 +645,14 @@ function ThreadSettingsSessionProvider(
   };
 
   const pressModel = (option: ModelOption) => {
+    if (saving) return;
+    if (room) {
+      if (isApplied(option) || canCommitPendingModel(option, props.providerGroups))
+        setEditing(
+          toggleRoomMember(room, props.restoreSelection?.(option.selection) ?? option.selection),
+        );
+      return;
+    }
     const selection = pendingModelAfterPress({
       pressed: option,
       pressedIsApplied: isApplied(option),
@@ -634,6 +710,7 @@ function ThreadSettingsSessionProvider(
         props.onClose();
       },
     },
+    roomBar,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -1348,6 +1425,7 @@ function ThreadSettingsModelsScreen() {
         hideBottomBorder
       />
       <ScreenContent surface="screen" avoidsKeyboard>
+        {session.roomBar}
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
@@ -1393,6 +1471,7 @@ export function ExistingThreadSettingsRouteScreen({
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
+  const setTeam = useAtomCommand(threadEnvironment.setTeam, "set room");
   const prompt = useComposerDraft(draftKey).text;
 
   if (!selectedThread) {
@@ -1421,7 +1500,22 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
-      key={draftKey}
+      key={draftKey + JSON.stringify(roomFromThread(structure?.projection.thread))}
+      room={roomFromThread(structure?.projection.thread)}
+      onSaveRoom={
+        structure &&
+        !queuedRunEdit &&
+        !threadRuntimeIsActive(selectedThread.runtime) &&
+        readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+          ? async (next) =>
+              (
+                await setTeam({
+                  environmentId: selectedThread.environmentId,
+                  input: { threadId: route.params.threadId, ...(next ?? { teamMembers: [] }) },
+                })
+              )._tag === "Success"
+          : undefined
+      }
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
@@ -1457,6 +1551,11 @@ export function NewTaskThreadSettingsRouteScreen() {
 
   return (
     <ThreadSettingsPickerScreen
+      room={flow.room}
+      onSaveRoom={async (next) => {
+        flow.setRoom(next);
+        return true;
+      }}
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}

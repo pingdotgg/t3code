@@ -41,6 +41,9 @@ import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   ThreadGroup,
+  MAX_TEAM_MEMBERS,
+  OrchestrationV2TeamMode,
+  OrchestrationV2TeamMaxTurns,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
@@ -361,7 +364,22 @@ export const OrchestratorMcpTaskCancelResult = Schema.Struct({
 });
 export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelResult.Type;
 
+export const OrchestratorMcpRoomFields = {
+  teamMembers: Schema.optional(
+    Schema.Array(OrchestratorMcpModelSelection)
+      .check(Schema.isMinLength(2), Schema.isMaxLength(MAX_TEAM_MEMBERS))
+      .annotate({ description: "Distinct room models. In turns mode the first is the driver." }),
+  ),
+  teamMode: Schema.optional(OrchestrationV2TeamMode),
+  teamMaxTurns: Schema.optional(
+    OrchestrationV2TeamMaxTurns.annotate({
+      description: "Turns only: 2–20 steps, default 8; 0 for unlimited.",
+    }),
+  ),
+} as const;
+
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
+  ...OrchestratorMcpRoomFields,
   prompt: Schema.optional(OrchestratorMcpPrompt),
   title: Schema.optional(OrchestratorMcpTitle),
   target: Schema.optional(OrchestratorMcpTarget),

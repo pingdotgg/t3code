@@ -1,12 +1,123 @@
+import * as Schema from "effect/Schema";
+import { msg, type M } from "gt-i18n";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   MAX_TEAM_MEMBERS,
-  type OrchestrationV2TeamMode,
+  DEFAULT_TURNS_MAX_STEPS,
+  UNLIMITED_TURNS,
+  OrchestrationV2TeamMembers,
+  OrchestrationV2TeamMaxTurns,
+  type OrchestrationV2TurnItemStatus,
+  OrchestrationV2TeamMode,
   type OrchestrationV2TeamPeerSpeaker,
   type OrchestrationV2TeamPeerBinding,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+
+export const RoomSettings = Schema.Struct({
+  teamMembers: OrchestrationV2TeamMembers,
+  teamMode: OrchestrationV2TeamMode,
+  teamMaxTurns: OrchestrationV2TeamMaxTurns,
+});
+export type RoomSettings = typeof RoomSettings.Type;
+export function roomFromThread(
+  thread:
+    | Pick<OrchestrationV2ThreadShell, "teamMembers" | "teamMode" | "teamMaxTurns">
+    | null
+    | undefined,
+): RoomSettings | undefined {
+  return thread?.teamMembers && thread.teamMembers.length >= 2
+    ? {
+        teamMembers: thread.teamMembers,
+        teamMode: thread.teamMode ?? "team",
+        teamMaxTurns: thread.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS,
+      }
+    : undefined;
+}
+export function roomSummary(room: RoomSettings, m: M) {
+  const members = room.teamMembers.map(({ model, instanceId }, index) =>
+    [
+      room.teamMode === "turns" && index === 0 ? m(msg("Driver")) + ":" : "",
+      model,
+      "(" + instanceId + ")",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+  return room.teamMembers.length + "/" + MAX_TEAM_MEMBERS + " · " + members.join(" · ");
+}
+export function roomUnavailable(
+  room: RoomSettings,
+  capabilities: {
+    readonly threadTeams?: boolean | undefined;
+    readonly threadTeamTurns?: boolean | undefined;
+  },
+  m: M,
+) {
+  if (!capabilities.threadTeams || (room.teamMode === "turns" && !capabilities.threadTeamTurns))
+    return m(msg("Update this server to collaborate with a team of models."));
+  return null;
+}
+export function toggleRoomMember(room: RoomSettings, pick: ModelSelection): RoomSettings {
+  const remaining = room.teamMembers.filter(
+    (member) => teamModelKey(member) !== teamModelKey(pick),
+  );
+  if (remaining.length === room.teamMembers.length && remaining.length < MAX_TEAM_MEMBERS)
+    remaining.push(pick);
+  return { ...room, teamMembers: remaining };
+}
+/** Rendered with each native picker's own primitives. Edits stay local until Apply. */
+export function roomActions(input: {
+  saved: RoomSettings | undefined;
+  editing: RoomSettings | undefined;
+  primary: ModelSelection;
+  turns: boolean;
+  edit: (room: RoomSettings) => void;
+  apply: (room: RoomSettings | undefined) => void;
+  m: M;
+}) {
+  const { saved, editing, primary, turns, edit, apply, m } = input;
+  const room = editing ?? saved;
+  const mode = (teamMode: OrchestrationV2TeamMode) =>
+    edit({
+      teamMembers: room?.teamMembers ?? [primary],
+      teamMode,
+      teamMaxTurns: room?.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS,
+    });
+  const actions = [
+    { label: m(msg("Team")), active: room?.teamMode === "team", press: () => mode("team") },
+  ];
+  if (turns)
+    actions.push({
+      label: m(msg("Turns")),
+      active: room?.teamMode === "turns",
+      press: () => mode("turns"),
+    });
+  if (room?.teamMode === "turns" && turns) {
+    if (room.teamMembers.length > 1)
+      actions.push({
+        label: m(msg("Switch driver")),
+        active: false,
+        press: () =>
+          edit({ ...room, teamMembers: [...room.teamMembers.slice(1), room.teamMembers[0]!] }),
+      });
+    const limits = [4, 6, 8, 12, 16];
+    actions.push({
+      label: m(msg("Max turns")) + " " + (room.teamMaxTurns || "∞"),
+      active: false,
+      press: () =>
+        edit({
+          ...room,
+          teamMaxTurns: limits.find((limit) => limit > room.teamMaxTurns) ?? UNLIMITED_TURNS,
+        }),
+    });
+  }
+  if (saved) actions.push({ label: m(msg("Solo")), active: false, press: () => apply(undefined) });
+  if (editing && editing.teamMembers.length >= 2 && (editing.teamMode === "team" || turns))
+    actions.push({ label: m(msg("Apply")), active: true, press: () => apply(editing) });
+  return actions;
+}
 
 export function teamSpeakerLabel(
   peer: OrchestrationV2TeamPeerSpeaker,
@@ -14,6 +125,34 @@ export function teamSpeakerLabel(
 ) {
   const { model, instanceId } = peer.modelSelection;
   return [model, instanceId, peer.role && roles[peer.role]].filter(Boolean).join(" · ");
+}
+
+export function teamReplyLabel(
+  peer: OrchestrationV2TeamPeerSpeaker,
+  status: OrchestrationV2TurnItemStatus,
+  m: M,
+) {
+  const state =
+    status === "interrupted" || status === "cancelled"
+      ? m(msg("Interrupted"))
+      : status === "failed"
+        ? m(msg("Failed"))
+        : status === "completed"
+          ? m(msg("Completed"))
+          : undefined;
+  const verdict =
+    peer.verdict === "approved"
+      ? m(msg("Approved"))
+      : peer.verdict === "changes_requested"
+        ? m(msg("Changes requested"))
+        : undefined;
+  return [
+    teamSpeakerLabel(peer, { driver: m(msg("Driver")), reviewer: m(msg("Reviewer")) }),
+    state,
+    verdict,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function updateTeamMemberOptions(

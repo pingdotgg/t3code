@@ -1,4 +1,4 @@
-import { teamSpeakerLabel } from "@t3tools/client-runtime/state/team-roster";
+import { teamReplyLabel } from "@t3tools/client-runtime/state/team-roster";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -1050,12 +1050,12 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
-  if (!hasText && attachments.length === 0) return null;
+  if (!peer && !hasText && attachments.length === 0) return null;
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
-      {peer ? (
+      {peer && item ? (
         <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-          {teamSpeakerLabel(peer, { driver: m(msg("Driver")), reviewer: m(msg("Reviewer")) })}
+          {teamReplyLabel(peer, item.status, m)}
         </Text>
       ) : null}
       {hasText ? (

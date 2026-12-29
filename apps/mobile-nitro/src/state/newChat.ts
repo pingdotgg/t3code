@@ -551,6 +551,7 @@ export async function startNewChat(input: {
     ...(draft.group ? { group: draft.group } : {}),
     attachments: input.attachments,
     title,
+    ...(settings.room ? { room: settings.room } : {}),
     modelSelection,
     runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,

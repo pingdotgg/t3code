@@ -856,6 +856,36 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("retains each peer in a collapsed room, including an interrupted empty reply", () => {
+    const peers = ["One", "", "Three"].map((text, index) =>
+      projected(
+        {
+          ...assistantMessage(),
+          id: TurnItemId.make("item-peer-" + index),
+          messageId: MessageId.make("peer-" + index),
+          text,
+          ordinal: index + 1,
+          status: text ? "completed" : "interrupted",
+          teamPeer: {
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("provider-" + index),
+              model: "same",
+            },
+            childThreadId: ThreadId.make("child-" + index),
+            round: 1,
+          },
+        },
+        index,
+      ),
+    );
+    const rows = deriveThreadFeedPresentation(buildThreadFeed(peers), null, new Set());
+    expect(rows.flatMap((row) => (row.type === "message" ? [row.message.text] : []))).toEqual([
+      "One",
+      "",
+      "Three",
+    ]);
+  });
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {

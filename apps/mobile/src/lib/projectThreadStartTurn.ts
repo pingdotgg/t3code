@@ -16,6 +16,7 @@ import type { MessageResolver } from "../i18n/messages";
 import type { UploadedMobileAttachment } from "./attachmentUpload";
 
 export interface ProjectThreadStartTurnSpec {
+  readonly room?: import("@t3tools/client-runtime/state/team-roster").RoomSettings;
   readonly projectId: ProjectId;
   readonly projectCwd: string;
   readonly threadId: string;
@@ -65,6 +66,7 @@ export function buildProjectThreadStartTurnInput(
     interactionMode: spec.interactionMode,
     bootstrap: {
       createThread: {
+        ...spec.room,
         projectId: spec.projectId,
         title,
         modelSelection: spec.modelSelection,

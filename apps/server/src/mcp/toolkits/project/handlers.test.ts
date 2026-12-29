@@ -1077,6 +1077,39 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("launches a Turns room with the first member driving and refuses duplicate peers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+      });
+      const driver = { instanceId: ProviderInstanceId.make("alternate"), model: "same" };
+      const input = {
+        title: "Review",
+        projectId,
+        teamMembers: [driver, modelSelection],
+        teamMode: "turns",
+        teamMaxTurns: 0,
+      };
+      yield* call("t3_thread_launch", input);
+      expect(launched[0]).toMatchObject({
+        modelSelection: driver,
+        teamMembers: input.teamMembers,
+        teamMode: "turns",
+        teamMaxTurns: 0,
+      });
+      const invalid = yield* call("t3_thread_launch", {
+        ...input,
+        teamMembers: [driver, { ...driver, model: "SAME" }],
+      });
+      expect(invalid.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(launched).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a defaulted worktree launch stays shared only when Git says HEAD has no commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

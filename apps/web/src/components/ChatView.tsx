@@ -1605,9 +1605,7 @@ export default function ChatView(props: ChatViewProps) {
     threadProvider,
     providers: providerStatuses,
   });
-  const isTeamRoom = (serverProjection?.thread ?? activeThreadShell)?.teamMembers?.length;
-  const modelPickerLockedProvider =
-    supportsProviderSwitchingViaHandoff || isTeamRoom ? null : lockedProvider;
+  const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;
   const pullRequestsCapabilityKnown = serverConfig !== null;
   const supportsPullRequests = serverConfig !== null;
   const attachmentEnvironmentConfig = environmentById.get(environmentId)?.serverConfig ?? null;

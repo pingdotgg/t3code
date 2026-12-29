@@ -6,7 +6,17 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
-import { normalizeTeamMembers, promoteTeamDriver, resolveTeamRoster } from "./teamRoster.ts";
+import { mSource } from "gt-i18n";
+import {
+  roomActions,
+  roomFromThread,
+  toggleRoomMember,
+  roomUnavailable,
+  type RoomSettings,
+  normalizeTeamMembers,
+  promoteTeamDriver,
+  resolveTeamRoster,
+} from "./teamRoster.ts";
 
 const codex: ModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -22,6 +32,31 @@ const gemini: ModelSelection = {
 };
 
 describe("teamRoster (equal peers & turns roles)", () => {
+  it("stages a driver change without mutating the saved room and preserves an unlimited turn limit", () => {
+    const saved = roomFromThread({
+      teamMembers: [codex, claude, gemini],
+      teamMode: "turns",
+      teamMaxTurns: 0,
+    })!;
+    const edits: RoomSettings[] = [];
+    const actions = roomActions({
+      primary: codex,
+      editing: undefined,
+      saved,
+      turns: true,
+      edit: (room) => edits.push(room),
+      apply: () => {},
+      m: mSource,
+    });
+    actions.find((action) => action.label === "Switch driver")!.press();
+    expect(edits[0]).toEqual({ ...saved, teamMembers: [claude, gemini, codex] });
+    expect(saved.teamMembers[0]).toBe(codex);
+    expect(toggleRoomMember(edits[0]!, gemini).teamMembers).toEqual([claude, codex]);
+    expect(roomUnavailable(saved, { threadTeams: true }, mSource)).not.toBeNull();
+    expect(
+      roomUnavailable(saved, { threadTeams: true, threadTeamTurns: true }, mSource),
+    ).toBeNull();
+  });
   it("deduplicates peers while preserving order and enforces MAX_TEAM_MEMBERS", () => {
     expect(normalizeTeamMembers([codex, claude, codex, gemini])).toEqual([codex, claude, gemini]);
     const many = Array.from({ length: MAX_TEAM_MEMBERS + 3 }, (_, i) => ({

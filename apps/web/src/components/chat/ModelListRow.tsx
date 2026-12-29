@@ -130,7 +130,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {props.canMultiSelect && props.onToggleMultiSelect ? (
+        {props.canMultiSelect &&
+        props.onToggleMultiSelect &&
+        (!props.isSelected || props.isMultiSelectActive) ? (
           <SharedTooltipTrigger
             render={
               <Button
