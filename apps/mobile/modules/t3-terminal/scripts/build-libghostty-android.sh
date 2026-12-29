@@ -98,11 +98,11 @@ apply_ghostty_patches() {
   done
 }
 
-# A local build still produces all four libraries. CI builds one family per runner.
-family="${1-all}"
-case "$family" in
-  all | arm | x86) ;;
-  *) die "expected all, arm or x86, got $family" ;;
+# A local build still produces all four libraries. CI builds one ABI per runner.
+requested_abi="${1-all}"
+case "$requested_abi" in
+  all | arm64-v8a | armeabi-v7a | x86 | x86_64) ;;
+  *) die "unknown Android ABI: $requested_abi" ;;
 esac
 
 if [[ -z "${ANDROID_NDK_HOME}" ]]; then
@@ -131,7 +131,7 @@ mkdir -p "${VENDOR_DIR}/include"
 
 for entry in "${targets[@]}"; do
   abi="${entry%%:*}"
-  [[ "$family" == all || "$abi" == "$family"* ]] || continue
+  [[ "$requested_abi" == all || "$abi" == "$requested_abi" ]] || continue
   target="${entry#*:}"
   prefix="${build_root}/${abi}"
   log "building ${abi} (${target})"
@@ -154,7 +154,7 @@ for entry in "${targets[@]}"; do
 done
 
 # The canonical headers come from the arm64 build.
-if [[ "$family" != x86 ]]; then
+if [[ "$requested_abi" == all || "$requested_abi" == arm64-v8a ]]; then
   rm -rf "${VENDOR_DIR}/include/ghostty"
   cp -R "${build_root}/arm64-v8a/include/ghostty" "${VENDOR_DIR}/include/ghostty"
   cp "${GHOSTTY_SOURCE_DIR}/LICENSE" "${VENDOR_DIR}/LICENSE"

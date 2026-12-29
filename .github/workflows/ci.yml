@@ -87,11 +87,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Keep Android's patched source separate from the WebAssembly checkout.
-    # Each Android runner shares one Zig and NDK setup across two related ABIs.
+    # Build one ABI per runner so a second compile never waits on the first.
     strategy:
       fail-fast: false
       matrix:
-        target: [web-ios, arm, x86]
+        target: [web-ios, arm64-v8a, armeabi-v7a, x86, x86_64]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

@@ -17,7 +17,7 @@ differs() {
 
 target="${1-all}"
 case "$target" in
-  all | web-ios | arm | x86) ;;
+  all | web-ios | arm64-v8a | armeabi-v7a | x86 | x86_64) ;;
   *) echo "Unknown Ghostty target: $target" >&2; exit 2 ;;
 esac
 
@@ -59,7 +59,7 @@ if [[ "$target" != web-ios ]]; then
   objcopy="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-objcopy -print -quit)"
   for file in "$android"/*/libghostty-vt.so; do
     abi="$(basename "$(dirname "$file")")"
-    [[ "$target" == all || "$abi" == "$target"* ]] || continue
+    [[ "$target" == all || "$abi" == "$target" ]] || continue
     "$objcopy" --remove-section .comment "$scratch/android/$abi/libghostty-vt.so" "$scratch/committed"
     "$objcopy" --remove-section .comment "$file" "$scratch/built"
     cmp "$scratch/committed" "$scratch/built" || differs "$file" "Run $module/scripts/build-libghostty-android.sh."
