@@ -197,9 +197,8 @@ const make = Effect.gen(function* () {
         yield* FiberHandle.clear(watcher);
         yield* reload;
       }
-      return yield* settings.setCustomFrontend(null).pipe(Effect.isSuccess);
+      return yield* settings.setCustomFrontend(null).pipe(Effect.isSuccess, Effect.tap(notify));
     }).pipe(Effect.uninterruptible);
-    yield* notify;
     if (!saved) {
       yield* dialog
         .showMessageBox({

@@ -359,8 +359,14 @@ export const make = Effect.gen(function* () {
   // Handled here, not in the renderer, so a broken custom page can still be replaced.
   const handleFrontend = Effect.fn("DesktopAppActivation.handleFrontend")(
     function* ({ source }: DesktopFrontendRequest) {
-      if (source === null) yield* frontend.restore;
-      else if (source !== undefined) {
+      if (source === null) {
+        yield* frontend.restore;
+        if ((yield* settings.get).customFrontend) {
+          return yield* Effect.fail(
+            "T3 Code could not save this choice. The custom frontend returns when it restarts.",
+          );
+        }
+      } else if (source !== undefined) {
         let approved = true;
         const error = yield* frontend.choose(
           /^https?:\/\//i.test(source) ? { server: source } : { directory: source },
