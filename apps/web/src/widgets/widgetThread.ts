@@ -94,13 +94,20 @@ export function useWidgetThread(threadRef: ScopedThreadRef, pin: WidgetPin) {
     if (result._tag === "Failure") throw failed(result, gt`Could not send the message.`);
   };
 
-  /** A thread made here that could not be linked; the next try links it instead of making another. */
-  const unlinked = useRef<ThreadId | null>(null);
+  /**
+   * A thread made here that could not be linked, and the one picked at the time. The next try links
+   * it instead of making another, unless the user has picked a different thread since.
+   */
+  const unlinked = useRef<{
+    readonly threadId: ThreadId;
+    readonly insteadOf: ThreadId | undefined;
+  } | null>(null);
   const linkNew = async () => {
     const owner = readThreadShell(threadRef);
     if (owner === null) throw new Error(gt`This thread is not loaded yet.`);
-    const threadId = unlinked.current ?? newThreadId();
-    const created = unlinked.current
+    const retry = unlinked.current?.insteadOf === pin.linkedThreadId ? unlinked.current : null;
+    const threadId = retry?.threadId ?? newThreadId();
+    const created = retry
       ? null
       : await createThread({
           environmentId,
@@ -116,7 +123,7 @@ export function useWidgetThread(threadRef: ScopedThreadRef, pin: WidgetPin) {
           },
         });
     if (created?._tag === "Failure") throw failed(created, gt`Could not create the thread.`);
-    unlinked.current = threadId;
+    unlinked.current = { threadId, insteadOf: pin.linkedThreadId };
     await waitForThreadShell(scopeThreadRef(environmentId, threadId));
     const linked = await changeWidget(threadRef, pin.id, { type: "set", linkedThreadId: threadId });
     if (linked._tag === "Failure") throw failed(linked, gt`Could not link the thread.`);

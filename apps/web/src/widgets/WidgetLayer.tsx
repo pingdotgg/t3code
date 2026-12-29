@@ -163,10 +163,10 @@ function WidgetSurface(props: {
     box.style.left = `${Math.max(8, Math.min(rect.left - 12, view.innerWidth - PEEK_WIDTH - 8))}px`;
     // A question the app asked takes these presses.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isConfirmDialogActive()) closePeek();
+      if (event.key === "Escape" && !isConfirmDialogActive(view)) closePeek();
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (isConfirmDialogActive()) return;
+      if (isConfirmDialogActive(view)) return;
       const target = event.target as Node;
       if (!box.contains(target) && !anchor.contains(target)) closePeek();
     };
@@ -320,7 +320,11 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
         <span dir="auto" className="min-w-0 truncate font-medium text-sm">
           {pin.name}
         </span>
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground text-xs">
+        {/* The layer around this turns announcements off. */}
+        <span
+          aria-live="polite"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground text-xs"
+        >
           {status?.text ? (
             <>
               <span

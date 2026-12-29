@@ -87,15 +87,19 @@ const PAGE_ACTIVATION_MS = 5_000;
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
 let lastPageInputAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") {
+const trackedWindows = new WeakSet<Window>();
+function trackPageInput(view: Window) {
+  if (trackedWindows.has(view)) return;
+  trackedWindows.add(view);
   const note = () => {
     lastPageInputAt = performance.now();
   };
-  if (navigator.userActivation?.isActive) note();
+  if (view.navigator.userActivation?.isActive) note();
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-    window.addEventListener(type, note, true);
+    view.addEventListener(type, note, true);
   }
 }
+if (typeof window !== "undefined") trackPageInput(window);
 
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -279,6 +283,7 @@ export function McpAppFrame(props: {
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
+    trackPageInput(view);
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -289,8 +294,8 @@ export function McpAppFrame(props: {
         containerDimensions:
           current.displayMode === "fullscreen"
             ? {
-                width: frameRef.current?.clientWidth || window.innerWidth,
-                height: frameRef.current?.clientHeight || window.innerHeight,
+                width: frameRef.current?.clientWidth || view.innerWidth,
+                height: frameRef.current?.clientHeight || view.innerHeight,
               }
             : current.props.widget
               ? { width: current.width, height: boxRef.current?.clientHeight ?? 0 }
@@ -300,8 +305,8 @@ export function McpAppFrame(props: {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         userAgent: `t3-code/${APP_VERSION}`,
         deviceCapabilities: {
-          touch: window.matchMedia("(pointer: coarse)").matches,
-          hover: window.matchMedia("(hover: hover)").matches,
+          touch: view.matchMedia("(pointer: coarse)").matches,
+          hover: view.matchMedia("(hover: hover)").matches,
         },
         safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         ...(current.toolDefinition === undefined
@@ -315,7 +320,7 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: m(WIDGET_COPY.closedRefusal) });
       }
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved = await requestConfirmDialog(message, undefined, view);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -334,7 +339,8 @@ export function McpAppFrame(props: {
       }
     };
     const clicked = () =>
-      document.activeElement === frameRef.current && navigator.userActivation?.isActive === true;
+      view.document.activeElement === frameRef.current &&
+      view.navigator.userActivation?.isActive === true;
     const pageInputIsRecent = () => performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS;
     const sendMessage = async (text: string) => {
       const { onSendMessage: send, widget } = readLive().props;
@@ -451,15 +457,14 @@ export function McpAppFrame(props: {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const otherFullscreen = view.document.querySelector("[data-mcp-app-fullscreen]");
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            document.activeElement !== frameRef.current ||
-            !navigator.userActivation?.isActive ||
+            !clicked() ||
             pageInputIsRecent() ||
             readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
+            isConfirmDialogActive(view) ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;

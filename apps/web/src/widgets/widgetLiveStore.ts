@@ -10,6 +10,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import type { WidgetWireEvents } from "./widgetFeatures";
 import {
   changeWidget,
+  isWidgetUnpinned,
   readWidgetPin,
   setWidgetPreference,
   unreadNotifications,
@@ -108,8 +109,9 @@ export function closePeek() {
 export function leavePeek() {
   clearTimeout(peekTimer);
   peekTimer = setTimeout(() => {
+    const view = useWidgetLiveStore.getState().peek?.anchor.ownerDocument.defaultView;
     // Going to answer a question the app asked is not leaving it.
-    if (!isConfirmDialogActive()) closePeek();
+    if (!isConfirmDialogActive(view ?? undefined)) closePeek();
   }, PEEK_CLOSE_MS);
 }
 
@@ -140,6 +142,8 @@ export function openWidgetNotification(
   pin: WidgetPin,
   { id, data }: ThreadWidgetNotification,
 ) {
+  // The widget may be gone by the time the user opens its news.
+  if (isWidgetUnpinned(ref, pin.id)) return;
   openWidget(ref, pin);
   emitToWidget(widgetKey(ref, pin.id), "notification", {
     id,
