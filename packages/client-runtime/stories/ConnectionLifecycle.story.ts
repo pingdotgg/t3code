@@ -561,7 +561,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         ...[reassigned, unreachable, slow].map((httpBaseUrl) =>
           Story.Client.registerBearer(box, { httpBaseUrl, connectionId: `bearer:${httpBaseUrl}` }),
         ),
-        Connection.stepUntil(box, { step: "1 second", maxSteps: 120, connected: true }),
+        Story.advance("30 seconds"),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
         Connection.expectState(box, { prepared: { httpBaseUrl: slow } }),
       );
