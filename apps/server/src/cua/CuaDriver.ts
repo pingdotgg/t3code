@@ -580,6 +580,15 @@ export const makeDesktopHostFactory = Effect.fn("CuaDriver.desktopHostFactory")(
     Effect.forkScoped({ startImmediately: true }),
   );
 
+  const reportsClosed = Effect.gen(function* () {
+    const health = yield* receiver.subscribeHealth;
+    if (health.latest.status === "stopped") return;
+    yield* health.changes.pipe(
+      Stream.filter((next) => next.status === "stopped"),
+      Stream.runHead,
+    );
+  }).pipe(Effect.scoped);
+
   // Subscribe once for the service, then allocate a fresh request for each lazy start.
   return Effect.gen(function* () {
     const requestId = yield* random.uuidV4();
@@ -623,7 +632,9 @@ export const makeDesktopHostFactory = Effect.fn("CuaDriver.desktopHostFactory")(
         pending.set(stopId, stopped);
         yield* receiver.requestCuaDriver(stopId, false).pipe(
           Effect.mapError((cause) => new CuaDriverDesktopStopError({ requestId: stopId, cause })),
-          Effect.andThen(Deferred.await(stopped)),
+          // A desktop that quits closes its reports before this server stops, and stops the driver
+          // itself, so no reply can follow.
+          Effect.andThen(Effect.raceFirst(Deferred.await(stopped), reportsClosed)),
           Effect.ensuring(
             Effect.sync(() => {
               pending.delete(stopId);
