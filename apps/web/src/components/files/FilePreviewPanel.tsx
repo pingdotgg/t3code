@@ -1573,6 +1573,10 @@ function RenderedMarkdownSurface({
     );
     setDraft(null);
   };
+  // Dictation can finish after the queued edit closes or the annotation changes.
+  const submitComment = useStableCallback((original: NonNullable<typeof draft>, text: string) => {
+    if (draft === original) submit(original.range, text, original.contents, original.target);
+  });
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
@@ -1619,7 +1623,7 @@ function RenderedMarkdownSurface({
             )}
             text=""
             onCancel={() => setDraft(null)}
-            onComment={(text) => submit(draft.range, text, draft.contents, draft.target)}
+            onComment={(text) => submitComment(draft, text)}
           />
         </div>
       )}

@@ -1825,6 +1825,8 @@ it.each([
   ['\\*hello\\*\n\n[ref]: /destination "*hello*"', "p", "L1", "\\*hello\\*"],
   ["Review this\n\nSee details[^a].\n\n[^a]: Footnote text", "p", "L1", "Review this"],
   ["See details[^a].\n\n[^a]: Footnote text", "[data-footnotes] p", "L3", "[^a]: Footnote text"],
+  ["<!--\n```\n-->\n\nA &amp; B", "p", "L5", "A &amp; B"],
+  ["\\<!-- literal", "p", "L1", "\\<!-- literal"],
   ["&amp;amp;\n\n`&amp;`", "code", "L3", "`&amp;`"],
   ["`&amp;`\n\n<!-- &amp;amp; -->", "code", "L1", "`&amp;`"],
   ["~~~text\n&amp;\n~~~\n\n<!-- &amp;amp; -->", "pre:not([aria-hidden])", "L2", "&amp;"],

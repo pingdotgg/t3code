@@ -13,9 +13,15 @@ function markdownMatchSource(text: string) {
   let match = tokens.exec(markdown);
   if (!match) return markdown;
   const blocks: MarkdownRange[] = [];
-  visitMarkdownLines(markdown, (line, start, code) => {
-    if (code) blocks.push([start, start + line.length]);
-  });
+  visitMarkdownLines(
+    markdown,
+    (line, start, code, boundary) => {
+      // The scanner marks block comments as code with a start boundary.
+      // Leave them to the masking pass below, including any fences inside.
+      if (code && boundary !== "start") blocks.push([start, start + line.length]);
+    },
+    true,
+  );
   const inBlock = ascendingRangeLookup(blocks);
   const inSpan = ascendingRangeLookup([...inlineCodeRanges(markdown)]);
   let result = "";
