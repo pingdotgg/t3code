@@ -489,6 +489,20 @@ function defaultsToFastTier(descriptor: ProviderOptionDescriptor): boolean {
 export const isAgentCaller = (scope: McpInvocationScope) =>
   scope.thread !== undefined || scope.client?.linked === true;
 
+/** The id this catalog lists for a tier. Codex takes `fast` and `priority` for the same one. */
+function listedServiceTier(
+  descriptor: ProviderOptionDescriptor | undefined,
+  tier: ProviderOptionSelection["value"] | undefined,
+): string | undefined {
+  if (descriptor?.id !== STANDARD_SERVICE_TIER.id || descriptor.type !== "select") return undefined;
+  const listed =
+    descriptor.options.find(({ id }) => id === tier) ??
+    (tier === "fast" || tier === "priority"
+      ? descriptor.options.find((choice) => serviceTierSpeed(choice) === "fast")
+      : undefined);
+  return listed?.id;
+}
+
 /** Fast was a `fastMode` toggle before Codex listed service tiers; older saved selections still hold it. */
 function withLegacyFastMode(
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -499,15 +513,14 @@ function withLegacyFastMode(
     options.some(({ id }) => id === STANDARD_SERVICE_TIER.id)
   )
     return options;
-  const tiers = descriptors?.find(({ id }) => id === STANDARD_SERVICE_TIER.id);
-  const fast =
-    tiers?.type === "select"
-      ? tiers.options.find((choice) => serviceTierSpeed(choice) === "fast")
-      : undefined;
+  const fast = listedServiceTier(
+    descriptors?.find(({ id }) => id === STANDARD_SERVICE_TIER.id),
+    "fast",
+  );
   return fast === undefined
     ? options
     : options.map((option) =>
-        option.id === "fastMode" ? { id: STANDARD_SERVICE_TIER.id, value: fast.id } : option,
+        option.id === "fastMode" ? { id: STANDARD_SERVICE_TIER.id, value: fast } : option,
       );
 }
 
@@ -531,8 +544,7 @@ function capabilityModelOption(
   serviceTier: ProviderOptionSelection["value"] | undefined,
 ): OrchestratorMcpModelOption {
   const defaultValue =
-    (descriptor.id === STANDARD_SERVICE_TIER.id ? serviceTier : undefined) ??
-    getProviderOptionCurrentValue(descriptor);
+    listedServiceTier(descriptor, serviceTier) ?? getProviderOptionCurrentValue(descriptor);
   return {
     id: descriptor.id,
     values:

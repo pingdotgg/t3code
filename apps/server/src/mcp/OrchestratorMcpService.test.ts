@@ -4634,6 +4634,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             },
           },
           {
+            name: "a tier saved as `fast` is advertised by its listed id, which a task can pass back",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: codexInstanceId,
+                model: "config-fast",
+                options: [{ id: "serviceTier", value: "fast" }],
+              },
+            },
+            target: { model: "config-fast" },
+            passAdvertisedTier: true,
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
             name: "clearing options does not fall back to a configured Fast tier",
             parent: {
               instanceId: codexInstanceId,
@@ -4779,8 +4797,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
             assert.deepEqual(capabilities.inheritedOptions, parent.options ?? []);
+            const advertised = capabilities.providers[0]?.models.find(
+              ({ id }) => id === "config-fast",
+            )?.options;
             assert.deepEqual(
-              capabilities.providers[0]?.models.find(({ id }) => id === "config-fast")?.options,
+              advertised,
               [
                 {
                   id: "serviceTier",
@@ -4792,7 +4813,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             );
             yield* service.delegateTask(scope, {
               task: "Review the change.",
-              target: yield* decodeTarget(testCase.target),
+              target: yield* decodeTarget({
+                ...testCase.target,
+                ...("passAdvertisedTier" in testCase
+                  ? { options: { serviceTier: advertised?.[0]?.default } }
+                  : {}),
+              }),
               mode: "async",
               clientRequestId: testCase.name,
             });
