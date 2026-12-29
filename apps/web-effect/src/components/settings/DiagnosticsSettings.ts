@@ -1,4 +1,5 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { isStaleProcessSignalMessage } from "@t3tools/client-runtime/process-signal";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -345,9 +346,6 @@ const fetchTimeline = (windowMs: number) => {
     TIMELINE_WINDOWS.find((entry) => entry.windowMs === windowMs) ?? TIMELINE_WINDOWS[1];
   return FetchTimeline.make({ windowMs: window.windowMs, bucketMs: window.bucketMs });
 };
-
-const isStaleProcessSignalMessage = (message: string | null) =>
-  message?.includes("not a live descendant") ?? false;
 
 function formatProcessName({
   command,
@@ -778,7 +776,7 @@ export const DiagnosticsSettings = Html.component({
           });
         }
         if (signaled) return settled.run(...refresh);
-        if (source === "processes" && isStaleProcessSignalMessage(message)) {
+        if (isStaleProcessSignalMessage(message ?? undefined)) {
           return $.evolve({
             signalingKey: null,
             notice: {
