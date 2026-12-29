@@ -16,6 +16,7 @@ import {
   type WorkflowStep,
   type WorkflowSummary,
 } from "@t3tools/contracts/workflow";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isTableDelimiter, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
@@ -1066,9 +1067,10 @@ function stripMarkdownLinks(text: string): string {
 const NOT_TABLE_ROW_PATTERN = /^(?: {4}| {0,3}(?:<|\[\^|\t|(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]))/;
 
 /**
- * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
- * code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links read as words.
- * Code keeps its text, and an underscore inside a word, as in snake_case, is not emphasis.
+ * The first prose sentence of a reply, as one line of plain text: headings, dividers, tables, and
+ * fenced code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links
+ * read as words. Code keeps its text, and an underscore inside a word, as in snake_case, is not
+ * emphasis.
  */
 export function workflowOneLine(text: string): string {
   let fence: string | null = null;
@@ -1115,10 +1117,18 @@ export function workflowOneLine(text: string): string {
           inTable ||
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
+          /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(content) ||
           /^[ \t]*\|/.test(candidate)
         )
           return false;
-        if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
+        if (!/^(?: {4}| {0,3}\t)/.test(content)) {
+          const opensAlert =
+            quoteDepth > 0 &&
+            GITHUB_ALERT_MARKER.test(content.replace(/^ +|(?<=\])[ \t]+$/g, "")) &&
+            !/^ {0,3}>/.test(lines[index - 1] ?? "") &&
+            /^ {0,3}>/.test(lines[index + 1] ?? "");
+          return !opensAlert;
+        }
         indented ??= candidate;
         return false;
       })

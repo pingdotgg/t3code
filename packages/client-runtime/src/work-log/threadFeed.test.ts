@@ -581,19 +581,29 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
       reply("status", "wake", 13, 7, "The review approved the PR. Checking the test logs now."),
     ].map((item, index) => projected(item, index)),
   );
-  const ids = deriveThreadFeedPresentation(
-    feed,
-    {
-      runId: RunId.make("wake"),
-      status: "completed",
-      startedAt: at(10),
-      completedAt: at(13),
-    },
-    new Set(),
-  ).map((entry) => entry.id);
+  const idsAfter = (latestRun: ThreadFeedLatestRun) =>
+    deriveThreadFeedPresentation(feed, latestRun, new Set()).map((entry) => entry.id);
+  const ids = idsAfter({
+    runId: RunId.make("wake"),
+    status: "completed",
+    startedAt: at(10),
+    completedAt: at(13),
+  });
+  expect(ids.filter((id) => id.startsWith("run-fold:"))).toEqual([
+    "run-fold:run-1",
+    "run-fold:wake",
+  ]);
+  expect(ids[ids.indexOf("run-fold:wake") - 1]).toContain("review-done");
   expect(ids.some((id) => id.includes("summary"))).toBe(true);
   expect(ids.some((id) => id.includes("status"))).toBe(true);
   expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
+  const launching = {
+    runId: RunId.make("run-1"),
+    status: "running",
+    startedAt: at(1),
+    completedAt: null,
+  } as const;
+  expect(idsAfter(launching)).toContain("run-fold:wake");
 });
 
 it.each(["/compact", "Continue"])(
