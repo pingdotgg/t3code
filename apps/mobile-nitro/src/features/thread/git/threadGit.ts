@@ -1,6 +1,13 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  type AtomCommandResult,
+  executeAtomQuery,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
   createVcsStatusRevalidationAtomFamily,
@@ -32,7 +39,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m, useMessages } from "../../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../../platform/native.ts";
 import type { DetailRoutes } from "../../../routes.ts";
-import { commandError, formatQueryError } from "../../../state/forge.ts";
+import { commandError, formatQueryError, pullRequests } from "../../../state/forge.ts";
 import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import {
@@ -40,6 +47,7 @@ import {
   readEnvironmentScope,
   useEnvironmentScope,
 } from "../../../state/server.ts";
+import { issueTrackerEnvironment } from "../../../state/sourceControl.ts";
 import { workspaceConnections } from "../../../state/threadList.ts";
 import {
   environmentProjects,
@@ -448,12 +456,74 @@ export function termKind(status: VcsStatusResult | null): TermKind {
   return singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
 }
 
-/** Opens a change request in its PR screen when a project here reads it, else in Safari. */
+let latestLinkPress = 0;
+
+async function openThreadIssue(
+  navigation: Navigation,
+  target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
+  url: string,
+  press: number,
+): Promise<void> {
+  const { environmentId } = target;
+  const isLatest = () => press === latestLinkPress;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  if (config?.environment.capabilities.issues !== true) return openUrl(url);
+  const query = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+    executeAtomQuery(appAtomRegistry, atom, { reportFailure: false, reportDefect: false });
+  try {
+    // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
+    const connections = isStandaloneIssueLink(url)
+      ? await query(issueTrackerEnvironment.connections({ environmentId, input: {} }))
+      : null;
+    if (!isLatest()) return;
+    const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+    const issue = resolveIssueLinkTarget({
+      url,
+      projects: projects.filter((project) => project.environmentId === environmentId),
+      preferredProjectId: target.projectId,
+      trackers: connections?._tag === "Success" ? connections.value : undefined,
+    });
+    if (issue === null) return openUrl(url);
+    const { projectId, tracker, scope, key } = issue.ref;
+    const host = issue.ref.host === undefined ? {} : { host: issue.ref.host };
+    const number = Number(key);
+    const candidateUrl = sourceControlClients.changeRequestUrlFromReferenceAutolink(url);
+    if (candidateUrl !== null && Number.isInteger(number) && number > 0) {
+      const candidate = { projectId, ...host, repository: scope, number };
+      const preview = await query(pullRequests.preview({ environmentId, input: candidate }));
+      if (!isLatest()) return;
+      if (preview._tag === "Success") {
+        return navigation.push("PullRequest", {
+          environmentId,
+          ...candidate,
+          title: preview.value.title || `#${number}`,
+        });
+      }
+      // A dropped connection says nothing about what the link names; the browser knows.
+      if (isAtomCommandInterrupted(preview)) return openUrl(url);
+    }
+    navigation.push("Issue", {
+      environmentId,
+      projectId,
+      tracker,
+      ...host,
+      scope,
+      issueKey: key,
+      title: /^\d+$/u.test(key) ? `#${key}` : key,
+      url,
+    });
+  } catch {
+    if (isLatest()) openUrl(url);
+  }
+}
+
+/** Opens a change request or issue in its native screen when a project here reads it, else in Safari. */
 export function openThreadPullRequest(
   navigation: Navigation,
   target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
   url: string,
 ) {
+  const press = ++latestLinkPress;
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const link = resolveChangeRequestLinkTarget({
     url,
@@ -464,10 +534,7 @@ export function openThreadPullRequest(
     projectId: target.projectId as never,
     lendHostProject: true,
   });
-  if (link === null) {
-    openUrl(url);
-    return;
-  }
+  if (link === null) return openThreadIssue(navigation, target, url, press);
   navigation.push("PullRequest", {
     environmentId: target.environmentId,
     projectId: link.project.id,
