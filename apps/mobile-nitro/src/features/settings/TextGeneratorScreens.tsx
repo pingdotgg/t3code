@@ -500,7 +500,12 @@ export function TextGeneratorModelsScreen() {
   const theme = useTheme();
   const { generatorKey } = useRoute().params as SettingsRoutes["TextGeneratorModels"];
   const { environments } = useProviderAccounts();
-  const generator = buildTextGeneratorRows(environments, m).find(({ key }) => key === generatorKey);
+  const [page, setPage] = useState(() => matrixPage(generatorKey));
+  const { row: generator, page: shown } = followMatrixRow(
+    buildTextGeneratorRows(environments, m),
+    page,
+  );
+  if (shown !== page) setPage(shown);
   const cells = (generator?.cells ?? []).filter(
     ({ environment, id, config }) =>
       environment.online && config.enabled && textGeneratorLock(environment, id) === null,

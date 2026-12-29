@@ -4,6 +4,7 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
+import { followMatrixRow, matrixPage } from "./environmentMatrix.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
   buildUsageSourceRows,
@@ -102,6 +103,63 @@ it("keeps namesakes at a repeated localhost address separate on each machine", (
     ["b-personal"],
     ["b-team"],
   ]);
+});
+
+describe("a source's open page while another at its address is removed", () => {
+  const source = { kind: "http", url: "https://hub.test", managementKey: "marker", enabled: true };
+  const rowsWith = (saved: Record<string, ReadonlyArray<string>>) =>
+    buildUsageSourceRows(
+      Object.entries(saved).map(([environment, ids]) =>
+        environmentWith(environment, Object.fromEntries(ids.map((id) => [id, source]))),
+      ),
+    );
+  const placesOf = (row: ReturnType<typeof rowsWith>[number] | undefined) =>
+    row?.cells.map(({ environment, id }) => `${environment.environmentId}:${id}`);
+
+  it.each([
+    {
+      name: "an earlier one, by this client",
+      before: { a: ["hub", "hub-2", "hub-3"] },
+      open: "a:hub-2",
+      removeHere: "a:hub",
+      after: { a: ["hub-2", "hub-3"] },
+      shows: ["a:hub-2"],
+    },
+    {
+      name: "an earlier one, by another client on one of two environments",
+      before: { a: ["hub", "hub-2", "hub-3"], b: ["hub", "hub-2", "hub-3"] },
+      open: "a:hub-2",
+      after: { a: ["hub-2", "hub-3"], b: ["hub", "hub-2", "hub-3"] },
+      shows: ["a:hub-2", "b:hub-2"],
+    },
+    {
+      name: "the open one, by another client",
+      before: { a: ["hub", "hub-2", "hub-3"] },
+      open: "a:hub",
+      after: { a: ["hub-2", "hub-3"] },
+      shows: undefined,
+    },
+    {
+      name: "the open one, replaced while this client was offline",
+      before: { a: ["hub"] },
+      open: "a:hub",
+      after: { a: ["hub-2"] },
+      shows: undefined,
+    },
+  ])("$name", async ({ before, open, removeHere, after, shows }) => {
+    const rows = rowsWith(before);
+    const rowAt = (place: string) => rows.find((row) => placesOf(row)!.includes(place))!;
+    const { page } = followMatrixRow(rows, matrixPage(rowAt(open).key));
+    if (removeHere !== undefined) {
+      const written: unknown[] = [];
+      await removeUsageSource(rowAt(removeHere).cells, async (environmentId, patch) => {
+        written.push([environmentId, patch]);
+        return AsyncResult.success(null);
+      });
+      expect(written).toEqual([["a", { usageLimitSources: { hub: null } }]]);
+    }
+    expect(placesOf(followMatrixRow(rowsWith(after), page).row)).toEqual(shows);
+  });
 });
 
 describe("editing a usage limit source", () => {

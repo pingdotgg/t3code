@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
+import { followMatrixRow, matrixPage } from "@t3tools/client-runtime/environment-matrix";
 import {
   buildTextGeneratorRows,
   refreshTextGeneratorModels,
@@ -37,9 +38,12 @@ export function SettingsTextGeneratorModelsRouteScreen({
   const gt = useGT();
   const m = useMessages();
   const { environments } = useProviderAccounts();
-  const generator = buildTextGeneratorRows(environments, m).find(
-    ({ key }) => key === route.params.generatorKey,
+  const [page, setPage] = useState(() => matrixPage(route.params.generatorKey));
+  const { row: generator, page: shown } = followMatrixRow(
+    buildTextGeneratorRows(environments, m),
+    page,
   );
+  if (shown !== page) setPage(shown);
   const cells = (generator?.cells ?? []).filter(
     ({ environment, id, config }) =>
       environment.online && config.enabled && textGeneratorLock(environment, id) === null,
