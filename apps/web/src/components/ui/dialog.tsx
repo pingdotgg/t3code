@@ -73,7 +73,17 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
     <ControlledOpenContext value={props.open}>
       <DialogOpenerContext value={opener}>
         <PopupActionsProvider value={actionsRef}>
-          <DialogPrimitive.Root {...props} actionsRef={actionsRef} />
+          <DialogPrimitive.Root
+            {...props}
+            actionsRef={actionsRef}
+            onOpenChange={(open, details) => {
+              // A nested popup may have closed on the first keydown of this same press.
+              if (!open && details.reason === "escape-key" && details.event.repeat) {
+                return details.cancel();
+              }
+              props.onOpenChange?.(open, details);
+            }}
+          />
         </PopupActionsProvider>
       </DialogOpenerContext>
     </ControlledOpenContext>
