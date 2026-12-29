@@ -7825,6 +7825,7 @@
   "deac3ea8d60804a3": "Inaktivera",
   "568aae4a722512f5": "Beviljade omfång",
   "95e792b0c8b0121a": "Skapa en ny länk att dela från den här klienten.",
+  "2dd5b32bd8fa8e0e": ["Nätverksåtkomst är av, så den här länken har ingen QR-kod. Om du vill parkoppla via ditt lokala nätverk aktiverar du ”Nätverksåtkomst” i ”Delning och åtkomst”. Skapa en ny länk när ", { "i": 1, "v": "v" }, " har startat om."],
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
   "13488d9b83ff07dc": "Dela",
   "5adbfd44f824ee4e": "Nå den här datorn via",
