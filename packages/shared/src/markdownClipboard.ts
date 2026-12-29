@@ -30,10 +30,10 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
-const isElementNode = (node: Node | null | undefined): node is Element => node?.nodeType === 1;
-const isTextNode = (node: Node | null | undefined): node is Text => node?.nodeType === 3;
-const ownerDocumentOf = (node: Node | null | undefined): Document =>
-  node?.nodeType === 9 ? (node as Document) : (node?.ownerDocument ?? document);
+const isElementNode = (node: Node | null | undefined): node is Element =>
+  node?.nodeType === Node.ELEMENT_NODE;
+const isTextNode = (node: Node | null | undefined): node is Text =>
+  node?.nodeType === Node.TEXT_NODE;
 
 function checkboxMarker(element: Element): string {
   return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
@@ -402,10 +402,11 @@ export function restorePastedMarkdownLinks(
   );
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     const inheritsHidden = node.parentElement !== null && invisible.has(node.parentElement);
-    if (isTextNode(node)) {
+    if (node instanceof Text) {
       if (inheritsHidden) node.remove();
-    } else if (isElementNode(node)) {
-      const visibility = (node as Partial<HTMLElement>).style?.visibility ?? "";
+    } else if (node instanceof Element) {
+      const visibility =
+        node instanceof HTMLElement || node instanceof SVGElement ? node.style.visibility : "";
       if (
         visibility === "hidden" ||
         visibility === "collapse" ||
@@ -1411,36 +1412,34 @@ export function serializeTableElementToHtml(table: Element): string {
   return lines.length > 0 ? [open, ...lines, "</table>"].join("\n") : "";
 }
 
-function mermaidSourceHtml(source: string, ownerDocument: Document) {
-  const pre = ownerDocument.createElement("pre");
-  const code = ownerDocument.createElement("code");
+function mermaidSourceHtml(source: string) {
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
   code.textContent = source.trim();
   pre.appendChild(code);
   return pre;
 }
 
 function mathSourceElement(wrapper: Element): Element {
-  const ownerDocument = ownerDocumentOf(wrapper);
-  const code = ownerDocument.createElement("code");
+  const code = document.createElement("code");
   code.textContent = wrapper.getAttribute("data-markdown-copy")?.trim() ?? "";
   if (wrapper.getAttribute("data-markdown-math") !== "display") return code;
-  const pre = ownerDocument.createElement("pre");
+  const pre = document.createElement("pre");
   pre.append(code);
   return pre;
 }
 
 function sanitizedHtmlFrom(container: Element): string {
-  const ownerDocument = ownerDocumentOf(container);
   for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
     const source = diagram.getAttribute("data-markdown-copy");
-    if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source, ownerDocument));
+    if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
   }
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
   }
   // A details summary renders as its toggle button, which is dropped below with other controls.
   for (const summary of container.querySelectorAll("[data-markdown-details-summary]")) {
-    const paragraph = ownerDocument.createElement("p");
+    const paragraph = document.createElement("p");
     paragraph.append(...summary.childNodes);
     summary.replaceWith(paragraph);
   }
@@ -1471,7 +1470,7 @@ function sanitizedHtmlFrom(container: Element): string {
 
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
 
-function isList(node: Node | null | undefined): node is HTMLOListElement | HTMLUListElement {
+function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
   return isElementNode(node) && (node.tagName === "OL" || node.tagName === "UL");
 }
 
@@ -1672,16 +1671,14 @@ export function chatMarkdownClipboardPayload(
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
-    const ownerDocument = ownerDocumentOf(range.commonAncestorContainer);
-    const container = ownerDocument.createElement("div");
+    const container = document.createElement("div");
     cloneWithListMarkers(range, container);
     // The indentation typed at a line start only shows; pasted, it would turn lines into code.
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
       indentation.remove();
     }
     const ancestor = range.commonAncestorContainer;
-    const ancestorElement =
-      ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+    const ancestorElement = isElementNode(ancestor) ? ancestor : ancestor.parentElement;
     const diagramSource = ancestorElement
       ?.closest("[data-markdown-mermaid]")
       ?.getAttribute("data-markdown-copy");
@@ -1689,7 +1686,7 @@ export function chatMarkdownClipboardPayload(
       const text = diagramSource.trim();
       if (!text) continue;
       texts.push(text);
-      container.replaceChildren(mermaidSourceHtml(diagramSource, ownerDocument));
+      container.replaceChildren(mermaidSourceHtml(diagramSource));
       htmls.push(sanitizedHtmlFrom(container));
       continue;
     }
