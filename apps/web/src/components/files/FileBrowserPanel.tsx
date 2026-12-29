@@ -58,6 +58,7 @@ import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -444,6 +445,7 @@ export default function FileBrowserPanel({
     setQuery("");
     search.close();
   };
+  const panelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const focusSearch = () => {
     searchInputRef.current?.focus();
@@ -456,7 +458,36 @@ export default function FileBrowserPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
     if (!answersPanelFind) return;
-    return subscribePreviewAction(onPanelAction, view);
+    const stopAction = subscribePreviewAction(onPanelAction, view);
+    const stopCommand = registerCommands(
+      {
+        "preview.find": (event) => {
+          // Hidden panel tabs stay mounted.
+          const input = searchInputRef.current;
+          if (!input?.getClientRects().length) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          input.focus();
+          input.select();
+        },
+      },
+      {
+        view,
+        capture: true,
+        context: () => ({ previewFocus: true, rightPanelOpen: true }),
+        when: () => {
+          const focused = view.document.activeElement;
+          return (
+            panelRef.current?.closest("[data-preview-panel-mode]")?.contains(focused) === true &&
+            focused?.closest("[data-side-chat-pane]") == null
+          );
+        },
+      },
+    );
+    return () => {
+      stopAction();
+      stopCommand();
+    };
   }, [answersPanelFind, view]);
   const expandedPathsRef = useRef(new Set<string>());
   const expansionRoot = `${environmentId}:${cwd}`;
@@ -705,6 +736,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
+      ref={panelRef}
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
