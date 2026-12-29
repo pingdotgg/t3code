@@ -1525,6 +1525,18 @@ function decodeByteText(value: unknown): string | undefined {
   }
 }
 
+const OUTPUT_TEXT_FIELDS = [
+  "output_for_prompt",
+  "stdout",
+  "stderr",
+  "output",
+  "combinedOutput",
+  "combined_output",
+  "content",
+  "text",
+  "message",
+] as const;
+
 function textFromUnknown(value: unknown): string | undefined {
   if (typeof value === "string") {
     return value;
@@ -1544,17 +1556,7 @@ function textFromUnknown(value: unknown): string | undefined {
   if (record === undefined) {
     return undefined;
   }
-  for (const key of [
-    "output_for_prompt",
-    "stdout",
-    "stderr",
-    "output",
-    "combinedOutput",
-    "combined_output",
-    "content",
-    "text",
-    "message",
-  ]) {
+  for (const key of OUTPUT_TEXT_FIELDS) {
     const direct = record[key];
     if (typeof direct === "string" && direct.length > 0) {
       const stderr = key === "stdout" ? record.stderr : undefined;
@@ -2513,7 +2515,7 @@ function buildAcpStandardToolTurnItem(input: {
     }
     case "execute": {
       const exitCode = acpProjectedCommandExitCode(status, rawOutput);
-      const output = textFromUnknown(rawOutput) || textFromUnknown(toolCall.data.content);
+      const output = commandOutputText(toolCall);
       return {
         ...base,
         type: "command_execution",
@@ -2573,7 +2575,7 @@ function buildAcpStandardToolTurnItem(input: {
     default:
       if (projectAsCommandExecution) {
         const exitCode = acpProjectedCommandExitCode(status, rawOutput);
-        const output = textFromUnknown(rawOutput) || textFromUnknown(toolCall.data.content);
+        const output = commandOutputText(toolCall);
         return {
           ...base,
           type: "command_execution",
@@ -2768,11 +2770,12 @@ function holdsOutput(
   key: string,
   chunkLength: number,
   outputLength: number,
+  minimum = OUTPUT_STORED_PER_CHUNK_CHARS,
 ): boolean {
   const held = (context.heldOutput.get(key) ?? 0) + chunkLength;
   const holds =
     context.toolStartedAt.has(key) &&
-    outputLength > OUTPUT_STORED_PER_CHUNK_CHARS &&
+    outputLength > minimum &&
     held < outputLength * OUTPUT_GROWTH_PER_STORE;
   if (holds) context.heldOutput.set(key, held);
   return holds;
@@ -2780,6 +2783,67 @@ function holdsOutput(
 
 const toolOutputLength = (toolCall: AcpToolCallState): number =>
   textFromUnknown(toolCall.data.rawOutput ?? toolCall.data.content)?.length ?? 0;
+
+// Keep every non-text field, including exit codes, errors, terminal links and diffs.
+function toolSnapshotMetadata(tool: AcpToolCallState) {
+  const { rawOutput, content, ...data } = tool.data;
+  const record = unknownRecord(rawOutput);
+  const fields = record === undefined ? undefined : { ...record };
+  if (fields !== undefined) {
+    for (const key of OUTPUT_TEXT_FIELDS) {
+      if (key !== "message" && typeof fields[key] === "string") delete fields[key];
+    }
+  }
+  return {
+    ...tool,
+    // A titleless content update derives detail from the output itself.
+    detail: content === undefined ? tool.detail : undefined,
+    data: {
+      ...data,
+      rawOutput: fields ?? (typeof rawOutput === "string" ? undefined : rawOutput),
+      content: Array.isArray(content)
+        ? content.map((entry: unknown) => {
+            const item = unknownRecord(entry);
+            const block = unknownRecord(item?.content);
+            return item?.type === "content" && block?.type === "text"
+              ? { ...item, content: { ...block, text: "" } }
+              : entry;
+          })
+        : content,
+    },
+  };
+}
+
+const commandOutputText = (tool: AcpToolCallState) =>
+  textFromUnknown(tool.data.rawOutput) || textFromUnknown(tool.data.content);
+
+function heldSnapshotAppend(
+  context: Pick<ActiveAcpTurn, "heldOutput" | "toolStartedAt">,
+  key: string,
+  previous: AcpToolCallState | undefined,
+  next: AcpToolCallState,
+  liveCommand: boolean,
+) {
+  if (
+    previous === undefined ||
+    previous.status !== next.status ||
+    (toolStatus(next.status) !== "running" && next.status !== "pending")
+  )
+    return;
+  // Live viewers get even small appends immediately. Other tools still need frequent early rows.
+  const minimum = liveCommand ? 0 : OUTPUT_STORED_PER_CHUNK_CHARS;
+  const output = commandOutputText(next);
+  if (!output || output.length <= minimum) return;
+  const before = commandOutputText(previous);
+  if (
+    !before ||
+    !output.startsWith(before) ||
+    !Equal.equals(toolSnapshotMetadata(previous), toolSnapshotMetadata(next))
+  )
+    return;
+  const growth = output.length - before.length;
+  if (holdsOutput(context, key, growth, output.length, minimum)) return output.slice(before.length);
+}
 
 // Agents can resend whole calls while streaming arguments.
 function shouldPersistToolUpdate(
@@ -2796,6 +2860,9 @@ function shouldPersistToolUpdate(
     previous === undefined ||
     previous.status !== next.status ||
     previous.title !== next.title ||
+    previous.kind !== next.kind ||
+    (next.kind === "execute" &&
+      !Equal.equals(toolSnapshotMetadata(previous), toolSnapshotMetadata(next))) ||
     toolCallVisibleOutputChanged(previous, next) ||
     skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
   context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
@@ -5113,10 +5180,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.tools.set(key, merged);
           if (
             projectedStatus === undefined &&
-            ((chunkLength > 0 &&
-              !owner?.finalized &&
+            ((!owner?.finalized &&
               !acpSubagentStatusIsTerminal(subagent.task.status) &&
-              holdsOutput(context, key, chunkLength, toolOutputLength(merged))) ||
+              (chunkLength > 0
+                ? holdsOutput(context, key, chunkLength, toolOutputLength(merged))
+                : heldSnapshotAppend(context, key, previous, merged, false) !== undefined)) ||
               !shouldPersistToolUpdate(context, key, previous, merged, merged.status))
           )
             return;
@@ -7026,6 +7094,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
           }
+          if (stoppedStatus === undefined && !context.finalized) {
+            const live = context.liveCommandRows.has(toolCall.toolCallId);
+            const append = heldSnapshotAppend(
+              context,
+              toolCall.toolCallId,
+              previous,
+              toolCall,
+              live,
+            );
+            if (append !== undefined) {
+              if (live && append.length > 0) {
+                yield* streamCommandOutput(context, toolCall, append, "snapshot");
+              } else {
+                yield* rearmDeferredFinalize(context);
+              }
+              return;
+            }
+          }
           if (
             stoppedStatus === undefined &&
             !shouldPersistToolUpdate(
@@ -7351,24 +7437,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           toolCall: AcpToolCallState,
           chunk: string,
+          source: "chunk" | "snapshot" = "chunk",
         ) {
           const row = context.liveCommandRows.get(toolCall.toolCallId);
           if (row === undefined) return false;
           const snapshot = () =>
-            (
-              textFromUnknown(toolCall.data.rawOutput) ||
-              textFromUnknown(toolCall.data.content) ||
-              ""
-            ).slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+            (commandOutputText(toolCall) ?? "").slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           context.tools.set(toolCall.toolCallId, toolCall);
-          context.liveCommandRows.set(toolCall.toolCallId, "streaming");
+          // Whole snapshots already have a flush marker and retain their original output bounds.
+          if (source === "chunk") context.liveCommandRows.set(toolCall.toolCallId, "streaming");
           yield* emitProviderEvent({
             type: "command_output.delta",
             driver,
             threadId: context.input.threadId,
             itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${toolCall.toolCallId}`),
             // The first chunk after a stored update carries what the row already showed.
-            ...(row === "streaming" ? { chunk, snapshot } : { chunk: snapshot(), replace: true }),
+            ...(row === "streaming" || source === "snapshot"
+              ? { chunk, snapshot }
+              : { chunk: snapshot(), replace: true }),
           });
           yield* rearmDeferredFinalize(context);
           return true;
