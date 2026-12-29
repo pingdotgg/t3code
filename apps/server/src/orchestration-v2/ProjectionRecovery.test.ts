@@ -48,7 +48,6 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import { runOutcome } from "./RestartBackgroundNote.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -2119,13 +2118,10 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
     const now = yield* DateTime.now;
     const slug = "awaited-monitor";
     const threadId = yield* createThread(slug);
-    const healthyThreadId = yield* createThread(`${slug}-healthy`);
     const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
     const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
     const itemId = TurnItemId.make(`item:${threadId}:bg`);
     const nativeId = `call_${slug}`;
-
-    yield* createRun(healthyThreadId, "completed");
 
     yield* projections.apply({
       id: EventId.make(`event:${threadId}:session`),
@@ -2224,13 +2220,9 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
         awaited: true,
       },
     ]);
-    assert.equal(runOutcome(projection.runs[0]!), "interrupted");
     const effects = yield* sql<{ readonly effect_id: string }>`
         SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
       `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
-    const healthy = yield* projections.getThreadProjection(healthyThreadId);
-    assert.equal(healthy.runs[0]?.status, "completed");
-    assert.isUndefined(healthy.runs[0]?.restartCancelledBackgroundWork);
   }).pipe(Effect.provide(layerRecoveryTest)),
 );

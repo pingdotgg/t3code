@@ -21,6 +21,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
@@ -90,9 +91,10 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
-  isAwaitedWork,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
+  rosterTaskOfItem,
+  withRosterTask,
 } from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1831,45 +1833,25 @@ export const layerWithOptions = (
           );
           // Either this release or the run's consumer ended it; a late completion means it finished.
           const lostItemIds = new Set(lostItems.map((item) => item.id));
-          const coveredRosterEntries = new Map<
-            string,
-            { readonly providerThreadId: ProviderThreadId; work: Work }
-          >();
-          const lost: Array<{
-            readonly providerThreadId: ProviderThreadId;
-            work: Work;
-          }> = [];
-          for (const task of lostTasks) {
-            const entry = {
-              providerThreadId: released.providerThreadId,
-              work: cancelledRosterTaskWork(task),
-            };
-            coveredRosterEntries.set(task.taskId, entry);
-            if (task.nativeItemId !== undefined) coveredRosterEntries.set(task.nativeItemId, entry);
-            lost.push(entry);
-          }
-          for (const item of turnItems) {
-            if (!lostItemIds.has(item.id)) continue;
-            const work = cancelledTurnItemWork(item);
-            const nativeId = item.nativeItemRef?.nativeId;
-            const coveredEntry =
-              coveredRosterEntries.get(String(item.id)) ??
-              (nativeId != null ? coveredRosterEntries.get(nativeId) : undefined);
-            if (coveredEntry !== undefined) {
-              // The note goes on the latest run, so the entry has to keep naming the run that waits.
-              if (work?.runId !== undefined && coveredEntry.work.runId === undefined) {
-                coveredEntry.work = { ...coveredEntry.work, runId: work.runId };
-              }
-              if (work !== undefined && isAwaitedWork(work) && !isAwaitedWork(coveredEntry.work)) {
-                coveredEntry.work = { ...coveredEntry.work, awaited: true as const };
-              }
-              continue;
-            }
+          const coveredTasks = new Set<OrchestrationV2PendingBackgroundTask>();
+          const lostItemWork = turnItems.flatMap((item) => {
+            const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
             const providerThreadId = awaitingProviderThreadId(item, runs);
-            if (work !== undefined && providerThreadId != null) {
-              lost.push({ providerThreadId, work });
-            }
-          }
+            if (work === undefined || providerThreadId == null) return [];
+            const task = rosterTaskOfItem(item, lostTasks);
+            // A subagent's shell also stands for the subagent that waits on it.
+            if (task !== undefined && task.parentTaskId === undefined) coveredTasks.add(task);
+            return [{ providerThreadId, work: withRosterTask(work, task) }];
+          });
+          const lost = [
+            ...lostTasks
+              .filter((task) => !coveredTasks.has(task))
+              .map((task) => ({
+                providerThreadId: released.providerThreadId,
+                work: cancelledRosterTaskWork(task),
+              })),
+            ...lostItemWork,
+          ];
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {
             const run = latestStartedRun(runs, providerThreadId);

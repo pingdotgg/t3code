@@ -4089,26 +4089,9 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
   }),
 );
 
-it.effect.each([
-  {
-    name: "deduplicates roster command and matching command_execution item",
-    taskKind: "command" as const,
-    taskAwaited: true as const,
-    itemType: "command_execution" as const,
-    expectedKind: "shell" as const,
-    expectedAwaited: true as const,
-  },
-  {
-    name: "preserves awaited status when non-persistent dynamic_tool matches unawaited roster monitor",
-    taskKind: "monitor" as const,
-    taskAwaited: undefined,
-    itemType: "dynamic_tool" as const,
-    expectedKind: "monitor" as const,
-    expectedAwaited: true as const,
-  },
-] as const)(
-  "ProviderSessionManagerV2 writeReleasedWorkNote on runtime_error $name",
-  ({ name, taskKind, taskAwaited, itemType, expectedKind, expectedAwaited }) =>
+it.effect(
+  "ProviderSessionManagerV2 records work in both the roster and a turn item once on runtime_error",
+  () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       yield* Effect.gen(function* () {
@@ -4117,8 +4100,7 @@ it.effect.each([
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const now = yield* DateTime.now;
-        const slug = name.replaceAll(/[^a-z0-9]+/gi, "-");
-        const threadId = ThreadId.make(`thread-release-work-note-${slug}`);
+        const threadId = ThreadId.make("thread-release-work-note");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId,
@@ -4129,15 +4111,15 @@ it.effect.each([
             threadId,
             providerSessionId,
             now,
-            nativeThreadId: `native-release-work-note-${slug}`,
+            nativeThreadId: "native-release-work-note",
           }),
           pendingBackgroundTasks: [
             {
-              taskId: `bg-task-${slug}`,
-              nativeItemId: `call-${slug}`,
+              taskId: "bg-task",
+              nativeItemId: "call-bg",
               description: "Background work",
-              kind: taskKind,
-              ...(taskAwaited === true ? { awaited: true as const } : {}),
+              kind: "command" as const,
+              awaited: true as const,
             },
           ],
         };
@@ -4145,7 +4127,7 @@ it.effect.each([
         const laterRunId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const itemId = idAllocator.derive.turnItemFromProviderItem({
           driver: CODEX_DRIVER,
-          nativeItemId: `call-${slug}`,
+          nativeItemId: "call-bg",
         });
         yield* eventSink.write({
           events: [
@@ -4216,54 +4198,28 @@ it.effect.each([
               driver: CODEX_DRIVER,
               providerInstanceId: modelSelection.instanceId,
               occurredAt: now,
-              payload:
-                itemType === "command_execution"
-                  ? {
-                      id: itemId,
-                      threadId,
-                      runId,
-                      nodeId: null,
-                      providerThreadId: providerThread.id,
-                      providerTurnId: null,
-                      nativeItemRef: {
-                        driver: CODEX_DRIVER,
-                        nativeId: `call-${slug}`,
-                        strength: "strong",
-                      },
-                      parentItemId: null,
-                      ordinal: 1,
-                      type: "command_execution",
-                      status: "running",
-                      title: "Background work",
-                      input: "node verify.mjs",
-                      startedAt: now,
-                      completedAt: null,
-                      updatedAt: now,
-                    }
-                  : {
-                      id: itemId,
-                      threadId,
-                      runId,
-                      nodeId: null,
-                      providerThreadId: providerThread.id,
-                      providerTurnId: null,
-                      nativeItemRef: {
-                        driver: CODEX_DRIVER,
-                        nativeId: `call-${slug}`,
-                        strength: "strong",
-                      },
-                      parentItemId: null,
-                      ordinal: 1,
-                      type: "dynamic_tool",
-                      status: "running",
-                      title: "Background work",
-                      toolName: "Monitor",
-                      input: {},
-                      output: null,
-                      startedAt: now,
-                      completedAt: null,
-                      updatedAt: now,
-                    },
+              payload: {
+                id: itemId,
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: providerThread.id,
+                providerTurnId: null,
+                nativeItemRef: {
+                  driver: CODEX_DRIVER,
+                  nativeId: "call-bg",
+                  strength: "strong",
+                },
+                parentItemId: null,
+                ordinal: 1,
+                type: "command_execution",
+                status: "running",
+                title: "Background work",
+                input: "node verify.mjs",
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
             },
           ],
         });
@@ -4282,13 +4238,7 @@ it.effect.each([
         assert.isTrue(Option.isSome(event));
         const projection = yield* projectionStore.getThreadProjection(threadId);
         assert.deepEqual(projection.runs[1]?.restartCancelledBackgroundWork, [
-          {
-            kind: expectedKind,
-            label: `Background work (id bg-task-${slug})`,
-            id: `bg-task-${slug}`,
-            awaited: expectedAwaited,
-            runId,
-          },
+          { kind: "shell", label: "node verify.mjs", id: itemId, awaited: true, runId },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
     }),

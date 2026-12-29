@@ -4136,7 +4136,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const owner of new Set(owners.values())) yield* reportKeptCommandEnded(owner);
         });
         const clearStoppedBackgroundThreads = Effect.fnUntraced(function* (
-          setIdle = false,
           openTurnSessionId?: string,
         ) {
           const terminatedAt = yield* DateTime.now;
@@ -4146,7 +4145,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const [nativeSessionId, thread] of threadsWithPending) {
             const cleared: OrchestrationV2ProviderThread = {
               ...thread,
-              ...(setIdle && thread.status === "active" && nativeSessionId !== openTurnSessionId
+              ...(thread.status === "active" && nativeSessionId !== openTurnSessionId
                 ? { status: "idle" as const }
                 : {}),
               pendingBackgroundTasks: [],
@@ -4211,7 +4210,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A settled turn's snapshot is still cached as active; only an open turn still runs.
           const active = yield* Ref.get(activeTurn);
           yield* clearStoppedBackgroundThreads(
-            true,
             active === null || active.finalized ? undefined : active.nativeThreadId,
           );
         });
@@ -14171,7 +14169,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             if (context !== null) {
                               yield* finalizeTurn(context, "interrupted");
                             } else {
-                              yield* clearStoppedBackgroundThreads(true);
+                              yield* clearStoppedBackgroundThreads();
                             }
                           }),
                         );
@@ -14254,7 +14252,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           yield* quarantineStoppedRun();
                           yield* cancelPendingRuntimeRequests();
                           yield* terminalizeCarryoverSubagents(orphanCarryover, "interrupted");
-                          yield* clearStoppedBackgroundThreads(true);
+                          yield* clearStoppedBackgroundThreads();
                         }
                         return undefined;
                       }

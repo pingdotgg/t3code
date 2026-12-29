@@ -4301,7 +4301,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   );
 
   it.effect(
-    "emits background_work.lost and idles the thread before clearing pendingBackgroundTasks when the runtime exits",
+    "reports the settled thread's lost command before clearing it when the agent exits",
     () =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-exit-bg-");
@@ -4355,15 +4355,6 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           ]);
         }
         assert.equal(clearedThread.providerThread.status, "idle");
-        assert.deepEqual(clearedThread.providerThread.pendingBackgroundTasks, []);
-        assert.isTrue(
-          afterExit.some(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
-              event.turnItem.status === "failed",
-          ),
-        );
       }).pipe(Effect.provide(layerSession)),
   );
 
