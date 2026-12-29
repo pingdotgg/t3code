@@ -14,6 +14,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
+import { visiblePastedText } from "~/lib/renderedCopy";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
@@ -66,6 +67,17 @@ export function readPastedComposerClipboard(
   const hasCopiedContext =
     copied?.records.some((record) => pastedIds.has(record.contextId)) ?? false;
   return { text, context, hasCopiedContext };
+}
+
+/** Reads a Paste as Text: rendered Markdown pastes as the text it showed, without its syntax. */
+export function readPasteAsText(
+  clipboardData: Pick<DataTransfer, "getData">,
+): PastedComposerClipboard {
+  return {
+    text: visiblePastedText(readPastedPlainText(clipboardData)),
+    context: null,
+    hasCopiedContext: false,
+  };
 }
 
 export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;

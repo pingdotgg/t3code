@@ -30,6 +30,11 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
+export interface RenderedMarkdownClipboardPayload extends MarkdownClipboardPayload {
+  /** Code copies as shown, and a formula's or diagram's visible text does not say what it shows. */
+  keepsSource: boolean;
+}
+
 function checkboxMarker(element: Element): string {
   return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
 }
@@ -947,16 +952,23 @@ function tidyMarkdown(markdown: string): string {
     .join("");
 }
 
-export function serializeRenderedMarkdownFragment(container: Node): string {
+function serializeFragment(container: Node): { text: string; isCode: boolean } {
   // Dragging just past code clones its wrapper, and a triple-click clones its paragraph too.
   // Inline code nested any deeper can belong to a link or table.
   const scan: SoleCodeScan = { code: null, other: false };
   scanForSoleCode(container, scan, true);
   if (!scan.other && scan.code) {
     const text = scan.code.textContent ?? "";
-    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
+    return {
+      text: scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text,
+      isCode: true,
+    };
   }
-  return tidyMarkdown(serializeChildren(container));
+  return { text: tidyMarkdown(serializeChildren(container)), isCode: false };
+}
+
+export function serializeRenderedMarkdownFragment(container: Node): string {
+  return serializeFragment(container).text;
 }
 
 export function serializeTableElementToMarkdown(table: Element): string {
@@ -1424,12 +1436,14 @@ function mathSourceElement(wrapper: Element): Element {
   return pre;
 }
 
-function sanitizedHtmlFrom(container: Element): string {
-  for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
+function sanitizedHtmlFrom(container: Element): { html: string; keepsSource: boolean } {
+  const diagrams = container.querySelectorAll("[data-markdown-mermaid]");
+  const formulas = container.querySelectorAll(MATH_SELECTOR);
+  for (const diagram of diagrams) {
     const source = diagram.getAttribute("data-markdown-copy");
     if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
   }
-  for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
+  for (const wrapper of formulas) {
     wrapper.replaceWith(mathSourceElement(wrapper));
   }
   // A details summary renders as its toggle button, which is dropped below with other controls.
@@ -1442,7 +1456,10 @@ function sanitizedHtmlFrom(container: Element): string {
   for (const label of container.querySelectorAll(
     'button:not(.chat-markdown-file-link) > [data-slot="context-chip-label"]',
   )) {
-    label.parentElement!.replaceWith(label);
+    const button = label.parentElement!;
+    const source = button.getAttribute("data-markdown-copy");
+    if (source !== null) label.setAttribute("data-markdown-copy", source);
+    button.replaceWith(label);
   }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
@@ -1460,7 +1477,10 @@ function sanitizedHtmlFrom(container: Element): string {
     }
     node.remove();
   }
-  return `<meta charset="utf-8">${container.innerHTML}`;
+  return {
+    html: `<meta charset="utf-8">${container.innerHTML}`,
+    keepsSource: diagrams.length > 0 || formulas.length > 0,
+  };
 }
 
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
@@ -1656,9 +1676,10 @@ function cloneWithListMarkers(range: Range, container: Element): void {
 
 export function chatMarkdownClipboardPayload(
   selection: Selection,
-): MarkdownClipboardPayload | null {
+): RenderedMarkdownClipboardPayload | null {
   const texts: string[] = [];
   const htmls: string[] = [];
+  let keepsSource = false;
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
@@ -1679,7 +1700,8 @@ export function chatMarkdownClipboardPayload(
       if (!text) continue;
       texts.push(text);
       container.replaceChildren(mermaidSourceHtml(diagramSource));
-      htmls.push(sanitizedHtmlFrom(container));
+      htmls.push(sanitizedHtmlFrom(container).html);
+      keepsSource = true;
       continue;
     }
     // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
@@ -1687,6 +1709,7 @@ export function chatMarkdownClipboardPayload(
     if (math) {
       texts.push(math.getAttribute("data-markdown-copy")?.trim() ?? "");
       htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
+      keepsSource = true;
       continue;
     }
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.
@@ -1694,15 +1717,18 @@ export function chatMarkdownClipboardPayload(
       const text = range.toString();
       if (text) {
         texts.push(text);
-        htmls.push(sanitizedHtmlFrom(container));
+        htmls.push(sanitizedHtmlFrom(container).html);
+        keepsSource = true;
       }
       continue;
     }
-    const text = serializeRenderedMarkdownFragment(container);
+    const { text, isCode } = serializeFragment(container);
     if (!text) continue;
     texts.push(text);
-    htmls.push(sanitizedHtmlFrom(container));
+    const sanitized = sanitizedHtmlFrom(container);
+    htmls.push(sanitized.html);
+    keepsSource ||= isCode || sanitized.keepsSource;
   }
   if (texts.length === 0) return null;
-  return { text: texts.join("\n\n"), html: htmls.join("") };
+  return { text: texts.join("\n\n"), html: htmls.join(""), keepsSource };
 }
