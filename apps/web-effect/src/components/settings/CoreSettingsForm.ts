@@ -163,8 +163,10 @@ export const CoreThemeDialog = Schema.Union([
         dark: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
       }),
     ),
-    /** The source theme's code colors for `appearance`, kept when the theme saves. */
+    /** The source theme's code colors, kept when the theme saves. */
     syntax: Schema.optionalKey(CoreThemeSyntax),
+    /** Besides the one shown, the palettes a new theme saves: its source's and those edited. */
+    saves: Schema.optionalKey(Schema.Array(Schema.Literals(["light", "dark"]))),
     /** The "Filter colors" field's text. */
     colorQuery: Schema.optionalKey(Schema.String),
     /** The color whose uses the app spotlights, as apps/web's selected role. */
@@ -269,7 +271,11 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   },
   FailedReadThemeFile: { message: Schema.String },
   PressedInstallThemes: {},
-  PressedCreateTheme: { seedId: Schema.NullOr(Schema.String) },
+  /** `copyOf` names the card a Duplicate copies, the standard theme included. */
+  PressedCreateTheme: {
+    seedId: Schema.NullOr(Schema.String),
+    copyOf: Schema.optionalKey(Schema.String),
+  },
   PressedEditTheme: { id: Schema.String },
   UpdatedThemeEditorName: { value: Schema.String },
   SelectedThemeEditorAppearance: { appearance: Schema.Literals(["light", "dark"]) },
@@ -552,7 +558,7 @@ class RunSpeechAction extends Command.Service<RunSpeechAction>()(
 /** A theme id free in the library, so a copy never replaces the theme it was made from. */
 /** The theme's code colors for the appearance the editor saves, as apps/web's editor keeps them. */
 function editorSyntax(
-  theme: CoreThemeDefinition | null,
+  theme: { readonly syntax?: CoreThemeSyntax | undefined } | null,
   appearance: "light" | "dark",
 ): CoreThemeSyntax | undefined {
   const styles = theme?.syntax?.[appearance];
@@ -731,14 +737,21 @@ function savedThemePatch(
         ),
       };
     }
-    return selectMerged(merged([dialog.appearance], target, dialog.syntax), null);
+    return selectMerged(
+      merged([dialog.appearance], target, editorSyntax(dialog, dialog.appearance)),
+      null,
+    );
   }
   const id = freeThemeId(state, themeIdFromName(name));
+  const variant = otherAppearance(dialog.appearance);
   const theme: CoreThemeDefinition = {
     id,
     label: name,
     appearance: dialog.appearance,
     colors: dialog.colors,
+    ...(dialog.saves?.includes(variant)
+      ? { variants: { [variant]: { ...colorsOf(variant) } } }
+      : {}),
     ...(dialog.syntax ? { syntax: dialog.syntax } : {}),
   };
   return {
@@ -1275,23 +1288,36 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             ),
           }).run(UpdateThemeState.make({ patch }));
         },
-        PressedCreateTheme: ($, { seedId }) => {
+        PressedCreateTheme: ($, { seedId, copyOf }) => {
           const state = loaded($.queries.theme);
           if (state === null) return $;
           const resolved = resolveCoreTheme(state, $.model.systemDark);
           const seed = findTheme(state, seedId);
           const appearance = seed?.appearance ?? resolved.appearance;
           const colors = themeColorsFor(seed, appearance) ?? standardColors(appearance);
-          const syntax = editorSyntax(seed, appearance);
+          const variant = otherAppearance(appearance);
+          // A theme keeps every palette its source has; a copy of the standard theme has both.
+          const saves = seed !== null || copyOf !== undefined ? themeModes(seed) : [];
+          const syntax = seed?.syntax;
           return $.evolve({
             themeDialog: {
               _tag: "Editor",
               editingId: null,
               name: messagesFor($.reads.i18n.locale)(
-                seed ? msg`${{ label: seed.label }} copy` : msg("My theme"),
+                seed || copyOf !== undefined
+                  ? msg`${{ label: seed?.label ?? copyOf }} copy`
+                  : msg("My theme"),
               ),
               appearance,
               colors: { ...colors },
+              ...(saves.includes(variant)
+                ? {
+                    palettes: {
+                      [variant]: { ...(themeColorsFor(seed, variant) ?? standardColors(variant)) },
+                    },
+                  }
+                : {}),
+              saves,
               ...(syntax ? { syntax } : {}),
               error: null,
             },
@@ -1345,7 +1371,11 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           $.evolve({
             themeDialog: (dialog) =>
               dialog?._tag === "Editor"
-                ? { ...dialog, colors: { ...dialog.colors, [role]: value } }
+                ? {
+                    ...dialog,
+                    colors: { ...dialog.colors, [role]: value },
+                    saves: [...new Set([...(dialog.saves ?? []), dialog.appearance])],
+                  }
                 : dialog,
           }),
         UpdatedThemeColorFilter: ($, { value }) =>
