@@ -1,4 +1,8 @@
-import { inlineCodeRanges, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
+import {
+  inlineCodeRanges,
+  markdownLinkDestinationScanner,
+  visitMarkdownLines,
+} from "@t3tools/shared/markdownLinks";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { decodeHTMLStrict } from "entities";
 
@@ -9,7 +13,7 @@ function markdownMatchSource(text: string, notes: number[]) {
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
-    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$|\\([!-/:-@[-`{-~])|^( {0,3}\[\^[^\]\n]+\]:)|<!--|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
+    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?=\S)|\\([!-/:-@[-`{-~])|^( {0,3}\[\^[^\]\n]+\]:)|<!--|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
   let match = tokens.exec(markdown);
   if (!match) return markdown;
   const blocks: MarkdownRange[] = [];
@@ -34,7 +38,17 @@ function markdownMatchSource(text: string, notes: number[]) {
     } else if (match[2] !== undefined) {
       notes.push(result.length);
     } else if (match[0].trimStart().startsWith("[")) {
-      result += " ";
+      // Reference definitions share the destination and optional title syntax of
+      // inline links. A partial match leaves the whole line visible as prose.
+      const newline = markdown.indexOf("\n", tokens.lastIndex);
+      const end = newline < 0 ? markdown.length : newline;
+      const link = `(${markdown.slice(tokens.lastIndex, end)})`;
+      if (markdownLinkDestinationScanner(link)(0)?.end === link.length) {
+        tokens.lastIndex = end;
+        result += " ";
+      } else {
+        result += match[0];
+      }
     } else if (match[0] === "<!--") {
       const end = markdown.indexOf("-->", match.index + 2);
       tokens.lastIndex = end < 0 ? markdown.length : end + 3;
