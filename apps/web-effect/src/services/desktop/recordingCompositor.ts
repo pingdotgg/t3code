@@ -6,7 +6,7 @@ interface RecordingDecorationOptions {
   readonly frameRate: number;
 }
 
-export async function createRecordingCompositor(
+export function createRecordingCompositor(
   source: MediaStream,
   options: RecordingDecorationOptions,
   subscribe: (listener: (input: DesktopPreviewRecordingInput) => void) => () => void,
@@ -81,9 +81,8 @@ export async function createRecordingCompositor(
       draw();
     });
     frameId = video.requestVideoFrameCallback(frame);
-    await video.play();
-    draw();
-    return { stream: output, dispose };
+    // A stop must not wait on `ready`: a page that never draws holds it forever.
+    return { stream: output, ready: video.play().then(draw), dispose };
   } catch (error) {
     dispose();
     throw error;

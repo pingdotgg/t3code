@@ -2758,7 +2758,7 @@ const ThreadViewBase = Html.component({
           },
           LinkedPromptFailed: ({ message }) =>
             askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
-          RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),
+          RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId),
           Reentered: () => $.evolve({ reentries: $.model.reentries + 1 }),
           // apps/web's runProjectScript from a shortcut, which the scripts row then leads with.
           RunProjectScript: ({ scriptId }) => {
@@ -3331,8 +3331,7 @@ const ThreadViewBase = Html.component({
         $.evolve({ actionError: null }).run(
           RetryWorkspacePreparation.make({ threadId: $.props.threadId, runId }),
         ),
-      RequestedOpenSetupTerminal: ($, { terminalId }) =>
-        revealTerminal($, terminalId, $.props.terminalOpen),
+      RequestedOpenSetupTerminal: ($, { terminalId }) => revealTerminal($, terminalId),
       RequestedRewind: ($, rewind) =>
         $.evolve({ actionError: null, pendingRewind: rewind }).run(
           CountRewindAttachments.make({
@@ -6359,16 +6358,11 @@ function offerSubagents<R, L>(
     : offerTurnDiff(next, props, previous.deferredRunId);
 }
 
-/** Shows `terminalId` in the terminal drawer, opening the drawer for it. */
-function revealTerminal<R, L>(
-  step: ThreadViewStep<R, L>,
-  terminalId: string,
-  terminalOpen: boolean,
-) {
-  const revealed = step.evolve({ revealTerminalId: terminalId });
-  return terminalOpen
-    ? revealed
-    : revealed.emit(ThreadViewEvents.RequestedOpenTerminal({ terminalId }));
+/** Shows `terminalId` in the terminal drawer, opening it and moving a panel that covers it. */
+function revealTerminal<R, L>(step: ThreadViewStep<R, L>, terminalId: string) {
+  return step
+    .evolve({ revealTerminalId: terminalId })
+    .emit(ThreadViewEvents.RequestedOpenTerminal({ terminalId }));
 }
 
 /**

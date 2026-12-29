@@ -601,3 +601,28 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "signaling a resource monitor process the server no longer matches says it already exited, as apps/web (#67727)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const interrupt = HtmlLocator.role("button", { name: "Send SIGINT" });
+      yield* play.expect(interrupt).toExist();
+      // The resource monitor's first process; the live process list follows it.
+      yield* play.click(
+        Locator.make("the resource monitor's first SIGINT", (root) =>
+          Locator.all(root, interrupt).slice(0, 1),
+        ),
+      );
+      yield* play.expect(Locator.text("Process already exited", { exact: false })).toExist();
+    }).pipe(
+      Effect.provide(
+        settingsApp("/settings/diagnostics", {
+          diagnostics: {
+            signalRefusal: "Process 4243 no longer matches the selected process identity.",
+          },
+        }),
+      ),
+    ),
+);

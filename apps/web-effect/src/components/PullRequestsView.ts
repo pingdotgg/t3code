@@ -1,4 +1,5 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { StoredPanelWidth } from "./panel/panelWidth.ts";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -801,7 +802,10 @@ const rowMenuItems = (provider: SourceControlProviderKind | undefined, m: M) => 
   ];
 };
 
-const panelWidthStore = storedJson("t3code:pull-request-panel-width", Schema.NullOr(Schema.Number));
+const panelWidthStore = storedJson(
+  "t3code:pull-request-panel-width",
+  Schema.NullOr(StoredPanelWidth),
+);
 const persistViews = (views: ReadonlyArray<SavedView>) => savedViewsStore.save(views);
 
 type Current = {

@@ -111,13 +111,14 @@ const blankTab = {
 };
 
 it.effect(
-  "a server tab follows its page: a blank one offers local servers, Float waits for a page (#60451), a failed load names its error, and the device toolbar resizes it",
+  "a server tab follows its page: a blank one offers local servers until control is taken, Float waits for a page (#60451), a failed load names its error, and the device toolbar resizes it",
   () =>
     Effect.gen(function* () {
       const play = yield* openPanel;
       const { primary } = yield* PlayServers;
-      // A blank tab offers the live local servers.
+      // A blank tab offers the live local servers, which open only once this viewer has control.
       yield* play.expect(Locator.text("Local servers", { exact: false })).toExist();
+      yield* play.expect(HtmlLocator.role("listitem", { name: "localhost:5173" })).toBeDisabled();
       const float = HtmlLocator.role("button", { name: "Float preview over chat" });
       yield* play.expect(float).toBeDisabled();
 

@@ -1914,6 +1914,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                     onOpen: (next) => PreviewSurfaceMessage.PressedServer({ url: next }),
                     onRemoveRecent: (next) =>
                       PreviewSurfaceMessage.PressedRemoveRecent({ url: next }),
+                    openDisabled: serverTab && !controlling,
                     now: appClockMs(h.reads.now),
                     m,
                     faviconFor: (url) =>

@@ -1,4 +1,5 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { StoredPanelWidth } from "./panel/panelWidth.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Router from "effect/ui/Router";
@@ -126,7 +127,7 @@ const SavedView = savedViewSchema(IssueListPreferences);
 type SavedView = typeof SavedView.Type;
 /** apps/web's ISSUE_SAVED_VIEWS: the same key and shape, so both apps list the same views. */
 const savedViewsStore = storedJson("t3.issues.savedViews", Schema.Array(SavedView));
-const panelWidthStore = storedJson("t3code:issue-panel-width", Schema.NullOr(Schema.Number));
+const panelWidthStore = storedJson("t3code:issue-panel-width", Schema.NullOr(StoredPanelWidth));
 const persistViews = (views: ReadonlyArray<SavedView>) => savedViewsStore.save(views);
 
 export const IssuesProps = Schema.Struct({

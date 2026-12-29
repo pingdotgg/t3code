@@ -11,10 +11,15 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
-import { foldSearchText } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
-import { matchingIssueLabels } from "@t3tools/client-runtime/issue-selection";
 import {
+  issueAssigneeSelection,
+  issueAssigneesAfterPicks,
+  matchingIssueAssignees,
+  matchingIssueLabels,
+} from "@t3tools/client-runtime/issue-selection";
+import {
+  IssueAssigneeCandidate,
   IssueCandidates,
   IssueComment,
   IssueCommentAudience,
@@ -284,7 +289,7 @@ export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   PressedLinkedThreads: {},
   UpdatedPickerQuery: { value: Schema.String },
   PressedToggleLabel: { name: Schema.String },
-  PressedToggleAssignee: { id: Schema.String, login: Schema.String },
+  PressedToggleAssignee: { candidate: IssueAssigneeCandidate },
   ToggledReactionPicker: { subject: Schema.String },
   PressedToggleReaction: {
     subject: Schema.String,
@@ -553,17 +558,6 @@ export class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue
     }),
   );
 }
-
-/** The assignee picker's people a query names by login or name, accents ignored, as apps/web. */
-export const matchingAssignees = (
-  assignees: IssueCandidates["assignees"],
-  query: string,
-): IssueCandidates["assignees"] => {
-  const needle = foldSearchText(query.trim());
-  return assignees.filter((person) =>
-    foldSearchText(`${person.login} ${person.name ?? ""}`).includes(needle),
-  );
-};
 
 class LoadIssueCandidates extends Command.Service<LoadIssueCandidates>()(
   "issues/LoadIssueCandidates",
@@ -962,17 +956,15 @@ export const IssueDetailPanel = Html.component({
           }),
         );
       },
-      PressedToggleAssignee: ($, { id, login }) => {
+      PressedToggleAssignee: ($, { candidate }) => {
         const detail = issueOf($.queries.issue);
         if (!detail) return $;
-        // As client-runtime's issueAssigneesAfterPicks: people already assigned are written by
-        // login, a newly picked person by the tracker's own id.
-        const held = (actor: { readonly login: string }) =>
-          actor.login.toLowerCase() === login.toLowerCase();
-        const logins = detail.assignees.map((assignee) => assignee.login);
-        const assignees = detail.assignees.some(held)
-          ? detail.assignees.filter((actor) => !held(actor)).map((actor) => actor.login)
-          : [...logins, id];
+        // Each pick writes at once; a single-assignee tracker (Linear, Jira) replaces or clears.
+        const assignees = issueAssigneesAfterPicks(
+          detail,
+          issueAssigneeSelection(detail, new Map()).toggle(candidate),
+        );
+        if (assignees === null) return $;
         return $.run(
           WriteIssue.make({
             reference: $.props.reference,
@@ -1088,21 +1080,23 @@ export const IssueDetailPanel = Html.component({
                       LabelChip(h, label),
                     );
                 })
-              : matchingAssignees(candidates.assignees, model.pickerQuery).map((person) => {
-                  const assigned = detail.assignees.some((a) => a.login === person.login);
-                  return Button(h, {
-                    variant: "picker-row",
-                    size: "compact",
-                    onPress: Msg.PressedToggleAssignee({ id: person.id, login: person.login }),
-                  })
-                    .key(person.id)
-                    .attr("role", "menuitemcheckbox")
-                    .attr("aria-checked", assigned ? "true" : "false")
-                    .children(
-                      h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
-                      ActorLabel(h, person),
-                    );
-                });
+              : matchingIssueAssignees(detail, candidates.assignees, [], model.pickerQuery).map(
+                  (person) => {
+                    const assigned = issueAssigneeSelection(detail, new Map()).selected(person);
+                    return Button(h, {
+                      variant: "picker-row",
+                      size: "compact",
+                      onPress: Msg.PressedToggleAssignee({ candidate: person }),
+                    })
+                      .key(person.id)
+                      .attr("role", "menuitemcheckbox")
+                      .attr("aria-checked", assigned ? "true" : "false")
+                      .children(
+                        h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
+                        ActorLabel(h, person),
+                      );
+                  },
+                );
         return h.div.class("flex max-h-72 flex-col gap-1 overflow-y-auto p-2").children(
           Input(h, {
             size: "sm",

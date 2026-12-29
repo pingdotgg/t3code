@@ -401,7 +401,8 @@ it("a thread's panel opens on the tabs apps/web's store keeps for it", () => {
 it("a shared panel width reads and saves apps/web's app-wide key, as apps/web (#53406)", () => {
   const key = "t3code:preview-panel-width";
   const values = new Map([
-    [key, "612"],
+    // apps/web stores a width dragged past its soft cap with how far past it.
+    [key, '{"width":612,"overshoot":72}'],
     [
       `${key}:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`,
       "400",

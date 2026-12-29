@@ -1,6 +1,8 @@
+import type { ServerSignalProcessResult } from "@t3tools/contracts/server";
 import { type DatabaseStorageStatus, type StorageCleanupReport } from "@t3tools/contracts/settings";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
+import * as Option from "effect/Option";
 
 import {
   processDiagnostics,
@@ -16,6 +18,8 @@ export interface DiagnosticsOptions {
   readonly databaseStorage?: DatabaseStorageStatus;
   /** The last storage cleanup's report; none has run unless set. */
   readonly storageCleanupReport?: StorageCleanupReport;
+  /** Why the server refuses every signal; each is sent unless set. */
+  readonly signalRefusal?: string;
 }
 
 /** The machine's diagnostics as its server reads them (`fixtures/Diagnostics.ts`). */
@@ -25,6 +29,16 @@ export const install = (ctx: ServerContext, options: DiagnosticsOptions = {}) =>
   answer(ctx.host, WS_METHODS.serverGetProcessResourceHistory, processResourceHistory);
   answer(ctx.host, WS_METHODS.serverGetResourceTelemetryHistory, resourceTelemetryHistory);
   subscription(ctx.host, WS_METHODS.subscribeResourceTelemetry, () => [resourceTelemetrySnapshot]);
+  answer(
+    ctx.host,
+    WS_METHODS.serverSignalProcess,
+    ({ pid, signal }): ServerSignalProcessResult => ({
+      pid,
+      signal,
+      signaled: options.signalRefusal === undefined,
+      message: Option.fromUndefinedOr(options.signalRefusal),
+    }),
+  );
 
   // Storage cleanup has never run until a story asks for it, and finds nothing to remove.
   let cleanupReport: StorageCleanupReport | null = options.storageCleanupReport ?? null;

@@ -116,6 +116,7 @@ import {
   PanelAsk,
   PanelRequest,
 } from "./panel/panelRequest.ts";
+import { StoredPanelWidth } from "./panel/panelWidth.ts";
 import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
@@ -709,7 +710,7 @@ const widthKey = (props: DiffViewProps) =>
   props.sharedWidth === true
     ? "t3code:preview-panel-width"
     : `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`;
-const storedWidth = (props: DiffViewProps) => storedJson(widthKey(props), Schema.Finite);
+const storedWidth = (props: DiffViewProps) => storedJson(widthKey(props), StoredPanelWidth);
 const DEFAULT_WIDTH = 540;
 // apps/web's preview panel: 360px to 70% of the window, leaving the chat column 360px.
 const MIN_WIDTH = 360;
@@ -2477,7 +2478,7 @@ export const DiffViewNoDeps = Html.component({
         Subscription.make("stored-width", widthKey(props), (key) => {
           const read = () =>
             DiffViewMessage.ReadStoredWidth({
-              width: storedJson(key, Schema.Finite).readOr(DEFAULT_WIDTH),
+              width: storedJson(key, StoredPanelWidth).readOr(DEFAULT_WIDTH),
             });
           return Stream.concat(Stream.sync(read), otherTabWrites(key).pipe(Stream.map(read)));
         }),

@@ -12,8 +12,10 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makePlayApp } from "../testkit/PlayApp.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
+const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 
 const terminalApp = Layer.mergeAll(
   makePlayApp({
@@ -60,5 +62,21 @@ it.effect("the terminal drawer opens, splits, switches and closes terminals", ()
     yield* play.click(Locator.text("Confirm", { exact: false }));
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toBeAbsent();
     yield* play.expect(split).toExist();
+  }).pipe(Effect.provide(terminalApp)),
+);
+
+it.effect("toggling the terminal brings an open drawer out from behind a maximized panel", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const toggle = HtmlLocator.role("button", { name: "Toggle terminal drawer" });
+    const output = HtmlLocator.role("group", { name: "Terminal 1 output" });
+    yield* play.click(toggle);
+    yield* play.expect(output).toExist();
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.click(HtmlLocator.role("button", { name: "Maximize panel" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Restore panel size" })).toExist();
+    yield* play.click(toggle);
+    yield* play.expect(HtmlLocator.role("button", { name: "Maximize panel" })).toExist();
+    yield* play.expect(output).toExist();
   }).pipe(Effect.provide(terminalApp)),
 );

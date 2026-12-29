@@ -481,16 +481,42 @@ const panelStoresOf = (reads: {
   readonly terminalStore: PanelStores["terminal"];
 }): PanelStores => ({ rightPanel: reads.rightPanelStore, terminal: reads.terminalStore });
 
-/** The write that opens, closes or toggles the open thread's terminal drawer. */
+/**
+ * apps/web's uncoverTerminalDrawer: the right panel store with the panel moved off `key`'s terminal
+ * drawer, or null when it is not in the way. The drawer is in the chat column: a maximized panel
+ * hides it and a sheet covers it.
+ */
+const uncoveredTerminalDrawer = (
+  model: Pick<AppModel, "panelSheet">,
+  reads: Parameters<typeof panelStoresOf>[0],
+  key: string,
+) => {
+  const store = reads.rightPanelStore;
+  if (!rightPanelOpenIn(panelStoresOf(reads), key)) return null;
+  if (model.panelSheet === true) {
+    return withRightPanelOpen(withRightPanelMaximized(store, key, false), key, false);
+  }
+  return rightPanelMaximizedIn(store, key) ? withRightPanelMaximized(store, key, false) : null;
+};
+
+/** The writes that open, close or toggle the open thread's terminal drawer. */
 const terminalToggle = (
   model: AppModel,
   reads: Parameters<typeof panelStoresOf>[0],
   open?: boolean,
 ) => {
   const key = rightPanelKey(model);
-  if (key === null) return null;
-  const next = open ?? !terminalOpenIn(panelStoresOf(reads), key);
-  return TerminalStore.set(withTerminalOpen(reads.terminalStore, key, next));
+  if (key === null) return [];
+  const shown = terminalOpenIn(panelStoresOf(reads), key);
+  const uncovered = uncoveredTerminalDrawer(model, reads, key);
+  // An open drawer behind the panel is shown, not closed unseen.
+  const next = open ?? (uncovered !== null || !shown);
+  return [
+    ...(uncovered === null ? [] : [RightPanelStore.set(uncovered)]),
+    ...(next === shown
+      ? []
+      : [TerminalStore.set(withTerminalOpen(reads.terminalStore, key, next))]),
+  ];
 };
 
 /** The write that toggles the open thread's right panel. */
@@ -1418,14 +1444,8 @@ export const AppNoDeps = Html.component({
         const write = rightPanelToggle($.model, $.reads);
         return write === null ? $ : $.run(write);
       },
-      RequestedToggleTerminal: ($) => {
-        const write = terminalToggle($.model, $.reads);
-        return write === null ? $ : $.run(write);
-      },
-      RequestedOpenTerminal: ($) => {
-        const write = terminalToggle($.model, $.reads, true);
-        return write === null ? $ : $.run(write);
-      },
+      RequestedToggleTerminal: ($) => $.run(...terminalToggle($.model, $.reads)),
+      RequestedOpenTerminal: ($) => $.run(...terminalToggle($.model, $.reads, true)),
       RequestedOpenCommandPalette: ($) =>
         $.evolve({
           commandPaletteOpen: true,
@@ -1583,17 +1603,7 @@ export const AppNoDeps = Html.component({
       // apps/web's ThreadTerminalStatusButton: the thread opens with that terminal showing. The
       // drawer is in the chat column: a maximized panel hides it and a sheet covers it.
       RequestedRevealThreadTerminal: ($, { thread, terminalId }) => {
-        const key = scopedThreadKey(thread);
-        const store = $.reads.rightPanelStore;
-        const open = rightPanelOpenIn(panelStoresOf($.reads), key);
-        const maximized = rightPanelMaximizedIn(store, key);
-        const roomed = !open
-          ? null
-          : $.model.panelSheet === true
-            ? withRightPanelOpen(withRightPanelMaximized(store, key, false), key, false)
-            : maximized
-              ? withRightPanelMaximized(store, key, false)
-              : null;
+        const roomed = uncoveredTerminalDrawer($.model, $.reads, scopedThreadKey(thread));
         const step = $.evolve({
           commandPaletteOpen: false,
           lastActiveThread: thread,
@@ -1794,10 +1804,8 @@ export const AppNoDeps = Html.component({
               paletteOpened: true,
               commandPaletteMode: "contents",
             });
-          case "terminal.toggle": {
-            const write = terminalToggle($.model, $.reads);
-            return write === null ? $ : $.run(write);
-          }
+          case "terminal.toggle":
+            return $.run(...terminalToggle($.model, $.reads));
           // apps/web's onToggleDiff: the Diff tab, or close the panel when it is in front.
           case "diff.toggle": {
             const key = rightPanelKey($.model);
