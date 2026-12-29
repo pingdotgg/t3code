@@ -6801,4 +6801,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal(generations, 2);
     }),
   );
+
+  it.effect("drops a suggestion response that becomes stale while generation is in flight", () => {
+    const skipped = awaitPromptSuggestionLog(
+      "orchestration-v2.opencode-prompt-suggestion-skipped",
+      "stale",
+    );
+    const started = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const generating = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          textEnded(ASSISTANT, "First answer."),
+          execOk(),
+          out("session.generate", suggestionRequest),
+          reply("session.generate", { data: { text: "Stale suggestion" } }),
+          ev("session.execution.started", { sessionID: SESSION }),
+        ],
+        {
+          promptSuggestions: Effect.succeed(true),
+          beforeResponse: (path) =>
+            path === `/api/session/${SESSION}/generate`
+              ? Deferred.succeed(generating, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                )
+              : Effect.void,
+        },
+      );
+      assert.equal((yield* thread.turn("first")).terminal.status, "completed");
+      yield* Deferred.await(generating);
+      yield* Deferred.await(started);
+      yield* Deferred.succeed(release, undefined);
+      yield* skipped.wait;
+      assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
+    }).pipe(
+      Effect.provide(skipped.layer),
+      offerLayer(() => Deferred.succeed(started, undefined).pipe(Effect.asVoid)),
+    );
+  });
 });
