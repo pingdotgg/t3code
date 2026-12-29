@@ -1,4 +1,5 @@
 import { officeDocumentMimeType } from "@t3tools/client-runtime/file-preview";
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -251,6 +252,7 @@ interface FileProps {
 
 /** A binary, media, archive, or document file shown through its signed URL. */
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
+  const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
   const { state: asset, refused } = useShownAssetUrl(
@@ -283,6 +285,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               url,
               m,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+              player,
             ),
           ],
         }}
@@ -298,7 +301,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview playerRef={setPlayer} url={url} media={{ name: props.title }} />
       ) : props.view === "audio" ? (
         <AudioFilePreview url={url} />
       ) : props.view === "system" ? (
