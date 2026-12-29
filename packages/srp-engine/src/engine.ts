@@ -1123,7 +1123,7 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
       text: [
         "<srp>",
         "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission: do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
-        "Process gates still apply: no completion claim without fresh verification evidence you ran and read in this session, stating what it covers and does not cover; a report from an agent or subagent is a claim, not evidence, the diff and the verification output are. \"Tests should pass\" means run them, or say plainly they were not run.",
+        'Process gates still apply: no completion claim without fresh verification evidence you ran and read in this session, stating what it covers and does not cover; a report from an agent or subagent is a claim, not evidence, the diff and the verification output are. "Tests should pass" means run them, or say plainly they were not run.',
         "</srp>",
       ].join("\n"),
     };

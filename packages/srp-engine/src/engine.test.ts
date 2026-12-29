@@ -126,10 +126,7 @@ describe("srp-engine", () => {
     const root = fixtureRepo();
     applyProposal(root, generateProposal(root), { approved: true });
     const contractPath = NodePath.join(root, ".srp", "contracts", "contracts.json");
-    const record = JSON.parse(NodeFS.readFileSync(contractPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
+    const record = JSON.parse(NodeFS.readFileSync(contractPath, "utf8")) as Record<string, unknown>;
     NodeFS.writeFileSync(
       contractPath,
       JSON.stringify({ ...record, compatibility: "incompatible" }),
