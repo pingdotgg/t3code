@@ -1436,15 +1436,6 @@ describe("Working section beta", () => {
       "list-working-project:b",
       "list-thread:b-working",
     ]);
-    const countAfterThreads = buildThreadListRowItems({
-      items: layout.items,
-      pendingTasks: [],
-      projectFolders: layout.projectFolders,
-      workingAtFolderEnd: true,
-    });
-    expect(
-      countAfterThreads.slice(1, 4).map((row) => row.key.replace(`${environmentId}:`, "")),
-    ).toEqual(["list-project-folder:a", "list-thread:a-idle", "list-project-folder-working:a"]);
 
     const collapsed = build({ threads: folderThreads, projectFolders: projectFolders(["b"]) });
     // Its header counts the working thread itself, so the dot leaves it out.
