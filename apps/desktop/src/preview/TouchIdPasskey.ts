@@ -32,7 +32,8 @@ async function withKeychain<A>(
   const dateType = cf.func("unsigned long CFDateGetTypeID()")();
   const date = cf.func("double CFDateGetAbsoluteTime(void *)");
   const length = cf.func("long CFDataGetLength(void *)");
-  const bytes = cf.func("void *CFDataGetBytePtr(void *)");
+  const range = koffi.struct({ location: "long", length: "long" });
+  const copyBytes = cf.func("CFDataGetBytes", "void", ["void *", range, "uint8_t *"]);
   const copy = security.func("int32_t SecItemCopyMatching(void *, _Out_ void **)");
   const remove = security.func("int32_t SecItemDelete(void *)");
   const owned: bigint[] = [];
@@ -98,7 +99,9 @@ async function withKeychain<A>(
             !length(tag)
           )
             continue;
-          const id = Buffer.from(new Uint8Array(koffi.view(bytes(label), 32)));
+          // Electron forbids external ArrayBuffers, so copy into a V8-owned buffer.
+          const id = Buffer.alloc(32);
+          copyBytes(label, { location: 0, length: id.length }, id);
           const created = get(row, constant("kSecAttrCreationDate"));
           items.push({
             id,

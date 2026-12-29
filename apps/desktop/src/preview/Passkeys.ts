@@ -199,7 +199,7 @@ const make = Effect.gen(function* () {
   const bridgeEnabled = backend !== undefined;
   const sessionsWithHandlers = new WeakSet<Session>();
 
-  const store = keychainAccessGroup && !bridgeEnabled ? makeStore(keychainAccessGroup) : null;
+  const store = keychainAccessGroup ? makeStore(keychainAccessGroup) : null;
   return PreviewPasskeys.of({
     store,
     bridgeEnabled,

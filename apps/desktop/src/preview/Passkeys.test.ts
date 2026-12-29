@@ -293,6 +293,18 @@ describe("PreviewPasskeys", () => {
         [{ touchID: { keychainAccessGroup: "ABC1234567.com.t3tools.t3code.webauthn" } }],
       ]);
       assert.isFalse(entitled.bridgeEnabled);
+      assert.isNotNull(entitled.store);
+      const both = yield* PreviewPasskeys.PreviewPasskeys.pipe(
+        Effect.provide(
+          layerFor({
+            t3codeWebAuthn: { touchIdKeychainAccessGroup: "test.webauthn", browserPasskeys: true },
+          }),
+        ),
+      );
+      assert.isTrue(both.bridgeEnabled);
+      assert.isNotNull(both.store);
+      const bridgeOnly = yield* PreviewPasskeys.PreviewPasskeys.pipe(Effect.provide(bridgeLayer));
+      assert.isNull(bridgeOnly.store);
       const { guest, handlers } = makeGuest();
       entitled.attachGuest(guest);
       assert.strictEqual(handlers.size, 0);
@@ -308,6 +320,7 @@ describe("PreviewPasskeys", () => {
       yield* unpackaged.configure;
       assert.strictEqual(electron.configureWebAuthn.mock.calls.length, 1);
       assert.isFalse(unpackaged.bridgeEnabled);
+      assert.isNull(unpackaged.store);
     }),
   );
 

@@ -123,7 +123,7 @@ export function BrowserPasskeysSetting({
                 {matches && matches.length > 0 && (
                   <ul className="divide-y divide-border rounded-lg border border-border px-3">
                     {matches.map((row) => {
-                      const site = row.site ?? gt`Unknown site`;
+                      const site = row.site ?? `${gt`Unknown site`} · ${row.fingerprint.slice(-8)}`;
                       const Icon = row.site ? GlobeIcon : KeyRoundIcon;
                       return (
                         <li key={row.fingerprint} className="py-3">
