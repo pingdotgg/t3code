@@ -169,6 +169,12 @@ function agentAwarenessPublishIdentity(
     return "null";
   }
   const { updatedAt: _updatedAt, ...meaningfulState } = state;
+  // Recovery can change the selected model before its next run starts. That
+  // changes the thread settings, but the failed run is still the same one.
+  if (state.phase === "failed" && latestRunId !== null) {
+    const { modelTitle: _modelTitle, ...failedState } = meaningfulState;
+    return JSON.stringify([failedState, latestRunId]);
+  }
   // A publish pause can hide the running phase between two results, just as
   // a next request reads the same as the last one but is a new wait.
   const id = state.phase === "completed" || state.phase === "failed" ? latestRunId : waitRequestId;

@@ -954,6 +954,39 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("does not alert again when recovery changes the model of a failed thread", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      const failed = shell({
+        status: "failed",
+        latestRunId: RunId.make("first"),
+        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+      });
+      yield* Ref.set(currentShell, failed);
+      yield* relay.publishThread(THREAD_ID);
+      const switched = {
+        ...failed,
+        providerInstanceId: ProviderInstanceId.make("next-provider"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("next-provider"),
+          model: "new-model",
+        },
+        updatedAt: DateTime.add(failed.updatedAt, { seconds: 10 }),
+      };
+      yield* Ref.set(currentShell, switched);
+      yield* relay.publishThread(THREAD_ID);
+      const failures = () => publications.filter((p) => p.state?.phase === "failed");
+      assert.equal(failures().length, 1);
+
+      // The next run can finish before the relay observes its running phase.
+      yield* Ref.set(currentShell, { ...switched, latestRunId: RunId.make("second") });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(failures().length, 2);
+      assert.equal(failures()[1]?.state?.modelTitle, "new-model");
+    }),
+  );
+
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
     Effect.gen(function* () {
       let rateLimited = false;
