@@ -50,6 +50,7 @@ describe("Spec: Captains", () => {
       }),
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
+      Story.when(Thread.askUser(captain, "Ship iOS without it?", ["Yes", "No"])),
       Story.emit(sent("told", "Android is on hold.")),
       Story.emit(Provider.turnCompleted(captain)),
       Story.shell(captain, (shell) => {
@@ -68,10 +69,14 @@ describe("Spec: Captains", () => {
         assert.isTrue(shell?.latestRunQuiet);
       }),
 
+      // Its question is still open, and closes with the role.
       Story.advance("1 minute"),
       Story.when(Thread.captain(captain, false)),
       Story.call(Provider.unloadThread, { threadId: captain }),
       Story.succeed(Provider.unloadThread),
+      Story.shell(captain, (shell) => {
+        assert.isNull(shell?.pendingRuntimeRequest ?? null);
+      }),
       Story.when(Thread.send(captain, "thanks")),
       Story.turnStarts(captain, /^thanks\n\n\[T3 Code: You are no longer a captain/),
       Story.emit(Provider.turnCompleted(captain)),

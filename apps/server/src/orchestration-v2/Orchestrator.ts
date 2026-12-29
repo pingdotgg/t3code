@@ -6637,8 +6637,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["runs", "runtimeRequests"],
         UNFINISHED_WORK_RECORD_FILTER,
       );
-      // A session's tools are fixed when it opens, and replacing it would end the run.
-      if (threadHasUnfinishedWork(projection)) {
+      // A session's tools are fixed when it opens, and replacing it would end the run. A question a
+      // captain left open holds no run, and closes with the role.
+      const blocking =
+        command.type === "thread.captain.set" && !command.captain
+          ? {
+              ...projection,
+              runtimeRequests: projection.runtimeRequests.filter(
+                (request) =>
+                  request.kind !== "user_input" || request.responseCapability.type !== "message",
+              ),
+            }
+          : projection;
+      if (threadHasUnfinishedWork(blocking)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -15658,10 +15669,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * What the user writes to a captain instead of an answer settles its open questions: they have
-   * read them, and the captain asks again if it still needs to know.
+   * read them, and the captain asks again if it still needs to know. The end of the role
+   * settles them too.
    */
   const closeCaptainQuestions = Effect.fn("Orchestrator.closeCaptainQuestions")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "message.dispatch" | "thread.captain.set" }
+    >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -21113,6 +21128,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         yield* dispatchThreadMutation(command, events, effects);
         if (!command.captain) {
+          yield* closeCaptainQuestions(command, events, effects);
           // The next captain it becomes must not hear of threads that left with this role.
           const untold = yield* readUntoldMoves(projectionStore, command.threadId).pipe(
             mapDispatchError(command),
