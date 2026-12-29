@@ -1,0 +1,252 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "904d03d6-c88b-4617-a6ce-4b04333d6c12",
+  "prevIds": ["64fd41b7-3ac8-4ad8-a262-052376dc0434"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "relay_activity_accounts"],
+      "writes": [
+        "s|tbl|public.relay_activity_accounts",
+        "n|tbl|public.relay_activity_accounts",
+        "e|tbl|public.relay_activity_accounts",
+        "n|rel|public.relay_activity_accounts",
+        "n|type|public.relay_activity_accounts",
+        "n|rel|public.relay_activity_accounts_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_activity_accounts",
+        "idx_relay_activity_accounts_pending"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_activity_accounts_pending",
+        "n|idx|public.idx_relay_activity_accounts_pending",
+        "e|idx|public.idx_relay_activity_accounts_pending",
+        "n|rel|public.idx_relay_activity_accounts_pending"
+      ],
+      "reads": [
+        "n|tbl|public.relay_activity_accounts",
+        "n|sch|public",
+        "n|col|public.relay_activity_accounts.changed_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_activity_accounts",
+        "idx_relay_activity_accounts_rollout"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_activity_accounts_rollout",
+        "n|idx|public.idx_relay_activity_accounts_rollout",
+        "e|idx|public.idx_relay_activity_accounts_rollout",
+        "n|rel|public.idx_relay_activity_accounts_rollout"
+      ],
+      "reads": [
+        "n|tbl|public.relay_activity_accounts",
+        "n|sch|public",
+        "n|col|public.relay_activity_accounts.mode",
+        "n|col|public.relay_activity_accounts.rollout_place"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "relay_activity_accounts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "user_id",
+        "type": "varchar(255)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "mode",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "delivered_generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "revoked_generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "changed_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "rollout_place",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "idx_relay_activity_accounts_pending",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "changed_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"mode\" <> 'off' and \"delivered_generation\" < \"generation\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "idx_relay_activity_accounts_rollout",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "mode",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "rollout_place",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "relay_activity_accounts_pkey",
+        "columns": ["user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}
