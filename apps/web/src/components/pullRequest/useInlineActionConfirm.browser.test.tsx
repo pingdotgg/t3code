@@ -26,14 +26,16 @@ async function clickAgain(): Promise<void> {
   await commands.pointerUp();
 }
 
-it("confirms on the second click and disarms on Escape", async () => {
+it("holding Enter only arms the action, Escape disarms it and two clicks confirm", async () => {
   const onConfirm = vi.fn();
   await using screen = await render(<MergeButton scopeKey="a" onConfirm={onConfirm} />);
   // An armed action disarms after 3s, and a slow runner can take longer between two clicks.
   using _timers = fakeTimers();
   const button = screen.getByRole("button");
 
-  await userEvent.click(button);
+  await userEvent.tab();
+  await userEvent.keyboard("{Enter>2/}");
+  expect(onConfirm).not.toHaveBeenCalled();
   await expect.element(button).toHaveTextContent("Confirm merge?");
   expect(pressEscape().defaultPrevented).toBe(true);
   await expect.element(button).toHaveTextContent("Merge");

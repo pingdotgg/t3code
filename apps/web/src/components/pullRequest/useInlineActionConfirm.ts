@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useState, type KeyboardEvent, type MouseEvent } from "react";
 
 interface ArmedAction {
   readonly scopeKey: string;
@@ -60,6 +60,12 @@ export function useInlineActionConfirm(scopeKey: string) {
     isArmed: (action: string) => active?.action === action,
     props: (action: string, onConfirm: () => void) => ({
       ref: active?.action === action ? active.ref : undefined,
+      // Capture before menu items turn Enter or Space into clicks. Native buttons repeat Enter too.
+      onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
+        if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
       onClick: (event: MouseEvent<HTMLElement>) => {
         if (active?.action === action && active.element === event.currentTarget) {
           setArmed(null);
