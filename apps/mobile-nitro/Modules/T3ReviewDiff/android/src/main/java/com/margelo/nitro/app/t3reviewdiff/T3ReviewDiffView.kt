@@ -5,6 +5,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -1301,16 +1304,16 @@ private class DiffCanvasView(context: Context) : View(context) {
     if (!collapsed) {
       textPaint.color = theme.text
       val bodyX = cardRect.left + 18f * density
-      canvas.drawText(
-        ellipsize(
-          row.commentText.ifEmpty { "Comment" },
-          textPaint,
-          cardRect.right - bodyX - 18f * density,
-        ),
-        bodyX,
-        cardRect.top + 58f * density,
+      val layout = commentLayout(
+        row.commentText.trim().ifEmpty { "Comment" },
         textPaint,
+        width = cardRect.right - bodyX - 18f * density,
+        lineSpacing = 2f * density,
       )
+      canvas.save()
+      canvas.translate(bodyX, cardRect.top + 58f * density - layout.getLineBaseline(0))
+      layout.draw(canvas)
+      canvas.restore()
     }
   }
 
@@ -1465,6 +1468,7 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
 }
 
 private const val ELLIPSIZE_MAX_CHARS = 500
+private const val COMMENT_MAX_LINES = 3
 private const val FILE_HEADER_COUNT_GAP_DP = 4f
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {
@@ -1476,6 +1480,21 @@ private fun ellipsize(value: String, paint: Paint, width: Float): String {
   val available = max(0f, width - paint.measureText(suffix))
   val end = surrogateSafeEnd(text, paint.breakText(text, true, available, null))
   return text.substring(0, end) + suffix
+}
+
+private fun commentLayout(
+  text: String,
+  paint: Paint,
+  width: Float,
+  lineSpacing: Float,
+): StaticLayout {
+  val end = surrogateSafeEnd(text, min(text.length, ELLIPSIZE_MAX_CHARS * COMMENT_MAX_LINES))
+  return StaticLayout.Builder.obtain(text, 0, end, TextPaint(paint), max(1, width.toInt()))
+    .setIncludePad(false)
+    .setLineSpacing(lineSpacing, 1f)
+    .setMaxLines(COMMENT_MAX_LINES)
+    .setEllipsize(TextUtils.TruncateAt.END)
+    .build()
 }
 
 private fun surrogateSafeEnd(value: String, end: Int): Int {
