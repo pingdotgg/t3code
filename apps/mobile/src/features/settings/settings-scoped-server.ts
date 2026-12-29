@@ -13,6 +13,7 @@ import {
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
 
+import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktree-cleanup-settings";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { mSource, msg } from "gt-react-native";
 
@@ -74,7 +75,10 @@ export function planMobileScopedSettingsPatch(
   patch: ServerSettingsPatch,
 ) {
   if (!projectSelected) {
-    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
+    return targets.map((target) => ({
+      environmentId: target.environment.environmentId,
+      patch: environmentWorktreeCleanupPatch(target.environment.serverConfig.settings, patch),
+    }));
   }
   const keys = Object.keys(patch);
   if (
