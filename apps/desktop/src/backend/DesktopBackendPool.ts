@@ -24,6 +24,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { readAgentWork } from "./DesktopAgentWork.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
@@ -153,7 +154,8 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
+    const { primaryBackendStartup, databaseMigrationProgress, agentWork } =
+      yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -416,6 +418,25 @@ export const layer = Layer.effect(
       }).pipe(Effect.ensuring(finish));
     });
 
+    const list = SynchronizedRef.get(instancesRef).pipe(
+      Effect.map((instances) =>
+        Array.from(instances.values()).flatMap((entry) =>
+          entry._tag === "Active" ? [entry.instance] : [],
+        ),
+      ),
+    );
+    yield* Ref.set(
+      agentWork,
+      // Closing the window and the quit it leads to both ask, and a slow backend must hold up only
+      // one. An idle answer is never reused, because an agent can start right after it.
+      yield* readAgentWork(list, configuration.currentBootstrapToken.pipe(Effect.orDie)).pipe(
+        Effect.provideService(HttpClient.HttpClient, yield* HttpClient.HttpClient),
+        Effect.cachedWithTTL((exit) =>
+          Exit.isSuccess(exit) && DesktopState.agentsMayWork(exit.value) ? "1 second" : 0,
+        ),
+      ),
+    );
+
     return DesktopBackendPool.of({
       get: Effect.fn("DesktopBackendPool.get")(function (id) {
         return SynchronizedRef.get(instancesRef).pipe(
@@ -425,13 +446,7 @@ export const layer = Layer.effect(
           }),
         );
       }),
-      list: SynchronizedRef.get(instancesRef).pipe(
-        Effect.map((instances) =>
-          Array.from(instances.values()).flatMap((entry) =>
-            entry._tag === "Active" ? [entry.instance] : [],
-          ),
-        ),
-      ),
+      list,
       primary: Effect.succeed(primary),
       register,
       unregister,

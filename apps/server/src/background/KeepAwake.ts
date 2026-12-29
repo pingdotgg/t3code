@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -24,6 +25,9 @@ import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
+
+// Longer than most single commands take while another part of the agent waits on a person.
+const QUIET_WITH_OPEN_REQUEST = Duration.minutes(5);
 
 // Events that can change whether a run, native subagent, background task or watch is holding work.
 const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
@@ -228,6 +232,113 @@ export const hasActiveWork = Effect.gen(function* () {
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
+});
+
+/**
+ * How many agents work without a person, and how many wait on one. Providers do not record which
+ * part of an agent a request holds up, so one with an open request works until all of it is quiet.
+ * A background command it waits for already runs, so no request holds that up.
+ */
+export const agentWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const quietSince = DateTime.formatIso(DateTime.subtractDuration(now, QUIET_WITH_OPEN_REQUEST));
+  const rows = yield* sql<{ readonly working: number; readonly needsInput: number }>`
+    WITH RECURSIVE
+    subagent AS MATERIALIZED (
+      SELECT agent.thread_id, agent.child_thread_id
+      FROM orchestration_v2_projection_subagents AS agent
+        INDEXED BY orchestration_v2_projection_subagents_running_native_idx
+      JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = agent.thread_id
+      WHERE agent.origin = 'provider_native' AND agent.status = 'running'
+        AND owner.archived_at IS NULL
+    ),
+    -- Each active thread with every thread above it. A subagent writes, and can ask, in its own.
+    -- held: -1 no request can hold it up, 0 one might, 1 it waits on a person.
+    active(thread_id, owner_id, held) AS (
+      SELECT thread_id, thread_id, held FROM (
+        SELECT run.thread_id, run.status = 'waiting' AS held
+        FROM orchestration_v2_projection_runs AS run
+          INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+        WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          -- A queued message starts once the last run's checkpoint is captured. Any other one
+          -- without a live run waits for a person, a usage limit or a pull request.
+          AND (run.status != 'queued' OR (
+            thread.archived_at IS NULL
+            AND CASE WHEN json_valid(run.payload_json)
+                THEN json_extract(run.payload_json, '$.queueHeld') END IS NOT 1
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = run.thread_id AND status IN ('pending', 'running')
+                AND effect_type = 'checkpoint.capture'
+            )
+          ))
+        UNION
+        -- After a restart or a failed start, the server continues the thread by itself.
+        SELECT thread_id, 0 FROM orchestration_v2_effect_outbox
+        WHERE status IN ('pending', 'running') AND effect_type = 'provider-runtime.continue'
+        UNION
+        SELECT thread_id, 0 FROM subagent
+        UNION
+        SELECT child_thread_id, 0 FROM subagent WHERE child_thread_id IS NOT NULL
+        UNION
+        SELECT provider_thread.thread_id, CASE
+          WHEN json_extract(task.value, '$.needsUserAction') = 1 THEN 1
+          WHEN json_extract(task.value, '$.kind') = 'command' THEN -1
+          ELSE 0 END
+        FROM orchestration_v2_projection_provider_threads AS provider_thread
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx,
+          json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
+        WHERE CASE WHEN json_valid(provider_thread.payload_json)
+          THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+          ELSE 0 END
+          AND (json_extract(task.value, '$.awaited') = 1
+            OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task'))
+      )
+      UNION
+      SELECT active.thread_id, parent.thread_id, active.held
+      FROM active JOIN orchestration_v2_projection_subagents AS parent
+        ON parent.child_thread_id = active.owner_id AND parent.origin = 'provider_native'
+    )
+    SELECT COUNT(*) FILTER (WHERE works) AS working,
+      COUNT(*) FILTER (WHERE NOT works) AS "needsInput"
+    FROM (
+      SELECT MIN(active.held) < 0 OR (MIN(active.held) = 0 AND (
+        MAX(part.updated_at) > ${quietSince} OR NOT MAX(
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests
+            WHERE thread_id = part.thread_id AND status = 'pending'
+              AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+              -- An agent goes on after a question that is answered with a message.
+              AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.responseCapability.type') END IS NOT 'message'
+          ) OR EXISTS (
+            -- A run that ended can leave its secret request open.
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
+              INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+            JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
+            WHERE secret.thread_id = part.thread_id
+              -- The first IN term must match the partial index.
+              AND secret.status IN ('pending', 'running', 'waiting')
+              AND secret.type = 'secret_request' AND secret.status = 'waiting'
+              AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+          )
+        )
+      )) AS works
+      FROM active
+      JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = active.owner_id
+      JOIN orchestration_v2_projection_threads AS part
+        ON part.thread_id IN (active.thread_id, active.owner_id)
+      WHERE owner.deleted_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+          WHERE child_thread_id = owner.thread_id AND origin = 'provider_native'
+        )
+      GROUP BY owner.thread_id
+    )
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0] ?? { working: 0, needsInput: 0 };
 });
 
 /**

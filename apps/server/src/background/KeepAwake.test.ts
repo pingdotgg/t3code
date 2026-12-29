@@ -240,6 +240,129 @@ it.effect("a provider thread with background tasks still running keeps the machi
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("an agent with an open request works until everything in it is quiet", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const quiet = "2026-09-01T00:00:00.000Z";
+    const recent = "2026-09-01T00:08:00.000Z";
+    yield* TestClock.setTime(Date.parse("2026-09-01T00:10:00.000Z"));
+    const insertThread = Effect.fnUntraced(function* (
+      thread: string,
+      options: {
+        changed?: string;
+        run?: string;
+        /** Where the request is recorded: most providers use the parent, Codex the subagent. */
+        asks?: "here" | "subagent";
+        /** The agent goes on, and the answer is a message to it. */
+        answeredByMessage?: boolean;
+        secret?: boolean;
+        /** Pi, Muse and OpenCode run subagents with no thread of their own. */
+        subagent?: "with-thread" | "without-thread";
+        subagentStatus?: string;
+        effect?: "checkpoint.capture" | "provider-runtime.continue";
+        tasks?: ReadonlyArray<object>;
+      },
+    ) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${thread}, 'project-1', ${thread}, 'codex', 'full-access', 'default', ${quiet},
+        ${options.changed ?? quiet}, '{}')`;
+      if (options.run !== undefined) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES (${`run-${thread}`}, ${thread}, 1, 'codex', ${options.run}, ${quiet}, '{}')`;
+      }
+      if (options.subagent !== undefined) {
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, parent_node_id, provider, origin, status, child_thread_id,
+          updated_at, payload_json
+        ) VALUES (${`subagent-${thread}`}, ${thread}, 'node-1', 'claudeAgent', 'provider_native',
+          ${options.subagentStatus ?? "running"},
+          ${options.subagent === "with-thread" ? `${thread}/child` : null}, ${quiet}, '{}')`;
+      }
+      if (options.asks !== undefined) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests (
+          runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+        ) VALUES (${`request-${thread}`}, ${options.asks === "here" ? thread : `${thread}/child`},
+          'node-1', 'command', 'pending', ${quiet},
+          ${JSON.stringify({ responseCapability: { type: options.answeredByMessage ? "message" : "live" } })})`;
+      }
+      if (options.secret) {
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+        ) VALUES (${`secret-${thread}`}, ${thread}, ${`run-${thread}`}, 1, 'secret_request',
+          'waiting', ${quiet}, '{}')`;
+      }
+      if (options.effect !== undefined) {
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+          created_at, updated_at
+        ) VALUES (${`effect-${thread}`}, ${`command-${thread}`}, ${thread}, ${options.effect},
+          '{}', 'pending', ${quiet}, ${quiet}, ${quiet})`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
+        provider_thread_id, thread_id, provider, status, updated_at, payload_json
+      ) VALUES (${`provider-${thread}`}, ${thread}, 'claudeAgent', 'idle', ${quiet},
+        ${JSON.stringify({ pendingBackgroundTasks: options.tasks ?? [] })})`;
+    });
+    const signIn = { kind: "command", taskId: "sign-in", awaited: true, needsUserAction: true };
+
+    // Nothing in these goes on without a person.
+    yield* insertThread("approval", { run: "running", asks: "here" });
+    yield* insertThread("secret", { run: "running", secret: true });
+    yield* insertThread("claude", { run: "running", asks: "here", subagent: "with-thread" });
+    yield* insertThread("claude/child", {});
+    yield* insertThread("codex", { run: "running", asks: "subagent", subagent: "with-thread" });
+    yield* insertThread("codex/child", {});
+    // The subagent ended, and its own one asks through the thread above both.
+    yield* insertThread("nested", {
+      asks: "here",
+      subagent: "with-thread",
+      subagentStatus: "completed",
+    });
+    yield* insertThread("nested/child", { subagent: "with-thread" });
+    yield* insertThread("nested/child/child", {});
+    yield* insertThread("sign-in", { tasks: [signIn, { kind: "command", taskId: "dev-server" }] });
+    // A usage limit stops a queue without holding it.
+    yield* insertThread("usage-limit", { run: "queued" });
+    expect(yield* KeepAwake.agentWork).toEqual({ working: 0, needsInput: 6 });
+
+    type Options = Parameters<typeof insertThread>[1];
+    const working: Record<string, readonly [own: Options, child?: Options]> = {
+      // Without an open request, a command can be silent for any time.
+      silent: [{ run: "running" }],
+      "question-answered-by-message": [{ run: "running", asks: "here", answeredByMessage: true }],
+      "between-two-runs": [{ run: "queued", effect: "checkpoint.capture" }],
+      "restart-retry": [{ run: "failed", effect: "provider-runtime.continue" }],
+      "subagent-without-thread": [{ subagent: "without-thread" }],
+      "sign-in-and-command": [
+        { tasks: [signIn, { kind: "command", taskId: "tests", awaited: true }] },
+      ],
+      "background-command-beside-an-approval": [
+        {
+          run: "running",
+          asks: "here",
+          tasks: [{ kind: "command", taskId: "tests", awaited: true }],
+        },
+      ],
+      "busy-beside-a-subagent-that-asks": [
+        { changed: recent, run: "running", asks: "subagent", subagent: "with-thread" },
+        {},
+      ],
+      "subagent-busy-beside-an-approval": [
+        { run: "running", asks: "here", subagent: "with-thread" },
+        { changed: recent },
+      ],
+    };
+    for (const [index, [thread, [own, child]]] of Object.entries(working).entries()) {
+      yield* insertThread(thread, own);
+      if (child !== undefined) yield* insertThread(`${thread}/child`, child);
+      expect(yield* KeepAwake.agentWork, thread).toEqual({ working: index + 1, needsInput: 6 });
+    }
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("only preparing, starting, and running runs keep the machine awake", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

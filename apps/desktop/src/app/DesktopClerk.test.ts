@@ -196,8 +196,8 @@ describe("DesktopClerk", () => {
     },
   );
 
-  it.effect.each(["before configure", "after configure"] as const)(
-    "reveals the running window when a second instance launches %s",
+  it.effect.each(["before configure", "after configure", "with no window"] as const)(
+    "shows the running app when a second instance launches %s",
     (entry) => {
       storageMock.mockReturnValue(storageAdapter);
       createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
@@ -213,17 +213,22 @@ describe("DesktopClerk", () => {
           }),
       } as unknown as ElectronApp.ElectronApp["Service"];
       const electronWindow = {
-        currentMainOrFirst: Effect.succeedSome(window),
+        currentMainOrFirst:
+          entry === "with no window" ? Effect.succeedNone : Effect.succeedSome(window),
         reveal: (value: unknown) => Effect.sync(() => revealed.resolve(value)),
       } as unknown as ElectronWindow.ElectronWindow["Service"];
 
       return Effect.gen(function* () {
         const clerk = yield* DesktopClerk.DesktopClerk;
         if (entry === "before configure") listeners.get("second-instance")?.({}, ["t3"]);
-        yield* clerk.configure();
+        yield* clerk.configure(
+          entry === "with no window"
+            ? { activate: Effect.sync(() => revealed.resolve(window)) }
+            : {},
+        );
 
         assert.equal(quit.mock.calls.length, 0);
-        if (entry === "after configure") listeners.get("second-instance")!({}, ["t3"]);
+        if (entry !== "before configure") listeners.get("second-instance")!({}, ["t3"]);
         assert.strictEqual(yield* Effect.promise(() => revealed.promise), window);
       }).pipe(
         Effect.scoped,

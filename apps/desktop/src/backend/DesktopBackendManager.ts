@@ -250,6 +250,8 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
 export interface DesktopBackendSnapshot {
   readonly desiredRunning: boolean;
   readonly ready: boolean;
+  /** Stays true while the backend stops, crashes or restarts. */
+  readonly hasBeenReady: boolean;
   readonly activePid: Option.Option<number>;
   readonly restartAttempt: number;
   readonly restartScheduled: boolean;
@@ -312,6 +314,7 @@ interface ActiveBackendRun {
 interface BackendManagerState {
   readonly desiredRunning: boolean;
   readonly ready: boolean;
+  readonly hasBeenReady: boolean;
   readonly config: Option.Option<DesktopBackendStartConfig>;
   readonly active: Option.Option<ActiveBackendRun>;
   readonly restartAttempt: number;
@@ -323,6 +326,7 @@ interface BackendManagerState {
 const initialState: BackendManagerState = {
   desiredRunning: false,
   ready: false,
+  hasBeenReady: false,
   config: Option.none(),
   active: Option.none(),
   restartAttempt: 0,
@@ -871,6 +875,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     Effect.map((current): DesktopBackendSnapshot => ({
       desiredRunning: current.desiredRunning,
       ready: current.ready,
+      hasBeenReady: current.hasBeenReady,
       activePid: activePid(current.active),
       restartAttempt: current.restartAttempt,
       restartScheduled: Option.isSome(current.restartFiber),
@@ -1175,6 +1180,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                         ...latest,
                         restartAttempt: 0,
                         ready: true,
+                        hasBeenReady: true,
                       },
                     ] as const;
                   });

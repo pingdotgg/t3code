@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 
 import * as Electron from "electron";
 
@@ -24,6 +24,12 @@ export class DesktopTray extends Context.Service<
   {
     readonly initialize: Effect.Effect<void>;
     readonly configure: (enabled: boolean) => Effect.Effect<void>;
+    /**
+     * Shows the icon with the number of working agents, on macOS and with the setting off too. Zero
+     * means the number is not known, and `null` goes back to the setting. Answers whether the icon
+     * shows.
+     */
+    readonly setWorkingAgents: (agents: number | null) => Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/window/DesktopTray") {}
 
@@ -41,7 +47,10 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<never>();
   const runPromise = Effect.runPromiseWith(context);
   const configureMutex = yield* Semaphore.make(1);
+  const { platform } = environment;
   let tray: Electron.Tray | null = null;
+  let keepRunning = false;
+  let workingAgents: number | null = null;
 
   const activate = () => {
     void runPromise(
@@ -52,12 +61,33 @@ export const make = Effect.gen(function* () {
   };
 
   const applyContextMenu = (target: Electron.Tray) => {
+    const status =
+      workingAgents === null
+        ? null
+        : workingAgents === 0
+          ? m(msg("Agents may still be working"))
+          : m(
+              msg`${plural(
+                { count: workingAgents },
+                {
+                  one: part`${{ count: workingAgents }} agent working`,
+                  other: part`${{ count: workingAgents }} agents working`,
+                },
+              )}`,
+            );
+    target.setToolTip(status ?? environment.displayName);
     target.setContextMenu(
       Electron.Menu.buildFromTemplate([
+        ...(status === null
+          ? []
+          : [{ label: status, enabled: false }, { type: "separator" as const }]),
         { label: m(msg`Open ${{ appName: environment.displayName }}`), click: activate },
         { type: "separator" },
         {
-          label: m(msg`Quit ${{ appName: environment.displayName }}`),
+          label:
+            status === null
+              ? m(msg`Quit ${{ appName: environment.displayName }}`)
+              : m(msg("Stop and quit")),
           click: () => {
             void runPromise(electronApp.quit);
           },
@@ -87,31 +117,41 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.andThen(Ref.set(state.closeToTray, false)), Effect.andThen(destroyTray)),
   );
 
-  const applyEnabled = Effect.gen(function* () {
-    if (tray !== null || environment.platform === "darwin") return;
+  // Tray icons need a real image; a missing or undecodable asset leaves the
+  // feature off so window close keeps its normal quit behavior.
+  const trayImage = Effect.gen(function* () {
     const iconPaths = yield* assets.iconPaths;
-    // Tray icons need a real image; a missing or undecodable asset leaves the
-    // feature off so window close keeps its normal quit behavior.
-    const created = yield* Effect.sync(() => {
-      if (environment.platform === "win32") {
-        const icoPath = Option.getOrNull(iconPaths.ico);
-        return icoPath === null ? null : new Electron.Tray(icoPath);
-      }
-      const pngPath = Option.getOrNull(iconPaths.png);
-      if (pngPath === null) return null;
-      const image = Electron.nativeImage.createFromPath(pngPath).resize({ width: 32, height: 32 });
-      return image.isEmpty() ? null : new Electron.Tray(image);
-    });
-    if (created === null) {
+    if (platform === "win32") return Option.getOrNull(iconPaths.ico);
+    const path =
+      platform === "darwin" ? yield* assets.resolveResourcePath("trayTemplate.png") : iconPaths.png;
+    if (Option.isNone(path)) return null;
+    const image = Electron.nativeImage.createFromPath(path.value);
+    if (image.isEmpty()) return null;
+    if (platform !== "darwin") return image.resize({ width: 32, height: 32 });
+    image.setTemplateImage(true);
+    return image;
+  });
+
+  /** Makes the icon match `keepRunning` and `workingAgents`, and answers whether it shows. */
+  const apply = Effect.gen(function* () {
+    if (!keepRunning && workingAgents === null) {
       yield* Ref.set(state.closeToTray, false);
-      yield* logWarning("no tray icon image is available; close to tray stays off");
-      return;
+      yield* destroyTray;
+      return false;
     }
-    tray = created;
-    tray.setToolTip(environment.displayName);
+    if (tray === null) {
+      const image = yield* trayImage;
+      if (image === null) {
+        yield* logWarning("no tray icon image is available; the app cannot stay in the tray");
+        return false;
+      }
+      tray = new Electron.Tray(image);
+      // On macOS a click opens the menu instead.
+      if (platform !== "darwin") tray.on("click", activate);
+    }
     applyContextMenu(tray);
-    tray.on("click", activate);
-    yield* Ref.set(state.closeToTray, true);
+    yield* Ref.set(state.closeToTray, keepRunning);
+    return true;
   }).pipe(
     Effect.catchCause((cause) =>
       Ref.set(state.closeToTray, false).pipe(
@@ -123,31 +163,41 @@ export const make = Effect.gen(function* () {
           ),
         ),
         Effect.andThen(logWarning("failed to configure the system tray", { cause })),
+        Effect.as(false),
       ),
     ),
   );
 
   // Electron looks for a tray host only when it creates the icon, so an icon older than the host
   // never shows up there.
-  const restoreIcon = Effect.gen(function* () {
-    if (tray === null || (yield* linuxTrayIconRegistered)) return;
+  const dropUnseenIcon = Effect.gen(function* () {
+    if (platform !== "linux" || tray === null || (yield* linuxTrayIconRegistered)) return;
     yield* destroyTray;
-    yield* applyEnabled;
   }).pipe(
-    configureMutex.withPermits(1),
-    Effect.catchCause((cause) =>
-      Ref.set(state.closeToTray, false).pipe(
-        Effect.andThen(logWarning("failed to restore the tray icon", { cause })),
-      ),
-    ),
-    Effect.withSpan("desktop.tray.restoreIcon"),
+    Effect.catchCause((cause) => logWarning("failed to remove an unseen tray icon", { cause })),
   );
-  yield* Ref.set(state.restoreTrayIcon, restoreIcon);
+
+  yield* Ref.set(
+    state.restoreTrayIcon,
+    dropUnseenIcon.pipe(
+      Effect.andThen(Effect.suspend(() => (tray === null ? apply : Effect.void))),
+      configureMutex.withPermits(1),
+      Effect.asVoid,
+      Effect.withSpan("desktop.tray.restoreIcon"),
+    ),
+  );
+
+  const applyEnabled = Effect.suspend(() => {
+    // Every settings change comes here, and a new menu closes one that is open.
+    if (platform === "darwin" || (keepRunning && tray !== null)) return Effect.void;
+    keepRunning = true;
+    return apply;
+  });
 
   const applyDisabled = Effect.gen(function* () {
-    if (tray === null) return;
-    yield* Ref.set(state.closeToTray, false);
-    yield* destroyTray;
+    if (!keepRunning) return;
+    keepRunning = false;
+    if (yield* apply) return;
     const mainWindow = yield* electronWindow.currentMainOrFirst;
     if (
       Option.isSome(mainWindow) &&
@@ -182,6 +232,14 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.catchCause((cause) => logWarning("failed to update the system tray", { cause })),
         );
+    }),
+    setWorkingAgents: Effect.fn("desktop.tray.setWorkingAgents")(function (agents) {
+      return Effect.suspend(() => {
+        if (agents === workingAgents) return Effect.succeed(tray !== null);
+        const startsHiding = workingAgents === null;
+        workingAgents = agents;
+        return startsHiding ? dropUnseenIcon.pipe(Effect.andThen(apply)) : apply;
+      }).pipe(configureMutex.withPermits(1));
     }),
   });
 });

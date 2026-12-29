@@ -184,6 +184,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       desiredRunning: backendDesiredRunning,
       ready: false,
       activePid: Option.none(),
+      hasBeenReady: false,
       restartAttempt: 0,
       restartScheduled: false,
     })),

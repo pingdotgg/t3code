@@ -440,12 +440,16 @@ const startup = Effect.gen(function* () {
   const languageReady = yield* Deferred.make<void>();
   const lifecycleContext =
     yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* clerk.configure({
     relaunch: (reason, execPath, reportFailure) =>
       lifecycle
         .relaunch(reason, { execPath, reportFailure })
         .pipe(Effect.provideContext(lifecycleContext)),
     awaitLanguageReady: Deferred.await(languageReady),
+    activate: desktopWindow.activate.pipe(
+      Effect.catch((error) => logStartupError("could not open a window", { error })),
+    ),
   });
 
   yield* electronApp.whenReady.pipe(

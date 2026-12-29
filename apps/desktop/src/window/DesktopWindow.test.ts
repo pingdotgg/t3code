@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -190,11 +191,6 @@ const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClien
   get: Effect.succeedNone,
 });
 
-const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
-  quit: Effect.void,
-  preferredSystemLanguages: Effect.succeed(["en-US"]),
-});
-
 const layerDesktopAssets = Layer.succeed(DesktopAssets.DesktopAssets, {
   iconPaths: Effect.succeed({
     ico: Option.none<string>(),
@@ -267,6 +263,7 @@ function layerTest(input: {
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
   readonly platform?: NodeJS.Platform;
+  readonly onQuit?: () => void;
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
     readonly titleBarOverlay: boolean;
@@ -362,7 +359,10 @@ function layerTest(input: {
         layerDesktopClientSettings,
         layerDesktopServerExposure,
         DesktopState.layer,
-        layerElectronApp,
+        Layer.mock(ElectronApp.ElectronApp)({
+          quit: Effect.sync(() => input.onQuit?.()),
+          preferredSystemLanguages: Effect.succeed(["en-US"]),
+        }),
         Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
@@ -874,18 +874,22 @@ describe("DesktopWindow", () => {
   );
 
   it.effect.each([
-    { closeToTray: true, quitting: false, sessionEnding: false, expectHidden: true },
-    { closeToTray: false, quitting: false, sessionEnding: false, expectHidden: false },
-    { closeToTray: true, quitting: true, sessionEnding: false, expectHidden: false },
-    { closeToTray: true, quitting: false, sessionEnding: true, expectHidden: false },
+    { closeToTray: true, quitting: false, expectHidden: true },
+    { closeToTray: false, quitting: false, expectHidden: false },
+    { closeToTray: true, quitting: true, expectHidden: false },
   ] as const)(
-    "hides instead of closing only while the tray owns the app (closeToTray=$closeToTray quitting=$quitting sessionEnding=$sessionEnding)",
-    ({ closeToTray, quitting, sessionEnding, expectHidden }) =>
+    "hides instead of closing only while the tray owns the app (closeToTray=$closeToTray quitting=$quitting)",
+    ({ closeToTray, quitting, expectHidden }) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
         const createCount = yield* Ref.make(0);
         const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+        });
 
         yield* Effect.gen(function* () {
           const desktopWindow = yield* DesktopWindow.DesktopWindow;
@@ -896,17 +900,17 @@ describe("DesktopWindow", () => {
           yield* Ref.set(state.quitting, quitting);
 
           const close = fakeWindow.windowListeners.get("close");
-          const sessionEnd = fakeWindow.windowListeners.get("session-end");
           if (!close) {
             return yield* Effect.die("window lifecycle listeners were not registered");
           }
-          fakeWindow.windowListeners.get("query-session-end")?.();
-          if (sessionEnding) sessionEnd?.();
           const preventDefault = vi.fn();
           close({ preventDefault });
           yield* Effect.promise(() => Promise.resolve());
 
-          assert.equal(preventDefault.mock.calls.length, expectHidden ? 1 : 0);
+          // With no agents at work, a prevented close is repeated and then goes through.
+          const closed =
+            preventDefault.mock.calls.length === 0 || fakeWindow.close.mock.calls.length === 1;
+          assert.equal(closed, !expectHidden);
           assert.equal(fakeWindow.hide.mock.calls.length, expectHidden ? 1 : 0);
         }).pipe(Effect.provide(layer));
       }),
@@ -1271,6 +1275,67 @@ describe("DesktopWindow", () => {
         assert.deepEqual(fakeWindow.setOpacity.mock.calls, [[0]]);
         assert.deepEqual(popout.setOpacity.mock.calls, [[0]]);
       }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+    }),
+  );
+
+  it.effect("closing the last window asks about agents once and never stops them by itself", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      let quits = 0;
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "linux",
+        onQuit: () => {
+          quits += 1;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const state = yield* DesktopState.DesktopState;
+        yield* (yield* DesktopWindow.DesktopWindow).createMain;
+        let answer = yield* Deferred.make<number>();
+        yield* Ref.set(
+          state.agentWork,
+          Effect.suspend(() => Deferred.await(answer)).pipe(
+            Effect.map((working) => ({ ...DesktopState.NO_AGENT_WORK, working })),
+          ),
+        );
+        const close = () => {
+          let prevented = false;
+          fakeWindow.windowListeners.get("close")?.({
+            preventDefault: () => {
+              prevented = true;
+            },
+          });
+          return prevented;
+        };
+        const answerWith = Effect.fnUntraced(function* (working: number) {
+          yield* Deferred.succeed(answer, working);
+          yield* Effect.promise(() => Promise.resolve());
+          answer = yield* Deferred.make<number>();
+        });
+
+        // The shortcut asks to quit while a double-clicked close still looks for agents.
+        assert.isTrue(close());
+        assert.isTrue(close());
+        yield* Ref.set(state.quitPending, true);
+        yield* answerWith(1);
+        assert.equal(quits, 0);
+
+        yield* Ref.set(state.quitPending, false);
+        assert.isTrue(close());
+        yield* answerWith(1);
+        assert.equal(quits, 1);
+
+        // Nothing works: the repeated close goes through, once.
+        assert.isTrue(close());
+        yield* answerWith(0);
+        assert.equal(fakeWindow.close.mock.calls.length, 1);
+        assert.isFalse(close());
+        assert.isTrue(close());
+        assert.equal(quits, 1);
+      }).pipe(Effect.provide(layer));
     }),
   );
 

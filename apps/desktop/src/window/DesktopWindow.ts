@@ -549,7 +549,10 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
-  const runSync = Effect.runSyncWith(context);
+  const agentsMayWork = Ref.get(desktopState.agentWork).pipe(
+    Effect.flatten,
+    Effect.map(DesktopState.agentsMayWork),
+  );
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -978,6 +981,7 @@ export const make = Effect.gen(function* () {
       }
     });
 
+    let concealing = false;
     const quitShortcutHandler = makeQuitShortcutHandler({
       platform: environment.platform,
       getMode: () =>
@@ -998,12 +1002,22 @@ export const make = Effect.gen(function* () {
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => {
-        concealPendingQuitWindow(window);
-        for (const popout of threadPopouts.values()) {
-          concealPendingQuitWindow(popout);
-        }
+        concealing = true;
+        void runPromise(
+          agentsMayWork.pipe(
+            Effect.map((mayWork) => {
+              // The quit dialog opens over this window. After the release it may already be open.
+              if (mayWork || !concealing) return;
+              concealPendingQuitWindow(window);
+              for (const popout of threadPopouts.values()) {
+                concealPendingQuitWindow(popout);
+              }
+            }),
+          ),
+        );
       },
       quit: () => {
+        concealing = false;
         void runPromise(electronApp.quit);
       },
     });
@@ -1166,38 +1180,40 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    const shouldHideOnClose = Effect.gen(function* () {
-      if (yield* Ref.get(desktopState.quitting)) return false;
-      return yield* Ref.get(desktopState.closeToTray);
-    });
-    let sessionEnding = false;
-    // A session-end query can be canceled; bypass the tray only once logoff is final.
-    window.on("session-end", () => {
-      sessionEnding = true;
-    });
-    let trayHostCheck: "none" | "pending" | "missing" = "none";
+    let closeCheck: "none" | "pending" | "passed" = "none";
     window.on("close", (event) => {
       runFork(flushBoundsPersist);
-      if (sessionEnding || trayHostCheck === "missing" || !runSync(shouldHideOnClose)) return;
-      event.preventDefault();
-      if (environment.platform !== "linux") {
-        window.hide();
+      const quitting = () => Ref.getUnsafe(desktopState.quitting);
+      if (environment.platform === "darwin" || quitting()) return;
+      if (closeCheck === "passed") {
+        // The page can still keep the window open over unsaved changes, so the next close asks again.
+        closeCheck = "none";
         return;
       }
-      if (trayHostCheck === "pending") return;
-      trayHostCheck = "pending";
+      // Closing the last window quits here. Ask first, while Cancel can still keep the window.
+      event.preventDefault();
+      // A second quit request stops the agents, so a close must not add one to a quit that is
+      // already pending, or that began during the checks.
+      const quitRequested = () => quitting() || Ref.getUnsafe(desktopState.quitPending);
+      if (closeCheck === "pending" || quitRequested()) return;
+      closeCheck = "pending";
       runFork(
         Effect.gen(function* () {
-          const canHide = yield* linuxTrayHostAvailable;
-          if (canHide) yield* yield* Ref.get(desktopState.restoreTrayIcon);
-          if (window.isDestroyed()) return;
-          if (canHide && (yield* shouldHideOnClose)) {
-            trayHostCheck = "none";
-            window.hide();
-            return;
-          }
           // Hidden without an icon, the app would run with no way to see or stop it.
-          trayHostCheck = "missing";
+          let canHide = yield* Ref.get(desktopState.closeToTray);
+          if (canHide && environment.platform === "linux") {
+            canHide = yield* linuxTrayHostAvailable;
+            if (canHide) {
+              yield* yield* Ref.get(desktopState.restoreTrayIcon);
+              canHide = yield* Ref.get(desktopState.closeToTray);
+            }
+          }
+          const mustAsk = !canHide && (yield* agentsMayWork);
+          closeCheck = "none";
+          if (window.isDestroyed() || quitRequested()) return;
+          if (canHide) return window.hide();
+          if (mustAsk) return yield* electronApp.quit;
+          closeCheck = "passed";
           window.close();
         }),
       );
@@ -1591,6 +1607,7 @@ export const make = Effect.gen(function* () {
     }),
     activate: Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
+      yield* Effect.flatten(Ref.get(desktopState.leaveBackground));
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow)) {
         yield* revealMain(existingWindow.value);
