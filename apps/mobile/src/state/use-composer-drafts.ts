@@ -1985,22 +1985,6 @@ export function subscribeComposerDraftModelReconciliation(input: {
   };
 }
 
-/** Unsent text by thread; null where the draft holds more than text. */
-export const composerDraftTextsAtom = Atom.map(composerDraftsAtom, (drafts) =>
-  Object.fromEntries(
-    Object.entries(drafts).flatMap(([key, draft]) =>
-      isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)
-        ? []
-        : [
-            [
-              key,
-              draft.attachments.length > 0 || draft.context?.records.length ? null : draft.text,
-            ],
-          ],
-    ),
-  ),
-);
-
 /** Shows text typed on another device, dropping edits the editor has not reported yet. */
 export function replaceComposerDraftText(draftKey: string, text: string): void {
   markComposerDraftReset(draftKey);

@@ -115,10 +115,19 @@ export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 /** Unsent text by thread; null where the draft holds more than text. */
 export const composerDraftTextsAtom = Atom.map(composerDraftsAtom, (drafts) =>
   Object.fromEntries(
-    Object.entries(drafts).flatMap(([key, draft]) =>
-      draft.newChat || key.includes(QUEUED_EDIT_MARKER)
+    Object.entries(drafts).flatMap(([key, { newChat, newChatPicks, records, text }]) =>
+      key.includes(QUEUED_EDIT_MARKER)
         ? []
-        : [[key, draft.records.length > 0 ? null : draft.text]],
+        : [
+            [
+              key,
+              records.length > 0 ||
+              newChatPicks?.attachments.length ||
+              newChat?.pullRequestReference !== undefined
+                ? null
+                : text,
+            ],
+          ],
     ),
   ),
 );

@@ -18,7 +18,9 @@ The composer renders Markdown live as you type and reveals raw markers when your
 
 ## Unsent drafts
 
-Text you leave unsent in a thread shows up in that thread on your other devices, and clears everywhere once you send it. This covers plain text: drafts with attachments or context chips, and drafts of threads you have not started yet, stay on the device you typed them on.
+Text you leave unsent in a thread shows up in that thread on your other devices, and clears everywhere once you send it. A new thread you have not sent yet is listed with the unsent drafts on your other devices, with the project, model, permissions and workspace you picked, so you can send it from there.
+
+This covers plain text. Drafts with attachments or context chips stay on the device you typed them on, and so do new threads on a pull request or an existing worktree.
 
 If you edit the same draft on two devices at once, T3 Code keeps both versions, one after the other. Everyone who can send messages on a shared environment sees its drafts.
 

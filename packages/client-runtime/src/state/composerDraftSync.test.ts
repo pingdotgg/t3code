@@ -1,7 +1,8 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerDraftsEvent,
   ComposerDraftWriteInput,
+  ComposerNewChat,
 } from "@t3tools/contracts/composerDraft";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -15,6 +16,10 @@ import type { EnvironmentCatalogState } from "./connections.ts";
 const environmentId = EnvironmentId.make("laptop");
 const threadId = ThreadId.make("thread-1");
 const key = `${environmentId}:${threadId}`;
+const chatIn = (projectId: string, runtimeMode?: ComposerNewChat["runtimeMode"]) => ({
+  projectId: ProjectId.make(projectId),
+  ...(runtimeMode ? { runtimeMode } : {}),
+});
 
 describe("reconcileComposerDraft", () => {
   const base = { text: "fix", revision: 1 };
@@ -23,6 +28,7 @@ describe("reconcileComposerDraft", () => {
     ["clears a draft another device sent", "fix", "", undefined, ""],
     ["keeps typing on after another device sent it", "fix the", "", undefined, "fix the"],
     ["keeps both sides of a conflict", "fix a", "fix b", undefined, "fix b\n\nfix a"],
+    ["keeps an edit when only the settings changed elsewhere", "fax", "fix", undefined, "fax"],
     ["does not bring back a sent draft whose reply was lost", "", "fix it", "fix it", ""],
   ])("%s", (_name, local, text, unanswered, expected) => {
     const remote = { text, revision: 2 };
@@ -38,10 +44,14 @@ describe("reconcileComposerDraft", () => {
 async function openDevice(
   drafts: Record<string, string | null>,
   saved: Record<string, { text: string; revision: number }>,
+  newChat?: ComposerNewChat,
 ) {
   vi.useFakeTimers();
   const registry = AtomRegistry.make();
   const draftsAtom = Atom.make(drafts).pipe(Atom.keepAlive);
+  const newChatsAtom = Atom.make<Record<string, ComposerNewChat>>(
+    newChat ? { [key]: newChat } : {},
+  ).pipe(Atom.keepAlive);
   const events = Atom.make<AsyncResult.AsyncResult<ComposerDraftsEvent>>(
     AsyncResult.initial(),
   ).pipe(Atom.keepAlive);
@@ -71,8 +81,15 @@ async function openDevice(
     },
     catalogValueAtom,
     draftsAtom,
-    apply: (_thread, text) =>
-      registry.update(draftsAtom, (current) => ({ ...current, [key]: text })),
+    newChatsAtom,
+    apply: (_thread, text, remoteChat) => {
+      registry.update(draftsAtom, (current) => ({ ...current, [key]: text }));
+      if (remoteChat) {
+        registry.update(newChatsAtom, ({ [key]: local }) => ({
+          [key]: local ? { ...local, projectId: remoteChat.projectId } : remoteChat,
+        }));
+      }
+    },
     load: async () => JSON.stringify(saved),
     save: (text) => saves.push(text),
   });
@@ -82,6 +99,8 @@ async function openDevice(
     writes,
     text: () => registry.get(draftsAtom)[key],
     type: (text: string | null) => registry.update(draftsAtom, (all) => ({ ...all, [key]: text })),
+    newChat: () => registry.get(newChatsAtom)[key],
+    setNewChat: (next: ComposerNewChat) => registry.set(newChatsAtom, { [key]: next }),
     saves,
     answerWrites: () => reply.resolve(),
     loseReply: () => {
@@ -191,5 +210,50 @@ describe("startComposerDraftSync", () => {
     expect(device.writes).toEqual([]);
     resume();
     expect(device.text()).toBe("fix");
+  });
+
+  it("shows a new chat typed on another device and says what it starts with", async () => {
+    using device = await openDevice({}, {});
+    const newChat = chatIn("app", "approval-required");
+    device.receive({ snapshot: true, drafts: [{ threadId, text: "fix", revision: 3, newChat }] });
+    await vi.runAllTimersAsync();
+    expect([device.text(), device.newChat()]).toEqual(["fix", newChat]);
+    expect(device.writes).toEqual([]);
+  });
+
+  it("saves a setting picked after the text was", async () => {
+    const saved = { text: "fix", revision: 3 };
+    using device = await openDevice({ [key]: "fix" }, { [key]: saved }, chatIn("app"));
+    device.receive({
+      snapshot: true,
+      drafts: [{ threadId, ...saved, newChat: chatIn("app") }],
+    });
+    device.answerWrites();
+    const newChat = chatIn("app", "approval-required");
+    device.setNewChat(newChat);
+    await vi.runAllTimersAsync();
+    expect(device.writes).toEqual([{ threadId, text: "fix", baseRevision: 3, newChat }]);
+  });
+
+  it("follows a new chat to another project but keeps its own settings, without echoing", async () => {
+    const saved = { text: "fix", revision: 3 };
+    using device = await openDevice(
+      { [key]: "fix" },
+      { [key]: saved },
+      chatIn("app", "full-access"),
+    );
+    device.receive({
+      snapshot: true,
+      drafts: [{ threadId, ...saved, newChat: chatIn("app", "full-access") }],
+    });
+    device.receive({
+      snapshot: false,
+      drafts: [
+        { threadId, text: "fix", revision: 4, newChat: chatIn("docs", "approval-required") },
+      ],
+    });
+    await vi.runAllTimersAsync();
+    expect(device.newChat()).toEqual(chatIn("docs", "full-access"));
+    expect(device.writes).toEqual([]);
   });
 });

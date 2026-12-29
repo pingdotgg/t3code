@@ -1,11 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_DRAFT_MAX_LENGTH,
+  type ComposerDraft,
   type ComposerDraftsEvent,
+  type ComposerNewChat,
 } from "@t3tools/contracts/composerDraft";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -49,6 +52,8 @@ export function reconcileComposerDraft(input: {
   const { local, base, remote, unanswered } = input;
   if (remote.revision === base.revision) return { local, base };
   if (unanswered?.has(remote.text)) return { local, base: remote };
+  // Another device changed only what the new chat starts with.
+  if (remote.text === base.text) return { local, base: remote };
   if (local === base.text) return { local: remote.text, base: remote };
   if (local.includes(remote.text)) return { local, base: remote };
   if (remote.text.includes(local)) return { local: remote.text, base: remote };
@@ -96,7 +101,17 @@ export function startComposerDraftSync(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   /** Unsent text by scoped thread key; null for a draft holding more than text, which stays put. */
   readonly draftsAtom: Atom.Atom<Readonly<Record<string, string | null>>>;
-  readonly apply: (thread: ScopedThreadRef, text: string) => void;
+  /**
+   * What each unsent new chat starts with, by scoped key of the thread it will create. Its text is
+   * in `draftsAtom` under the same key.
+   */
+  readonly newChatsAtom: Atom.Atom<Readonly<Record<string, ComposerNewChat>>>;
+  /**
+   * Shows the text as the thread's draft. With `newChat` the thread does not exist yet: open an
+   * unsent new chat for it, or if this device has one, move it to that project and leave the
+   * other settings as they are here.
+   */
+  readonly apply: (thread: ScopedThreadRef, text: string, newChat?: ComposerNewChat) => void;
   /** Resolves with the last `save` once this device's drafts are in `draftsAtom`. */
   readonly load: () => Promise<string | null | undefined>;
   /** Must wait for `draftsAtom` to be saved: a base newer than its draft reads as an edit. */
@@ -104,7 +119,9 @@ export function startComposerDraftSync(input: {
 }): ComposerDraftSync {
   const { registry } = input;
   const bases = new Map<string, SyncedDraft>();
-  const remotes = new Map<string, SyncedDraft>();
+  const remotes = new Map<string, SyncedDraft & Pick<ComposerDraft, "newChat">>();
+  /** This device's own new chat settings when last settled, so a later difference is an edit. */
+  const settledChats = new Map<string, ComposerNewChat | undefined>();
   const unanswered = new Map<string, Set<string>>();
   const writing = new Map<string, symbol>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -122,6 +139,8 @@ export function startComposerDraftSync(input: {
     if (text === null || text.length > COMPOSER_DRAFT_MAX_LENGTH) return null;
     return collectComposerContextReferences(text).length > 0 ? null : text;
   };
+
+  const newChatOf = (key: string) => registry.get(input.newChatsAtom)[key];
 
   const save = () => {
     clearTimeout(saveTimer);
@@ -153,24 +172,45 @@ export function startComposerDraftSync(input: {
     const local = read(key);
     if (local === null) return;
     const base = bases.get(key) ?? NO_DRAFT;
+    const remote = remotes.get(key);
     const next = reconcileComposerDraft({
       local,
       base,
-      remote: remotes.get(key) ?? base,
+      remote: remote ?? base,
       unanswered: unanswered.get(key),
     });
-    if (next.local !== local) {
-      input.apply(ref, next.local);
+    const localChat = newChatOf(key);
+    let chatEdited =
+      localChat !== undefined &&
+      settledChats.has(key) &&
+      !Equal.equals(settledChats.get(key), localChat);
+    // Only the project follows other devices. Each client fills in the other settings its own way,
+    // so following those too could have two devices correcting each other forever.
+    const moved =
+      localChat !== undefined &&
+      !chatEdited &&
+      remote?.newChat !== undefined &&
+      remote.revision !== base.revision &&
+      remote.newChat.projectId !== localChat.projectId;
+    if (next.local !== local || moved) {
+      input.apply(ref, next.local, remote?.newChat);
       if (read(key) !== next.local) return;
+      if (!chatEdited) settledChats.set(key, newChatOf(key));
     }
     setBase(key, next.base);
     // The server refuses a late write based on an older revision, so none of them can land now.
     if (next.base !== base) unanswered.delete(key);
-    if (next.local !== next.base.text) void write(key, ref, next.local, next.base.revision);
+    if (next.local === "") chatEdited = false;
+    if (next.local !== next.base.text || chatEdited) {
+      void write(key, ref, next.local, next.base.revision);
+    } else {
+      settledChats.set(key, newChatOf(key));
+    }
   };
 
   const write = async (key: string, ref: ScopedThreadRef, text: string, baseRevision: number) => {
     const attempt = Symbol(key);
+    const newChat = newChatOf(key);
     writing.set(key, attempt);
     unanswered.set(key, new Set(unanswered.get(key)).add(text));
     saveSoon();
@@ -179,7 +219,7 @@ export function startComposerDraftSync(input: {
       input.atoms.write,
       {
         environmentId: ref.environmentId,
-        input: { threadId: ref.threadId, text, baseRevision },
+        input: { threadId: ref.threadId, text, baseRevision, ...(newChat ? { newChat } : {}) },
       },
       { reportFailure: false, reportDefect: false },
     );
@@ -194,6 +234,7 @@ export function startComposerDraftSync(input: {
     // Edits made meanwhile are edits of the saved text, not a conflict with it.
     if (applied) {
       setBase(key, draft);
+      settledChats.set(key, newChat);
       unanswered.delete(key);
     }
     const known = remotes.get(key)?.revision ?? baseRevision;
@@ -236,6 +277,7 @@ export function startComposerDraftSync(input: {
       remotes.delete(key);
       unanswered.delete(key);
       writing.delete(key);
+      settledChats.delete(key);
     }
     save();
   };
@@ -277,13 +319,13 @@ export function startComposerDraftSync(input: {
       bases.set(key, base);
       if (texts !== undefined) unanswered.set(key, new Set(texts));
     }
-    let previous = registry.get(input.draftsAtom);
-    stops.push(
-      registry.subscribe(input.draftsAtom, (drafts) => {
+    const syncEdits = <A>(atom: Atom.Atom<Readonly<Record<string, A>>>) => {
+      let previous = registry.get(atom);
+      return registry.subscribe(atom, (current) => {
         const before = previous;
-        previous = drafts;
-        for (const key of new Set([...Object.keys(before), ...Object.keys(drafts)])) {
-          if (before[key] === drafts[key]) continue;
+        previous = current;
+        for (const key of new Set([...Object.keys(before), ...Object.keys(current)])) {
+          if (Equal.equals(before[key], current[key])) continue;
           clearTimeout(timers.get(key));
           timers.set(
             key,
@@ -291,7 +333,14 @@ export function startComposerDraftSync(input: {
             setTimeout(() => sync(key), SYNC_DELAY_MS),
           );
         }
-      }),
+      });
+    };
+    for (const [key, newChat] of Object.entries(registry.get(input.newChatsAtom))) {
+      settledChats.set(key, newChat);
+    }
+    stops.push(
+      syncEdits(input.draftsAtom),
+      syncEdits(input.newChatsAtom),
       registry.subscribe(input.catalogValueAtom, followCatalog, { immediate: true }),
     );
   });

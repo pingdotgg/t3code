@@ -60,6 +60,13 @@ export function readNewTaskFlowState(flowKey: string): NewTaskFlowState {
   return appAtomRegistry.get(flowStatesAtom)[flowKey] ?? INITIAL_NEW_TASK_FLOW_STATE;
 }
 
+/** Whether a draft route on the stack shows this draft. */
+export function isNewTaskDraftOpen(draftKey: string): boolean {
+  return Object.values(appAtomRegistry.get(flowStatesAtom)).some(
+    (flow) => flow.draftKey === draftKey,
+  );
+}
+
 export function updateNewTaskFlowState(flowKey: string, patch: Partial<NewTaskFlowState>): void {
   const flows = appAtomRegistry.get(flowStatesAtom);
   appAtomRegistry.set(flowStatesAtom, {

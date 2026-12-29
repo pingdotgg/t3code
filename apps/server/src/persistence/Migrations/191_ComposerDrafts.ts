@@ -8,7 +8,8 @@ export default Effect.gen(function* () {
     CREATE TABLE composer_drafts (
       revision INTEGER PRIMARY KEY AUTOINCREMENT,
       thread_id TEXT NOT NULL UNIQUE,
-      text TEXT NOT NULL
+      text TEXT NOT NULL,
+      new_chat_json TEXT
     )
   `;
 });

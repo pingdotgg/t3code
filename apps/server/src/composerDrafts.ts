@@ -1,6 +1,8 @@
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ComposerDraft,
+  type ComposerDraft,
   ComposerDraftError,
+  ComposerNewChat,
   type ComposerDraftsEvent,
   type ComposerDraftWriteInput,
   type ComposerDraftWriteResult,
@@ -9,6 +11,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -25,25 +28,55 @@ export class ComposerDraftService extends Context.Service<
   }
 >()("t3/composerDrafts/ComposerDraftService") {}
 
-const decodeRows = Schema.decodeUnknownEffect(Schema.Array(ComposerDraft));
+const decodeRows = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      text: Schema.String,
+      revision: Schema.Int,
+      newChatJson: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
+const NewChatJson = Schema.fromJsonString(ComposerNewChat);
+const encodeNewChat = Schema.encodeEffect(NewChatJson);
+const decodeNewChat = Schema.decodeUnknownOption(NewChatJson);
+const decodeNewChatProject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ projectId: ProjectId })),
+);
 
+const readDrafts = (rows: unknown) =>
+  Effect.map(decodeRows(rows), (decoded) =>
+    decoded.map(({ newChatJson, ...draft }): ComposerDraft => {
+      if (newChatJson === null) return draft;
+      // Settings saved by another version must not hide the text, so only the project is required.
+      const newChat = Option.orElse(decodeNewChat(newChatJson), () =>
+        decodeNewChatProject(newChatJson),
+      );
+      return Option.isSome(newChat) ? { ...draft, newChat: newChat.value } : draft;
+    }),
+  );
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Subscribers read what changed since their last read, so they need only the newest signal.
   const changes = yield* PubSub.sliding<void>(1);
-  const columns = sql`draft.thread_id AS "threadId", draft.text, draft.revision`;
+  const threads = sql`orchestration_v2_projection_threads`;
+  // Once a new chat's thread exists, its draft is that thread's.
+  const columns = sql`draft.thread_id AS "threadId", draft.text, draft.revision,
+    CASE WHEN thread.thread_id IS NULL THEN draft.new_chat_json END AS "newChatJson"`;
+  const drafts = sql`composer_drafts AS draft LEFT JOIN ${threads} AS thread USING (thread_id)`;
 
   const readSince = Effect.fn("ComposerDraftService.readSince")(
     function* (revision: number, snapshot: boolean) {
       const rows = yield* sql`
         SELECT ${columns}
-        FROM composer_drafts AS draft
-        JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+        FROM ${drafts}
         WHERE draft.revision > ${revision} AND thread.deleted_at IS NULL
+          AND (thread.thread_id IS NOT NULL OR draft.new_chat_json IS NOT NULL)
           AND (${snapshot ? 0 : 1} OR draft.text <> '')
         ORDER BY draft.revision
       `.pipe(NodeSqliteClient.readOnly);
-      return yield* decodeRows(rows);
+      return yield* readDrafts(rows);
     },
     Effect.mapError(
       (cause) => new ComposerDraftError({ message: "Could not read unsent drafts.", cause }),
@@ -74,25 +107,32 @@ const make = Effect.gen(function* () {
     );
 
   const write: ComposerDraftService["Service"]["write"] = Effect.fn("ComposerDraftService.write")(
-    function* ({ threadId, text, baseRevision }) {
+    function* ({ threadId, text, baseRevision, newChat }) {
       const save = Effect.gen(function* () {
         const rows = yield* sql`
-          SELECT ${columns} FROM composer_drafts AS draft WHERE thread_id = ${threadId}
+          SELECT ${columns} FROM ${drafts} WHERE draft.thread_id = ${threadId}
         `;
-        const current = (yield* decodeRows(rows))[0] ?? { threadId, text: "", revision: 0 };
+        const current: ComposerDraft = (yield* readDrafts(rows))[0] ?? {
+          threadId,
+          text: "",
+          revision: 0,
+        };
         if (current.revision !== baseRevision) return { applied: false, draft: current };
-        // Replacing the row, rather than updating it, is what gives it a new revision.
-        const saved = yield* sql`
-          INSERT OR REPLACE INTO composer_drafts (thread_id, text)
-          SELECT thread_id, ${text} FROM orchestration_v2_projection_threads
-          WHERE thread_id = ${threadId} AND deleted_at IS NULL
-          RETURNING thread_id AS "threadId", text, revision
+        const [thread] = yield* sql<{ readonly deletedAt: string | null }>`
+          SELECT deleted_at AS "deletedAt" FROM ${threads} WHERE thread_id = ${threadId}
         `;
-        const [draft] = yield* decodeRows(saved);
-        if (draft === undefined) {
+        const chat = thread === undefined ? (newChat ?? current.newChat) : undefined;
+        if (thread === undefined ? chat === undefined : thread.deletedAt !== null) {
           return yield* new ComposerDraftError({ message: "This thread no longer exists." });
         }
-        return { applied: true, draft };
+        const newChatJson = chat === undefined ? null : yield* encodeNewChat(chat);
+        // Replacing the row, rather than updating it, is what gives it a new revision.
+        const saved = yield* sql`
+          INSERT OR REPLACE INTO composer_drafts (thread_id, text, new_chat_json)
+          VALUES (${threadId}, ${text}, ${newChatJson})
+          RETURNING thread_id AS "threadId", text, revision, new_chat_json AS "newChatJson"
+        `;
+        return { applied: true, draft: (yield* readDrafts(saved))[0]! };
       });
       // Uninterruptible so a cancelled request cannot commit without telling subscribers.
       return yield* sql.withTransaction(save).pipe(

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerDraftsEvent } from "@t3tools/contracts/composerDraft";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -91,6 +91,49 @@ it.layer(ComposerDrafts.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))(
         assert.isAbove(next.draft.revision, sent.draft.revision);
         assert.deepStrictEqual((yield* Queue.take(events)).drafts, [next.draft]);
       }).pipe(Effect.scoped),
+    );
+
+    it.effect("a new chat's draft keeps its settings until its thread exists", () =>
+      Effect.gen(function* () {
+        const drafts = yield* ComposerDrafts.ComposerDraftService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM composer_drafts`;
+        const chat = ThreadId.make("new-chat");
+        const newChat = {
+          projectId: ProjectId.make("project-1"),
+          runtimeMode: "approval-required" as const,
+        };
+        const snapshot = Effect.scoped(
+          Effect.flatMap(Stream.toPull(drafts.subscribe()), (pull) =>
+            Effect.map(pull, ([event]) => event.drafts),
+          ),
+        );
+        const refused = yield* Effect.flip(
+          drafts.write({ threadId: chat, text: "hi", baseRevision: 0 }),
+        );
+        assert.strictEqual(refused.message, "This thread no longer exists.");
+
+        const typed = yield* drafts.write({ threadId: chat, text: "hi", baseRevision: 0, newChat });
+        assert.deepStrictEqual(typed.draft.newChat, newChat);
+        assert.deepStrictEqual(yield* snapshot, [typed.draft]);
+
+        // Another version's settings this one cannot read.
+        yield* sql`UPDATE composer_drafts SET new_chat_json = '{"projectId":"project-1","runtimeMode":"later"}'`;
+        assert.deepStrictEqual(yield* snapshot, [
+          { ...typed.draft, newChat: { projectId: newChat.projectId } },
+        ]);
+
+        yield* addThread(chat);
+        const { newChat: _newChat, ...threadDraft } = typed.draft;
+        assert.deepStrictEqual(yield* snapshot, [threadDraft]);
+        const sent = yield* drafts.write({
+          threadId: chat,
+          text: "",
+          baseRevision: typed.draft.revision,
+        });
+        assert.isTrue(sent.applied);
+        assert.deepStrictEqual(yield* snapshot, []);
+      }),
     );
   },
 );

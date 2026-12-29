@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ComposerNewChat } from "@t3tools/contracts/composerDraft";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -47,6 +48,7 @@ import {
   flushComposerDrafts,
   forgetNewChatTarget,
   moveComposerDraft,
+  readComposerDraft,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -289,6 +291,38 @@ export async function moveUnsentNewChats(
       if (appAtomRegistry.get(newChatDraftAtom)?.threadId === newChat.threadId) {
         appAtomRegistry.set(newChatDraftAtom, moved);
       }
+    }
+  });
+}
+
+/** Lists a chat started on another device among the unsent ones, or follows it to its new project. */
+export function followSyncedNewChat(
+  { environmentId, threadId }: ScopedThreadRef,
+  { group, modelSelection, projectId, runtimeMode, workspace }: ComposerNewChat,
+): void {
+  const { newChat, newChatPicks } = readComposerDraft(`${environmentId}:${threadId}`);
+  if (newChat?.projectId === projectId) return;
+  const settings = {
+    ...(modelSelection ? { modelSelection } : {}),
+    ...(runtimeMode ? { runtimeMode } : {}),
+  };
+  const target = newChat
+    ? { ...newChat, projectId, baseBranch: null, repositories: null }
+    : {
+        threadId,
+        environmentId,
+        projectId,
+        workspaceMode: workspace?.mode ?? null,
+        baseBranch: workspace?.baseBranch ?? null,
+        startFromOrigin: workspace?.startFromOrigin ?? null,
+        repositories: workspace?.repositories ?? null,
+        ...(group ? { group } : {}),
+      };
+  Atom.batch(() => {
+    if (!newChat) appAtomRegistry.set(composerSettingsAtom({ environmentId, threadId }), settings);
+    setNewChatTarget(target, newChatPicks ?? { ...settings, attachments: [] });
+    if (appAtomRegistry.get(newChatDraftAtom)?.threadId === threadId) {
+      appAtomRegistry.set(newChatDraftAtom, target);
     }
   });
 }

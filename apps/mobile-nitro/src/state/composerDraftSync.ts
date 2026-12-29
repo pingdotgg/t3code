@@ -2,6 +2,7 @@ import {
   createComposerDraftAtoms,
   startComposerDraftSync,
 } from "@t3tools/client-runtime/state/composer-draft-sync";
+import type { ComposerNewChat } from "@t3tools/contracts/composerDraft";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -10,6 +11,7 @@ import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { draftAttachmentKeysAtom } from "./composerAttachments.ts";
 import {
+  composerDraftsAtom,
   composerDraftTextsAtom,
   flushComposerDrafts,
   waitForComposerDraftsLoaded,
@@ -28,10 +30,40 @@ const draftsAtom = Atom.make((get): Readonly<Record<string, string | null>> => {
   return drafts;
 });
 
+const newChatsAtom = Atom.map(
+  composerDraftsAtom,
+  (drafts): Readonly<Record<string, ComposerNewChat>> =>
+    Object.fromEntries(
+      Object.entries(drafts).flatMap(([key, { newChat, newChatPicks }]) => {
+        if (!newChat) return [];
+        const synced: ComposerNewChat = {
+          projectId: newChat.projectId,
+          ...(newChatPicks?.modelSelection ? { modelSelection: newChatPicks.modelSelection } : {}),
+          ...(newChatPicks?.runtimeMode ? { runtimeMode: newChatPicks.runtimeMode } : {}),
+          ...(newChat.workspaceMode === null
+            ? {}
+            : {
+                workspace: {
+                  mode: newChat.workspaceMode,
+                  // A local chat follows the checkout, so its branch is not a choice.
+                  baseBranch: newChat.workspaceMode === "worktree" ? newChat.baseBranch : null,
+                  ...(newChat.startFromOrigin === null
+                    ? {}
+                    : { startFromOrigin: newChat.startFromOrigin }),
+                  ...(newChat.repositories === null ? {} : { repositories: newChat.repositories }),
+                },
+              }),
+          ...(newChat.group ? { group: newChat.group } : {}),
+        };
+        return [[key, synced] as const];
+      }),
+    ),
+);
+
 /** Keeps unsent text in step with the user's other devices; see `startComposerDraftSync`. */
 export function installComposerDraftSync(
   /** Shows the text in the thread's composer if it is open, else saves it as the draft. */
-  apply: (thread: ScopedThreadRef, text: string) => void,
+  apply: (thread: ScopedThreadRef, text: string, newChat?: ComposerNewChat) => void,
 ): () => void {
   let writes: Promise<void> = Promise.resolve();
   const sync = startComposerDraftSync({
@@ -39,6 +71,7 @@ export function installComposerDraftSync(
     atoms: createComposerDraftAtoms(connectionAtomRuntime),
     catalogValueAtom: environmentCatalog.catalogValueAtom,
     draftsAtom,
+    newChatsAtom,
     apply,
     load: async () => {
       await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);

@@ -42,6 +42,7 @@ import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
+import type { ComposerNewChat } from "@t3tools/contracts/composerDraft";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -123,6 +124,7 @@ import {
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
+  forgetNewChatTarget,
   composerDraftContext,
   flushComposerDrafts,
   freshSessionAtom,
@@ -137,6 +139,7 @@ import {
   setSentOverSuggestion,
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
+import { followSyncedNewChat } from "../../state/newChat.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -585,9 +588,18 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
-/** Shows text typed on another device in the thread's composer, or saves it as its draft. */
-export function applySyncedDraft(ref: ScopedThreadRef, text: string): void {
+/**
+ * Shows text typed on another device in the thread's composer, or saves it as its draft. With
+ * `newChat` the text is an unsent new chat's.
+ */
+export function applySyncedDraft(
+  ref: ScopedThreadRef,
+  text: string,
+  newChat?: ComposerNewChat,
+): void {
   const key = draftKeyOf(ref);
+  if (newChat && text !== "") followSyncedNewChat(ref, newChat);
+  else forgetNewChatTarget(key);
   // This text was not there when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);
   writeDraft(key, key, text);
