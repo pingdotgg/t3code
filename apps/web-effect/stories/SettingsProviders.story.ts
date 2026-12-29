@@ -1051,3 +1051,69 @@ it.effect("copying a sign-in link records consent, as opening it does, as apps/w
     ),
   ),
 );
+
+const local = ProviderInstanceId.make("local");
+const withTextGeneration = (instanceId: ProviderInstanceId, model: string) => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  textGenerators: {
+    [local]: {
+      kind: "openaiCompatible" as const,
+      baseUrl: "http://127.0.0.1:1234/v1",
+      apiKey: "",
+      enabled: true,
+    },
+  },
+  textGenerationModelSelection: { instanceId, model },
+});
+
+it.effect("turning off the provider that writes titles resets that choice, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const host = (yield* PlayServers).primary.host;
+    yield* play.click(providerRow("Claude"));
+    yield* play.click(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }));
+    yield* play
+      .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: false }))
+      .toExist();
+    assert.deepStrictEqual(
+      host.serverConfig.settings.textGenerationModelSelection,
+      DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+    );
+  }).pipe(
+    Effect.provide(
+      providersApp("/settings/providers", {
+        serverConfig: {
+          providers: [codex, claude],
+          settings: withTextGeneration(ProviderInstanceId.make("claudeAgent"), "claude-haiku"),
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "turning off a provider keeps a custom text generator chosen to write titles, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      yield* play.click(providerRow("Codex"));
+      yield* play.click(HtmlLocator.role("switch", { name: "Enable Codex", checked: true }));
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Codex", checked: false }))
+        .toExist();
+      assert.deepStrictEqual(host.serverConfig.settings.textGenerationModelSelection, {
+        instanceId: local,
+        model: "qwen-coder",
+      });
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, claude],
+            settings: withTextGeneration(local, "qwen-coder"),
+          },
+        }),
+      ),
+    ),
+);

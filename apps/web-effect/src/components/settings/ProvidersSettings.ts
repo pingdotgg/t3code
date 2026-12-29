@@ -1,3 +1,4 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { chatGptSwitchBack, codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
 import {
@@ -5,6 +6,7 @@ import {
   canManageProviderAccount,
   canWriteProviderOverride,
   missingProviderProgram,
+  planProviderInstanceUpdate,
   providerInstanceName,
   providerInstanceRemovalPrompt,
   resolveProviderInstanceEnablement,
@@ -236,7 +238,10 @@ class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
 class MutateProviderInstance extends Command.Service<MutateProviderInstance>()(
   "settings/ProvidersSettings/MutateProviderInstance",
   {
-    args: { mutation: ProviderInstanceMutation },
+    args: {
+      mutation: ProviderInstanceMutation,
+      patch: Schema.optionalKey(ClientServerSettingsPatch),
+    },
     success: Schema.Void,
     error: SettingsAgentsApi.SettingsAgentsError,
     mode: "queue",
@@ -246,7 +251,8 @@ class MutateProviderInstance extends Command.Service<MutateProviderInstance>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ mutation }) => api.mutateProviderInstance(mutation).pipe(Effect.asVoid);
+      return ({ mutation, patch }) =>
+        api.mutateProviderInstance(mutation, patch).pipe(Effect.asVoid);
     }),
   );
 }
@@ -2221,8 +2227,30 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         customModelEdit: null,
         modelFilter: "",
       }),
+    // apps/web's updateInstance: turning off the text generation provider also resets that choice.
     ToggledProviderEnabled: ($, { instanceId, enabled }) =>
-      withRow($, instanceId, (row) => $.run(upsert(row, { ...row.instance, enabled }))),
+      withRow($, instanceId, (row, environment) => {
+        const settings = providerSettingsOf($.queries.settings);
+        const config = $.queries.config;
+        const next = { ...row.instance, enabled };
+        if (settings === null) return $.run(upsert(row, next));
+        const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
+          settings: settings.settings,
+          providers:
+            (AsyncResult.isSuccess(config)
+              ? config.value.providers
+              : environment.serverProviders) ?? [],
+          instanceId,
+          previous: row.instance,
+          next,
+          canWriteSettings: settings.scopes.includes(AuthSettingsWriteScope),
+        });
+        return $.run(
+          MutateProviderInstance.make({ mutation: providerInstanceMutation, patch }).pipe(
+            agentsResult((error) => Msg.CompletedMutation({ error })),
+          ),
+        );
+      }),
     PressedRefresh: ($) =>
       $.model.refreshing
         ? $.model
