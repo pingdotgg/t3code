@@ -103,6 +103,8 @@ const makeLineSplitter = () => {
  * Serves several `AcpSessionRuntime`s from one agent process. Each connection looks like a private
  * child: request IDs are rewritten on the way out, and what the agent sends goes to the connection
  * that owns its session. Only for agents that keep the sessions of one process apart.
+ *
+ * Untraced: `launchProcess` has the span for this, and `fromConnection` runs for every message.
  */
 const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope: Scope.Closeable) {
   const { child } = agent;
@@ -394,7 +396,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     );
   });
 
-  const disconnect = Effect.fnUntraced(function* (connection: Connection) {
+  const disconnect = Effect.fn("SharedAcpProcess.disconnect")(function* (connection: Connection) {
     if (!connections.delete(connection)) return yield* Deferred.await(connection.ended);
     // In the same step as the delete, so nobody connects to a process that is about to end.
     if (connections.size === 0) closed = true;
@@ -494,14 +496,14 @@ interface SharedAcpProcessRequest<Launch, E, R> {
 }
 
 /** Keeps one agent process per key while anyone is connected to it. */
-export const makeSharedAcpProcesses = Effect.fnUntraced(function* <Launch>() {
+export const makeSharedAcpProcesses = Effect.fn("SharedAcpProcess.make")(function* <Launch>() {
   const lock = yield* Semaphore.make(1);
   const processes = new Map<
     string,
     { readonly launch: Launch; readonly server: Effect.Success<ReturnType<typeof serve>> }
   >();
 
-  const launchProcess = Effect.fnUntraced(function* <E, R>({
+  const launchProcess = Effect.fn("SharedAcpProcess.launchProcess")(function* <E, R>({
     key,
     start,
   }: Pick<SharedAcpProcessRequest<Launch, E, R>, "key" | "start">) {
