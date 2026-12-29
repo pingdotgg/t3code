@@ -126,8 +126,8 @@ const setup = Effect.fn("setup")(function* (
     database,
   );
   const made = WorkflowRuntime.make(
-    Effect.succeed((definitions) =>
-      WorkflowEngine.layer(definitions, options.store).pipe(
+    Effect.succeed((definitions, incomplete) =>
+      WorkflowEngine.layer(definitions, options.store, incomplete).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? makeInMemoryAgents())),
         Layer.provide(database),
         Layer.provide(NodeCrypto.layer),
@@ -562,6 +562,68 @@ it.live("a load that cannot find a helper counts it among the files it imports",
         1,
       ]),
       stderr,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const monthly = `T3.workflow("monthly", { version: 1, payload: T3.Tick, triggers: [T3.every("30 days")] }, () =>
+  Effect.void,
+);
+`;
+it.effect.each([
+  ["does not load", "T3.workflow(("],
+  ["defines what another file does", hold + monthly],
+] as const)("a schedule keeps its next time while its file %s at start", ([, unusable]) =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    let kept: WorkflowStore.WorkflowStore["Service"] | undefined;
+    const { fileSystem, at, runtime } = yield* setup({
+      wrap: (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
+      store: Layer.effect(
+        WorkflowStore.WorkflowStore,
+        Effect.tap(WorkflowStore.make, (store) => Effect.sync(() => void (kept = store))),
+      ),
+    });
+    const saved = Effect.gen(function* () {
+      const ids = yield* kept!.triggerIds;
+      return yield* Effect.forEach(ids, (id) => kept!.triggerNext(id));
+    });
+    const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
+      use.pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+      );
+    yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+    const first = yield* boot(
+      Effect.andThen(
+        Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep),
+        saved,
+      ),
+    );
+    assert.lengthOf(first, 1);
+    yield* fileSystem.writeFileString(at("monthly.ts"), unusable);
+    yield* TestClock.adjust("1 day");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* waitForProblem(workflows, true);
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* saved, first);
+        yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+        yield* Queue.offer(changed, { _tag: "Update", path: at("monthly.ts") });
+        yield* waitForProblem(workflows, false);
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* saved, first);
+        // Taken out while every file loads, it is gone.
+        yield* fileSystem.remove(at("monthly.ts"));
+        yield* Queue.offer(changed, { _tag: "Remove", path: at("monthly.ts") });
+        yield* workflows.watch.pipe(
+          Stream.mapEffect(() => saved),
+          Stream.filter((times) => times.length === 0),
+          Stream.runHead,
+        );
+      }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -356,7 +356,10 @@ const definitionProblems = (
  */
 export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   engine: Effect.Effect<
-    (definitions: ReadonlyArray<WorkflowDefinition>) => Layer.Layer<Workflows.Workflows, E, R>
+    (
+      definitions: ReadonlyArray<WorkflowDefinition>,
+      incomplete: boolean,
+    ) => Layer.Layer<Workflows.Workflows, E, R>
   >,
   where: string,
   kept: Effect.Effect<boolean>,
@@ -437,9 +440,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   ) {
     const scope = yield* Scope.fork(outer);
     const layerEngine = yield* engine;
+    // Not taken in once since the server started, a file has its definitions missing, not removed.
+    const incomplete = [...broken.keys(), ...held.keys()].some((name) => !good.has(name));
     imported = true;
     const built = yield* Effect.suspend(() =>
-      Layer.buildWithScope(layerEngine(definitions), scope),
+      Layer.buildWithScope(layerEngine(definitions, incomplete), scope),
     ).pipe(Effect.provideContext(services), Effect.exit);
     if (Exit.isFailure(built)) yield* Scope.close(scope, Exit.void);
     else engineScope = scope;
@@ -1100,9 +1105,9 @@ export const layer = Layer.effectContext(
       make(
         Effect.map(
           Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) =>
+          (engine) => (definitions, incomplete) =>
             engine
-              .layer(definitions)
+              .layer(definitions, undefined, incomplete)
               .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
         ),
         where,

@@ -132,6 +132,7 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
+  incomplete: boolean,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
@@ -427,14 +428,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted();
     return earlier[0] ?? id;
   };
-  // A schedule taken out and put back is new again: its first run is one interval away.
-  yield* store.triggersKeep(
-    latestDefinitions.flatMap((definition) =>
-      definition.triggers.flatMap((trigger) =>
-        trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
+  // A schedule taken out and put back is new again: its first run is one interval away. One whose
+  // file was not taken in was not taken out, and which those are cannot be told, so all are kept.
+  if (!incomplete) {
+    yield* store.triggersKeep(
+      latestDefinitions.flatMap((definition) =>
+        definition.triggers.flatMap((trigger) =>
+          trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
+        ),
       ),
-    ),
-  );
+    );
+  }
   const unrepresentableSchedules = new Set<string>();
   const slotCorrections = makeSlotCorrections();
   let schedulesSweptAt: DateTime.DateTime | undefined;
@@ -1727,11 +1731,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
 /**
  * The workflow service with these definitions registered, on the SQLite database provided to it.
- * Only one process may run this layer against a database.
+ * Only one process may run this layer against a database. `incomplete` says that a definitions
+ * file was not taken in, so what is missing here was not taken out.
  */
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,
+  incomplete = false,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1740,7 +1746,7 @@ export const layer = (
     Layer.empty,
     ...registered.map(([definition, engine]) => layerDefinition(definition, engine)),
   );
-  return Layer.effect(Workflows, make(registered)).pipe(
+  return Layer.effect(Workflows, make(registered, incomplete)).pipe(
     Layer.provide(layerDefinitions),
     Layer.provide(store),
     Layer.provide(Layer.merge(layerKeyValues, layerEngineLink)),
