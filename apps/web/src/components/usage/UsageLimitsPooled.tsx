@@ -390,6 +390,30 @@ function RedeemableSegment({
   );
 }
 
+// Single-account bars only show the reset/credit badge inline, so they fit at @xs/pool (320px).
+const POOL_INLINE_CLASSES = {
+  single: {
+    bar: "@xs/pool:h-8",
+    tick: "@xs/pool:h-1.5 @xs/pool:py-px",
+    fullTickTop: "@xs/pool:h-full @xs/pool:rounded-none @xs/pool:py-0.5",
+    fullTickBottom: "@xs/pool:hidden",
+    index: "@xs/pool:hidden",
+    inline: "@xs/pool:flex",
+    zeroCap: "@xs/pool:h-8 @xs/pool:justify-start @xs/pool:px-2 @xs/pool:text-xs",
+    zeroCapName: "@xs/pool:inline-flex",
+  },
+  multi: {
+    bar: "@2xl/pool:h-8",
+    tick: "@2xl/pool:h-1.5 @2xl/pool:py-px",
+    fullTickTop: "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
+    fullTickBottom: "@2xl/pool:hidden",
+    index: "@2xl/pool:hidden",
+    inline: "@2xl/pool:flex",
+    zeroCap: "@2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs",
+    zeroCapName: "@2xl/pool:inline-flex",
+  },
+} as const;
+
 function SegmentTriggers({
   account,
   window,
@@ -416,6 +440,7 @@ function SegmentTriggers({
   const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const [segmentRef, paceMark] = usePaceMark(pacePercent);
   const fullHeightMarker = !showAccountName && pacePercent !== null;
+  const inlineClasses = showAccountName ? POOL_INLINE_CLASSES.multi : POOL_INLINE_CLASSES.single;
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -460,7 +485,10 @@ function SegmentTriggers({
             type="button"
             style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            className={cn(
+              "relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border",
+              inlineClasses.bar,
+            )}
           />
         }
       >
@@ -500,16 +528,18 @@ function SegmentTriggers({
               {/* Keep the middle clear when the bar carries an account name or a segment number. */}
               <span
                 className={cn(
-                  "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                  fullHeightMarker && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
+                  "flex h-1 justify-center rounded-b-xs bg-background pb-px",
+                  inlineClasses.tick,
+                  fullHeightMarker && inlineClasses.fullTickTop,
                 )}
               >
                 <span className="w-0.5 rounded-full bg-foreground" />
               </span>
               <span
                 className={cn(
-                  "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                  fullHeightMarker && "@2xl/pool:hidden",
+                  "flex h-1 justify-center rounded-t-xs bg-background pt-px",
+                  inlineClasses.tick,
+                  fullHeightMarker && inlineClasses.fullTickBottom,
                 )}
               >
                 <span className="w-0.5 rounded-full bg-foreground" />
@@ -519,11 +549,19 @@ function SegmentTriggers({
         </div>
         <span
           aria-hidden
-          className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
+          className={cn(
+            "absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums",
+            inlineClasses.index,
+          )}
         >
           {index}
         </span>
-        <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
+        <div
+          className={cn(
+            "relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs",
+            inlineClasses.inline,
+          )}
+        >
           {showAccountName ? (
             <AccountName
               account={account}
@@ -564,7 +602,13 @@ function SegmentTriggers({
           ) : null}
         </div>
       </PopoverTrigger>
-      <LegendRow payload={payload} color={color} now={now} index={index} />
+      <LegendRow
+        payload={payload}
+        color={color}
+        now={now}
+        index={index}
+        showAccountName={showAccountName}
+      />
     </>
   );
 }
@@ -574,11 +618,13 @@ function LegendRow({
   color,
   now,
   index,
+  showAccountName,
 }: {
   readonly payload: SegmentPayload;
   readonly color: string;
   readonly now: number;
   readonly index: number;
+  readonly showAccountName: boolean;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const popover = use(SegmentPopoverContext) ?? undefined;
@@ -594,7 +640,7 @@ function LegendRow({
       payload={payload}
       style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
       render={<Button variant="ghost" size="compact" />}
-      className="min-w-0 @2xl/pool:hidden"
+      className={showAccountName ? "min-w-0 @2xl/pool:hidden" : "min-w-0 @xs/pool:hidden"}
     >
       <span className="relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
         <span
@@ -647,6 +693,8 @@ function PoolBar({
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
+  const showAccountName = pool.columns.length > 1;
+  const inlineClasses = showAccountName ? POOL_INLINE_CLASSES.multi : POOL_INLINE_CLASSES.single;
   const gt = useGT();
   return (
     <div className="@container/pool min-w-0">
@@ -665,17 +713,20 @@ function PoolBar({
               color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
               now={now}
               index={position + 1}
-              showAccountName={pool.columns.length > 1}
+              showAccountName={showAccountName}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
             <div
               key={member.account.key}
               style={{ gridColumn: position + 1, gridRow: 1 }}
-              className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs"
+              className={cn(
+                "flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground",
+                inlineClasses.zeroCap,
+              )}
             >
               <AccountName
                 account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
+                className={cn("hidden min-w-0 truncate", inlineClasses.zeroCapName)}
               />
               {gt`$0 cap`}
             </div>
