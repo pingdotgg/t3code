@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -155,6 +156,37 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           : "github.com/t3tools/t3code",
       );
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("keeps a discovered self-hosted remote when insteadOf rewrites it to a proxy", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-self-hosted-proxy-test-",
+      });
+
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "https://ghes.example.test/acme/web.git"]);
+      yield* git(cwd, [
+        "config",
+        "url.https://proxy.example.test/.insteadOf",
+        "https://ghes.example.test/",
+      ]);
+
+      // Signed in to both hosts, as GitHub discovery reports them.
+      const resolver = yield* RepositoryIdentityResolver.make({
+        refine: (identity) =>
+          Effect.succeed(
+            /^https:\/\/(?:ghes|proxy)\.example\.test\//u.test(identity.locator.remoteUrl)
+              ? { ...identity, provider: SourceControlProviderKind.make("github") }
+              : identity,
+          ),
+      });
+      const identity = yield* resolver.resolve(cwd);
+
+      expect(identity?.provider).toBe("github");
+      expect(identity?.canonicalKey).toBe("ghes.example.test/acme/web");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("returns the git top-level root path when resolving from a nested workspace", () =>
