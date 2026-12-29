@@ -1061,8 +1061,8 @@ function stripMarkdownLinks(text: string): string {
   return out + text.slice(cursor);
 }
 
-// An indented line or a list item ends a table, even with a pipe in it.
-const NOT_TABLE_ROW_PATTERN = /^(?: {4}| {0,3}(?:\t|(?:[-*+]|\d{1,9}[.)])[ \t]))/;
+// An indented line, a heading, or a list item ends a table, even with a pipe in it.
+const NOT_TABLE_ROW_PATTERN = /^(?: {4}| {0,3}(?:\t|(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]))/;
 
 /**
  * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
