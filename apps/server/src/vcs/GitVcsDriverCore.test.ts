@@ -2576,6 +2576,7 @@ it.effect.each([
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
+    retryable: true,
   },
   {
     name: "missing remote",
@@ -2593,6 +2594,14 @@ it.effect.each([
     stderr: "Connection closed by 192.0.2.1 port 22",
     expected: "git fetch origin failed",
     attempts: 2,
+    retryable: true,
+  },
+  {
+    name: "stalled HTTPS transfer",
+    stderr: "error: RPC failed; curl 28 Operation too slow",
+    expected: "git fetch origin failed",
+    attempts: 2,
+    retryable: true,
   },
   {
     name: "broken local ref",
@@ -2648,6 +2657,8 @@ it.effect.each([
     assert.notProperty(error, "stderr");
     assert.notProperty(error, "args");
     assert.equal(yield* Ref.get(attempts), "attempts" in scenario ? scenario.attempts : 1);
+    // Only a network failure is worth trying again later with nothing changed.
+    assert.equal(error.retryable === true, "retryable" in scenario);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(
@@ -7417,6 +7428,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(source.diff, "+# tracked change");
         assert.include(source.diff, "b/ordinary.txt");
         assert.notInclude(source.diff, "large.data");
+      }),
+    );
+
+    it.effect("keeps commit message lines starting with a custom Git comment prefix", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* git(cwd, ["config", "core.commentChar", ":"]);
+        yield* writeTextFile(cwd, "README.md", "updated\n");
+        yield* driver.commit(cwd, ":bug: Fix startup", "Details", { stage: {} });
+        assert.equal(yield* git(cwd, ["log", "-1", "--format=%B"]), ":bug: Fix startup\n\nDetails");
+
+        if (gitAtLeast(45)) {
+          yield* git(cwd, ["config", "core.commentString", "//"]);
+          yield* writeTextFile(cwd, "README.md", "updated again\n");
+          yield* driver.commit(cwd, "Document startup", "Example\n// Start here", { stage: {} });
+          assert.equal(
+            yield* git(cwd, ["log", "-1", "--format=%B"]),
+            "Document startup\n\nExample\n// Start here",
+          );
+        }
       }),
     );
 
