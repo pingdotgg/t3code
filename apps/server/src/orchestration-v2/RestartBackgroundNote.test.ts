@@ -29,6 +29,7 @@ import {
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   restartContinuationNote,
+  restartContinuationChain,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
@@ -508,4 +509,114 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
     }),
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
   );
+});
+
+it("resolves the interrupted restart chain, honors steering restarts and multi-turn goals, and excludes settled wakes", () => {
+  const turn = (
+    attemptId: RunAttemptId | null,
+    ordinal: number,
+    status: "completed" | "cancelled",
+  ) => ({ runAttemptId: attemptId, ordinal, status });
+  const attempt = (
+    source: OrchestrationV2Run,
+    reason: "initial" | "steering_restart" = "initial",
+  ) => ({ id: source.activeAttemptId!, reason });
+
+  const orig = run(1, claudeThread, { status: "cancelled" });
+  const cont1 = run(2, claudeThread, {
+    status: "cancelled",
+    restartContinuationOfRunId: orig.id,
+  });
+  const cont2 = run(3, claudeThread, {
+    status: "starting",
+    restartContinuationOfRunId: cont1.id,
+  });
+  const runs = [orig, cont1, cont2];
+  const turns = [
+    turn(orig.activeAttemptId, 1, "cancelled"),
+    turn(cont1.activeAttemptId, 2, "cancelled"),
+  ];
+  const attempts = runs.map((entry) => attempt(entry));
+  assert.deepEqual(restartContinuationChain(cont1, runs, turns, attempts), [orig]);
+  assert.deepEqual(restartContinuationChain(cont2, runs, turns, attempts), [cont1, orig]);
+  assert.deepEqual(restartContinuationChain(orig, runs, turns, attempts), []);
+
+  // Multi-turn Codex goal: native turn 1 completed, native turn 2 on the same attempt was cancelled.
+  const goalTurns = [
+    turn(orig.activeAttemptId, 1, "completed"),
+    turn(orig.activeAttemptId, 2, "cancelled"),
+  ];
+  assert.deepEqual(restartContinuationChain(cont1, [orig, cont1], goalTurns, attempts), [orig]);
+
+  // A steering_restart on an earlier continuation is a new prompt boundary.
+  const steeredAttempts = [attempt(orig), attempt(cont1, "steering_restart"), attempt(cont2)];
+  assert.deepEqual(restartContinuationChain(cont2, runs, turns, steeredAttempts), [cont1]);
+  // Even if an earlier attempt on cont1 completed, its active steering_restart attempt was cancelled.
+  const priorAttemptCompleted = [
+    turn(RunAttemptId.make("attempt:cont1:earlier"), 1, "completed"),
+    turn(cont1.activeAttemptId, 2, "cancelled"),
+  ];
+  assert.deepEqual(restartContinuationChain(cont2, runs, priorAttemptCompleted, steeredAttempts), [
+    cont1,
+  ]);
+
+  // Interrupted run that also lost background work still resolves when its active turn was cancelled.
+  const origWithLostWork = run(1, claudeThread, {
+    status: "cancelled",
+    restartCancelledBackgroundWork: lost,
+  });
+  assert.deepEqual(
+    restartContinuationChain(
+      cont1,
+      [origWithLostWork, cont1],
+      [turn(origWithLostWork.activeAttemptId, 1, "cancelled")],
+      attempts,
+    ),
+    [origWithLostWork],
+  );
+
+  // Settled origins (completed, waiting, or cancelled waiting whose active turn completed) return [].
+  const settledOrig = run(1, claudeThread, {
+    status: "completed",
+    restartCancelledBackgroundWork: lost,
+  });
+  assert.deepEqual(
+    restartContinuationChain(
+      cont1,
+      [settledOrig, cont1],
+      [turn(settledOrig.activeAttemptId, 1, "completed")],
+      attempts,
+    ),
+    [],
+  );
+  const waitingOrig = run(1, claudeThread, {
+    status: "waiting",
+    restartCancelledBackgroundWork: lost,
+  });
+  assert.deepEqual(restartContinuationChain(cont1, [waitingOrig, cont1], [], attempts), []);
+  const cancelledWaiting = run(1, claudeThread, {
+    status: "cancelled",
+    restartCancelledBackgroundWork: lost,
+  });
+  assert.deepEqual(
+    restartContinuationChain(
+      cont1,
+      [cancelledWaiting, cont1],
+      [turn(cancelledWaiting.activeAttemptId, 1, "completed")],
+      attempts,
+    ),
+    [],
+  );
+
+  // Missing ancestor or cycle returns [] safely.
+  assert.deepEqual(restartContinuationChain(cont2, [cont1, cont2], [], attempts), []);
+  const cycA = run(10, claudeThread, {
+    status: "cancelled",
+    restartContinuationOfRunId: RunId.make("run:11"),
+  });
+  const cycB = run(11, claudeThread, {
+    status: "cancelled",
+    restartContinuationOfRunId: RunId.make("run:10"),
+  });
+  assert.deepEqual(restartContinuationChain(cycA, [cycA, cycB], [], []), []);
 });

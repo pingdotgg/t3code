@@ -750,6 +750,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly promptSuggestionMessage?: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly resume?: boolean;
   readonly loadInheritedBackgroundTurnItems?: () => Effect.Effect<
     ReadonlyArray<InheritedBackgroundTurnItemRoute>,
@@ -2920,6 +2921,9 @@ export const layer: Layer.Layer<
             : {
                 restartContinuationOfRunId: input.run.restartContinuationOfRunId,
               }),
+          ...(input.promptSuggestionMessage === undefined
+            ? {}
+            : { promptSuggestionMessage: input.promptSuggestionMessage }),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread,

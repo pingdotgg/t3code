@@ -19,10 +19,12 @@ import {
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
@@ -122,6 +124,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
+  restartContinuationChain,
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
@@ -842,6 +845,124 @@ export const layer: Layer.Layer<
         return "settled" as const;
       },
     );
+
+    const toPromptSuggestionMessage = (
+      source: OrchestrationV2ConversationMessage,
+    ): ProviderAdapter.ProviderAdapterTurnMessage => ({
+      messageId: source.id,
+      text: source.text,
+      attachments: source.attachments,
+      createdBy: source.createdBy,
+      creationSource: source.creationSource,
+      ...(source.delegatedCompletion === undefined
+        ? {}
+        : { delegatedCompletion: source.delegatedCompletion }),
+      ...(source.scheduledTaskId === undefined ? {} : { scheduledTaskId: source.scheduledTaskId }),
+      ...(source.senderThreadId === undefined ? {} : { senderThreadId: source.senderThreadId }),
+    });
+
+    const resolveRestartPromptSuggestionMessage = Effect.fn(
+      "ProviderTurnStartService.resolveRestartPromptSuggestionMessage",
+    )(function* (input: {
+      readonly run: OrchestrationV2Run;
+      readonly attempt: OrchestrationV2RunAttempt;
+      readonly message: OrchestrationV2ConversationMessage;
+      readonly runs: ReadonlyArray<OrchestrationV2Run>;
+      readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
+      readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+      readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    }) {
+      if (input.run.restartContinuationOfRunId === undefined) return undefined;
+      // A steering restart replaced the continuation's prompt on this run.
+      if (input.attempt.reason === "steering_restart") {
+        return toPromptSuggestionMessage(input.message);
+      }
+      const chain = restartContinuationChain(
+        input.run,
+        input.runs,
+        input.providerTurns,
+        input.attempts,
+      );
+      const originRun = chain.at(-1);
+      if (originRun === undefined) return undefined;
+
+      // Only delivered steers on the active attempt of each interrupted run can supersede the prompt.
+      const steerRecords = yield* projectionStore
+        .getThreadRecords(input.run.threadId, ["turnItems"], {
+          turnItemTypes: ["user_message"],
+          turnItemStatuses: ["completed"],
+          turnItemRunIds: chain.map((candidate) => candidate.id),
+        })
+        .pipe(Effect.catch(() => Effect.undefined));
+      if (steerRecords === undefined) return undefined;
+      const steerMessageIds: Array<MessageId> = [];
+      for (const candidate of chain) {
+        const deliveredSteers = steerRecords.turnItems
+          .filter(
+            (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+              item.type === "user_message" &&
+              item.runId === candidate.id &&
+              item.nodeId === candidate.rootNodeId &&
+              item.messageId !== candidate.userMessageId &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+          )
+          .toSorted(
+            (left, right) =>
+              right.ordinal - left.ordinal ||
+              (right.id < left.id ? -1 : right.id > left.id ? 1 : 0),
+          );
+        for (const steer of deliveredSteers) steerMessageIds.push(steer.messageId);
+      }
+
+      const originActiveAttempt = input.attempts.find(
+        (candidate) => candidate.id === originRun.activeAttemptId,
+      );
+      const originManualResume =
+        originRun.manualContinuationOfRunId !== undefined &&
+        originActiveAttempt?.reason !== "steering_restart";
+      const originUnsentSource = originManualResume
+        ? unsentManualContinuationSource(originRun, {
+            runs: input.runs,
+            attempts: input.attempts,
+            providerTurns: input.providerTurns,
+          })
+        : undefined;
+      const fallbackMessageId = originManualResume
+        ? originUnsentSource?.userMessageId
+        : originRun.userMessageId;
+
+      const neededIds = [
+        ...new Set([
+          ...steerMessageIds,
+          ...(fallbackMessageId === undefined ? [] : [fallbackMessageId]),
+        ]),
+      ];
+      if (neededIds.length === 0) return undefined;
+
+      const knownMessages = new Map(input.messages.map((candidate) => [candidate.id, candidate]));
+      const missingIds = neededIds.filter((id) => !knownMessages.has(id));
+      if (missingIds.length > 0) {
+        const loaded = yield* projectionStore
+          .getMessagesById(input.run.threadId, missingIds)
+          .pipe(Effect.catch(() => Effect.undefined));
+        if (loaded === undefined) return undefined;
+        for (const [id, loadedMessage] of loaded) knownMessages.set(id, loadedMessage);
+      }
+
+      for (const steerId of steerMessageIds) {
+        const steerMessage = knownMessages.get(steerId);
+        if (steerMessage === undefined) return undefined;
+        if (
+          steerMessage.delegatedCompletion === undefined &&
+          steerMessage.notification === undefined
+        ) {
+          return toPromptSuggestionMessage(steerMessage);
+        }
+      }
+      const fallbackMessage =
+        fallbackMessageId === undefined ? undefined : knownMessages.get(fallbackMessageId);
+      return fallbackMessage === undefined ? undefined : toPromptSuggestionMessage(fallbackMessage);
+    });
 
     /** Joined steers stay queued until the provider takes the prompt, so a failed start loses none. */
     const settleJoinedSteers = Effect.fn("ProviderTurnStartService.settleJoinedSteers")(function* (
@@ -1808,12 +1929,22 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const promptSuggestionMessage = yield* resolveRestartPromptSuggestionMessage({
+        run,
+        attempt,
+        message,
+        runs: projection.runs,
+        attempts: projection.attempts,
+        providerTurns,
+        messages: projection.messages,
+      });
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
             appThread: projection.thread,
             message,
+            ...(promptSuggestionMessage === undefined ? {} : { promptSuggestionMessage }),
             resume: manualResume,
             restartContinuationOfRunId: run.restartContinuationOfRunId,
           }),
@@ -3967,6 +4098,7 @@ export const layer: Layer.Layer<
           subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
         ),
         providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
+        ...(promptSuggestionMessage === undefined ? {} : { promptSuggestionMessage }),
         resume: manualResume && unsentResumeMessage === undefined,
         nativeThreadHasTurns:
           acceptedAttempts.some(

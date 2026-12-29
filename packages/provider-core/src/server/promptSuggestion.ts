@@ -11,26 +11,43 @@ import type * as Scope from "effect/Scope";
 import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
 // A delivered steer has its own sender and attachments, with no inline history from the opening prompt.
+// A restart continuation keeps its synthetic `message` for orchestration, while `promptSuggestionMessage`
+// carries the interrupted prompt so eligibility, slash-command, and attachment-echo checks stay uniform.
 export function promptSuggestionSource(
   turn: ProviderAdapterTurnInput,
   steer: ProviderAdapterTurnInput["message"] | undefined,
 ) {
-  if (steer === undefined) return turn;
-  const { appThread, threadId, runId } = turn;
-  return { appThread, threadId, runId, message: steer };
+  if (steer !== undefined) {
+    const { appThread, threadId, runId } = turn;
+    return { appThread, threadId, runId, message: steer };
+  }
+  if (turn.promptSuggestionMessage !== undefined) {
+    const { appThread, threadId, runId, resume } = turn;
+    return {
+      appThread,
+      threadId,
+      runId,
+      ...(resume === undefined ? {} : { resume }),
+      message: turn.promptSuggestionMessage,
+    };
+  }
+  return turn;
 }
 
 // Check the current send. Tasks inherit their author's identity and imports lose the original sender.
 export function canSuggestPrompt(turn: {
   readonly appThread: ProviderAdapterTurnInput["appThread"];
   readonly message: Omit<ProviderAdapterTurnInput["message"], "messageId">;
+  readonly promptSuggestionMessage?: Omit<ProviderAdapterTurnInput["message"], "messageId">;
   readonly resume?: boolean;
   readonly restartContinuationOfRunId?: ProviderAdapterTurnInput["restartContinuationOfRunId"];
 }): boolean {
-  const { message } = turn;
+  const message = turn.promptSuggestionMessage ?? turn.message;
+  const isSyntheticRestart =
+    turn.restartContinuationOfRunId !== undefined && turn.promptSuggestionMessage === undefined;
   return (
     !turn.resume &&
-    turn.restartContinuationOfRunId === undefined &&
+    !isSyntheticRestart &&
     message.createdBy === "user" &&
     (message.creationSource === "web" || message.creationSource === "mobile") &&
     message.scheduledTaskId === undefined &&
@@ -55,21 +72,29 @@ const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
 // Suggestions insert only text. A model can echo the placeholder from any earlier upload,
 // sometimes cut short, so match its opening rather than the whole string.
 export function repeatsAttachmentPrompt(
-  turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength">,
+  turn: Pick<
+    ProviderAdapterTurnInput,
+    "message" | "promptSuggestionMessage" | "inlineContextLength"
+  >,
   suggestion: string,
 ): boolean {
   const unprefixed = suggestion.replace(/^Ultrathink:\s*/i, "").toLowerCase();
   if (unprefixed.startsWith(ATTACHMENT_PLACEHOLDER_OPENING)) return true;
+  const message = turn.promptSuggestionMessage ?? turn.message;
+  const inlineContextLength =
+    turn.promptSuggestionMessage === undefined ? turn.inlineContextLength : undefined;
   return (
-    turn.message.attachments.length > 0 &&
-    turn.message.text.slice(turn.inlineContextLength).trim().toLowerCase() ===
-      suggestion.toLowerCase()
+    message.attachments.length > 0 &&
+    message.text.slice(inlineContextLength).trim().toLowerCase() === suggestion.toLowerCase()
   );
 }
 
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(
-  turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength"> & {
+  turn: Pick<
+    ProviderAdapterTurnInput,
+    "message" | "promptSuggestionMessage" | "inlineContextLength"
+  > & {
     readonly appThread: Parameters<typeof isDelegatedAppThread>[0];
   },
   suggestion: string,
