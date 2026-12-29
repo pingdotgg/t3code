@@ -124,7 +124,8 @@ export function FileReadResult<Msg>(
                             .class(
                               "block min-h-[1lh] font-mono whitespace-pre-wrap wrap-anywhere text-foreground/90",
                             )
-                            .children(text),
+                            // Copying skips an empty block, so a blank line needs its own break.
+                            .children(text, text === "" && h.br),
                         ),
                     ),
                   );
