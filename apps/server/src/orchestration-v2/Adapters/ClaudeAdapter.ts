@@ -16407,9 +16407,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               } else {
                 unofferedDeadlineMs = undefined;
               }
-              yield* Deferred.await(changed).pipe(Effect.timeoutOption(waitDuration));
               // The turn or subagent first replays what Claude sent before it, such as task_started.
-              yield* sdkMessageLock.withPermits(1)(Effect.void);
+              yield* Deferred.await(changed).pipe(
+                Effect.andThen(sdkMessageLock.withPermits(1)(Effect.void)),
+                Effect.timeoutOption(waitDuration),
+              );
             }
           },
           (effect, _agentId, _holder, signal) =>
