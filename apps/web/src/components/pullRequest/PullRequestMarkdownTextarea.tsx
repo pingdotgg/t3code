@@ -53,7 +53,8 @@ const SUGGESTION_LIST_HEIGHT = 320;
 
 function suggestionSide(target: HTMLTextAreaElement): "top" | "bottom" {
   const rect = target.getBoundingClientRect();
-  const below = window.innerHeight - rect.bottom;
+  const view = target.ownerDocument.defaultView ?? window;
+  const below = view.innerHeight - rect.bottom;
   return below < SUGGESTION_LIST_HEIGHT && rect.top > below ? "top" : "bottom";
 }
 
