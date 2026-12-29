@@ -79,3 +79,15 @@ it("activates the focused action with Space or Enter", async () => {
   press("Enter");
   await expect(third).resolves.toBe("rename");
 });
+
+// Windows sends `contextmenu` when the Applications key is released, after the menu took focus.
+it("suppresses the native menu when the key that opened it is released", async () => {
+  using _fixture = setup();
+  const result = showContextMenuFallback(items);
+  const release = new PointerEvent("contextmenu", { button: -1, bubbles: true, cancelable: true });
+  document.activeElement!.dispatchEvent(release);
+  expect(release.defaultPrevented).toBe(true);
+  expect(label()).toBe("Rename");
+  press("Escape");
+  await expect(result).resolves.toBeNull();
+});
