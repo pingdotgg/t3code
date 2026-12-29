@@ -708,9 +708,8 @@ function* gitPathParents(file: string) {
   }
 }
 
-// Resetting a directory can replace its children. Resetting a child can also remove a staged
-// file that took the directory's place.
-function pathsAffectedByReset(filePaths: readonly string[]) {
+// An index entry can replace both its descendants and any file that occupied a parent path.
+function overlapsIndexPaths(filePaths: readonly string[]) {
   const selected = new Set(filePaths.map((file) => file.replace(/\/$/, "")));
   const parents = new Set([...selected].flatMap((file) => [...gitPathParents(file)]));
   return (file: string) =>
@@ -6316,10 +6315,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const indexPath = hasIndex
         ? yield* fileSystem.realPath(indexLink)
         : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        directory: path.dirname(indexPath),
-        prefix: "t3code-commit-index-",
-      });
+      let recoveryIndex: string | undefined;
+      const directory = yield* Effect.acquireRelease(
+        fileSystem.makeTempDirectory({
+          directory: path.dirname(indexPath),
+          prefix: "t3code-commit-index-",
+        }),
+        (dir) =>
+          recoveryIndex
+            ? Effect.void
+            : fileSystem
+                .remove(dir, { recursive: true, force: true })
+                .pipe(Effect.ignore({ log: true })),
+      );
       const backup = path.join(directory, "index");
       if (hasIndex) {
         yield* copyIndexFile(indexPath, backup);
@@ -6367,7 +6375,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             // If add failed after reset, we have no staged copy. Changes outside the selection
             // still belong to other clients and must survive rollback.
             const affected =
-              !readStaged && filePaths?.length ? pathsAffectedByReset(filePaths) : undefined;
+              !readStaged && filePaths?.length ? overlapsIndexPaths(filePaths) : undefined;
             if (readStaged || affected) {
               const root = yield* readRoot;
               const staged = yield* readStaged
@@ -6376,15 +6384,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               // Git unlocks the index while pre-commit runs. Keep entries others staged meanwhile.
               const current = yield* listEntries(root);
               const records: string[] = [];
+              const changed = new Set<string>();
               for (const file of new Set([...staged.keys(), ...current.keys()])) {
                 const entries = current.get(file);
                 const stagedEntries = staged.get(file);
                 if (entries === stagedEntries || affected?.(file)) continue;
+                changed.add(file);
                 // Mode 0 removes the path; any full-length object id is accepted with it.
                 const objectId = (entries ?? stagedEntries ?? "").split(" ")[1];
                 records.push(`0 ${objectId}\t${file}\0`, entries ?? "");
               }
               if (records.length > 0) {
+                // update-index silently drops a saved file like a when another client adds a/y.
+                // Keep both indexes intact if the incoming entries cannot coexist with ours.
+                const incoming = overlapsIndexPaths(
+                  [...changed].filter((file) => current.has(file)),
+                );
+                const saved = yield* readStaged
+                  ? listEntries(root, { GIT_INDEX_FILE: backup })
+                  : Effect.succeed(staged);
+                for (const file of saved.keys()) {
+                  if (!changed.has(file) && incoming(file)) {
+                    recoveryIndex = backup;
+                    return;
+                  }
+                }
                 yield* runGit(
                   "GitVcsDriver.commit.snapshotIndex",
                   root,
@@ -6413,6 +6437,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }),
         ),
         restore,
+        get recoveryIndex() {
+          return recoveryIndex;
+        },
       };
     },
     (effect, cwd, _filePaths?) =>
@@ -6625,7 +6652,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(progress ? { progress } : {}),
           });
           return { selection, result };
-        }).pipe(Effect.onError(() => rollback));
+        }).pipe(
+          Effect.onError(() => rollback),
+          Effect.mapError((error) => {
+            const recoveryIndex = snapshot?.recoveryIndex;
+            if (!recoveryIndex) return error;
+            return new GitCommandError({
+              operation: error.operation,
+              command: error._tag === "GitCommandError" ? error.command : "git commit",
+              cwd,
+              detail: `${error.detail} Concurrent staging conflicts with the original index. To inspect the original staged changes, run git diff --cached with GIT_INDEX_FILE set to ${recoveryIndex}`,
+              cause: error,
+            });
+          }),
+        );
       }),
     );
     // Git prints the commit it created even when a post-commit hook has already moved HEAD.

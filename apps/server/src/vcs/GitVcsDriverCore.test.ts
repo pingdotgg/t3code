@@ -11062,6 +11062,44 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps a staged file recoverable when a concurrent add needs it as a directory", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* writeTextFile(cwd, "a/x", "committed\n");
+        yield* initRepoWithCommit(cwd);
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["rm", "a/x"]);
+        yield* writeTextFile(cwd, "a", "only in the index\n");
+        yield* git(cwd, ["add", "a"]);
+        yield* (yield* FileSystem.FileSystem).remove((yield* Path.Path).join(cwd, "a"));
+        yield* writeTextFile(cwd, "a/y", "concurrent\n");
+
+        // Reset has replaced a with a/x. Another client adds a/y before add fails.
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("add")) {
+            NodeChildProcess.execFileSync("git", ["add", "a/y"], { cwd });
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const failed = yield* driver
+          .commit(cwd, "Missing", "", { stage: { filePaths: ["a/x", "missing.txt"] } })
+          .pipe(Effect.flip);
+        assert.equal(failed.operation, "GitVcsDriver.commit.addSelected");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* git(cwd, ["show", ":a/y"]), "concurrent");
+        const backup = failed.detail.split("GIT_INDEX_FILE set to ")[1];
+        assert.isDefined(backup);
+        assert.equal(
+          yield* git(cwd, ["show", ":a"], { GIT_INDEX_FILE: backup }),
+          "only in the index",
+        );
+      }),
+    );
+
     it.effect("commits without listing every tracked file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
