@@ -3,9 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-  applyQueuedRunEditModelPick,
-  queuedRunEditModelChanged,
-  queuedRunEditModelForSave,
+  pinnedQueuedEditModel,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -40,7 +38,7 @@ import {
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -270,9 +268,9 @@ export interface QueuedRunEdit {
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
-  readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;
-  readonly originalFollowsThreadSelection?: boolean;
+  /** Picked while editing; the thread's own model stays as it is. */
+  readonly pickedModel?: ModelSelection;
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
@@ -381,7 +379,8 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
   const pasting = draftPastePending(editKey);
-  const modelChanged = queuedRunEditModelChanged(edit);
+  const modelChanged =
+    edit.pickedModel !== undefined && !modelSelectionsEqual(edit.pickedModel, edit.modelSelection);
   const threadDraftEmpty =
     isEmptyComposerDraft(threadDraft) &&
     readDraftAttachments(key).length === 0 &&
@@ -399,7 +398,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     discardEditDraft(ref, edit.runId);
     return;
   }
-  if (modelChanged) setComposerModelSelection(ref, edit.modelSelection);
+  if (edit.pickedModel) setComposerModelSelection(ref, edit.pickedModel);
   setComposerDraftText(editKey, recoveredText);
   moveComposerDraft(editKey, key);
   moveDraftAttachments(editKey, key, ref.environmentId);
@@ -455,15 +454,6 @@ export function installMovedThreadDrafts(): () => void {
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   if (isQueuedRunEditSaving(ref)) return;
-  const normalizedEdit =
-    edit.originalModelSelection === undefined || edit.originalFollowsThreadSelection === undefined
-      ? {
-          ...edit,
-          originalModelSelection: edit.originalModelSelection ?? edit.modelSelection,
-          originalFollowsThreadSelection:
-            edit.originalFollowsThreadSelection ?? edit.followsThreadSelection,
-        }
-      : edit;
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
   if (previous?.runId === edit.runId) return;
@@ -475,13 +465,13 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   );
   // The message keeps its own attachments; its mentions travel with the edit draft.
   restoreComposerDraft(
-    queuedEditDraftKey(key, normalizedEdit.runId),
-    normalizedEdit.originalText,
-    (normalizedEdit.context?.records ?? []).filter(
+    queuedEditDraftKey(key, edit.runId),
+    edit.originalText,
+    (edit.context?.records ?? []).filter(
       (record) => !("attachmentId" in record) && referenced.has(record.contextId),
     ),
   );
-  queuedRunEdits.begin(key, normalizedEdit, {
+  queuedRunEdits.begin(key, edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
       snapshot: threadEnvironment.snapshotAtom(ref.environmentId),
@@ -503,23 +493,12 @@ export function endQueuedRunEdit(ref: ThreadRef) {
   queuedRunEdits.end(threadKey(ref));
 }
 
-/** The queued message being edited's own model; null without an edit or when it follows the thread. */
-export function useQueuedRunEditModel(ref: ThreadRef | null): ModelSelection | null {
-  const edit = useQueuedRunEdit(ref);
-  return edit === null || edit.followsThreadSelection ? null : edit.modelSelection;
-}
-
-/** Sets the model the composer shows: the edited queued message's own, else the thread's. */
+/** Sets the model the composer's text runs with: the open queued edit's, else the thread's. */
 export function selectComposerModel(ref: ThreadRef, modelSelection: ModelSelection) {
   if (isQueuedRunEditSaving(ref)) return;
-  const edit = queuedRunEdits.get(threadKey(ref));
-  if (edit === null) {
-    selectThreadModel(ref, modelSelection);
-    return;
-  }
-  queuedRunEdits.update(threadKey(ref), (current) =>
-    applyQueuedRunEditModelPick(current, modelSelection),
-  );
+  const key = threadKey(ref);
+  if (queuedRunEdits.get(key) === null) selectThreadModel(ref, modelSelection);
+  else queuedRunEdits.update(key, (edit) => ({ ...edit, pickedModel: modelSelection }));
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
@@ -585,7 +564,7 @@ export async function saveQueuedRunEdit(
   );
   const recordsChanged =
     addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
-  const modelSelection = queuedRunEditModelForSave(edit);
+  const modelSelection = pinnedQueuedEditModel(edit);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {

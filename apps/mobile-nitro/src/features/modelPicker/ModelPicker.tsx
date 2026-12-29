@@ -8,6 +8,7 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
+import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -64,10 +65,9 @@ import {
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
-  selectComposerModel,
   isQueuedRunEditSaving,
+  selectComposerModel,
   useQueuedRunEdit,
-  useQueuedRunEditModel,
 } from "../../state/threadRun.ts";
 import {
   type ComposerSettings,
@@ -136,7 +136,6 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const queuedEdit = useQueuedRunEdit(ref);
-  const editedModel = useQueuedRunEditModel(ref);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
@@ -150,9 +149,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
       : NO_PROJECT,
   );
   const selection: ModelSelection | null =
-    editedModel ??
-    (queuedEdit?.followsThreadSelection === true
-      ? (shell?.modelSelection ?? queuedEdit.modelSelection)
+    (queuedEdit
+      ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
       : settings.modelSelection) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
@@ -735,7 +733,6 @@ function ModelPickerContent() {
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
-  const queuedEdit = useQueuedRunEdit(threadTarget);
   const draftConfig = useAtomValue(
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
@@ -822,7 +819,7 @@ function ModelPickerContent() {
         appAtomRegistry.set(targetAtom, { ...target, selection: next });
         target.onSelectModel(next);
       } else {
-        if (queuedEdit === null) rememberModelPick(target.threadId, next);
+        rememberModelPick(target.threadId, next);
         selectComposerModel(target, next);
       }
     };

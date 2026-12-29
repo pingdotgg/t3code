@@ -171,9 +171,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         modelSelection: followsThreadSelection
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
-        originalModelSelection: followsThreadSelection
-          ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
-          : entry.run.modelSelection,
       });
       uikit().dismissSheet();
       return;

@@ -9,7 +9,6 @@ import type { M } from "gt-i18n";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -67,40 +66,16 @@ export function resolveQueuedEditExit(input: {
   return input.threadDraftEmpty ? "kept" : "discarded";
 }
 
-/** A queued edit's model starts as an inherited pick and becomes explicit on any picker action. */
-export function applyQueuedRunEditModelPick<
-  E extends {
-    readonly modelSelection: ModelSelection;
-    readonly followsThreadSelection: boolean;
-  },
->(edit: E, modelSelection: ModelSelection): E {
-  return {
-    ...edit,
-    modelSelection: { ...modelSelection },
-    followsThreadSelection: false,
-  };
-}
-
-/** Whether a queued edit changed its model from the value it had when editing began. */
-export function queuedRunEditModelChanged(edit: {
-  readonly modelSelection: ModelSelection;
-  readonly originalModelSelection?: ModelSelection;
-  readonly followsThreadSelection: boolean;
-  readonly originalFollowsThreadSelection?: boolean;
-}): boolean {
-  return (
-    edit.originalModelSelection !== undefined &&
-    (!modelSelectionsEqual(edit.modelSelection, edit.originalModelSelection) ||
-      (edit.originalFollowsThreadSelection === true && !edit.followsThreadSelection))
-  );
-}
-
-/** The model to pin on save, or undefined when the message still follows the thread. */
-export function queuedRunEditModelForSave(edit: {
+/**
+ * The model an edited queued message is pinned to: the pick made while editing, else its own.
+ * Undefined while it follows the thread, so saving other changes leaves it following.
+ */
+export function pinnedQueuedEditModel(edit: {
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
+  readonly pickedModel?: ModelSelection;
 }): ModelSelection | undefined {
-  return edit.followsThreadSelection ? undefined : edit.modelSelection;
+  return edit.pickedModel ?? (edit.followsThreadSelection ? undefined : edit.modelSelection);
 }
 
 /**
@@ -249,7 +224,6 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       return true;
     },
     update(threadKey: string, f: (edit: E) => E) {
-      if (isSaving(threadKey)) return;
       const edit = get(threadKey);
       if (edit !== null) write(threadKey, f(edit));
     },

@@ -1,22 +1,16 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  applyQueuedRunEditModelPick,
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-  queuedRunEditModelChanged,
-  queuedRunEditModelForSave,
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
 
 const RUN = RunId.make("run-1");
-const ORIGINAL_MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" } as const;
-const NEXT_MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" } as const;
 const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN, status }];
 
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
@@ -40,52 +34,6 @@ describe("resolveQueuedEditExit", () => {
   it("keeps a changed edit only when the thread draft is empty", () => {
     expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: true })).toBe("kept");
     expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: false })).toBe("discarded");
-  });
-});
-
-describe("queued run edit model picks", () => {
-  it.each([true, false])(
-    "makes a %s edit pick explicit and edit-local",
-    (followsThreadSelection) => {
-      const edit = {
-        runId: RUN,
-        modelSelection: ORIGINAL_MODEL,
-        originalModelSelection: ORIGINAL_MODEL,
-        followsThreadSelection,
-        originalFollowsThreadSelection: followsThreadSelection,
-      };
-
-      const picked = applyQueuedRunEditModelPick(edit, NEXT_MODEL);
-
-      expect(picked.modelSelection).toEqual(NEXT_MODEL);
-      expect(picked.followsThreadSelection).toBe(false);
-      expect(queuedRunEditModelChanged(picked)).toBe(true);
-      expect(queuedRunEditModelForSave(picked)).toEqual(NEXT_MODEL);
-    },
-  );
-
-  it("does not pin an inherited model when an edit is saved or cancelled unchanged", () => {
-    const edit = {
-      runId: RUN,
-      modelSelection: ORIGINAL_MODEL,
-      originalModelSelection: ORIGINAL_MODEL,
-      followsThreadSelection: true,
-      originalFollowsThreadSelection: true,
-    };
-
-    expect(queuedRunEditModelChanged(edit)).toBe(false);
-    expect(queuedRunEditModelForSave(edit)).toBeUndefined();
-  });
-
-  it("counts an inherited edit becoming explicit even when the model is unchanged", () => {
-    const edit = {
-      modelSelection: ORIGINAL_MODEL,
-      originalModelSelection: ORIGINAL_MODEL,
-      followsThreadSelection: false,
-      originalFollowsThreadSelection: true,
-    };
-
-    expect(queuedRunEditModelChanged(edit)).toBe(true);
   });
 });
 
@@ -146,17 +94,6 @@ describe("makeQueuedRunEditStore", () => {
     expect(finishSave?.(true)).toBe(true);
     expect(store.get("env:thread")).toBeNull();
     expect(registry.get(store.savingAtom)).toEqual({});
-  });
-
-  it("does not apply another edit update while a save is in flight", () => {
-    const { store, begin } = setup();
-    begin();
-    const finishSave = store.startSave("env:thread");
-
-    store.update("env:thread", (edit) => ({ ...edit, text: "ignored" }));
-
-    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "draft" });
-    expect(finishSave?.(false)).toBe(true);
   });
 });
 
