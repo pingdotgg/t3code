@@ -3739,7 +3739,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (sessionId === undefined) {
                 yield* Effect.logWarning("OpenCode reported an error outside of any session.", {
                   provider: OPENCODE_PROVIDER,
-                  detail: openCodeErrorMessage(event),
+                  errorTag: event.properties.error?.name,
+                  cause: event.properties.error,
                 });
                 return;
               }
