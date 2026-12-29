@@ -811,13 +811,17 @@ function ModelPickerContent() {
     setOption: () => {},
     setRuntimeMode: () => {},
   });
+  const saves = useRef(Promise.resolve());
   useLayoutEffect(() => {
     const applySelection = (next: ModelSelection) => {
       if (target === null) return;
       if (isDraftTarget(target)) {
         const { savedSelection = target.selection, onSelectModel } = target;
         appAtomRegistry.set(targetAtom, { ...target, selection: next, savedSelection });
-        void Promise.resolve(onSelectModel(next)).then((saved) => {
+        const save = onSelectModel(next);
+        // Read in the order picked, so a late reply cannot undo a newer one.
+        saves.current = saves.current.then(async () => {
+          const saved = await save;
           appAtomRegistry.update(targetAtom, (open) => {
             if (!isDraftTarget(open) || open.onSelectModel !== onSelectModel) return open;
             if (saved) return { ...open, savedSelection: next };
