@@ -1837,6 +1837,8 @@ it.each([
   ],
   ["---\ntitle: Installation\n---\n\n# Installation", "h1", "L5", "# Installation"],
   ["Review this\n\n~~~mermaid\ninvalid diagram\n~~~", "p", "L1", "Review this"],
+  ["Review this\n\nVisible <!-- not closed\n\nAfter", "p:last-child", "L5", "After"],
+  ["Review this\n\nC:\\a\\.git\\config and \\*text\\*", "p", "L1", "Review this"],
   ["[ref]: /foo(bar", "p", "L1", "[ref]: /foo(bar"],
   [
     'Review this\n\n[a]: /foo "Review this"\n[b]: /foo\\(bar "Review this"\n[c]: /foo(bar) "Review this"',

@@ -23,10 +23,15 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
   let copied = 0;
   // Skip a whole image from ![, but only the destination of a link from ](.
   const hiddenLinks = new Map<number, number>();
+  const comments = new Map<number, number>();
   const spans = [
-    ...inlineCodeRanges(markdown, (_, from, end, start, image) => {
-      hiddenLinks.set(image ? start : from - 1, end);
-    }),
+    ...inlineCodeRanges(
+      markdown,
+      (_, from, end, start, image) => {
+        hiddenLinks.set(image ? start : from - 1, end);
+      },
+      (start, end) => comments.set(start, end),
+    ),
   ];
   const inCode = ascendingRangeLookup(spans);
   const continuations = new Map<number, number>();
@@ -38,8 +43,9 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     (line, start, code, boundary, _, columns) => {
       // A reference definition cannot interrupt a paragraph.
       if (!code && boundary === "start" && /^ {0,3}\[/.test(line)) definitionStarts.add(start);
-      // Fence metadata is invisible. Preserve offsets for the following token scan.
-      if (boundary === "fence") {
+      // The scanner hides block comments through their close or the end of the block.
+      // Preserve offsets for the following token scan.
+      if (boundary === "fence" || (code && boundary === "start")) {
         masked += markdown.slice(copied, start) + " ".repeat(line.length);
         copied = start + line.length;
       }
@@ -53,8 +59,6 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
         while (line[offset] === " " || line[offset] === "\t") offset++;
         if (offset) continuations.set(start, start + offset);
       }
-      // The scanner marks block comments as code with a start boundary.
-      // Leave them to the masking pass below, including any fences inside.
       if (code && boundary !== "start") blocks.push([start, start + line.length]);
     },
     true,
@@ -71,8 +75,7 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     for (let tag = scan.exec(markdown); tag; tag = scan.exec(markdown)) {
       if (inCodeBlock(tag.index) || inCodeSpan(tag.index)) continue;
       if (tag[0] === "<!--") {
-        const end = markdown.indexOf("-->", tag.index + 2);
-        scan.lastIndex = end < 0 ? markdown.length : end + 3;
+        scan.lastIndex = comments.get(tag.index) ?? scan.lastIndex;
       } else if (tag[0] === "![" || tag[0] === "](") {
         scan.lastIndex = hiddenLinks.get(tag.index) ?? scan.lastIndex;
       } else if (tag[0].startsWith("<") && !literalTag.test(tag[0])) {
@@ -82,6 +85,13 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     const { bare } = scanRawHtmlAnchors("raw")({ children });
     for (const child of children) if (bare.has(child)) placeholders.add(child.offset);
   }
+  // Words preserves escapes while the current word is a drive path, even on
+  // hosts that display it as prose. Scan once rather than backtracking per escape.
+  const drives: MarkdownRange[] = [];
+  for (const drive of markdown.matchAll(/\b[A-Za-z]:[\\/]\S*/g)) {
+    drives.push([drive.index, drive.index + drive[0].length]);
+  }
+  const inDrive = ascendingRangeLookup(drives);
   const inTable = ascendingRangeLookup(rows);
   const inBlock = ascendingRangeLookup(blocks);
   const inSpan = ascendingRangeLookup(spans);
@@ -111,7 +121,7 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     if (inSpan(match.index) && !(match[1] === "|" && inTable(match.index))) continue;
     result += markdown.slice(cursor, match.index);
     if (match[1] !== undefined) {
-      result += match[1];
+      result += inDrive(match.index) ? match[0] : match[1];
     } else if (match[0].trimStart().startsWith("[")) {
       // GFM footnotes, unlike ordinary references, can interrupt prose.
       const definition =
@@ -138,8 +148,9 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
       }
     } else if (match[0].startsWith("<")) {
       if (match[0] === "<!--") {
-        const end = markdown.indexOf("-->", match.index + 2);
-        tokens.lastIndex = end < 0 ? markdown.length : end + 3;
+        const end = comments.get(match.index);
+        if (end === undefined) result += match[0];
+        else tokens.lastIndex = end;
       }
       // Adjacent text nodes merge without a separator. Keep the omitted line
       // breaks at their join so a selection still maps to the original lines.

@@ -1206,6 +1206,7 @@ function visitLinkTails(
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
+  visitComment?: (start: number, end: number) => void,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1234,7 +1235,10 @@ function visitLinkTails(
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
-      if (end < nextBoundary && markdown.startsWith("-->", end)) bracket.lastIndex = end + 3;
+      if (end < nextBoundary && markdown.startsWith("-->", end)) {
+        bracket.lastIndex = end + 3;
+        visitComment?.(match.index, bracket.lastIndex);
+      }
     } else if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
@@ -1285,11 +1289,12 @@ export function maskMultilineCodeSpans(text: string): string {
 export function inlineCodeRanges(
   text: string,
   onLinkTail?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  onInlineComment?: (start: number, end: number) => void,
 ): ReadonlyMap<number, number> {
   const markdown = normalizeLoneCarriageReturns(text);
   const ranges = new Map<number, number>();
   const visitCode = (start: number, end: number) => ranges.set(start, end);
-  visitLinkTails(markdown, onLinkTail, visitCode, linkScanSource(markdown, true));
+  visitLinkTails(markdown, onLinkTail, visitCode, linkScanSource(markdown, true), onInlineComment);
   return ranges;
 }
 
