@@ -90,7 +90,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
-import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { openAppLink, openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -138,6 +138,7 @@ import {
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { type NewChatDraft, resumeNewChat } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
@@ -648,6 +649,10 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
+  /** An existing thread's title, which names it while dictation continues on another screen. */
+  readonly title?: string;
+  /** The new-thread draft this composer writes, instead of a thread. */
+  readonly newChat?: NewChatDraft;
   /**
    * Sends somewhere other than the thread (a new-thread draft); resolves an error or null. The
    * attachments are not uploaded yet, and on null their files belong to the receiver.
@@ -1081,7 +1086,12 @@ export const Composer = memo(function Composer(props: {
               existingCount: keptAttachments.length,
             })
         : null,
-    label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
+    label:
+      props.run !== undefined ? props.title || m(msg("Untitled thread")) : m(msg("New thread")),
+    open: () => {
+      if (props.newChat && resumeNewChat(props.newChat)) openNewChatWithDraft();
+      else openAppLink({ kind: "thread", ...props.threadRef });
+    },
     readDraft: () => {
       const loader = draftLoaders.get(composerKey);
       const live = loader?.editor.current?.readDocument();

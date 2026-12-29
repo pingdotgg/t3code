@@ -23,6 +23,18 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 /// keyboard's own animation block, and frame by frame during interactive dismissal, so whatever
 /// `layoutSubviews` changes moves with the keyboard.
 final class KeyboardInsetHostView: UIView {
+  private static let onScreen = NSHashTable<KeyboardInsetHostView>.weakObjects()
+
+  /// Where the highest composer on screen starts, for views hosted over every screen.
+  static func composerTop(in window: UIView) -> CGFloat? {
+    onScreen.allObjects.compactMap { host -> CGFloat? in
+      guard host.window === window, let line = host.composerLine else { return nil }
+      return host.convert(CGPoint(x: 0, y: line), to: window).y
+    }.min()
+  }
+
+  /// The top edge of a composer docked at the bottom, keyboard lift included.
+  private var composerLine: CGFloat?
   private let tracker = UIView()
   private var appliedInset: CGFloat = 0
   private var appliedIndicatorInset: CGFloat = 0
@@ -84,6 +96,16 @@ final class KeyboardInsetHostView: UIView {
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      KeyboardInsetHostView.onScreen.remove(self)
+    } else {
+      KeyboardInsetHostView.onScreen.add(self)
+    }
+    VoicePillView.composerMoved()
   }
 
   private var lastSafeAreaLeft: CGFloat = -1
@@ -151,9 +173,12 @@ final class KeyboardInsetHostView: UIView {
       composer.center.y + composer.bounds.height / 2 > bounds.height * 0.5
     {
       totalInset = max(overlap, bounds.height - composer.frame.minY - safeAreaInsets.bottom)
+      composerLine = composer.frame.minY
     } else {
       totalInset = overlap
+      composerLine = nil
     }
+    VoicePillView.composerMoved()
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.

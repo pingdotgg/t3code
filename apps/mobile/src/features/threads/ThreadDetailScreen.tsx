@@ -270,6 +270,7 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+import { useVoicePillClearance } from "../voice-input/voicePillClearance";
 import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
@@ -1395,7 +1396,12 @@ function ThreadDetailBody(
   // so typing in the composer does not re-render the screen.
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
+  const reportVoicePillClearance = useVoicePillClearance();
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
+    reportVoicePillClearance({
+      height: controlInsets.bottom + event.nativeEvent.layout.height,
+      keyboardOverlap: composerKeyboardOffset,
+    });
     if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
     if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;

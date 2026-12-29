@@ -32,6 +32,7 @@ import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
+import { useVoicePillClearance } from "../voice-input/voicePillClearance";
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
@@ -41,6 +42,8 @@ import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-revie
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+
+const KEYBOARD_BOTTOM_INSET = 8;
 
 export function PullRequestDiscussionScreen({
   route,
@@ -61,7 +64,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const insets = useSafeAreaInsets();
   // Android reports a floating or hardware keyboard as visible at height 0, covering nothing.
   const keyboardCoversBottom = useKeyboardState((state) => state.height > 0);
-  const bottomInset = keyboardCoversBottom ? 8 : Math.max(insets.bottom, 12);
+  const bottomInset = keyboardCoversBottom ? KEYBOARD_BOTTOM_INSET : Math.max(insets.bottom, 12);
   const activity = useEnvironmentQuery(composerPullRequests.activity(target));
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const permissions = usePullRequestPermissions(params, detail.data);
@@ -94,6 +97,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(64);
+  const reportVoicePillClearance = useVoicePillClearance();
   // Replies from "Load more" live only here, outside the activity an edit refreshes. After one
   // is edited, drop the loaded pages so the next load reads the new body instead of the old one.
   const extraEdited = useRef(false);
@@ -321,7 +325,15 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             <PullRequestCompletionSuggestions completions={completions} />
             <GlassSurface
               chrome="none"
-              onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
+              onLayout={(event) => {
+                const { height } = event.nativeEvent.layout;
+                const restingInset = Math.max(insets.bottom, 12);
+                setComposerHeight(height);
+                reportVoicePillClearance({
+                  height: height + restingInset,
+                  keyboardOverlap: restingInset - KEYBOARD_BOTTOM_INSET,
+                });
+              }}
               className="flex-row items-end gap-1 p-1"
             >
               <TextInput

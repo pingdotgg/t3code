@@ -2,7 +2,8 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { FadeIn, ReduceMotion, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
@@ -12,10 +13,13 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
+import { voicePillClearance } from "./voicePillClearance";
 
 const PILL_HEIGHT = 36;
 const ERROR_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
+// A one-line composer ends exactly this far below the pill's resting place.
+const COMPOSER_GAP = 4;
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
@@ -55,21 +59,32 @@ function EdgeDictationPill() {
   const openSettings = isError && voice.state.errorAction === "settings";
   const label = voice.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
 
-  const bottom =
+  const restingBottom =
     Platform.OS === "android"
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
+  const keyboard = useReanimatedKeyboardAnimation();
+  const bottomStyle = useAnimatedStyle(() => {
+    const keyboardHeight = -keyboard.height.value;
+    const { height, keyboardOverlap } = voicePillClearance.value;
+    const covered = keyboardHeight + height - keyboard.progress.value * keyboardOverlap;
+    return { bottom: Math.max(restingBottom, covered + COMPOSER_GAP) };
+  });
 
   if (isError && voice.state.errorCode === "no-speech") {
     return (
-      <View pointerEvents="none" className="absolute inset-x-4 items-center" style={{ bottom }}>
+      <Animated.View
+        pointerEvents="none"
+        className="absolute inset-x-4 items-center"
+        style={bottomStyle}
+      >
         <ComposerDictationError
           floating
           error={voice.state.error}
           code={voice.state.errorCode}
           onDismiss={voice.cancel}
         />
-      </View>
+      </Animated.View>
     );
   }
 
@@ -78,14 +93,16 @@ function EdgeDictationPill() {
       <Animated.View
         entering={ENTERING}
         className="absolute flex-row items-center gap-1 overflow-hidden rounded-l-full border border-r-0 border-border bg-card pl-1 pr-1.5 shadow-md shadow-black/10"
-        style={{
-          bottom,
-          right: insets.right,
-          height: PILL_HEIGHT,
-          ...(isError
-            ? { width: Math.min(width - insets.left - insets.right - 32, ERROR_MAX_WIDTH) }
-            : null),
-        }}
+        style={[
+          bottomStyle,
+          {
+            right: insets.right,
+            height: PILL_HEIGHT,
+            ...(isError
+              ? { width: Math.min(width - insets.left - insets.right - 32, ERROR_MAX_WIDTH) }
+              : null),
+          },
+        ]}
       >
         <Pressable
           accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}

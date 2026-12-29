@@ -1526,6 +1526,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <Composer
             threadRef={threadRef}
             bottomInset={bottomInset}
+            title={title}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}

@@ -429,6 +429,7 @@ export function showVoicePill(input: {
   readonly statusLabel: string;
   readonly elapsedText: string;
   readonly retryable: boolean;
+  readonly onOpen: () => void;
   readonly onCancel: () => void;
   readonly onStop: () => void;
   readonly onRetry: () => void;
@@ -440,6 +441,7 @@ export function showVoicePill(input: {
     input.statusLabel,
     input.elapsedText,
     input.retryable,
+    input.onOpen,
     input.onCancel,
     input.onStop,
     input.onRetry,

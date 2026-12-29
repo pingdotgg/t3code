@@ -7,6 +7,7 @@ internal import UIKit
 final class VoicePillView: UIVisualEffectView {
   private static weak var current: VoicePillView?
 
+  private var onOpen: (any Callback<(), Void>)?
   private var onCancel: (any Callback<(), Void>)?
   private var onStop: (any Callback<(), Void>)?
   private var onRetry: (any Callback<(), Void>)?
@@ -15,6 +16,9 @@ final class VoicePillView: UIVisualEffectView {
   private var retryable = false
 
   private var widthConstraint: NSLayoutConstraint?
+  private let keyboardTracker = KeyboardTracker()
+  private static let height: CGFloat = 36
+  private static let restingGap: CGFloat = 76
 
   private let collapsedContainer = UIButton(type: .system)
   private let collapsedDot = UIView()
@@ -37,6 +41,7 @@ final class VoicePillView: UIVisualEffectView {
     statusLabel: String,
     elapsedText: String,
     retryable: Bool,
+    onOpen: any Callback<(), Void>,
     onCancel: any Callback<(), Void>,
     onStop: any Callback<(), Void>,
     onRetry: any Callback<(), Void>
@@ -50,13 +55,22 @@ final class VoicePillView: UIVisualEffectView {
       host.addSubview(pill)
       let width = pill.widthAnchor.constraint(equalToConstant: 68)
       pill.widthConstraint = width
+      let tracker = pill.keyboardTracker
+      host.addSubview(tracker)
       NSLayoutConstraint.activate([
         width,
-        pill.heightAnchor.constraint(equalToConstant: 36),
+        pill.heightAnchor.constraint(equalToConstant: height),
         pill.trailingAnchor.constraint(equalTo: host.safeAreaLayoutGuide.trailingAnchor),
-        pill.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -76),
+        pill.bottomAnchor.constraint(
+          equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -restingGap),
+        tracker.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+        tracker.widthAnchor.constraint(equalToConstant: 1),
+        tracker.topAnchor.constraint(equalTo: host.keyboardLayoutGuide.topAnchor),
+        tracker.bottomAnchor.constraint(equalTo: host.bottomAnchor),
       ])
+      tracker.onLayout = { [weak pill] in pill?.lift() }
       current = pill
+      pill.lift()
       pill.alpha = 0
       UIView.animate(withDuration: 0.18) { pill.alpha = 1 }
     }
@@ -66,9 +80,33 @@ final class VoicePillView: UIVisualEffectView {
       statusLabel: statusLabel,
       elapsedText: elapsedText,
       retryable: retryable,
+      onOpen: onOpen,
       onCancel: onCancel,
       onStop: onStop,
       onRetry: onRetry)
+  }
+
+  /// A composer on screen moved, grew, appeared or left.
+  static func composerMoved() {
+    current?.lift()
+  }
+
+  /// Raises the pill from its resting place above the composer and the keyboard. A transform, like
+  /// the composer's own lift, so it joins the keyboard's animation.
+  private func lift() {
+    guard let host = superview else { return }
+    let rest = host.bounds.maxY - host.safeAreaInsets.bottom - VoicePillView.restingGap
+    var covered = KeyboardInsetHostView.composerTop(in: host) ?? host.bounds.maxY
+    if keyboardTracker.frame.height > 0 { covered = min(covered, keyboardTracker.frame.minY) }
+    let highest = host.safeAreaInsets.top + VoicePillView.height
+    let next = CGAffineTransform(
+      translationX: 0, y: max(min(rest, covered - 8), highest) - rest)
+    if transform != next { transform = next }
+  }
+
+  override func removeFromSuperview() {
+    keyboardTracker.removeFromSuperview()
+    super.removeFromSuperview()
   }
 
   static func hide() {
@@ -170,8 +208,10 @@ final class VoicePillView: UIVisualEffectView {
     titleButton.contentHorizontalAlignment = .leading
     titleButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
     titleButton.titleLabel?.lineBreakMode = .byTruncatingTail
+    // A long thread title gives way to the timer and buttons.
+    titleButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleButton.addAction(UIAction { [weak self] _ in
-      self?.setExpanded(false)
+      self?.onOpen?.callAndForget(())
     }, for: .touchUpInside)
 
     expandedTimeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -206,6 +246,9 @@ final class VoicePillView: UIVisualEffectView {
     for view in [cancelButton, titleButton, expandedTimeLabel, stopButton, retryButton, expandedSpinner] {
       expandedStack.addArrangedSubview(view)
     }
+    // Buttons keep their own taps; the timer and the space around them collapse the pill.
+    expandedStack.addGestureRecognizer(
+      UITapGestureRecognizer(target: self, action: #selector(collapse)))
     contentView.addSubview(expandedStack)
     NSLayoutConstraint.activate([
       cancelButton.widthAnchor.constraint(equalToConstant: 28),
@@ -225,12 +268,14 @@ final class VoicePillView: UIVisualEffectView {
     statusLabel: String,
     elapsedText: String,
     retryable: Bool,
+    onOpen: any Callback<(), Void>,
     onCancel: any Callback<(), Void>,
     onStop: any Callback<(), Void>,
     onRetry: any Callback<(), Void>
   ) {
     self.phase = phase
     self.retryable = retryable
+    self.onOpen = onOpen
     self.onCancel = onCancel
     self.onStop = onStop
     self.onRetry = onRetry
@@ -258,6 +303,10 @@ final class VoicePillView: UIVisualEffectView {
     collapsedContainer.accessibilityLabel = "\(statusLabel), \(label)"
   }
 
+  @objc private func collapse() {
+    setExpanded(false)
+  }
+
   private func setExpanded(_ next: Bool) {
     guard expanded != next else { return }
     expanded = next
@@ -280,5 +329,26 @@ final class VoicePillView: UIVisualEffectView {
     } else {
       apply()
     }
+  }
+}
+
+/// UIKit lays this out inside the keyboard's own animation.
+private final class KeyboardTracker: UIView {
+  var onLayout: (() -> Void)?
+
+  init() {
+    super.init(frame: .zero)
+    isHidden = true
+    isUserInteractionEnabled = false
+    translatesAutoresizingMaskIntoConstraints = false
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    onLayout?()
   }
 }
