@@ -462,7 +462,7 @@ interface ActiveOpenCodeTurn {
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
   mcpServerNames?: ReadonlyArray<string>;
-  readonly providerTurn: OrchestrationV2ProviderTurn;
+  providerTurn: OrchestrationV2ProviderTurn;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
   lastRunningTextNode: string | null;
   nextItemOrdinal: number;
@@ -4110,9 +4110,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           abortController: AbortController,
           messageText: string,
           appContext: AppNotes | undefined,
-          onPromptOffer: NonNullable<
-            ProviderAdapter.ProviderAdapterTurnInput["onPromptOffer"]
-          > = Effect.void,
+          {
+            onPromptOffer = Effect.void,
+            bareCommand,
+          }: Pick<ProviderAdapter.ProviderAdapterTurnInput, "onPromptOffer" | "bareCommand"> = {},
         ) {
           const sendIfLive =
             <A>(send: (signal: AbortSignal) => Promise<A>) =>
@@ -4137,15 +4138,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             system: turnSystemPrompt(turn, selectedVariant),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
-          const match = messageText.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/);
+          const match = (bareCommand?.text ?? messageText)
+            .trim()
+            .match(/^\/(\S+)(?:\s+([\s\S]*))?$/);
           const command = match
             ? (yield* OpenCodeRuntime.loadOpenCodeCommands(client, abortController.signal).pipe(
                 Effect.timeout("10 seconds"),
                 Effect.orElseSucceed(() => []),
               )).find((entry) => entry.name === match[1])
             : undefined;
-          yield* onPromptOffer;
           if (!command) {
+            yield* onPromptOffer;
             const appNotes = unseenAppNotes(appContext, state.deliveredAppNotes);
             const prompt =
               appNotes.length === 0
@@ -4169,6 +4172,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
             return;
           }
+          if (bareCommand === undefined) {
+            yield* onPromptOffer;
+          } else {
+            if (!turnIsLive(state, turn)) return;
+            turn.providerTurn = { ...turn.providerTurn, contextDeferred: true };
+            yield* emitProviderTurn(state, turn, "running", null);
+            yield* bareCommand.onSend;
+          }
           const receipt = Deferred.makeUnsafe<void>();
           commandReceipts.set(payload.messageID, receipt);
           const controllers =
@@ -4186,7 +4197,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               : {}),
             ...(payload.agent ? { agent: payload.agent } : {}),
             ...(payload.variant ? { variant: payload.variant } : {}),
-            parts: payload.parts?.filter((part) => part.type === "file") ?? [],
+            parts:
+              bareCommand === undefined
+                ? (payload.parts?.filter((part) => part.type === "file") ?? [])
+                : [],
           };
           const request = yield* sdkCall(
             "session.command",
@@ -5219,7 +5233,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 admissionAbortController!,
                 turnInput.message.text,
                 turnInput.resume ? undefined : turnInput.appContext,
-                turnInput.onPromptOffer,
+                turnInput,
               ).pipe(
                 Effect.tapError((cause) =>
                   admissionAbortController!.signal.aborted
