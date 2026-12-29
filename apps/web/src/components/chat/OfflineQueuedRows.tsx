@@ -19,7 +19,6 @@ import {
 } from "../../state/threadOutbox";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 function OfflineQueuedRow(props: {
   readonly entry: WebQueuedThreadMessage;
@@ -163,19 +162,14 @@ function OfflineQueuedRow(props: {
           <p className="whitespace-pre-wrap break-words">{label}</p>
         )}
       </div>
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground">
         {failed ? (
-          <AlertCircleIcon className="size-3.5 text-destructive" />
+          <AlertCircleIcon className="size-3.5 shrink-0 text-destructive" />
         ) : (
           <ClockIcon className="size-3.5" />
         )}
         {failed ? (
-          <Tooltip>
-            <TooltipTrigger render={<span className="max-w-[320px] truncate text-destructive" />}>
-              {props.entry.failure}
-            </TooltipTrigger>
-            <TooltipPopup>{props.entry.failure}</TooltipPopup>
-          </Tooltip>
+          <span className="max-w-sm wrap-anywhere text-destructive">{props.entry.failure}</span>
         ) : (
           <span>{inFlight ? m(msg("Sending…")) : m(msg("Queued offline"))}</span>
         )}

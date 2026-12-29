@@ -19,6 +19,7 @@ import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { queuedModeChanged, queuedRuntimeMode } from "@t3tools/client-runtime/state/thread-outbox";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -903,17 +904,31 @@ export function createThreadOutboxDelivery(): {
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
-    thread: EnvironmentThreadShell,
   ) {
     const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
+    const readThread = () =>
+      findThread(appAtomRegistry.get(environmentThreadShells.threadShellsAtom), queuedMessage);
+    const thread = readThread();
+    if (!thread) return yield* retryDelivery;
     const serverConfig = appAtomRegistry.get(
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
-    const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
+    // Mobile also queues online sends. Only apply an explicit composer change to the mode it replaced.
+    const runtimeMode =
+      queuedMessage.runtimeModeAtEnqueue === thread.runtimeMode
+        ? queuedMessage.runtimeMode
+        : queuedRuntimeMode(queuedMessage.runtimeMode, thread.runtimeMode);
+    if (!runtimeMode)
+      return yield* restoreQueuedMessage(queuedMessage, initialMessages(queuedModeChanged));
+    const settings = resolveQueuedThreadSettings(
+      { ...queuedMessage, runtimeMode },
+      thread,
+      serverConfig.providers,
+    );
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,
@@ -1023,8 +1038,13 @@ export function createThreadOutboxDelivery(): {
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
+    const currentThread = readThread();
+    if (!currentThread) return yield* retryDelivery;
+    if (!queuedRuntimeMode(runtimeMode, currentThread.runtimeMode)) {
+      return yield* restoreQueuedMessage(persistedMessage, m(queuedModeChanged));
+    }
     const sendSettings = resolveQueuedThreadSettings(
-      queuedMessage,
+      { ...queuedMessage, runtimeMode: currentThread.runtimeMode },
       settings,
       currentConfig.providers,
     );
@@ -1564,9 +1584,7 @@ export function createThreadOutboxDelivery(): {
           ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
           : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project");
       }
-      return yield* thread !== undefined
-        ? sendQueuedMessage(nextQueuedMessage, thread)
-        : retryDelivery;
+      return yield* sendQueuedMessage(nextQueuedMessage);
     });
     return { _tag: "Dispatch", messageId, run };
   }

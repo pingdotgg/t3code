@@ -408,15 +408,23 @@ afterEach(() => {
 
 describe("queued task operation access", () => {
   it("parks a connected read-only target, then delivers its unchanged queue after a grant", async () => {
-    const queued = message();
+    const queued = message({ runtimeMode: "full-access" });
     await state.manager.enqueue(queued);
     startDelivery();
     expect(state.start).not.toHaveBeenCalled();
     expect(state.prepare).not.toHaveBeenCalled();
     expect(remaining()).toEqual([queued]);
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, runtimeMode: "approval-required" },
+    ]);
     setOperateGrant("secondary", true);
     await runDrain();
-    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.runtime).not.toHaveBeenCalled();
+    expect(state.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
     expect(remaining()).toEqual([]);
   });
 

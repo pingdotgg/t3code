@@ -4173,6 +4173,7 @@
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
+  "98544efdde36711a": "Restore the previous thread permissions before retrying this message.",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
   "89a13c7190850571": "All repositories",

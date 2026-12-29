@@ -11,6 +11,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   createThreadOutboxController,
+  queuedModeChanged,
+  queuedRuntimeMode,
   outboxStageCommandId,
   pendingThreadCreationShell,
   rebindOutboxContextAttachments,
@@ -646,46 +648,9 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
         threadId: message.threadId,
       }),
     );
-    const effectiveRuntimeMode = message.runtimeMode ?? shell?.runtimeMode ?? "full-access";
-    const interactionMode = message.interactionMode ?? shell?.interactionMode ?? "default";
-    if (message.runtimeMode !== undefined && shell && message.runtimeMode !== shell.runtimeMode) {
-      await runOutboxAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.setRuntimeMode,
-        {
-          environmentId: message.environmentId,
-          input: {
-            commandId: CommandId.make(randomUUID()),
-            threadId: message.threadId,
-            runtimeMode: message.runtimeMode,
-            createdAt: message.createdAt,
-          },
-        },
-        signal,
-      );
-      if (signal.aborted) return;
-    }
-    if (
-      message.interactionMode !== undefined &&
-      shell &&
-      interactionMode !== shell.interactionMode
-    ) {
-      await runOutboxAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.setInteractionMode,
-        {
-          environmentId: message.environmentId,
-          input: {
-            commandId: CommandId.make(randomUUID()),
-            threadId: message.threadId,
-            interactionMode,
-            createdAt: message.createdAt,
-          },
-        },
-        signal,
-      );
-      if (signal.aborted) return;
-    }
+    const runtimeMode = queuedRuntimeMode(message.runtimeMode, shell?.runtimeMode);
+    if (!runtimeMode) throw new Error(mNow(queuedModeChanged));
+    const interactionMode = shell?.interactionMode ?? message.interactionMode ?? "default";
     if (message.compactBeforeSend) {
       await runOutboxAtomCommand(
         appAtomRegistry,
@@ -705,7 +670,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
               idleCompaction: "onReturn",
             },
             modelSelection: message.modelSelection,
-            runtimeMode: effectiveRuntimeMode,
+            runtimeMode,
             interactionMode,
             dispatchMode: "queue",
             resendAfterSocketLoss: false,
@@ -737,7 +702,7 @@ const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
             ...(reboundContext ? { context: reboundContext } : {}),
           },
           modelSelection: message.modelSelection,
-          runtimeMode: effectiveRuntimeMode,
+          runtimeMode,
           interactionMode,
           dispatchMode: message.dispatchMode,
           ...(message.freshContext ? { freshContext: true } : {}),

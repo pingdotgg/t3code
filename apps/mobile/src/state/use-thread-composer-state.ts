@@ -1002,6 +1002,9 @@ export function useThreadComposerState(input: {
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      ...(draft.runtimeMode && draft.runtimeMode !== thread.runtimeMode
+        ? { runtimeModeAtEnqueue: thread.runtimeMode }
+        : {}),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }

@@ -11,6 +11,8 @@ import {
 import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
 import {
   createThreadOutboxController,
+  queuedModeChanged,
+  queuedRuntimeMode,
   outboxStageCommandId,
   rebindOutboxContextAttachments,
   runOutboxAtomCommand,
@@ -93,7 +95,6 @@ const WebQueuedThreadMessageSchema = Schema.Struct({
   compactCommandId: Schema.optional(CommandId),
   compactMessageId: Schema.optional(MessageId),
   freshContext: Schema.optional(Schema.Boolean),
-  syncBranch: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
   dispatchAttempted: Schema.optional(Schema.Boolean),
   failure: Schema.optional(Schema.String),
@@ -551,53 +552,9 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
           threadId: message.threadId,
         }),
       );
-      if (message.syncBranch) {
-        await runOutboxAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.updateMetadata,
-          {
-            environmentId: message.environmentId,
-            input: {
-              commandId: CommandId.make(randomUUID()),
-              threadId: message.threadId,
-              branch: message.syncBranch,
-            },
-          },
-          signal,
-        );
-      }
-      if (thread && message.runtimeMode !== thread.runtimeMode) {
-        await runOutboxAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.setRuntimeMode,
-          {
-            environmentId: message.environmentId,
-            input: {
-              commandId: CommandId.make(randomUUID()),
-              threadId: message.threadId,
-              runtimeMode: message.runtimeMode,
-              createdAt: message.createdAt,
-            },
-          },
-          signal,
-        );
-      }
-      if (thread && message.interactionMode !== thread.interactionMode) {
-        await runOutboxAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.setInteractionMode,
-          {
-            environmentId: message.environmentId,
-            input: {
-              commandId: CommandId.make(randomUUID()),
-              threadId: message.threadId,
-              interactionMode: message.interactionMode,
-              createdAt: message.createdAt,
-            },
-          },
-          signal,
-        );
-      }
+      const runtimeMode = queuedRuntimeMode(message.runtimeMode, thread?.runtimeMode);
+      if (!runtimeMode) throw new Error((await getMessages())(queuedModeChanged));
+      const interactionMode = thread?.interactionMode ?? message.interactionMode;
       if (message.compactBeforeSend) {
         await runOutboxAtomCommand(
           appAtomRegistry,
@@ -616,8 +573,8 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
                 idleCompaction: "onReturn",
               },
               modelSelection: message.modelSelection,
-              runtimeMode: message.runtimeMode,
-              interactionMode: message.interactionMode,
+              runtimeMode,
+              interactionMode,
               dispatchMode: "queue",
               resendAfterSocketLoss: false,
             },
@@ -643,8 +600,8 @@ const webOutboxController = createThreadOutboxController<WebQueuedThreadMessage>
               ...(context ? { context } : {}),
             },
             modelSelection: message.modelSelection,
-            runtimeMode: message.runtimeMode,
-            interactionMode: message.interactionMode,
+            runtimeMode,
+            interactionMode,
             dispatchMode: message.dispatchMode ?? "queue",
             ...(message.freshContext ? { freshContext: true } : {}),
             createdAt: message.createdAt,
@@ -715,7 +672,6 @@ export async function enqueueWebOutboxMessage(input: {
   readonly compactCommandId?: CommandId;
   readonly compactMessageId?: MessageId;
   readonly freshContext?: boolean;
-  readonly syncBranch?: string;
   readonly createdAt: string;
 }): Promise<WebQueuedThreadMessage | null> {
   const signal = getRemovalSignal(input.environmentId);
@@ -754,7 +710,6 @@ export async function enqueueWebOutboxMessage(input: {
           }
         : {}),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(input.syncBranch ? { syncBranch: input.syncBranch } : {}),
       createdAt: input.createdAt as IsoDateTime,
     });
   } finally {

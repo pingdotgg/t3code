@@ -1130,6 +1130,7 @@
   "08a29ac62ed7b44d": "Unpin",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
+  "98544efdde36711a": "Restore the previous thread permissions before retrying this message.",
   "0311ad49db915a1c": "Repositories",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",

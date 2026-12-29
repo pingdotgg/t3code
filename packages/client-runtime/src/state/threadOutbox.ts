@@ -11,6 +11,7 @@ import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestr
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  isRuntimeModeAbove,
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { msg } from "gt-i18n";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { ConnectionTransientError } from "../connection/model.ts";
@@ -75,7 +77,20 @@ export function resolveThreadOutboxDeliveryAction(input: {
       ? "remove"
       : "wait";
   }
-  return input.environmentConnected ? "send" : "wait";
+  return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
+}
+
+export const queuedModeChanged = msg(
+  "Restore the previous thread permissions before retrying this message.",
+);
+
+/** A queued message may follow a stricter thread mode, but cannot grant itself more access. */
+export function queuedRuntimeMode(
+  requested: RuntimeMode | undefined,
+  current: RuntimeMode | undefined,
+): RuntimeMode | undefined {
+  if (current === undefined) return requested === "full-access" ? requested : undefined;
+  return isRuntimeModeAbove(current, requested) ? undefined : current;
 }
 
 function errorMessage(error: unknown): string | null {
@@ -447,15 +462,13 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
       const head = q[0];
       if (!head || head.failure !== undefined) continue;
       if (held[head.messageId] === true || retrying[head.messageId] === true) continue;
-      const shellStatus = host.readShellStatus(get, head.environmentId);
-      const threadExists = host.readThreadExists(get, head.environmentId, head.threadId);
       if (
+        host.readShellStatus(get, head.environmentId) !== "live" ||
         !host.isEnvironmentConnected(get, head.environmentId) ||
         !host.canOperateEnvironment(get, head.environmentId)
       ) {
         continue;
       }
-      if (shellStatus !== "live" && !threadExists) continue;
       heads.push(head);
     }
     if (
@@ -615,7 +628,11 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
           }
         }
         const beforeSend = async () => {
-          if (signal.aborted || !host.canOperateEnvironment(get, head.environmentId)) {
+          if (
+            signal.aborted ||
+            host.readShellStatus(get, head.environmentId) !== "live" ||
+            !host.canOperateEnvironment(get, head.environmentId)
+          ) {
             throw new ConnectionTransientError({
               reason: "transport",
               detail: "Session unavailable",

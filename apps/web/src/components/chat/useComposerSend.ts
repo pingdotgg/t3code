@@ -1337,9 +1337,6 @@ export function useComposerSend(input: ComposerSendInput) {
               }
             : {}),
           ...(freshArm !== undefined ? { freshContext: true } : {}),
-          ...(localCheckoutBranchMismatch
-            ? { syncBranch: localCheckoutBranchMismatch.currentBranch }
-            : {}),
           createdAt: messageCreatedAt,
         },
       };
