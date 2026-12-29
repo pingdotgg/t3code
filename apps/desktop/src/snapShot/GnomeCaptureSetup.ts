@@ -34,22 +34,32 @@ const decodeMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(Metadata))
 
 const NON_DIRECTORY_MESSAGE =
   "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.";
+const NEWER_DAMAGED_MESSAGE =
+  "A newer extension is installed, but its files are incomplete or damaged. Update T3 Code or manage it in GNOME Extensions instead.";
 
 type SetupPaths = { readonly bundle: string; readonly dataHome: string };
 type GnomeExtensionMetadata = typeof Metadata.Type;
 type InstalledBundle =
   | { readonly kind: "missing" }
   | { readonly kind: "non-directory" }
-  | { readonly kind: "damaged"; readonly metadata?: GnomeExtensionMetadata }
-  | { readonly kind: "valid"; readonly metadata: GnomeExtensionMetadata };
+  | {
+      readonly kind: "damaged";
+      readonly isSymlink: boolean;
+      readonly metadata?: GnomeExtensionMetadata;
+    }
+  | {
+      readonly kind: "valid";
+      readonly isSymlink: boolean;
+      readonly metadata: GnomeExtensionMetadata;
+    };
 
 function ignoreEnoent(error: NodeJS.ErrnoException): undefined {
   if (error.code !== "ENOENT") throw error;
   return undefined;
 }
 
-function ignoreMissingOrLoop(error: NodeJS.ErrnoException): undefined {
-  if (error.code !== "ENOENT" && error.code !== "ELOOP") throw error;
+function ignoreUnresolvedPath(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== "ENOENT" && error.code !== "ELOOP" && error.code !== "ENOTDIR") throw error;
   return undefined;
 }
 
@@ -59,10 +69,10 @@ function gnomeCaptureTarget(dataHome: string) {
 
 async function readInstalledMetadata(target: string): Promise<GnomeExtensionMetadata | undefined> {
   const metadataPath = NodePath.join(target, "metadata.json");
-  const metadataStat = await NodeFSP.stat(metadataPath).catch(ignoreMissingOrLoop);
+  const metadataStat = await NodeFSP.stat(metadataPath).catch(ignoreUnresolvedPath);
   if (!metadataStat?.isFile()) return undefined;
 
-  const rawMetadata = await NodeFSP.readFile(metadataPath, "utf8").catch(ignoreMissingOrLoop);
+  const rawMetadata = await NodeFSP.readFile(metadataPath, "utf8").catch(ignoreUnresolvedPath);
   if (rawMetadata === undefined) return undefined;
 
   try {
@@ -73,26 +83,26 @@ async function readInstalledMetadata(target: string): Promise<GnomeExtensionMeta
 }
 
 async function inspectInstalledBundle(target: string): Promise<InstalledBundle> {
-  const existing = await NodeFSP.stat(target).catch(ignoreMissingOrLoop);
-  if (!existing) {
-    const entry = await NodeFSP.lstat(target).catch(ignoreEnoent);
-    return entry ? { kind: "non-directory" } : { kind: "missing" };
-  }
-  if (!existing.isDirectory()) return { kind: "non-directory" };
+  const entry = await NodeFSP.lstat(target).catch(ignoreEnoent);
+  if (!entry) return { kind: "missing" };
+
+  const isSymlink = entry.isSymbolicLink();
+  const existing = isSymlink ? await NodeFSP.stat(target).catch(ignoreUnresolvedPath) : entry;
+  if (!existing?.isDirectory()) return { kind: "non-directory" };
 
   const metadata = await readInstalledMetadata(target);
-  if (!metadata) return { kind: "damaged" };
+  if (!metadata) return { kind: "damaged", isSymlink };
 
   const payloadStats = await Promise.all(
     GNOME_CAPTURE_FILES.filter((name) => name !== "metadata.json").map((name) =>
-      NodeFSP.stat(NodePath.join(target, name)).catch(ignoreMissingOrLoop),
+      NodeFSP.stat(NodePath.join(target, name)).catch(ignoreUnresolvedPath),
     ),
   );
   if (payloadStats.some((stat) => !stat?.isFile())) {
-    return { kind: "damaged", metadata };
+    return { kind: "damaged", isSymlink, metadata };
   }
 
-  return { kind: "valid", metadata };
+  return { kind: "valid", isSymlink, metadata };
 }
 
 export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths) {
@@ -212,18 +222,24 @@ export class GnomeCaptureSetup {
           status: "unsupported",
           message: `The bundled extension supports GNOME ${bundled["shell-version"].join(", ")}. This session runs GNOME ${major}.`,
         };
-      if (installed.kind === "non-directory")
+      if (
+        installed.kind === "non-directory" ||
+        (installed.kind === "damaged" && installed.isSymlink)
+      )
         return {
           status: "error",
           message: NON_DIRECTORY_MESSAGE,
         };
-      const damaged =
+      if (
         installed.kind === "damaged" &&
-        (!installed.metadata || installed.metadata.version <= bundled.version);
-      const installedMetadata =
-        !damaged && (installed.kind === "valid" || installed.kind === "damaged")
-          ? installed.metadata
-          : undefined;
+        (installed.metadata?.version ?? info.version?.value ?? 0) > bundled.version
+      )
+        return {
+          status: "error",
+          message: NEWER_DAMAGED_MESSAGE,
+        };
+      const damaged = installed.kind === "damaged";
+      const installedMetadata = installed.kind === "valid" ? installed.metadata : undefined;
       if (!info.state && !installedMetadata)
         return {
           status: "not-installed",
@@ -236,12 +252,18 @@ export class GnomeCaptureSetup {
           message:
             "The installed extension files are incomplete or damaged. Reinstall the bundled extension, then sign out and back in.",
         };
-      if ((installedMetadata?.version ?? info.version?.value ?? 0) < bundled.version)
+      if ((installedMetadata?.version ?? info.version?.value ?? 0) < bundled.version) {
+        if (installed.kind === "valid" && installed.isSymlink)
+          return {
+            status: "error",
+            message: NON_DIRECTORY_MESSAGE,
+          };
         return {
           status: "update-required",
           message:
             "A newer extension is bundled with this app. Install it, then sign out and back in to load the update.",
         };
+      }
       if (
         installedMetadata &&
         (!info.state || (info.version && installedMetadata.version > info.version.value))
