@@ -15,9 +15,11 @@ import * as Schedule from "effect/Schedule";
 import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
 import * as AccountService from "./account/AccountService.ts";
 import * as AdminService from "./admin/AdminService.ts";
+import * as AdminTokens from "./admin/AdminTokens.ts";
 import * as IssueAdminService from "./admin/IssueAdminService.ts";
 import * as PolicyAdminService from "./admin/PolicyAdminService.ts";
 import * as SsoAdminService from "./admin/SsoAdminService.ts";
+import * as WebhookService from "./admin/WebhookService.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
@@ -59,6 +61,8 @@ export const layerServices = Layer.mergeAll(
   IssueAdminService.layer,
   SsoAdminService.layer,
   PolicyAdminService.layer,
+  WebhookService.layer,
+  AdminTokens.layer,
   AccountService.layer,
   SharedThreads.layer,
   TunnelServer.layer,
@@ -98,6 +102,9 @@ const prune = Effect.gen(function* () {
     hostRequests.pruneExpired,
     sharedThreads.pruneExpired,
     db.run("prune-audit-logs", (tx) => pruneAuditLogs(tx, auditRetentionDays)),
+    db.run("prune-webhook-deliveries", (tx) =>
+      WebhookService.pruneWebhookDeliveries(tx, auditRetentionDays),
+    ),
     db.run("prune-rate-limits", pruneRateLimits),
     db.run("prune-pending-revocations", EnvironmentSessions.pruneRevocations),
   ];
@@ -115,6 +122,11 @@ const sweepGrants = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced("60 seconds")),
   );
 });
+
+const deliverWebhooks = WebhookService.deliverPendingWebhooks.pipe(
+  Effect.catchCause((cause) => Effect.logWarning("Delivering webhooks failed", cause)),
+  Effect.repeat(Schedule.spaced("5 seconds")),
+);
 
 /** Listens until the scope closes. Resolves to the port, which the system picks when it is 0. */
 export const serve = Effect.gen(function* () {
@@ -167,6 +179,7 @@ export const serve = Effect.gen(function* () {
   );
   yield* Effect.forkScoped(prune);
   yield* Effect.forkScoped(sweepGrants);
+  yield* Effect.forkScoped(deliverWebhooks);
   const address = server.address();
   return typeof address === "object" && address ? address.port : config.port;
 });

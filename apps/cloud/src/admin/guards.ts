@@ -4,7 +4,7 @@ import {
   CabriCodeNotFoundError,
   CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQLWrapper } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -48,6 +48,11 @@ export const requireSuperadmin = ({ principal }: AdminCaller) =>
 export const managesOrg = (orgId: string) => (principal: AdminPrincipal) =>
   isSuperadmin(principal) || managedOrgIds(principal).some((id) => id === orgId);
 
+/** Null means everywhere, which only a superadmin gets; an empty list matches nothing. */
+export type Scope = ReadonlyArray<string> | null;
+export const within = (column: SQLWrapper, scope: Scope) =>
+  scope === null ? undefined : inArray(column, [...scope]);
+
 /** A transaction whose body may return a refusal, which it must do before it writes. */
 export const makeTransaction =
   (db: CloudDb.CloudDb["Service"]) =>
@@ -71,6 +76,18 @@ export const makeRequireOrg = (db: CloudDb.CloudDb["Service"]) =>
     );
     if (rows.length === 0) return yield* notFound("Organization");
   });
+
+/** What a list covers: the org asked for, or else all that the caller manages. */
+export const makeResolveScope = (db: CloudDb.CloudDb["Service"]) => {
+  const requireOrg = makeRequireOrg(db);
+  return Effect.fnUntraced(function* (caller: AdminCaller, orgId: string | undefined) {
+    if (orgId !== undefined) {
+      yield* requireOrg(caller, orgId);
+      return [orgId];
+    }
+    return isSuperadmin(caller.principal) ? null : managedOrgIds(caller.principal);
+  });
+};
 
 /**
  * The caller as they are now, who stays so until the transaction ends: they may have been banned
@@ -129,4 +146,22 @@ export const lockActiveOrg = async (tx: CloudDb.CloudDatabase, orgId: string) =>
     .for("share");
   if (!org) return notFound("Organization");
   return org.suspendedAt === null ? undefined : conflict("The organization is suspended.");
+};
+
+/** Whether someone manages what belongs to the org, or to the whole instance when it is null. */
+export const managesHolder = (orgId: string | null) =>
+  orgId === null ? isSuperadmin : managesOrg(orgId);
+
+/** `lockManager`, also for what belongs to the whole instance. */
+export const lockHolder = (tx: CloudDb.CloudDatabase, caller: AdminCaller, orgId: string | null) =>
+  orgId === null ? lockSuperadmin(tx, caller) : lockManager(tx, caller, orgId);
+
+/** The same, refused while the org is suspended. */
+export const lockActiveHolder = async (
+  tx: CloudDb.CloudDatabase,
+  caller: AdminCaller,
+  orgId: string | null,
+) => {
+  const refused = orgId === null ? undefined : await lockActiveOrg(tx, orgId);
+  return refused ?? lockHolder(tx, caller, orgId);
 };

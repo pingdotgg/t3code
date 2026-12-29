@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testkit/cloudServer": "./src/testkit/cloudServer.ts",
-    "./testkit/oidcProvider": "./src/testkit/oidcProvider.ts"
+    "./testkit/oidcProvider": "./src/testkit/oidcProvider.ts",
+    "./testkit/webhookReceiver": "./src/testkit/webhookReceiver.ts"
   },
   "scripts": {
     "start": "node src/main.ts serve",

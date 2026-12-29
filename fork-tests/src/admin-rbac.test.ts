@@ -11,7 +11,11 @@ import {
   startCloud,
 } from "@cabricode/cloud/testkit/cloudServer";
 import { startOidcProvider } from "@cabricode/cloud/testkit/oidcProvider";
-import { CabriCodeAdminApi, CabriCodeAdminAuth } from "@t3tools/contracts/cabricodeAdmin";
+import {
+  CabriCodeAdminApi,
+  CabriCodeAdminAuth,
+  CabriCodeAdminReadAuth,
+} from "@t3tools/contracts/cabricodeAdmin";
 import * as HttpApi from "effect/http-api/HttpApi";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -124,6 +128,9 @@ interface Target {
   readonly templateId: string;
   readonly providerId: string;
   readonly keyId: string;
+  readonly webhookId: string;
+  readonly deliveryId: string;
+  readonly tokenId: string;
 }
 
 /** The issuer is known once the provider runs. */
@@ -168,6 +175,25 @@ const POLICY_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/orgs/:orgId/policy/keys/rotate": undefined,
   "DELETE /v1/admin/orgs/:orgId/policy/keys/:keyId": undefined,
 };
+/** Nothing answers at this name, and nothing that happens here is sent to it. */
+const WEBHOOK = {
+  orgId: ":orgId",
+  name: "Mine",
+  url: "https://siem.invalid/hook",
+  events: ["never.*"],
+};
+const TOKEN = { orgId: ":orgId", name: "Mine", scopes: ["audit:read"] };
+/** In an order in which one target can take them all. */
+const INTEGRATION_ROUTES: Record<string, object | undefined> = {
+  "POST /v1/admin/webhooks": WEBHOOK,
+  "PATCH /v1/admin/webhooks/:webhookId": { name: "Also mine" },
+  "POST /v1/admin/webhooks/:webhookId/test": undefined,
+  "GET /v1/admin/webhooks/:webhookId/deliveries": undefined,
+  "POST /v1/admin/webhooks/:webhookId/deliveries/:deliveryId/replay": undefined,
+  "DELETE /v1/admin/webhooks/:webhookId": undefined,
+  "POST /v1/admin/tokens": TOKEN,
+  "DELETE /v1/admin/tokens/:tokenId": undefined,
+};
 /** Every admin endpoint. One that is new to the contract has to be put in its place here. */
 const ORG_ROUTES: Record<string, object | undefined> = {
   "GET /v1/admin/orgs/:orgId/settings": undefined,
@@ -189,14 +215,19 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/shared-threads/:snapshotId": undefined,
   ...ISSUE_ROUTES,
   ...POLICY_ROUTES,
+  ...INTEGRATION_ROUTES,
 };
 /** These cover every org the caller manages, or the one in `?orgId=`. */
 const SCOPED_ROUTES = [
   "GET /v1/admin/overview",
   "GET /v1/admin/environments",
   "GET /v1/admin/audit-logs",
+  "GET /v1/admin/audit-logs/export?format=csv",
   "GET /v1/admin/shared-threads",
+  "GET /v1/admin/webhooks",
+  "GET /v1/admin/tokens",
 ];
+const inOrg = (route: string) => `${route}${route.includes("?") ? "&" : "?"}orgId=:orgId`;
 const SUPERADMIN_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/orgs": { name: "Mine" },
   "GET /v1/admin/users": undefined,
@@ -219,7 +250,7 @@ const everyRoute = (): ReadonlyArray<readonly [string, object | undefined]> => [
   ...Object.entries(ORG_ROUTES),
   ...Object.entries(SUPERADMIN_ROUTES),
   ...[...SCOPED_ROUTES, ORG_LIST].map((route) => [route, undefined] as const),
-  ...SCOPED_ROUTES.map((route) => [`${route}?orgId=:orgId`, undefined] as const),
+  ...SCOPED_ROUTES.map((route) => [inOrg(route), undefined] as const),
 ];
 
 const statusesOf = async (
@@ -231,7 +262,8 @@ const statusesOf = async (
   for (const [route, body] of routes) {
     const [method, template] = route.split(" ") as [string, string];
     const path = template.replace(/:(\w+)/gu, (_, name) => target[name as keyof Target]);
-    statuses[route] = (await by(method, path, body)).status;
+    const sent = body && JSON.parse(JSON.stringify(body).replaceAll(":orgId", () => target.orgId));
+    statuses[route] = (await by(method, path, sent)).status;
   }
   return statuses;
 };
@@ -263,6 +295,13 @@ const newRetiringKey = async (by: CloudUser, orgId: string): Promise<string> => 
   const path = `/v1/admin/orgs/${orgId}/policy`;
   await done(by.api("PUT", path, { document: POLICY }));
   return (await done(by.api("POST", `${path}/keys/rotate`))).json.keys[1].id;
+};
+const newIntegrations = async (by: CloudUser, orgId: string) => {
+  const { webhook } = (await done(by.api("POST", "/v1/admin/webhooks", { ...WEBHOOK, orgId })))
+    .json;
+  const test = await done(by.api("POST", `/v1/admin/webhooks/${webhook.id}/test`));
+  const { adminToken } = (await done(by.api("POST", "/v1/admin/tokens", { ...TOKEN, orgId }))).json;
+  return { webhookId: webhook.id, deliveryId: test.json.deliveryId, tokenId: adminToken.id };
 };
 /** An org's machine, pending invitation, grant, issue scope and policy, and someone in it. */
 const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
@@ -305,6 +344,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     ...(await newScope(by, orgId)),
     providerId: await newProvider(),
     keyId: await newRetiringKey(by, orgId),
+    ...(await newIntegrations(by, orgId)),
   };
 };
 /** What a refused call must not have changed. */
@@ -331,6 +371,9 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   policyKeys: await rows(
     `select * from cabricode_org_policy_keys where org_id = '${orgId}' order by id`,
   ),
+  webhooks: await rows(`select * from cabricode_webhooks where org_id = '${orgId}' order by id`),
+  deliveries: await rows("select * from cabricode_webhook_deliveries order by id"),
+  tokens: await rows(`select * from cabricode_admin_tokens where org_id = '${orgId}' order by id`),
   user: await rows(`select role, banned from "user" where id = '${userId}'`),
   users: await rows(`select id from "user" order by id`),
   passwords: await rows(`select id, password from account where user_id = '${userId}' order by id`),
@@ -352,10 +395,10 @@ describe("the admin API", () => {
       onGroup: () => undefined,
       onEndpoint: ({ endpoint, middleware }) => {
         const route = `${endpoint.method} ${endpoint.path}`;
-        expect(
-          [...middleware].map(({ key }) => key),
-          route,
-        ).toContain(CabriCodeAdminAuth.key);
+        const guards = [...middleware].map(({ key }) => key);
+        expect([[CabriCodeAdminAuth.key], [CabriCodeAdminReadAuth.key]], route).toContainEqual(
+          guards,
+        );
         declared.push(route);
       },
     });
@@ -364,7 +407,7 @@ describe("the admin API", () => {
       ...Object.keys(SUPERADMIN_ROUTES),
       ...SCOPED_ROUTES,
       ORG_LIST,
-    ];
+    ].map((route) => route.replace(/\?.*/u, ""));
     expect(listed.toSorted()).toEqual(declared.toSorted());
   });
 
@@ -427,6 +470,12 @@ describe("the admin API", () => {
         expect((await read(`/environments${query}`)).environments).toMatchObject([
           { orgId: ours.orgId, environmentId: ours.environmentId },
         ]);
+        for (const [path, key, id] of [
+          ["/webhooks", "webhooks", ours.webhookId],
+          ["/tokens", "tokens", ours.tokenId],
+        ] as const) {
+          expect((await read(`${path}${query}`))[key]).toMatchObject([{ orgId: ours.orgId, id }]);
+        }
         expect((await read(`/shared-threads${query}`)).items).toMatchObject([
           { orgId: ours.orgId, id: ours.snapshotId },
         ]);
@@ -443,7 +492,7 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, instance, theirs)).toEqual(all(instance, 403));
       const foreign = [
         ...Object.entries(ORG_ROUTES),
-        ...SCOPED_ROUTES.map((route) => [`${route}?orgId=:orgId`, undefined] as const),
+        ...SCOPED_ROUTES.map((route) => [inOrg(route), undefined] as const),
       ];
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
@@ -465,7 +514,7 @@ describe("the admin API", () => {
     expect(await stateOf(ours)).toEqual(ourState);
   });
 
-  it("lets an org's managers set up its issues and its policy, and a superadmin run the instance", async () => {
+  it("lets an org's managers set up its issues, policy and integrations, and a superadmin run the instance", async () => {
     const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
       Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
         ([, status]) => status >= 300,
@@ -475,8 +524,9 @@ describe("the admin API", () => {
         ...ours,
         ...(await newScope(who, ours.orgId)),
         keyId: await newRetiringKey(who, ours.orgId),
+        ...(await newIntegrations(who, ours.orgId)),
       };
-      const routes = { ...ISSUE_ROUTES, ...POLICY_ROUTES };
+      const routes = { ...ISSUE_ROUTES, ...POLICY_ROUTES, ...INTEGRATION_ROUTES };
       // Past the role check: this cloud has no https address, which managed-policy.test.ts gives it.
       expect(await refusals(who, routes, target), who.email).toEqual([
         ["GET /v1/admin/orgs/:orgId/policy/bootstrap", 409],

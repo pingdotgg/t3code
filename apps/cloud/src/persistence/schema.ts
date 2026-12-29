@@ -1,10 +1,12 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  CabriCodeAdminTokenScope,
   CabriCodeGrantSubject,
   CabriCodeOrgPolicyKeyStatus,
   CabriCodeOrgSettings,
   CabriCodeSsoDefaultRole,
   CabriCodeSsoProviderKind,
+  CabriCodeWebhookDeliveryStatus,
   CabriCodeWorkflowStateKind,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type {
@@ -638,4 +640,82 @@ export const auditLogs = pgTable(
     // Pages through every org's entries, and finds the expired ones.
     index("cabricode_audit_logs_created").on(table.createdAt, table.id),
   ],
+);
+
+// Webhooks and compliance tokens
+
+/** Null is the whole instance, which only a superadmin sets up. */
+const orgOrInstance = () =>
+  text("org_id").references(() => organization.id, { onDelete: "cascade" });
+const createdByUserId = () =>
+  text("created_by_user_id").references(() => user.id, { onDelete: "set null" });
+
+export const webhooks = pgTable(
+  "cabricode_webhooks",
+  {
+    id: id(),
+    orgId: orgOrInstance(),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    secretEncrypted: text("secret_encrypted").notNull(),
+    events: jsonb("events_json").notNull().$type<ReadonlyArray<string>>(),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Since the last attempt that worked. */
+    failureCount: integer("failure_count").notNull().default(0),
+    lastDeliveredAt: instant("last_delivered_at"),
+    lastError: text("last_error"),
+    createdByUserId: createdByUserId(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [index("cabricode_webhooks_org").on(table.orgId)],
+);
+
+export const webhookDeliveries = pgTable(
+  "cabricode_webhook_deliveries",
+  {
+    id: id(),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references(() => webhooks.id, { onDelete: "cascade" }),
+    auditLogId: uuid("audit_log_id").references(() => auditLogs.id, { onDelete: "set null" }),
+    eventAction: text("event_action").notNull(),
+    payload: jsonb("payload_json").notNull().$type<Readonly<Record<string, unknown>>>(),
+    status: text("status").notNull().$type<CabriCodeWebhookDeliveryStatus>(),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    responseStatus: integer("response_status"),
+    lastError: text("last_error"),
+    nextAttemptAt: instant("next_attempt_at").notNull().defaultNow(),
+    deliveredAt: instant("delivered_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("cabricode_webhook_deliveries_webhook").on(table.webhookId, table.createdAt),
+    index("cabricode_webhook_deliveries_due").on(table.status, table.nextAttemptAt),
+    // Pruning the audit log looks up the deliveries of each entry it deletes.
+    index("cabricode_webhook_deliveries_audit_log").on(table.auditLogId),
+    check(
+      "cabricode_webhook_deliveries_status",
+      sql`${table.status} in ('pending', 'delivered', 'failed')`,
+    ),
+  ],
+);
+
+export const adminTokens = pgTable(
+  "cabricode_admin_tokens",
+  {
+    id: id(),
+    orgId: orgOrInstance(),
+    name: text("name").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    /** The token itself is never stored. */
+    tokenHash: text("token_hash").notNull().unique(),
+    scopes: jsonb("scopes_json").notNull().$type<ReadonlyArray<CabriCodeAdminTokenScope>>(),
+    expiresAt: instant("expires_at"),
+    lastUsedAt: instant("last_used_at"),
+    revokedAt: instant("revoked_at"),
+    createdByUserId: createdByUserId(),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_admin_tokens_org").on(table.orgId)],
 );

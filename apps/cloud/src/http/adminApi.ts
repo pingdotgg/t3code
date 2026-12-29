@@ -5,10 +5,13 @@ import * as Layer from "effect/Layer";
 
 import * as AdminAuth from "../admin/AdminAuth.ts";
 import * as AdminService from "../admin/AdminService.ts";
+import * as AdminTokens from "../admin/AdminTokens.ts";
+import { auditLogsDownload } from "../admin/auditExport.ts";
 import type { AdminCaller } from "../admin/guards.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
 import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
+import * as WebhookService from "../admin/WebhookService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
 import { answerRateLimit } from "./cloudApi.ts";
@@ -162,9 +165,13 @@ const layerAuditLogs = HttpApiBuilder.group(
   "auditLogs",
   Effect.fnUntraced(function* (handlers) {
     const admin = yield* AdminService.AdminService;
-    return handlers.handle("list", ({ query }) =>
-      asAdmin((caller) => admin.listAuditLogs(caller, query)),
-    );
+    return handlers
+      .handle("list", ({ query }) => asAdmin((caller) => admin.listAuditLogs(caller, query)))
+      .handle("export", ({ query }) =>
+        asAdmin((caller) => admin.exportAuditLogs(caller, query)).pipe(
+          Effect.map(auditLogsDownload(query.format)),
+        ),
+      );
   }),
 );
 
@@ -265,6 +272,50 @@ const layerOrgPolicy = HttpApiBuilder.group(
   }),
 );
 
+const layerWebhooks = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "webhooks",
+  Effect.fnUntraced(function* (handlers) {
+    const webhooks = yield* WebhookService.WebhookService;
+    return handlers
+      .handle("list", ({ query }) =>
+        asAdmin((caller) =>
+          webhooks.list(caller, query.orgId).pipe(Effect.map((found) => ({ webhooks: found }))),
+        ),
+      )
+      .handle("create", ({ payload }) => asAdmin((caller) => webhooks.create(caller, payload)))
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => webhooks.update(caller, params.webhookId, payload)),
+      )
+      .handle("delete", ({ params }) =>
+        asAdmin((caller) => webhooks.delete(caller, params.webhookId)).pipe(Effect.as(DELETED)),
+      )
+      .handle("test", ({ params }) => asAdmin((caller) => webhooks.test(caller, params.webhookId)))
+      .handle("listDeliveries", ({ params, query }) =>
+        asAdmin((caller) => webhooks.listDeliveries(caller, params.webhookId, query)),
+      )
+      .handle("replayDelivery", ({ params }) =>
+        asAdmin((caller) => webhooks.replayDelivery(caller, params)),
+      );
+  }),
+);
+
+const layerAdminTokens = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "adminTokens",
+  Effect.fnUntraced(function* (handlers) {
+    const tokens = yield* AdminTokens.AdminTokens;
+    return handlers
+      .handle("list", ({ query }) =>
+        asAdmin((caller) =>
+          tokens.list(caller, query.orgId).pipe(Effect.map((found) => ({ tokens: found }))),
+        ),
+      )
+      .handle("create", ({ payload }) => asAdmin((caller) => tokens.create(caller, payload)))
+      .handle("revoke", ({ params }) => asAdmin((caller) => tokens.revoke(caller, params.tokenId)));
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -277,6 +328,8 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerSsoProviders,
     layerIssueConfig,
     layerOrgPolicy,
+    layerWebhooks,
+    layerAdminTokens,
   ]),
   Layer.provide(AdminAuth.layer),
 );

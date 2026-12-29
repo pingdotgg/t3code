@@ -19,8 +19,8 @@ export interface AuditEntry {
   readonly metadata: Record<string, unknown>;
 }
 
-export const startInstance = async (allowPublicSignup = true) => {
-  const cloud = await startCloud({ allowPublicSignup });
+export const startInstance = async (overrides: Parameters<typeof startCloud>[0] = {}) => {
+  const cloud = await startCloud({ allowPublicSignup: true, ...overrides });
   const trySignIn = (email: string, password = PASSWORD) =>
     cloud.client({ origin: "http://app.test" })("POST", "/api/auth/sign-in/email", {
       email,

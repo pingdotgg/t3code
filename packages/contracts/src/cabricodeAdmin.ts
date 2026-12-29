@@ -77,6 +77,41 @@ export class CabriCodeAdminAuth extends HttpApiMiddleware.Service<
   },
 }) {}
 
+/** What a compliance token may read. Nothing can be changed with one. */
+export const CabriCodeAdminTokenScope = Schema.Literals([
+  "audit:read",
+  "environments:read",
+  "members:read",
+  "policies:read",
+  /** No endpoint reports usage yet. */
+  "usage:read",
+]);
+export type CabriCodeAdminTokenScope = typeof CabriCodeAdminTokenScope.Type;
+
+export const CABRICODE_ADMIN_TOKEN_PREFIX = "cabri_adm_";
+
+/** On an endpoint: the scope a compliance token needs for it. Without one, tokens are refused. */
+export class CabriCodeAdminTokenAccess extends Context.Service<
+  CabriCodeAdminTokenAccess,
+  CabriCodeAdminTokenScope
+>()("@t3tools/contracts/cabricodeAdmin/CabriCodeAdminTokenAccess") {}
+
+/** Only for endpoints that read, each annotated with `CabriCodeAdminTokenAccess`. */
+export class CabriCodeAdminReadAuth extends HttpApiMiddleware.Service<
+  CabriCodeAdminReadAuth,
+  { provides: CabriCodeAdminPrincipal }
+>()("CabriCodeAdminReadAuth", {
+  error: [CabriCodeAuthError, CabriCodeForbiddenError],
+  security: {
+    bearer: HttpApiSecurity.http({ scheme: "bearer" }).pipe(
+      HttpApiSecurity.annotate(
+        OpenApi.Description,
+        "Better Auth session JWT, or a compliance token with the endpoint's scope.",
+      ),
+    ),
+  },
+}) {}
+
 // Names and addresses are plain strings: one odd stored value must not fail a whole list.
 
 const Cursor = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
@@ -109,14 +144,30 @@ export const CabriCodeAuditLog = Schema.Struct({
 });
 export type CabriCodeAuditLog = typeof CabriCodeAuditLog.Type;
 
-export const CabriCodeAuditLogQuery = Schema.Struct({
+const AuditLogFilters = {
   orgId: Schema.optional(CabriCodeOrgId),
   action: Schema.optional(TrimmedNonEmptyString),
   actorUserId: Schema.optional(TrimmedNonEmptyString),
   targetType: Schema.optional(TrimmedNonEmptyString),
-  ...PageQuery,
-});
+  /** Inclusive. */
+  since: Schema.optional(IsoDateTime),
+  /** Exclusive, so that consecutive periods share no entry. */
+  until: Schema.optional(IsoDateTime),
+};
+
+export const CabriCodeAuditLogQuery = Schema.Struct({ ...AuditLogFilters, ...PageQuery });
 export type CabriCodeAuditLogQuery = typeof CabriCodeAuditLogQuery.Type;
+
+/** How many entries one export holds: the newest that match. */
+export const CABRICODE_AUDIT_EXPORT_MAX_ROWS = 10_000;
+/** A response header, `true` when more entries matched than the export holds. */
+export const CABRICODE_AUDIT_EXPORT_TRUNCATED_HEADER = "x-cabricode-export-truncated";
+
+export const CabriCodeAuditLogExportQuery = Schema.Struct({
+  format: Schema.Literals(["csv", "json"]),
+  ...AuditLogFilters,
+});
+export type CabriCodeAuditLogExportQuery = typeof CabriCodeAuditLogExportQuery.Type;
 
 /** Newest first. */
 export const CabriCodeAuditLogPage = Schema.Struct({
@@ -638,6 +689,142 @@ export const CabriCodeEnvironmentGrantCreateInput = Schema.Union([
 ]);
 export type CabriCodeEnvironmentGrantCreateInput = typeof CabriCodeEnvironmentGrantCreateInput.Type;
 
+// Webhooks
+
+/** `*`, an action such as `member.removed`, or all of a kind, such as `member.*`. */
+export const CabriCodeWebhookEvent = Schema.String.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^(?:\*|[a-z0-9_]+(?:\.[a-z0-9_]+)*(?:\.\*)?)$/),
+);
+
+export const CabriCodeWebhook = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** Null gets what happens in every org and to the instance itself. */
+  orgId: Schema.NullOr(CabriCodeOrgId),
+  name: Schema.String,
+  url: Schema.String,
+  events: Schema.Array(Schema.String),
+  enabled: Schema.Boolean,
+  /** Failed attempts since the last one that worked. */
+  failureCount: NonNegativeInt,
+  lastDeliveredAt: Schema.NullOr(IsoDateTime),
+  /** Null once a delivery works again. */
+  lastError: Schema.NullOr(Schema.String),
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeWebhook = typeof CabriCodeWebhook.Type;
+
+/** The only answer that holds the signing secret. */
+export const CabriCodeWebhookCreated = Schema.Struct({
+  webhook: CabriCodeWebhook,
+  secret: TrimmedNonEmptyString,
+});
+export type CabriCodeWebhookCreated = typeof CabriCodeWebhookCreated.Type;
+
+const WebhookFields = {
+  name: ShortName,
+  url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  events: Schema.Array(CabriCodeWebhookEvent).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+};
+
+export const CabriCodeWebhookCreateInput = Schema.Struct({
+  /** Null is for a superadmin alone. */
+  orgId: Schema.NullOr(CabriCodeOrgId),
+  ...WebhookFields,
+  /** On unless it is false. */
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeWebhookCreateInput = typeof CabriCodeWebhookCreateInput.Type;
+
+/** What is left out stays as it is. */
+export const CabriCodeWebhookUpdateInput = Schema.Struct({
+  name: Schema.optional(WebhookFields.name),
+  url: Schema.optional(WebhookFields.url),
+  events: Schema.optional(WebhookFields.events),
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeWebhookUpdateInput = typeof CabriCodeWebhookUpdateInput.Type;
+
+export const CabriCodeWebhookDeliveryStatus = Schema.Literals(["pending", "delivered", "failed"]);
+export type CabriCodeWebhookDeliveryStatus = typeof CabriCodeWebhookDeliveryStatus.Type;
+
+export const CabriCodeWebhookDelivery = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  webhookId: TrimmedNonEmptyString,
+  /** Null for a test, and once the entry is past its retention. */
+  auditLogId: Schema.NullOr(Schema.String),
+  eventAction: Schema.String,
+  status: CabriCodeWebhookDeliveryStatus,
+  attemptCount: NonNegativeInt,
+  /** Of the last attempt; null when no answer came. */
+  responseStatus: Schema.NullOr(Schema.Int),
+  lastError: Schema.NullOr(Schema.String),
+  /** Means something only while it is pending. */
+  nextAttemptAt: IsoDateTime,
+  deliveredAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+});
+export type CabriCodeWebhookDelivery = typeof CabriCodeWebhookDelivery.Type;
+
+/** Newest first. */
+export const CabriCodeWebhookDeliveryPage = Schema.Struct({
+  items: Schema.Array(CabriCodeWebhookDelivery),
+  nextCursor: NextCursor,
+});
+export type CabriCodeWebhookDeliveryPage = typeof CabriCodeWebhookDeliveryPage.Type;
+
+export const CabriCodeWebhookTestResult = Schema.Struct({
+  ok: Schema.Boolean,
+  /** Null when no answer came. */
+  statusCode: Schema.NullOr(Schema.Int),
+  error: Schema.NullOr(Schema.String),
+  deliveryId: TrimmedNonEmptyString,
+});
+export type CabriCodeWebhookTestResult = typeof CabriCodeWebhookTestResult.Type;
+
+// Compliance tokens
+
+export const CabriCodeAdminToken = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** Null reads every org and the instance itself. */
+  orgId: Schema.NullOr(CabriCodeOrgId),
+  name: Schema.String,
+  /** The start of the token, to tell it from others. */
+  tokenPrefix: Schema.String,
+  scopes: Schema.Array(CabriCodeAdminTokenScope),
+  expiresAt: Schema.NullOr(IsoDateTime),
+  /** Up to a minute behind. */
+  lastUsedAt: Schema.NullOr(IsoDateTime),
+  revokedAt: Schema.NullOr(IsoDateTime),
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+});
+export type CabriCodeAdminToken = typeof CabriCodeAdminToken.Type;
+
+/** The only answer that holds the token itself. */
+export const CabriCodeAdminTokenCreated = Schema.Struct({
+  adminToken: CabriCodeAdminToken,
+  token: TrimmedNonEmptyString,
+});
+export type CabriCodeAdminTokenCreated = typeof CabriCodeAdminTokenCreated.Type;
+
+export const CabriCodeAdminTokenCreateInput = Schema.Struct({
+  /** Null is for a superadmin alone. */
+  orgId: Schema.NullOr(CabriCodeOrgId),
+  name: ShortName,
+  scopes: Schema.Array(CabriCodeAdminTokenScope).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(CabriCodeAdminTokenScope.literals.length),
+  ),
+  /** Null or absent lasts until it is revoked. */
+  expiresInDays: Schema.optional(
+    Schema.NullOr(PositiveInt.check(Schema.isLessThanOrEqualTo(3_650))),
+  ),
+});
+export type CabriCodeAdminTokenCreateInput = typeof CabriCodeAdminTokenCreateInput.Type;
+
 // Endpoints
 
 const OrgParams = { orgId: CabriCodeOrgId };
@@ -650,6 +837,8 @@ const SsoProviderParams = { providerId: CabriCodeSsoProviderId };
 const ScopeParams = { ...OrgParams, scopeKey: CabriCodeIssueScopeKey };
 const LabelParams = { ...ScopeParams, labelId: TrimmedNonEmptyString };
 const PolicyKeyParams = { ...OrgParams, keyId: TrimmedNonEmptyString };
+const WebhookParams = { webhookId: TrimmedNonEmptyString };
+const DeliveryParams = { ...WebhookParams, deliveryId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
 
 const Errors = [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeValidationError] as const;
@@ -669,10 +858,6 @@ const OverviewGroup = HttpApiGroup.make("overview")
 // Not "orgs": Effect finds handlers by group name alone, and `CabriCodeCloudApi` has that one.
 const OrganizationsGroup = HttpApiGroup.make("organizations")
   .add(
-    HttpApiEndpoint.get("list", "/v1/admin/orgs", {
-      success: Schema.Struct({ orgs: Schema.Array(CabriCodeAdminOrg) }),
-      error: Errors,
-    }),
     HttpApiEndpoint.post("create", "/v1/admin/orgs", {
       payload: CabriCodeAdminOrgCreateInput,
       success: CabriCodeAdminOrg,
@@ -701,11 +886,6 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
       success: CabriCodeOrgSettings,
       // A conflict is a suspended org.
       error: GuardedErrors,
-    }),
-    HttpApiEndpoint.get("listMembers", "/v1/admin/orgs/:orgId/members", {
-      params: OrgParams,
-      success: Schema.Struct({ members: Schema.Array(CabriCodeAdminMember) }),
-      error: Errors,
     }),
     HttpApiEndpoint.patch("setMemberRole", "/v1/admin/orgs/:orgId/members/:memberId/role", {
       params: MemberParams,
@@ -736,7 +916,22 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
       error: Errors,
     }),
   )
-  .middleware(CabriCodeAdminAuth);
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/orgs", {
+      success: Schema.Struct({ orgs: Schema.Array(CabriCodeAdminOrg) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "members:read")
+      .middleware(CabriCodeAdminReadAuth),
+    HttpApiEndpoint.get("listMembers", "/v1/admin/orgs/:orgId/members", {
+      params: OrgParams,
+      success: Schema.Struct({ members: Schema.Array(CabriCodeAdminMember) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "members:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
 
 /** Superadmin only. */
 const UsersGroup = HttpApiGroup.make("users")
@@ -789,11 +984,6 @@ const UsersGroup = HttpApiGroup.make("users")
 
 const EnvironmentsGroup = HttpApiGroup.make("environments")
   .add(
-    HttpApiEndpoint.get("list", "/v1/admin/environments", {
-      query: CabriCodeAdminEnvironmentQuery,
-      success: Schema.Struct({ environments: Schema.Array(CabriCodeAdminEnvironment) }),
-      error: Errors,
-    }),
     // Every active link of it in the orgs the caller manages, whoever made them.
     HttpApiEndpoint.delete("unlink", "/v1/admin/environments/:environmentId", {
       params: { environmentId: EnvironmentId },
@@ -801,7 +991,16 @@ const EnvironmentsGroup = HttpApiGroup.make("environments")
       error: Errors,
     }),
   )
-  .middleware(CabriCodeAdminAuth);
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/environments", {
+      query: CabriCodeAdminEnvironmentQuery,
+      success: Schema.Struct({ environments: Schema.Array(CabriCodeAdminEnvironment) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "environments:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
 
 /** Whoever linked the machine may list and revoke its grants without managing the org. */
 const GrantsGroup = HttpApiGroup.make("grants")
@@ -826,12 +1025,92 @@ const GrantsGroup = HttpApiGroup.make("grants")
   )
   .middleware(CabriCodeAdminAuth);
 
-const AuditLogsGroup = HttpApiGroup.make("auditLogs")
+const AuditLogsGroup = HttpApiGroup.make("auditLogs").add(
+  HttpApiEndpoint.get("list", "/v1/admin/audit-logs", {
+    query: CabriCodeAuditLogQuery,
+    success: CabriCodeAuditLogPage,
+    error: Errors,
+  })
+    .annotate(CabriCodeAdminTokenAccess, "audit:read")
+    .middleware(CabriCodeAdminReadAuth),
+  // A download: at most `CABRICODE_AUDIT_EXPORT_MAX_ROWS` entries, newest first.
+  HttpApiEndpoint.get("export", "/v1/admin/audit-logs/export", {
+    query: CabriCodeAuditLogExportQuery,
+    success: [
+      Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/csv" })),
+      Schema.Array(CabriCodeAuditLog),
+    ],
+    error: Errors,
+  })
+    .annotate(CabriCodeAdminTokenAccess, "audit:read")
+    .middleware(CabriCodeAdminReadAuth),
+);
+
+/** Session only: a compliance token must not send the log elsewhere. */
+const WebhooksGroup = HttpApiGroup.make("webhooks")
   .add(
-    HttpApiEndpoint.get("list", "/v1/admin/audit-logs", {
-      query: CabriCodeAuditLogQuery,
-      success: CabriCodeAuditLogPage,
+    HttpApiEndpoint.get("list", "/v1/admin/webhooks", {
+      query: { orgId: Schema.optional(CabriCodeOrgId) },
+      success: Schema.Struct({ webhooks: Schema.Array(CabriCodeWebhook) }),
       error: Errors,
+    }),
+    HttpApiEndpoint.post("create", "/v1/admin/webhooks", {
+      payload: CabriCodeWebhookCreateInput,
+      success: CabriCodeWebhookCreated,
+      // Conflicts are about a suspended org, here and below.
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("update", "/v1/admin/webhooks/:webhookId", {
+      params: WebhookParams,
+      payload: CabriCodeWebhookUpdateInput,
+      success: CabriCodeWebhook,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/webhooks/:webhookId", {
+      params: WebhookParams,
+      success: Deleted,
+      error: Errors,
+    }),
+    // Sends one signed `webhook.test` at once, to a webhook that is off too.
+    HttpApiEndpoint.post("test", "/v1/admin/webhooks/:webhookId/test", {
+      params: WebhookParams,
+      success: CabriCodeWebhookTestResult,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.get("listDeliveries", "/v1/admin/webhooks/:webhookId/deliveries", {
+      params: WebhookParams,
+      query: PageQuery,
+      success: CabriCodeWebhookDeliveryPage,
+      error: Errors,
+    }),
+    // Makes it due at once, with all its attempts left. A webhook that is off is a conflict.
+    HttpApiEndpoint.post(
+      "replayDelivery",
+      "/v1/admin/webhooks/:webhookId/deliveries/:deliveryId/replay",
+      { params: DeliveryParams, success: CabriCodeWebhookDelivery, error: GuardedErrors },
+    ),
+  )
+  .middleware(CabriCodeAdminAuth);
+
+/** Session only: a token must not make another. */
+const AdminTokensGroup = HttpApiGroup.make("adminTokens")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/tokens", {
+      query: { orgId: Schema.optional(CabriCodeOrgId) },
+      success: Schema.Struct({ tokens: Schema.Array(CabriCodeAdminToken) }),
+      error: Errors,
+    }),
+    HttpApiEndpoint.post("create", "/v1/admin/tokens", {
+      payload: CabriCodeAdminTokenCreateInput,
+      success: CabriCodeAdminTokenCreated,
+      error: GuardedErrors,
+    }),
+    // The row stays, so the list still says who had access.
+    HttpApiEndpoint.delete("revoke", "/v1/admin/tokens/:tokenId", {
+      params: { tokenId: TrimmedNonEmptyString },
+      success: CabriCodeAdminToken,
+      // A conflict is one that is revoked already.
+      error: GuardedErrors,
     }),
   )
   .middleware(CabriCodeAdminAuth);
@@ -963,11 +1242,6 @@ const IssueConfigGroup = HttpApiGroup.make("issueConfig")
 /** Every change is a conflict while the org is suspended. */
 const OrgPolicyGroup = HttpApiGroup.make("orgPolicy")
   .add(
-    HttpApiEndpoint.get("get", "/v1/admin/orgs/:orgId/policy", {
-      params: OrgParams,
-      success: CabriCodeOrgPolicyState,
-      error: Errors,
-    }),
     HttpApiEndpoint.put("put", "/v1/admin/orgs/:orgId/policy", {
       params: OrgParams,
       payload: CabriCodeOrgPolicyPutInput,
@@ -999,7 +1273,16 @@ const OrgPolicyGroup = HttpApiGroup.make("orgPolicy")
       error: GuardedErrors,
     }),
   )
-  .middleware(CabriCodeAdminAuth);
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("get", "/v1/admin/orgs/:orgId/policy", {
+      params: OrgParams,
+      success: CabriCodeOrgPolicyState,
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
 
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
@@ -1012,5 +1295,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   SsoProvidersGroup,
   IssueConfigGroup,
   OrgPolicyGroup,
+  WebhooksGroup,
+  AdminTokensGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

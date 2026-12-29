@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -11,6 +13,8 @@ import {
   CabriCodeAdminApi,
   CabriCodeAdminAuth,
   CabriCodeAdminPrincipal,
+  CabriCodeAdminReadAuth,
+  CabriCodeAdminTokenAccess,
   type CabriCodeAdminEnvironmentQuery,
   CabriCodeAdminSsoProvider,
   CabriCodeAdminSsoProviderCreateInput,
@@ -52,10 +56,29 @@ const endpoints = Object.values(CabriCodeAdminApi.groups).flatMap((group) =>
 
 describe("CabriCodeAdminApi", () => {
   it("keeps every endpoint under /v1/admin behind the admin credential", () => {
+    const forTokens: Record<string, string> = {};
     for (const endpoint of endpoints) {
       expect(endpoint.path).toMatch(/^\/v1\/admin\//);
-      expect([...endpoint.middlewares]).toEqual([CabriCodeAdminAuth]);
+      const access = Context.getOption(
+        endpoint.annotations as Context.Context<never>,
+        CabriCodeAdminTokenAccess,
+      );
+      if (Option.isNone(access)) {
+        expect([...endpoint.middlewares], endpoint.path).toEqual([CabriCodeAdminAuth]);
+      } else {
+        expect([...endpoint.middlewares], endpoint.path).toEqual([CabriCodeAdminReadAuth]);
+        forTokens[`${endpoint.method} ${endpoint.path}`] = access.value;
+      }
     }
+    // Everything else, and every change, takes a person's session alone.
+    expect(forTokens).toEqual({
+      "GET /v1/admin/audit-logs": "audit:read",
+      "GET /v1/admin/audit-logs/export": "audit:read",
+      "GET /v1/admin/environments": "environments:read",
+      "GET /v1/admin/orgs": "members:read",
+      "GET /v1/admin/orgs/:orgId/members": "members:read",
+      "GET /v1/admin/orgs/:orgId/policy": "policies:read",
+    });
   });
 
   it("shares no group name with the cloud API served beside it", () => {
@@ -72,7 +95,7 @@ describe("CabriCodeAdminApi", () => {
     let revoked: string | undefined;
     let signedIn = true;
 
-    const auth = Layer.succeed(CabriCodeAdminAuth, {
+    const auth = CabriCodeAdminAuth.of({
       bearer: (httpEffect) =>
         signedIn
           ? httpEffect.pipe(
@@ -95,10 +118,12 @@ describe("CabriCodeAdminApi", () => {
           .handle("unlink", () => Effect.void),
       ),
       HttpApiBuilder.group(CabriCodeAdminApi, "auditLogs", (group) =>
-        group.handle("list", ({ query }) => {
-          auditQuery = query;
-          return Effect.succeed({ items: [], nextCursor: "next" });
-        }),
+        group
+          .handle("list", ({ query }) => {
+            auditQuery = query;
+            return Effect.succeed({ items: [], nextCursor: "next" });
+          })
+          .handle("export", () => Effect.succeed("id")),
       ),
       HttpApiBuilder.group(CabriCodeAdminApi, "grants", (group) =>
         group
@@ -167,7 +192,15 @@ describe("CabriCodeAdminApi", () => {
       expect(refusal).toMatchObject({ _tag: "CabriCodeAuthError", detail: "Sign in to continue." });
     }).pipe(
       Effect.provide(
-        handlers.pipe(Layer.provideMerge(Layer.mergeAll(auth, HttpServer.layerServices))),
+        handlers.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(CabriCodeAdminAuth, auth),
+              Layer.succeed(CabriCodeAdminReadAuth, auth),
+              HttpServer.layerServices,
+            ),
+          ),
+        ),
       ),
       Effect.scoped,
     );

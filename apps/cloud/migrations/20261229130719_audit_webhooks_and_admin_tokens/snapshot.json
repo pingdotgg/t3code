@@ -1,0 +1,1150 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "e3510d69-6625-4a92-aa54-1633b446a110",
+  "prevIds": ["d2539026-6aee-439d-b264-7808ff431315"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_admin_tokens"],
+      "writes": [
+        "s|tbl|public.cabricode_admin_tokens",
+        "n|tbl|public.cabricode_admin_tokens",
+        "e|tbl|public.cabricode_admin_tokens",
+        "n|rel|public.cabricode_admin_tokens",
+        "n|type|public.cabricode_admin_tokens",
+        "n|rel|public.cabricode_admin_tokens_pkey",
+        "n|rel|public.cabricode_admin_tokens_token_hash_key"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_webhook_deliveries"],
+      "writes": [
+        "s|tbl|public.cabricode_webhook_deliveries",
+        "n|tbl|public.cabricode_webhook_deliveries",
+        "e|tbl|public.cabricode_webhook_deliveries",
+        "n|rel|public.cabricode_webhook_deliveries",
+        "n|type|public.cabricode_webhook_deliveries",
+        "n|rel|public.cabricode_webhook_deliveries_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_webhooks"],
+      "writes": [
+        "s|tbl|public.cabricode_webhooks",
+        "n|tbl|public.cabricode_webhooks",
+        "e|tbl|public.cabricode_webhooks",
+        "n|rel|public.cabricode_webhooks",
+        "n|type|public.cabricode_webhooks",
+        "n|rel|public.cabricode_webhooks_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_admin_tokens",
+        "cabricode_admin_tokens_org"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_admin_tokens_org",
+        "n|idx|public.cabricode_admin_tokens_org",
+        "e|idx|public.cabricode_admin_tokens_org",
+        "n|rel|public.cabricode_admin_tokens_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_admin_tokens",
+        "n|sch|public",
+        "n|col|public.cabricode_admin_tokens.org_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_webhook_deliveries",
+        "cabricode_webhook_deliveries_webhook"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_webhook_deliveries_webhook",
+        "n|idx|public.cabricode_webhook_deliveries_webhook",
+        "e|idx|public.cabricode_webhook_deliveries_webhook",
+        "n|rel|public.cabricode_webhook_deliveries_webhook"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhook_deliveries",
+        "n|sch|public",
+        "n|col|public.cabricode_webhook_deliveries.webhook_id",
+        "n|col|public.cabricode_webhook_deliveries.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_webhook_deliveries",
+        "cabricode_webhook_deliveries_due"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_webhook_deliveries_due",
+        "n|idx|public.cabricode_webhook_deliveries_due",
+        "e|idx|public.cabricode_webhook_deliveries_due",
+        "n|rel|public.cabricode_webhook_deliveries_due"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhook_deliveries",
+        "n|sch|public",
+        "n|col|public.cabricode_webhook_deliveries.status",
+        "n|col|public.cabricode_webhook_deliveries.next_attempt_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_webhook_deliveries",
+        "cabricode_webhook_deliveries_audit_log"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_webhook_deliveries_audit_log",
+        "n|idx|public.cabricode_webhook_deliveries_audit_log",
+        "e|idx|public.cabricode_webhook_deliveries_audit_log",
+        "n|rel|public.cabricode_webhook_deliveries_audit_log"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhook_deliveries",
+        "n|sch|public",
+        "n|col|public.cabricode_webhook_deliveries.audit_log_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "cabricode_webhooks", "cabricode_webhooks_org"],
+      "writes": [
+        "s|idx|public.cabricode_webhooks_org",
+        "n|idx|public.cabricode_webhooks_org",
+        "e|idx|public.cabricode_webhooks_org",
+        "n|rel|public.cabricode_webhooks_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhooks",
+        "n|sch|public",
+        "n|col|public.cabricode_webhooks.org_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_admin_tokens"],
+      "writes": [
+        "s|fk|public.cabricode_admin_tokens.cabricode_admin_tokens_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_admin_tokens.cabricode_admin_tokens_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_admin_tokens.cabricode_admin_tokens_org_id_organization_id_fkey",
+        "n|con|public.cabricode_admin_tokens.cabricode_admin_tokens_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_admin_tokens",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_admin_tokens.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_admin_tokens"],
+      "writes": [
+        "s|fk|public.cabricode_admin_tokens.cabricode_admin_tokens_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_admin_tokens.cabricode_admin_tokens_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_admin_tokens.cabricode_admin_tokens_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_admin_tokens.cabricode_admin_tokens_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_admin_tokens",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_admin_tokens.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_webhook_deliveries"],
+      "writes": [
+        "s|fk|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_lXloMPX5ISzP_fkey",
+        "n|fk|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_lXloMPX5ISzP_fkey",
+        "e|fk|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_lXloMPX5ISzP_fkey",
+        "n|con|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_lXloMPX5ISzP_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhook_deliveries",
+        "n|sch|public",
+        "n|tbl|public.cabricode_webhooks",
+        "n|sch|public",
+        "n|col|public.cabricode_webhook_deliveries.webhook_id",
+        "n|col|public.cabricode_webhooks.id",
+        "e|uniqueness|public.cabricode_webhooks.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_webhook_deliveries"],
+      "writes": [
+        "s|fk|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_brHehmKOIT4v_fkey",
+        "n|fk|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_brHehmKOIT4v_fkey",
+        "e|fk|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_brHehmKOIT4v_fkey",
+        "n|con|public.cabricode_webhook_deliveries.cabricode_webhook_deliveries_brHehmKOIT4v_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhook_deliveries",
+        "n|sch|public",
+        "n|tbl|public.cabricode_audit_logs",
+        "n|sch|public",
+        "n|col|public.cabricode_webhook_deliveries.audit_log_id",
+        "n|col|public.cabricode_audit_logs.id",
+        "e|uniqueness|public.cabricode_audit_logs.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_webhooks"],
+      "writes": [
+        "s|fk|public.cabricode_webhooks.cabricode_webhooks_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_webhooks.cabricode_webhooks_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_webhooks.cabricode_webhooks_org_id_organization_id_fkey",
+        "n|con|public.cabricode_webhooks.cabricode_webhooks_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhooks",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_webhooks.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_webhooks"],
+      "writes": [
+        "s|fk|public.cabricode_webhooks.cabricode_webhooks_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_webhooks.cabricode_webhooks_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_webhooks.cabricode_webhooks_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_webhooks.cabricode_webhooks_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_webhooks",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_webhooks.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_admin_tokens",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_webhook_deliveries",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_webhooks",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "token_prefix",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "token_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "scopes_json",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "expires_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "last_used_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "revoked_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "webhook_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "audit_log_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "event_action",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "payload_json",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "attempt_count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "response_status",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "last_error",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "next_attempt_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "delivered_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "url",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "secret_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "events_json",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "failure_count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "last_delivered_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "last_error",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "cabricode_admin_tokens_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_webhook",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "webhook_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_due",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "next_attempt_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_audit_log",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "audit_log_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "cabricode_webhooks_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "cabricode_admin_tokens_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "cabricode_admin_tokens_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_lXloMPX5ISzP_fkey",
+        "nameExplicit": false,
+        "columns": ["webhook_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_webhooks",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_brHehmKOIT4v_fkey",
+        "nameExplicit": false,
+        "columns": ["audit_log_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_audit_logs",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "cabricode_webhooks_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "cabricode_webhooks_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "cabricode_admin_tokens_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhooks",
+        "name": "cabricode_webhooks_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_admin_tokens",
+        "name": "cabricode_admin_tokens_token_hash_key",
+        "nameExplicit": false,
+        "columns": ["token_hash"],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_webhook_deliveries",
+        "name": "cabricode_webhook_deliveries_status",
+        "value": "\"status\" in ('pending', 'delivered', 'failed')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

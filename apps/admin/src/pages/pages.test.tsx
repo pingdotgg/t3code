@@ -11,6 +11,7 @@ import {
 } from "../testkit/admin";
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { CABRICODE_AUDIT_EXPORT_TRUNCATED_HEADER as TRUNCATED } from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
@@ -21,8 +22,9 @@ import { OrgSettingsPanel, updateOrgSettings } from "../components/OrgSettingsPa
 import { QueryState } from "../components/QueryState";
 import { SessionView } from "../components/SessionGate";
 import { inviteLink } from "../lib/inviteLink";
+import { fromLocalInput, toLocalInput } from "../lib/localDateTime";
 import { auditLogsQuery } from "../lib/queries";
-import { AuditLogsPage } from "./AuditLogs";
+import { AuditLogsPage, exportAuditLogs } from "./AuditLogs";
 import { EnvironmentsPage } from "./Environments";
 import { Members, OrganizationsPage, suspendOrg, unsuspendOrg } from "./Organizations";
 import { revokeSharedThread, SharedThreadsPage } from "./SharedThreads";
@@ -503,4 +505,47 @@ it("filters audit logs by the address, and follows the cursor with the same filt
   const queries = cloud.to("GET /v1/admin/audit-logs").map((call) => call.query);
   expect(queries.at(-1)).toEqual({ orgId, ...filters, limit: "50", cursor: "next" });
   expect(queries[0]).toEqual({ orgId, ...filters, limit: "50" });
+});
+
+it("narrows audit logs to a period, shown in the reader's own time", async () => {
+  const period = { since: "2026-12-01T00:00:00.000Z", until: "2026-12-29T10:30:00.000Z" };
+  const cloud = fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/audit-logs": () => Response.json({ items: [], nextCursor: null }),
+  });
+  const html = await (
+    await openPage(`/audit-logs?${new URLSearchParams(period).toString()}`, AuditLogsPage)
+  ).html();
+  expect(cloud.to("GET /v1/admin/audit-logs")[0]?.query).toMatchObject(period);
+  const since = toLocalInput(period.since);
+  expect(since).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/u);
+  expect(html).toContain(`value="${since}"`);
+  expect(fromLocalInput(since)).toBe(period.since);
+  expect(fromLocalInput("")).toBeUndefined();
+  expect(toLocalInput("last week")).toBe("");
+});
+
+it("exports audit logs as the server wrote them, with the filters and the session", async () => {
+  const csv = 'id,action\r\n1,"a ""quoted"" one"\r\n';
+  const cloud = fakeCloud({
+    "GET /v1/admin/audit-logs/export": ({ query }) =>
+      query.format === "csv"
+        ? new Response(csv, {
+            headers: { "content-type": "text/csv; charset=utf-8", [TRUNCATED]: "true" },
+          })
+        : query.since === undefined
+          ? Response.json([], { headers: { [TRUNCATED]: "false" } })
+          : refusal("CabriCodeValidationError", 400, "since is not a time."),
+  });
+  expect(await exportAuditLogs({ format: "csv", orgId, action: "member.removed" })).toEqual({
+    content: csv,
+    truncated: true,
+  });
+  const [call] = cloud.to("GET /v1/admin/audit-logs/export");
+  expect(call?.query).toEqual({ format: "csv", orgId, action: "member.removed" });
+  expect(call?.authorization).toBe("Bearer jwt");
+  expect(await exportAuditLogs({ format: "json" })).toEqual({ content: "[]", truncated: false });
+  await expect(exportAuditLogs({ format: "json", since: "x" })).rejects.toThrow(
+    "since is not a time.",
+  );
 });

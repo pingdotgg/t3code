@@ -21,7 +21,10 @@ let idp: Awaited<ReturnType<typeof startOidcProvider>>;
 let providers = 0;
 let providerId: string;
 beforeAll(async () => {
-  [instance, idp] = await Promise.all([startInstance(false), startOidcProvider()]);
+  [instance, idp] = await Promise.all([
+    startInstance({ allowPublicSignup: false }),
+    startOidcProvider(),
+  ]);
   ({ cloud, root } = instance);
 });
 afterAll(() => Promise.all([cloud.stop(), idp.stop()]));

@@ -1166,6 +1166,123 @@ describe("the audit log", () => {
     expect((await read(root, "targetType=nothing")).items).toEqual([]);
   });
 
+  it("covers a period, its start included and its end not", async () => {
+    const org = await newOrg();
+    const days = ["2026-01-01", "2026-01-02", "2026-01-03"];
+    await cloud.db.insert(auditLogs).values(
+      days.map((day) => ({
+        orgId: org,
+        action: `test.${day}`,
+        metadata: {},
+        createdAt: sql`${`${day}T00:00:00.000Z`}::timestamptz`,
+      })),
+    );
+    const actions = async (query: string) => {
+      const listed = await status("GET", `/v1/admin/audit-logs?orgId=${org}&${query}`);
+      expect(listed, query).toBe(200);
+      const items = (await read(root, `orgId=${org}&until=2026-02-01&${query}`)).items;
+      const exported = await root.api(
+        "GET",
+        `/v1/admin/audit-logs/export?format=json&orgId=${org}&until=2026-02-01&${query}`,
+      );
+      expect(exported.json).toEqual(items);
+      return items.map((item) => (item as unknown as { action: string }).action.slice(5));
+    };
+    expect(await actions("")).toEqual(days.toReversed());
+    expect(await actions("since=2026-01-02T00:00:00.000Z")).toEqual(days.slice(1).toReversed());
+    // An offset counts: this is midnight UTC of the second day.
+    expect(
+      await actions(
+        `since=${encodeURIComponent("2026-01-02T02:00:00+02:00")}&action=test.${days[1]}`,
+      ),
+    ).toEqual([days[1]]);
+    const until = await read(root, `orgId=${org}&until=2026-01-02T00:00:00Z`);
+    expect(until.items).toHaveLength(1);
+    for (const path of ["audit-logs?", "audit-logs/export?format=csv&"]) {
+      for (const bad of ["yesterday", "2026-13-01", "-271821-04-20T00:00:00.000Z", "' or true"]) {
+        const query = `since=${encodeURIComponent(bad)}`;
+        expect(await status("GET", `/v1/admin/${path}${query}`), bad).toBe(400);
+      }
+    }
+  });
+
+  it("exports as a download whose cells no spreadsheet runs", async () => {
+    const org = await newOrg();
+    const cells = [
+      "=CMD()",
+      "+1",
+      "-1",
+      "@SUM(A1)",
+      "\tx",
+      "\rx",
+      'a "quoted", b',
+      "two\nlines",
+      "ok",
+    ];
+    await cloud.db.insert(auditLogs).values(
+      cells.map((userAgent, index) => ({
+        orgId: org,
+        action: "test.cell",
+        metadata: { note: "=1+1" },
+        userAgent,
+        createdAt: sql`timestamptz '2026-01-01T00:00:00Z' + make_interval(secs => ${index})`,
+      })),
+    );
+    const path = `/v1/admin/audit-logs/export?orgId=${org}&action=test.cell&format=`;
+    const csv = await root.api("GET", `${path}csv`);
+    expect(csv.headers).toMatchObject({
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="cabricode-audit-logs.csv"',
+      "x-cabricode-export-truncated": "false",
+    });
+    const lines = csv.text.split("\r\n");
+    expect(lines[0]).toBe(
+      "id,createdAt,action,orgId,actorUserId,actorEmail,targetType,targetId,ipAddress,userAgent,metadata",
+    );
+    expect(lines.at(-1)).toBe("");
+    const agents = lines
+      .slice(1, -1)
+      .toReversed()
+      .map((line) => line.replace(/^(?:[^,]*,){9}/, "").replace(',"{""note"":""=1+1""}"', ""));
+    expect(agents).toEqual([
+      "'=CMD()",
+      "'+1",
+      "'-1",
+      "'@SUM(A1)",
+      "'\tx",
+      `"'\rx"`,
+      '"a ""quoted"", b"',
+      '"two\nlines"',
+      "ok",
+    ]);
+    const json = await root.api("GET", `${path}json`);
+    expect(json.headers).toMatchObject({
+      "content-type": "application/json",
+      "content-disposition": 'attachment; filename="cabricode-audit-logs.json"',
+    });
+    // As it was stored: no program runs JSON.
+    expect(json.json.map((item: { userAgent: string }) => item.userAgent)).toEqual(
+      cells.toReversed(),
+    );
+    expect(await status("GET", `${path}xml`)).toBe(400);
+  });
+
+  it("exports the newest entries and says so when there are more", async () => {
+    const org = await newOrg();
+    await cloud.db.execute(
+      sql`insert into ${auditLogs} (org_id, action, metadata_json, created_at)
+        select ${org}, 'test.many', '{}', timestamptz '2026-01-01T00:00:00Z' + make_interval(secs => n)
+        from generate_series(1, 10001) n`,
+    );
+    const reply = await root.api(
+      "GET",
+      `/v1/admin/audit-logs/export?format=json&orgId=${org}&action=test.many`,
+    );
+    expect(reply.json).toHaveLength(10_000);
+    expect(reply.json.at(-1).createdAt).toBe("2026-01-01T00:00:02.000Z");
+    expect(reply.headers["x-cabricode-export-truncated"]).toBe("true");
+  });
+
   it("pages through entries of one instant, and refuses a cursor it did not make", async () => {
     const org = await newOrg();
     await cloud.db.insert(auditLogs).values(

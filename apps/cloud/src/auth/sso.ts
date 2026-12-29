@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Better Auth hooks run outside the Effect runtime.
 import * as NodeCrypto from "node:crypto";
-import * as NodeNet from "node:net";
 
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -11,6 +10,7 @@ import { createRemoteJWKSet, decodeJwt } from "jose";
 
 import type * as CloudConfig from "../config.ts";
 import { type CloudDatabase, utcNow } from "../db.ts";
+import { placeOf } from "../outboundAddress.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import { ssoProviders } from "../persistence/schema.ts";
 import { type AuditHeaders, recordAudit } from "./audit.ts";
@@ -58,37 +58,6 @@ export class DiscoveryError extends Schema.TaggedError<DiscoveryError>()("Discov
 
 const discoveryUrl = (issuer: string) =>
   `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
-
-const loopback = new NodeNet.BlockList();
-loopback.addSubnet("127.0.0.0", 8, "ipv4");
-loopback.addAddress("::1", "ipv6");
-/** Networks that only this server can reach, cloud metadata services among them. */
-const internal = new NodeNet.BlockList();
-for (const [network, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.168.0.0", 16],
-] as const) {
-  internal.addSubnet(network, prefix, "ipv4");
-}
-internal.addAddress("::", "ipv6");
-internal.addSubnet("fc00::", 7, "ipv6");
-internal.addSubnet("fe80::", 10, "ipv6");
-
-/** `URL` has already turned other spellings of an IPv4 address, such as `0x7f.1`, into this one. */
-const placeOf = ({ hostname }: URL) => {
-  const host = hostname.replace(/^\[|\]$|\.$/g, "");
-  if (host === "localhost" || host.endsWith(".localhost")) return "loopback";
-  const version = NodeNet.isIP(host);
-  if (version === 0) return "public";
-  // These also find an IPv4 address written as an IPv6 one.
-  const family = version === 4 ? "ipv4" : "ipv6";
-  if (loopback.check(host, family)) return "loopback";
-  return internal.check(host, family) ? "internal" : "public";
-};
 
 /**
  * Whether the server may send requests to `url`: over HTTPS to a public address, and to this

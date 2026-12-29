@@ -48,6 +48,7 @@ describe("the command palette", () => {
       "Users",
       "Single sign-on",
       "Audit logs",
+      "Integrations",
       "All organizations",
       "Acme acme (current)",
       "Globex globex",

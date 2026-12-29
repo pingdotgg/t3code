@@ -121,6 +121,32 @@ A machine that can't download the policy applies the last one it saved. Without 
 
 **To change the signing key**, choose **Rotate signing key**, install the new bootstrap file on every machine, and then revoke the old key. Until a machine has the new file, it stays on the policy it saved, and a new machine doesn't start with the old file.
 
+## Send audit events to your own tools
+
+An organization's owners and admins find these in the dashboard under **Integrations**. A superadmin can also set them up for the whole instance.
+
+**A webhook** sends each event of the audit log to an address of yours, such as a SIEM, as JSON.
+
+1. Choose **Add webhook**. The address has to be a public `https://` one: addresses in a private network are refused.
+2. Copy the signing secret. It is shown only once.
+3. Choose **Test**. **Deliveries** shows what your receiver answered.
+
+Your receiver should check each request before it trusts it:
+
+- `X-CabriCode-Signature-256` is `sha256=` and the hex HMAC-SHA256 of the `X-CabriCode-Timestamp` header, a dot, and the unchanged body. The key is the whole secret, `whsec_` included. Refuse a timestamp that is more than a few minutes old.
+- `X-CabriCode-Delivery` stays the same when a delivery is repeated. Ignore one you already have.
+
+A delivery that fails is tried five times in about 13 minutes. After that, choose **Replay** within 30 days.
+
+**A compliance token** lets a tool read the audit log, environments, members, or policies, and change nothing:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://admin.example.com/v1/admin/audit-logs/export?format=csv&since=2026-12-01T00:00:00Z"
+```
+
+One export holds the newest 10,000 events. A token keeps working when the person who created it leaves, so revoke the ones you no longer need.
+
 ## Use your own reverse proxy
 
 To use nginx, Traefik, or your own Caddy, remove `COMPOSE_PROFILES=caddy` from `.env`. The services then listen on this machine only, and your proxy connects them:
@@ -195,7 +221,7 @@ docker compose exec -T postgres pg_restore -U cabricode -d cabricode --clean --i
 docker compose up -d --build
 ```
 
-**Don't change `BETTER_AUTH_SECRET`.** It encrypts the key that your linked machines trust, the client secrets of single sign-on, and the keys that sign policies. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, and every policy's signing key rotated, with its new bootstrap file installed.
+**Don't change `BETTER_AUTH_SECRET`.** It encrypts the key that your linked machines trust, the client secrets of single sign-on, the keys that sign policies, and the signing secrets of webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, every policy's signing key rotated, with its new bootstrap file installed, and every webhook added again.
 
 ## Upgrade
 
