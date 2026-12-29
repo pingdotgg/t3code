@@ -309,11 +309,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
       // but it must not discard a transient error already recorded before this silent attempt.
-      if (!hadTransientBefore && (blocked ?? relayRefused) !== undefined) transient = undefined;
-      // A host refusal parks the supervisor instead of retrying, so finish remaining silent
-      // routes in this tier; a relay refusal retries with silent-route rotation so breaking keeps
-      // single-attempt latency bounded.
-      if (!hadTransientBefore && blocked !== undefined) tierHasTransient = false;
+      if (!hadTransientBefore && (blocked ?? mismatched ?? relayRefused) !== undefined)
+        transient = undefined;
+      // A host refusal parks the supervisor instead of retrying, and saved order never rotates
+      // past a reassigned address, so finish remaining silent routes in this tier; a relay
+      // refusal retries with silent-route rotation so breaking keeps single-attempt latency bounded.
+      if (!hadTransientBefore && (blocked ?? mismatched) !== undefined) tierHasTransient = false;
     }
     return undefined;
   });

@@ -539,6 +539,36 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "reaches a slow last route in saved order after a reassigned address and an unreachable one",
+    () => {
+      const reassigned = "http://192.168.1.242:3773";
+      const unreachable = "http://100.100.10.20:3773";
+      const slow = "https://workstation.example.test";
+      const box = Story.Host.define("env-reassigned-saved-order", {
+        label: "Workstation",
+        httpBaseUrl: slow,
+        aliasOrigins: [reassigned, unreachable],
+      });
+
+      return Story.make({
+        name: "reassigned-address-saved-order",
+        connection: { routeOrder: "saved" },
+        hosts: [box],
+      })(
+        Auth.setIdentity(box, "env-other-install", { origin: reassigned }),
+        Connection.setEndpoint(box, { origin: unreachable, httpSilent: true }),
+        Connection.setEndpoint(box, { origin: slow, httpDelay: "3 seconds" }),
+        ...[reassigned, unreachable, slow].map((httpBaseUrl) =>
+          Story.Client.registerBearer(box, { httpBaseUrl, connectionId: `bearer:${httpBaseUrl}` }),
+        ),
+        Connection.stepUntil(box, { step: "1 second", maxSteps: 120, connected: true }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.expectState(box, { prepared: { httpBaseUrl: slow } }),
+      );
+    },
+  );
+
+  it.effect(
     "surfaces answered direct auth refusal over silent alternate route and removes environment only on last route",
     () => {
       const dualDirect = Story.Host.define("env-dual-direct", {
