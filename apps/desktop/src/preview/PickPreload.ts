@@ -59,6 +59,7 @@ const CHROME_LAYER_Z_INDEX = 10;
 // that shadow retargeting attributes to the overlay host.
 const PAGE_ISOLATED_EVENTS = [
   "pointerdown",
+  "click",
   "focusin",
   "focusout",
   "wheel",
@@ -156,6 +157,7 @@ interface AnnotationSession {
   teardown: (notifyMain: boolean) => void;
   applyTheme: (theme: DesktopPreviewAnnotationTheme) => void;
   setSendEnabled: (enabled: boolean) => void;
+  handleClick: (event: PointerEvent) => void;
   handleOverlayKey: (event: KeyboardEvent) => void;
 }
 
@@ -214,6 +216,7 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 };
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
+window.addEventListener("click", (event) => activeSession?.handleClick(event), true);
 window.addEventListener("keydown", reportHumanKeyInput, true);
 
 // Capture runs before a page can stop the event; the task delay lets every page
@@ -1005,6 +1008,7 @@ function startAnnotation(
     inputLayer.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair;outline:none`;
   }
   let dragStart: PointerEvent | null = null;
+  let drawingClickPointerId: number | null = null;
   let pendingCapture = false;
   let editorExpanded = false;
   let editorWasShown = false;
@@ -1642,6 +1646,7 @@ function startAnnotation(
   };
 
   const onPointerDown = (event: PointerEvent): void => {
+    if (event.pointerId === drawingClickPointerId) drawingClickPointerId = null;
     if (
       pendingCapture ||
       pendingVoiceSubmission !== null ||
@@ -1671,6 +1676,8 @@ function startAnnotation(
     if (dragStart ? event.pointerId !== dragStart.pointerId : !drawing.active) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.type === "pointerup" && svg.hasPointerCapture(event.pointerId))
+      drawingClickPointerId = event.pointerId;
     drawing.end(event);
     if (!dragStart) return;
     marqueeBox.style.display = "none";
@@ -1695,10 +1702,11 @@ function startAnnotation(
     updateStatus();
   };
 
-  const onClick = (event: MouseEvent): void => {
-    if (isAnnotationNode(event.target as Element)) return;
+  const handleClick = (event: PointerEvent): void => {
+    if (event.pointerId === drawingClickPointerId) drawingClickPointerId = null;
+    else if (isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
   };
 
   const stopAtOverlay = (event: Event): void => event.stopPropagation();
@@ -1771,7 +1779,6 @@ function startAnnotation(
     window.removeEventListener("pointerup", onPointerUp, true);
     window.removeEventListener("pointercancel", onPointerUp, true);
     window.removeEventListener("pointerout", onPointerOut, true);
-    window.removeEventListener("click", onClick, true);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("keydown", onKeyDown, true);
@@ -1958,7 +1965,6 @@ function startAnnotation(
   window.addEventListener("pointerup", onPointerUp, { capture: true, passive: false });
   window.addEventListener("pointercancel", onPointerUp, { capture: true, passive: false });
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
-  window.addEventListener("click", onClick, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
   window.addEventListener("keydown", onKeyDown, { capture: true });
@@ -1989,6 +1995,7 @@ function startAnnotation(
       sendEnabled = enabled;
       updateSendHint();
     },
+    handleClick,
     handleOverlayKey,
   };
 }
