@@ -25,6 +25,11 @@ export interface CommandScopeOptions {
   /** When-clause context the dispatcher cannot know (terminalOpen, previewOpen), read at event time. */
   readonly context?: () => Partial<ShortcutMatchContext>;
   readonly keybindings?: () => ResolvedKeybindingsConfig;
+  /**
+   * Read once a binding matched. A command that cannot run now is not claimed, so a widget that
+   * asks `hasCommandForKeyDown` (the terminal) keeps the key.
+   */
+  readonly available?: (command: KeybindingCommand) => boolean;
   /** For shortcuts that are not keybinding commands (Escape, "/"); runs before command lookup. */
   readonly onKeyDown?: CommandHandler;
   /**
@@ -75,11 +80,7 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function scopeCommandHandler(
-  scope: CommandScope,
-  event: KeyboardEvent,
-  contextOverrides?: Partial<ShortcutMatchContext>,
-) {
+function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
@@ -87,14 +88,11 @@ function scopeCommandHandler(
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
       matchCommand: (candidate) => commands[candidate] !== undefined,
-      readContext: () => ({
-        ...readFocusContext(event),
-        ...options.context?.(),
-        ...contextOverrides,
-      }),
+      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
-  return command === null ? undefined : commands[command];
+  if (command === null || options.available?.(command) === false) return undefined;
+  return commands[command];
 }
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
@@ -111,16 +109,13 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * Whether a bubble-phase command is bound to this keydown, for widgets that would otherwise
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
-export function hasCommandForKeyDown(
-  event: KeyboardEvent,
-  context?: Partial<ShortcutMatchContext>,
-): boolean {
+export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
   const view = event.view ?? window;
   return globalScopes.some(
     (scope) =>
       (scope.options.view ?? window) === view &&
       (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event, context) !== undefined,
+      scopeCommandHandler(scope, event) !== undefined,
   );
 }
 

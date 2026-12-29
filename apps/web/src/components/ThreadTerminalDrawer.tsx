@@ -1204,7 +1204,7 @@ function TerminalSessionViewport({
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
           isThreadNavigationShortcut(event, currentKeybindings, options) ||
-          hasCommandForKeyDown(event, { terminalFocus: true })
+          hasCommandForKeyDown(event)
         ) {
           return false;
         }

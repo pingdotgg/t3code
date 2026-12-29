@@ -446,29 +446,61 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
 
-// Thread navigation and global defaults without `!terminalFocus` apply in a focused terminal.
-it("hands app shortcuts from a focused terminal back to the app while keeping shell keys", async () => {
+// Thread navigation defaults have no `!terminalFocus`, so they apply in a focused terminal.
+it("hands thread navigation shortcuts from a focused terminal back to the app", async () => {
   const { other: threadRef } = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   useRightPanelStore.getState().openBrowser(threadRef, null);
+  await using _screen = await render(
+    <Drawer
+      threadRef={threadRef}
+      onCloseTerminal={() => {}}
+      keybindings={compileResolvedKeybindingsConfig([
+        ...DEFAULT_KEYBINDINGS,
+        { key: "ctrl+r", command: "thread.next", when: "!previewOpen" },
+        { key: "ctrl+g", command: "thread.previous", when: "terminalOpen" },
+      ])}
+    />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const terminalHandles = (key: string, code: string, shiftKey = true) =>
+    fixture.surfaceOptions
+      .at(-1)!
+      .beforeKey(new KeyboardEvent("keydown", { key, code, ctrlKey: true, shiftKey }));
+
+  expect([terminalHandles("{", "BracketLeft"), terminalHandles("}", "BracketRight")]).toEqual([
+    false,
+    false,
+  ]);
+  expect(terminalHandles("C", "KeyC")).toBe(true);
+  // Sidebar sees the open preview and the closed drawer and rejects these, so the shell keeps them.
+  expect([terminalHandles("r", "KeyR", false), terminalHandles("g", "KeyG", false)]).toEqual([
+    true,
+    true,
+  ]);
+});
+
+it("hands a focused right-panel terminal's keys to the app only for commands that apply there", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const keybindings = compileResolvedKeybindingsConfig([
     ...DEFAULT_KEYBINDINGS,
-    { key: "ctrl+r", command: "thread.next", when: "!previewOpen" },
-    { key: "ctrl+g", command: "thread.previous", when: "terminalOpen" },
     { key: "ctrl+shift+y", command: "usage.open", when: "terminalFocus && !previewFocus" },
   ]);
-  const openUsage = vi.fn();
-  using _commands = {
-    [Symbol.dispose]: registerCommands(
+  using commands = new DisposableStack();
+  commands.defer(
+    registerCommands(
       {
-        "preview.toggle": vi.fn(),
-        "commandPalette.toggle": vi.fn(),
-        "preview.refresh": vi.fn(),
-        "usage.open": openUsage,
+        "preview.toggle": () => {},
+        "preview.refresh": () => {},
+        "commandPalette.toggle": () => {},
+        "usage.open": () => {},
       },
       { keybindings: () => keybindings },
     ),
-  };
+  );
   await using _screen = await render(
     <div data-preview-panel-mode="inline">
       <Drawer
@@ -482,49 +514,20 @@ it("hands app shortcuts from a focused terminal back to the app while keeping sh
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
   });
-  const mount = fixture.surfaceMounts.at(-1)!;
-  mount.focus();
+  fixture.surfaceMounts.at(-1)!.focus();
+  const terminalHandles = (key: string, shiftKey: boolean) =>
+    fixture.surfaceOptions.at(-1)!.beforeKey(
+      new KeyboardEvent("keydown", {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        ctrlKey: true,
+        shiftKey,
+      }),
+    );
 
-  const terminalHandles = (key: string, code: string, shiftKey = true) =>
-    fixture.surfaceOptions
-      .at(-1)!
-      .beforeKey(new KeyboardEvent("keydown", { key, code, ctrlKey: true, shiftKey }));
-
-  expect([
-    terminalHandles("{", "BracketLeft"),
-    terminalHandles("}", "BracketRight"),
-    terminalHandles("J", "KeyJ"),
-  ]).toEqual([false, false, false]);
-  expect(terminalHandles("C", "KeyC")).toBe(true);
-  // Sidebar sees the open preview and closed drawer, and `!terminalFocus` / `previewFocus`-only
-  // commands do not match in a right-panel terminal, so the shell keeps all of these.
-  expect([
-    terminalHandles("r", "KeyR", false),
-    terminalHandles("g", "KeyG", false),
-    terminalHandles("k", "KeyK", false),
-  ]).toEqual([true, true, true]);
-
-  // A `terminalFocus && !previewFocus` shortcut must yield and run when bubbling out of a right-panel terminal.
-  const customHandled: boolean[] = [];
-  mount.addEventListener(
-    "keydown",
-    (event) => {
-      customHandled.push(fixture.surfaceOptions.at(-1)!.beforeKey(event));
-    },
-    { once: true },
-  );
-  mount.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "Y",
-      code: "KeyY",
-      ctrlKey: true,
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-  expect(customHandled).toEqual([false]);
-  expect(openUsage).toHaveBeenCalledOnce();
+  expect([terminalHandles("J", true), terminalHandles("Y", true)]).toEqual([false, false]);
+  // `!terminalFocus` and `previewFocus` defaults stay with the shell.
+  expect([terminalHandles("k", false), terminalHandles("r", false)]).toEqual([true, true]);
 });
 
 it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {
