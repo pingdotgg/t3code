@@ -1533,6 +1533,10 @@ function isCsiFinalByte(codePoint: number): boolean {
   return codePoint >= 0x40 && codePoint <= 0x7e;
 }
 
+function isDigit(codePoint: number): boolean {
+  return codePoint >= 0x30 && codePoint <= 0x39;
+}
+
 function isControlSequenceCancel(codePoint: number): boolean {
   return codePoint === 0x18 || codePoint === 0x1a;
 }
@@ -1571,7 +1575,7 @@ function shouldStripCsiSequence(body: string, finalByte: string): boolean {
     return true;
   }
   // XTQMODKEYS query (?4m). SGR and XTMODKEYS (>m) stay.
-  if (finalByte === "m" && /^\?[0-9;]*$/.test(body)) {
+  if (finalByte === "m" && /^\?[0-9;:]*$/.test(body)) {
     return true;
   }
   // XTVERSION query (>q). DECSCUSR (space-intermediate q) stays.
@@ -1914,6 +1918,8 @@ export function sanitizeTerminalHistoryChunk(
               oversized ||
               (!cancelled &&
                 isStrippableCsiFinalByte(cursorCodePoint) &&
+                // Skips colour codes, the bulk of most output: only a private `m` can be a query.
+                !(cursorCodePoint === 0x6d && isDigit(input.charCodeAt(contentStart))) &&
                 shouldStripCsiSequence(
                   input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, ""),
                   input[cursor] ?? "",
