@@ -19,18 +19,16 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
-// Options whose next word is option text rather than the change request target (`--id` excluded).
-const VALUE_OPTIONS = new Set([
-  "-b",
+// Matches a shell wrapper right before its quoted script word (and not e.g. `gh pr close -c`).
+const SHELL_WRAPPER_PREFIX =
+  /(?:^|[;&|\n])\s*(?:(?:[^\s;&|]*[\\/])?env\s+)?(?:[A-Za-z_]\w*=\S*\s+)*(?:[^\s"';&|]*[\\/])?(?:sh|bash|zsh|dash|ash|ksh|mksh|fish)(?:\.exe)?(?:\s+-[a-zA-Z]+)*\s+-[a-zA-Z]*c$/u;
+// Long options whose next word is option text rather than the change request target (`--id` excluded).
+const COMMON_VALUE_OPTIONS = new Set([
   "--body",
-  "-F",
   "--body-file",
-  "-t",
   "--subject",
   "--title",
-  "-c",
   "--comment",
-  "-m",
   "--message",
   "--squash-message",
   "--merge-commit-message",
@@ -39,10 +37,8 @@ const VALUE_OPTIONS = new Set([
   "--author-email",
   "--sha",
   "--status",
-  "-R",
   "--repo",
   "--repository",
-  "-p",
   "--project",
   "--org",
   "--organization",
@@ -50,6 +46,20 @@ const VALUE_OPTIONS = new Set([
   "--target-branch",
   "--merge-strategy",
 ]);
+
+function isValueOption(flag: string, hostKind: string, matchedCommand: string): boolean {
+  if (COMMON_VALUE_OPTIONS.has(flag)) return true;
+  if (hostKind === "github") {
+    // In `gh pr merge`, `-m`/`-r`/`-s`/`-d` are booleans; `-c` belongs to `gh pr close`.
+    if (/\bclose\b/u.test(matchedCommand)) return flag === "-c" || flag === "-R";
+    return flag === "-A" || flag === "-b" || flag === "-F" || flag === "-t" || flag === "-R";
+  }
+  if (hostKind === "gitlab") return flag === "-m" || flag === "-R";
+  if (hostKind === "azure-devops") return flag === "-p" || flag === "-r";
+  if (hostKind === "forgejo")
+    return flag === "-m" || flag === "-t" || flag === "-b" || flag === "-r" || flag === "-R";
+  return flag === "-R";
+}
 
 function readQuotedPiece(command: string, start: number, quote: '"' | "'" | "$'") {
   const closing = quote === '"' ? '"' : "'";
@@ -74,27 +84,83 @@ function readQuotedPiece(command: string, start: number, quote: '"' | "'" | "$'"
   return { text, next: pos < command.length ? pos + 1 : pos };
 }
 
+function readScriptWord(command: string, wordStart: number, targetOffset: number) {
+  let before = "";
+  let after = "";
+  let pos = wordStart;
+  const append = (rawStart: number, rawEnd: number, quote: '"' | "'" | "$'" | null) => {
+    const decode = (slice: string) =>
+      quote === '"'
+        ? slice.replace(/\\([\\"$`])/gu, "$1")
+        : quote === "$'"
+          ? slice.replace(/\\(['\\])/gu, "$1")
+          : slice;
+    if (rawEnd <= targetOffset) {
+      before += decode(command.slice(rawStart, rawEnd));
+    } else if (rawStart >= targetOffset) {
+      after += decode(command.slice(rawStart, rawEnd));
+    } else {
+      before += decode(command.slice(rawStart, targetOffset));
+      after += decode(command.slice(targetOffset, rawEnd));
+    }
+  };
+  while (pos < command.length) {
+    const ch = command[pos]!;
+    if (ch === '"' || ch === "'") {
+      const piece = readQuotedPiece(command, pos + 1, ch);
+      const rawEnd =
+        piece.next > pos + 1 && command[piece.next - 1] === ch ? piece.next - 1 : piece.next;
+      append(pos + 1, rawEnd, ch);
+      pos = piece.next;
+    } else if (ch === "$" && command[pos + 1] === "'") {
+      const piece = readQuotedPiece(command, pos + 2, "$'");
+      const rawEnd =
+        piece.next > pos + 2 && command[piece.next - 1] === "'" ? piece.next - 1 : piece.next;
+      append(pos + 2, rawEnd, "$'");
+      pos = piece.next;
+    } else if (ch === "\\" && pos + 1 < command.length) {
+      append(pos + 1, pos + 2, null);
+      pos += 2;
+    } else if (/[\s;&|#<>]/u.test(ch)) {
+      break;
+    } else {
+      append(pos, pos + 1, null);
+      pos++;
+    }
+  }
+  return { before, after };
+}
+
 /**
- * Slices `command` from a matched close command. When the match sits inside an outer quoted
- * wrapper (such as `cd x && /bin/zsh -lc "gh pr merge ..." > log`), unwraps the entire
- * concatenated script word so adjacent pieces stay intact and later commands cannot bleed in.
+ * Slices `command` from a matched close command. When the match sits inside an outer quoted word,
+ * unwraps it only if preceded by a shell wrapper (such as `cd x && /bin/zsh -lc "..." > log`) and
+ * returns `null` for ordinary quoted option arguments (such as `--body "gh pr merge 123"`).
  */
-function sliceMatchedCommand(command: string, start: number): string {
+function sliceMatchedCommand(command: string, start: number): string | null {
   let quote: '"' | "'" | "$'" | null = null;
+  let outerWordStart = -1;
   for (let i = 0; i < start; i++) {
-    const ch = command[i];
+    const ch = command[i]!;
     if (quote === null) {
       if (ch === "\\") {
+        if (outerWordStart === -1) outerWordStart = i;
         i++;
       } else if (ch === "#" && (i === 0 || /[\s;&|]/u.test(command[i - 1]!))) {
+        outerWordStart = -1;
         const newline = command.indexOf("\n", i + 1);
         if (newline === -1) break;
         i = newline;
+      } else if (/[\s;&|<>]/u.test(ch)) {
+        outerWordStart = -1;
       } else if (ch === "$" && command[i + 1] === "'") {
+        if (outerWordStart === -1) outerWordStart = i;
         quote = "$'";
         i++;
       } else if (ch === '"' || ch === "'") {
+        if (outerWordStart === -1) outerWordStart = i;
         quote = ch;
+      } else if (outerWordStart === -1) {
+        outerWordStart = i;
       }
     } else if (quote === '"') {
       if (ch === "\\") i++;
@@ -107,28 +173,12 @@ function sliceMatchedCommand(command: string, start: number): string {
     }
   }
   if (quote === null) return command.slice(start);
-  let { text: inner, next: pos } = readQuotedPiece(command, start, quote);
-  while (pos < command.length) {
-    const ch = command[pos]!;
-    if (ch === '"' || ch === "'") {
-      const piece = readQuotedPiece(command, pos + 1, ch);
-      inner += piece.text;
-      pos = piece.next;
-    } else if (ch === "$" && command[pos + 1] === "'") {
-      const piece = readQuotedPiece(command, pos + 2, "$'");
-      inner += piece.text;
-      pos = piece.next;
-    } else if (ch === "\\" && pos + 1 < command.length) {
-      inner += command[pos + 1]!;
-      pos += 2;
-    } else if (/[\s;&|#<>]/u.test(ch)) {
-      break;
-    } else {
-      inner += ch;
-      pos++;
-    }
-  }
-  return inner;
+  const prefix = outerWordStart > 0 ? command.slice(0, outerWordStart).trimEnd() : "";
+  if (!SHELL_WRAPPER_PREFIX.test(prefix)) return null;
+  const { before, after } = readScriptWord(command, outerWordStart, start);
+  const unwrapped = before + after;
+  if (unwrapped.length >= command.length) return after;
+  return sliceMatchedCommand(unwrapped, before.length);
 }
 
 /**
@@ -145,26 +195,32 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
-  for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
+  for (const { kind, changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = sliceMatchedCommand(command, match.index);
+      if (args === null) continue;
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let word: string | undefined;
       let end = -1;
-      let skipNext = false;
+      let skipOptionValue = false;
+      let skipRedirectTarget = false;
       const flushWord = () => {
         if (word === undefined) return false;
         const current = word;
         word = undefined;
-        if (skipNext) {
-          skipNext = false;
+        if (skipRedirectTarget) {
+          skipRedirectTarget = false;
           return false;
         }
-        if (VALUE_OPTIONS.has(current)) {
-          skipNext = true;
+        if (skipOptionValue) {
+          skipOptionValue = false;
+          return false;
+        }
+        if (isValueOption(current, kind, match[0])) {
+          skipOptionValue = true;
           return false;
         }
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(current) ?? [];
@@ -188,7 +244,7 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         }
         if (redirection !== undefined) {
           if (flushWord()) break;
-          skipNext = true;
+          skipRedirectTarget = true;
           end = -1;
           continue;
         }
