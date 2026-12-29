@@ -286,7 +286,7 @@ export const make = Effect.gen(function* () {
       const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
         ([, config]) => config.enabled,
       );
-      api.pruneHubs(entries.map(([, config]) => config.url));
+      if (settings) api.pruneHubs(entries.map(([, config]) => config.url));
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const snapshots = yield* Effect.forEach(

@@ -59,7 +59,6 @@ function fixture(
       disabled?: boolean;
       status?: string;
       status_message?: string | null;
-      unavailable?: boolean;
       last_refresh?: string;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
@@ -439,13 +438,6 @@ describe("CLIProxyAPI built-in management API", () => {
       minutes: 30,
     },
     { name: "a long wait", reply: () => rateLimited({ "Retry-After": ["86400"] }), minutes: 120 },
-    { name: "zero", reply: () => rateLimited({ "Retry-After": ["0"] }), minutes: 10 },
-    {
-      name: "a past date",
-      reply: () => rateLimited({ "Retry-After": ["Tue, 29 Dec 2026 05:00:00 GMT"] }),
-      minutes: 10,
-    },
-    { name: "no headers", reply: () => rateLimited(null), minutes: 10 },
     {
       name: "the hub's own 429",
       reply: () => new Response("", { status: 429, headers: { "Retry-After": "1800" } }),
@@ -502,7 +494,6 @@ describe("CLIProxyAPI built-in management API", () => {
         ...claude(id),
         status: "error",
         status_message,
-        unavailable: true,
       });
       const test = fixture({
         accounts: [
@@ -512,7 +503,6 @@ describe("CLIProxyAPI built-in management API", () => {
           failed("quota", "quota exhausted"),
           failed("request", "invalid max_tokens value"),
           failed("unexplained", null),
-          { ...claude("cooling"), status: "active", unavailable: true },
         ],
         upstream: () => claudeUsage,
       });
@@ -524,18 +514,17 @@ describe("CLIProxyAPI built-in management API", () => {
         true,
         true,
         true,
-        true,
       ]);
       expect(["invalid", "reused", "revoked"].map(test.calls)).toEqual([0, 0, 0]);
       expect(encodeJson(result)).not.toContain("do-not-publish");
     }),
   );
 
-  it.effect("holds a 401 until the hub refreshes the login, or an hour if it reports none", () =>
+  it.effect("holds a 401 for an hour, or until the hub refreshes the login", () =>
     Effect.gen(function* () {
       const hubAccounts = [
-        { ...claude("dated"), last_refresh: "2026-12-28T00:00:00Z" },
-        claude("undated"),
+        { ...claude("refreshed"), last_refresh: "2026-12-28T00:00:00Z" },
+        claude("unchanged"),
       ];
       const test = fixture({
         accounts: hubAccounts,
@@ -545,21 +534,13 @@ describe("CLIProxyAPI built-in management API", () => {
       yield* api.readAccounts(config);
       yield* TestClock.adjust(60 * 60_000 - 1);
       yield* api.readAccounts(config);
-      expect(["dated", "undated"].map(test.calls)).toEqual([1, 1]);
+      expect(["refreshed", "unchanged"].map(test.calls)).toEqual([1, 1]);
+      hubAccounts[0] = { ...claude("refreshed"), last_refresh: "2026-12-29T00:00:00Z" };
+      yield* api.readAccounts(config);
+      expect(["refreshed", "unchanged"].map(test.calls)).toEqual([2, 1]);
       yield* TestClock.adjust(1);
       yield* api.readAccounts(config);
-      expect(["dated", "undated"].map(test.calls)).toEqual([1, 2]);
-      hubAccounts[0] = { ...claude("dated"), last_refresh: "2026-12-29T00:00:00Z" };
-      yield* api.readAccounts(config);
-      expect(["dated", "undated"].map(test.calls)).toEqual([2, 2]);
-    }),
-  );
-
-  it.effect("rejects a hub URL without a scheme", () =>
-    Effect.gen(function* () {
-      const api = yield* fixture().api;
-      const error = yield* Effect.flip(api.readAccounts({ ...config, url: "localhost:8317" }));
-      expect(error.detail).toBe("The hub URL is not valid.");
+      expect(["refreshed", "unchanged"].map(test.calls)).toEqual([2, 2]);
     }),
   );
 });

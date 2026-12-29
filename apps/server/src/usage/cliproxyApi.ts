@@ -44,8 +44,6 @@ const AuthFile = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
   status: Schema.optional(Schema.NullOr(Schema.String)),
   status_message: Schema.optional(Schema.NullOr(Schema.String)),
-  // Set for inference quota cooldowns too, so it never decides whether usage is read.
-  unavailable: Schema.optional(Schema.NullOr(Schema.Boolean)),
   last_refresh: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
   modtime: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
   id_token: Schema.optional(
@@ -227,10 +225,8 @@ const backoffApplies = ({ account: before, refusal }: AccountBackoff, account: A
   (refusal.status !== 401 ||
     (before.last_refresh === account.last_refresh && before.modtime === account.modtime));
 
-function backoffUntil(account: AuthFile, refusal: UpstreamRefusal, attempts: number, now: number) {
-  if (refusal.status === 401) {
-    return account.last_refresh || account.modtime ? Infinity : now + 60 * MINUTE_MS;
-  }
+function backoffUntil(refusal: UpstreamRefusal, attempts: number, now: number) {
+  if (refusal.status === 401) return now + 60 * MINUTE_MS;
   return refusal.retryAt ?? now + Math.min(10 * 2 ** (attempts - 1), 60) * MINUTE_MS;
 }
 
@@ -608,7 +604,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       Effect.catch((error) => {
         if (isUpstreamRefusal(error) && (error.status === 401 || error.status === 429)) {
           const attempts = (backoff?.attempts ?? 0) + 1;
-          const until = backoffUntil(account, error, attempts, now);
+          const until = backoffUntil(error, attempts, now);
           backoffs.set(account.id, { account, refusal: error, attempts, until });
         }
         return Effect.succeed(
