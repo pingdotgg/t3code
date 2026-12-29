@@ -77,13 +77,18 @@ function findDropTarget(view: Window, point: { x: number; y: number }): HTMLElem
   );
 }
 
-/** An event's place in a pop-out, or null if the system doesn't tell where that window is. */
-function placeIn(view: Window, event: PointerEvent) {
+/** Whether the system doesn't tell where a pop-out is, compared with this window. */
+function isUnplaced(view: Window): boolean {
   // Wayland reports every window at 0, 0. Windows misplaces a drag on a display with another scale.
-  const misplaced =
+  return (
     !(view.screenX || view.screenY || window.screenX || window.screenY) ||
-    (isWindowsPlatform(navigator.platform) && view.devicePixelRatio !== window.devicePixelRatio);
-  if (misplaced || view.document.hidden) return null;
+    (isWindowsPlatform(navigator.platform) && view.devicePixelRatio !== window.devicePixelRatio)
+  );
+}
+
+/** An event's place in a pop-out, or null if that is unknown or the pop-out is hidden. */
+function placeIn(view: Window, event: PointerEvent) {
+  if (isUnplaced(view) || view.document.hidden) return null;
   const x = ((event.screenX - view.screenX) * view.innerWidth) / view.outerWidth;
   const y = ((event.screenY - view.screenY) * view.innerHeight) / view.outerHeight;
   return { x, y };
@@ -99,7 +104,7 @@ function isAt(view: Window, event: PointerEvent): boolean {
  * The pop-out a drag seems to be over, and its place there. The newest comes first, because it's usually
  * in front. A drop can't rely on this: only the system knows which window is really there.
  */
-export function popoutAt(event: PointerEvent) {
+function popoutAt(event: PointerEvent) {
   // The press raised this window above the pop-outs. A touch can't drop on one: it ends on release.
   if (event.pointerType === "touch" || document.elementFromPoint(event.x, event.y)) return null;
   for (const { window: view } of useThreadPopoutStore.getState().popouts.toReversed()) {
@@ -107,6 +112,15 @@ export function popoutAt(event: PointerEvent) {
     if (place && view.document.elementFromPoint(place.x, place.y)) return { view, ...place };
   }
   return null;
+}
+
+/** Whether a drag is over a pop-out, or outside this window while a pop-out could be anywhere. */
+export function mayBeOverPopout(event: PointerEvent): boolean {
+  if (popoutAt(event)) return true;
+  if (event.pointerType === "touch" || document.elementFromPoint(event.x, event.y)) return false;
+  return useThreadPopoutStore
+    .getState()
+    .popouts.some(({ window: view }) => !view.document.hidden && isUnplaced(view));
 }
 
 export function moveThreadContextDrag(
@@ -160,12 +174,20 @@ export function dropThreadContext(
     const hovered = target?.matches(`[${DROP_TARGET_ATTRIBUTE}]:hover`);
     if (hovered && navigator.platform.startsWith("Linux")) resolve(target);
     const hear = (move: PointerEvent) => {
+      if (!place) {
+        // Only time tells whether you let go over this window. Wayland reports the pointer to it
+        // within 1 ms of the release then, also if the page hears that late. Later, it came in.
+        const first = move.getCoalescedEvents()[0] ?? move;
+        const sinceRelease = performance.now() - release.timeStamp;
+        const sinceFirst = view.performance.now() - first.timeStamp;
+        return resolve(sinceRelease - sinceFirst < 10 ? findDropTarget(view, first) : null);
+      }
       // If the pointer has left another window that was there at the release, that one may have been
       // in front. A window at both places was not, or it would have heard this move.
       const maybeCovered = [window, ...popouts].some(
         (other) => other !== view && isAt(other, release) && !isAt(other, move),
       );
-      resolve(maybeCovered ? null : findDropTarget(view, place ?? move));
+      resolve(maybeCovered ? null : target);
     };
     view.document.addEventListener("pointermove", hear, { signal });
   }
