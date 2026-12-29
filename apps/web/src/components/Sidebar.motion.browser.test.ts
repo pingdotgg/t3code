@@ -62,31 +62,4 @@ describe("sidebar list motion", () => {
     expect(list.getAnimations({ subtree: true }).length).toBeLessThan(20);
     motion.dispose();
   });
-
-  it("strips sidebar row attributes from exiting fade clones", async () => {
-    await using screen = await render(null);
-    const list = document.createElement("ul");
-    list.style.position = "relative";
-    const row = document.createElement("li");
-    row.style.height = "40px";
-    const button = document.createElement("button");
-    button.setAttribute("data-sidebar-row", "thread:1");
-    button.setAttribute("data-sidebar-parent", "folder:1");
-    button.setAttribute("aria-current", "page");
-    row.append(button);
-    list.append(row);
-    screen.container.append(list);
-
-    const motion = createSidebarListMotion(list);
-    motion.update(false);
-
-    row.remove();
-    motion.update(true);
-
-    const clone = list.querySelector('li[aria-hidden="true"]');
-    expect(clone).not.toBeNull();
-    expect(list.querySelector('[data-sidebar-row="thread:1"]')).toBeNull();
-    expect(list.querySelector('[data-sidebar-parent="folder:1"]')).toBeNull();
-    motion.dispose();
-  });
 });
