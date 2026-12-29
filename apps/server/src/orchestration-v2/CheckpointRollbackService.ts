@@ -390,14 +390,14 @@ export const layer: Layer.Layer<
       if (restoreFiles && !(yield* isolated)) return yield* sharedWorkspace();
 
       // Before the provider conversation changes: a rewind with nothing to restore is refused.
-      const readable =
-        restoreFiles && taskFolder !== null
-          ? yield* checkpoints.repositoryScopesIfReadable({
-              rootScope: scope,
-              projectId: context.thread.projectId,
-              worktreePath,
-            })
-          : [];
+      // Outside a task folder these are the worktree's submodules.
+      const readable = restoreFiles
+        ? yield* checkpoints.repositoryScopesIfReadable({
+            rootScope: scope,
+            projectId: context.thread.projectId,
+            worktreePath,
+          })
+        : [];
       // Unknown repositories are not "none": the rewind would leave their changes unmentioned.
       if (readable === null) {
         return yield* new CheckpointRollbackExecutionError({

@@ -3131,7 +3131,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           .exists(path.join(topLevel, ".gitmodules"))
           .pipe(Effect.orElseSucceed(() => true)));
       if (!hasSubmodules) return range;
-      // A size refusal skips the whole checkpoint. Other failures only drop the affected submodule.
+      // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
@@ -3144,30 +3144,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   ...(input.anySize ? { anySize: true } : {}),
                 })
                 .pipe(
-                  Effect.catchIf(
-                    (cause) => cause._tag !== "VcsCheckpointSizeLimitError",
-                    (cause) =>
-                      Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
-                        Effect.andThen(
-                          checkpoints
-                            .deleteCheckpointRefs({ cwd, checkpointRefs: [input.checkpointRef] })
-                            .pipe(Effect.ignore),
-                        ),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
+                      Effect.andThen(
+                        checkpoints
+                          .deleteCheckpointRefs({ cwd, checkpointRefs: [input.checkpointRef] })
+                          .pipe(Effect.ignore),
                       ),
+                    ),
                   ),
                 ),
             { discard: true },
           ),
         ),
-        Effect.catchIf(
-          (cause) => cause._tag !== "VcsCheckpointSizeLimitError",
-          (cause) =>
-            Effect.logWarning("submodule checkpoint capture failed", { cwd: input.cwd, cause }),
-        ),
-        Effect.tapError(() =>
-          checkpoints
-            .deleteCheckpointRefs({ cwd: input.cwd, checkpointRefs: [input.checkpointRef] })
-            .pipe(Effect.ignore),
+        Effect.catch((cause) =>
+          Effect.logWarning("submodule checkpoint capture failed", { cwd: input.cwd, cause }),
         ),
       );
       return range;
