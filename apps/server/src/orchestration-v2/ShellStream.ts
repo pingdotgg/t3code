@@ -29,6 +29,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -627,6 +628,7 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
+      readonly workStep?: true;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -682,6 +684,14 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
+// Even an ordinary tool starting or finishing can toggle blockedOnThreadWait.
+function isWorkStep(event: OrchestrationV2StoredEvent["event"]): boolean {
+  return (
+    event.type === "turn-item.updated" &&
+    (event.payload.type === "assistant_message" || event.payload.type === "reasoning")
+  );
+}
+
 /** Focused subagents and streaming transcript deltas skip full shell rebuilds. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
@@ -719,6 +729,14 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
       };
 }
 
+/** Marks what `groupShellEvents` may hold back. Replay uses the normal window. */
+export function toLiveShellEvent(stored: ApplicationStoredEvent): ShellApplicationEvent {
+  const event = toShellApplicationEvent(stored);
+  return "event" in stored && "event" in event && isWorkStep(stored.event)
+    ? { ...event, workStep: true }
+    : event;
+}
+
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
   events: ReadonlyArray<A>,
 ): ReadonlyArray<A> {
@@ -740,6 +758,78 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
     (left, right) => left.sequence - right.sequence,
   );
 }
+
+const SHELL_EVENT_WINDOW_MS = 50;
+const SHELL_WORK_STEP_WINDOW_MS = 1_000;
+
+/**
+ * Align text updates across subscribers without shortening the normal batching window.
+ * Urgent events also flush waiting rows because clients ignore older sequences.
+ */
+export const groupShellEvents = <E, R>(
+  source: Stream.Stream<ShellApplicationEvent, E, R>,
+): Stream.Stream<ReadonlyArray<ShellApplicationEvent>, E, R> =>
+  Stream.transformPull(source, (pull, scope) =>
+    Effect.gen(function* () {
+      // Keep one upstream reader. The timer joins the same queue so a timeout never cancels a pull.
+      const tick = Symbol();
+      const inbox = yield* Queue.bounded<
+        Arr.NonEmptyReadonlyArray<ShellApplicationEvent> | typeof tick,
+        E | Cause.Done
+      >(0);
+      yield* pull.pipe(
+        Effect.flatMap((chunk) => Queue.offer(inbox, chunk)),
+        Effect.forever,
+        Effect.catchCause((cause) => Queue.failCause(inbox, cause)),
+        Effect.forkIn(scope),
+      );
+
+      let chunk: ReadonlyArray<ShellApplicationEvent> = [];
+      let index = 0;
+      return Effect.gen(function* () {
+        const group: Array<ShellApplicationEvent> = [];
+        let dueAt = Number.POSITIVE_INFINITY;
+        let timer: Fiber.Fiber<boolean> | undefined;
+        while (true) {
+          if (index === chunk.length) {
+            const next = yield* Effect.exit(Queue.take(inbox));
+            if (Exit.isFailure(next)) {
+              if (group.length === 0) return yield* Effect.failCause(next.cause);
+              break;
+            }
+            if (next.value === tick) break;
+            chunk = next.value;
+            index = 0;
+          }
+          const now = yield* Clock.currentTimeMillis;
+          const normal = now + SHELL_EVENT_WINDOW_MS;
+          const nextSecond =
+            (Math.floor(now / SHELL_WORK_STEP_WINDOW_MS) + 1) * SHELL_WORK_STEP_WINDOW_MS;
+          let deadline = Math.max(normal, nextSecond);
+          while (index < chunk.length && group.length < SHELL_EVENT_BATCH_SIZE) {
+            const event = chunk[index++]!;
+            group.push(event);
+            if (!("workStep" in event)) deadline = normal;
+          }
+          if (index === chunk.length) {
+            chunk = [];
+            index = 0;
+          }
+          if (group.length === SHELL_EVENT_BATCH_SIZE) break;
+          if (deadline < dueAt) {
+            if (timer) yield* Fiber.interrupt(timer);
+            dueAt = deadline;
+            timer = yield* Effect.sleep(dueAt - now).pipe(
+              Effect.andThen(Queue.offer(inbox, tick)),
+              Effect.forkIn(scope),
+            );
+          }
+        }
+        if (timer) yield* Fiber.interrupt(timer);
+        return [group] as const;
+      });
+    }),
+  );
 
 /** Emit the authoritative initial snapshot before marked enrichment. */
 export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3>(input: {
