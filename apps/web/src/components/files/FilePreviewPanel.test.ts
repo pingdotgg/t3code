@@ -1200,11 +1200,11 @@ describe("document preview contents", () => {
     );
   });
 
-  it("continues ODT numbering past markerless nested lists", async () => {
+  it("continues ODT numbering past markerless nested lists and inside them", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
     const style =
-      '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style>';
+      '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style><text:list-style style:name="Fifth"><text:list-level-style-number text:level="2" text:start-value="5" style:num-format="a"/></text:list-style>';
     const nested =
       "<text:list><text:list-item><text:p>Subitem</text:p></text:list-item></text:list>";
     const archive = new JSZip().file(
@@ -1220,19 +1220,35 @@ describe("document preview contents", () => {
           <text:list-item text:start-value="19">${nested}</text:list-item>
           <text:list-item><text:p>Five</text:p></text:list-item>
         </text:list>
-        <text:list text:style-name="Numbered" text:continue-list="second">
+        <text:list text:style-name="Numbered" text:continue-list="second" xml:id="third">
           <text:list-item><text:p>Six</text:p></text:list-item>
-          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}</text:list-item>
+          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}
+          </text:list-item>
         </text:list>
-      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+        <text:p>Note</text:p>
+        <text:list text:style-name="Numbered" text:continue-numbering="true">
+          <text:list-item>${nested}</text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered">
+          <text:list-item>${nested}${nested.replace("<text:list", '<text:list text:style-name="Fifth"')}</text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered" text:continue-list="third">
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Eight</text:p>${nested}</text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`,
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     const sublist = '<ol type="a"><li><p>Subitem</p></li></ol>';
-    expect(result.pages[0]!.html).toBe(
+    const continuedSublist = (start: number) => sublist.replace("<ol", `<ol start="${start}"`);
+    expect(result.pages[0]!.html.replaceAll(/>\s+</g, "><").trim()).toBe(
       `<ol start="3">${sublist}<li><p>Three</p></li>${sublist}<li><p>Four</p></li></ol>` +
         `<ol start="5">${sublist}<li><p>Five</p></li></ol>` +
-        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol>`,
+        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol><p>Note</p>` +
+        `<ol start="8">${continuedSublist(2)}</ol>` +
+        `<ol start="3">${sublist}${continuedSublist(5)}</ol>` +
+        `<ol start="8">${continuedSublist(3)}<li><p>Eight</p>${sublist}</li></ol>`,
     );
   });
 
