@@ -845,14 +845,19 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "fails the turn on an ACP v2 idle error with details, settles its open tool, and accepts the next prompt",
-    () =>
+  it.effect.each([
+    { ending: "ACP v2 idle error", rpcError: false, restarts: false },
+    { ending: "prompt RPC error", rpcError: true, restarts: false },
+    { ending: "prompt RPC error that needs a restart", rpcError: true, restarts: true },
+  ])(
+    "fails the turn on: $ending, and lets only a surviving subagent finish",
+    ({ rpcError, restarts }) =>
       Effect.gen(function* () {
         const childSessionId = "mock-child-session-idle-error";
         let promptCount = 0;
         const acp = yield* openAcpHarness({
           flavor: {
+            restartRuntimeAfterPromptError: () => restarts,
             extractSubagentUpdate: (t) =>
               t.toolCallId === "tool-call-idle-error-subagent"
                 ? {
@@ -894,6 +899,12 @@ describe("AcpAdapter", () => {
                 }),
                 childSessionId,
               );
+              if (rpcError) {
+                return yield* acpRequestError({
+                  code: -32000,
+                  message: "Missing Authentication header",
+                });
+              }
               yield* ctrl.emitSessionUpdate(
                 u.state("idle", {
                   stopReason: "error",
@@ -910,20 +921,26 @@ describe("AcpAdapter", () => {
 
         const t1 = yield* acp.thread.turn("turn 1");
         if (t1.terminal.status !== "failed") return assert.fail("expected failed terminal");
-        assert.isTrue(t1.terminal.childTurnsContinue);
-        assert.deepEqual(t1.terminal.failure, {
-          class: "provider_error",
-          message: "Missing Authentication header",
-          code: "-32000",
-          retryable: null,
-        });
+        assert.equal(t1.terminal.childTurnsContinue === true, !restarts);
+        if (restarts) return;
+        if (!rpcError) {
+          assert.deepEqual(t1.terminal.failure, {
+            class: "provider_error",
+            message: "Missing Authentication header",
+            code: "-32000",
+            retryable: null,
+          });
+        }
         const items = acp.items();
         const byNative = (id: string) => items.filter((i) => i.nativeItemRef?.nativeId === id);
         assert.include(
           byNative("tool-call-idle-error-1").map((i) => i.status),
           "running",
         );
-        assert.equal(byNative("tool-call-idle-error-1").at(-1)?.status, "failed");
+        assert.equal(
+          byNative("tool-call-idle-error-1").at(-1)?.status,
+          rpcError ? "running" : "failed",
+        );
         const childItems = byNative("task-idle-error:tool:tool-call-idle-error-child");
         assert.deepEqual(
           childItems.map((i) => i.status),
@@ -938,6 +955,78 @@ describe("AcpAdapter", () => {
           (e) => e.subagent.status === "completed",
         );
         assert.equal((yield* acp.thread.turn("turn 2")).terminal.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { ending: "completes", follows: false, status: "completed" as const },
+    {
+      ending: "completes on an agent that reports its work state",
+      follows: true,
+      status: "completed" as const,
+    },
+    { ending: "exits as a terminal", follows: true, terminal: true, status: "completed" as const },
+    { ending: "is stopped", follows: false, status: "interrupted" as const },
+    {
+      ending: "is stopped on an agent that reports its work state",
+      follows: true,
+      status: "interrupted" as const,
+    },
+  ])(
+    "ends the row of a command that outlives its prompt's RPC error when it $ending",
+    ({ follows, terminal: isTerminal = false, status }) =>
+      Effect.gen(function* () {
+        const itemId = isTerminal ? "acp-agent-terminal:late-command" : "late-command";
+        const acp = yield* openAcpHarness({
+          continuation: follows,
+          flavor: { followAgentWorkState: follows, enablePostSettleContinuation: follows },
+          runtime: {
+            onPrompt: Effect.fn("lateCommand.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                isTerminal
+                  ? u.term("late-command", { command: "bun run build" })
+                  : u.tcu("late-command", {
+                      title: "bun run build",
+                      kind: "execute",
+                      status: "in_progress",
+                      rawInput: { command: "bun run build" },
+                    }),
+              );
+              return yield* acpRequestError({ code: -32603, message: "RPC failure" });
+            }),
+          },
+        });
+        const { terminal } = yield* acp.thread.turn("turn 1");
+        assert.equal(terminal.status, "failed");
+        const rows = () => acp.items().filter((item) => item.nativeItemRef?.nativeId === itemId);
+        assert.equal(rows().at(-1)?.status, "running");
+        // The failed run keeps reading, but a command that never ends must not pin the agent.
+        assert.isTrue(
+          acp.harness.eventsOf("provider_thread.updated").at(-1)?.pendingBackgroundWork,
+        );
+        assert.isFalse(yield* acp.harness.session.hasPendingBackgroundWork!);
+
+        if (status === "interrupted") {
+          yield* acp.harness.session.interruptTurn({
+            providerThread: acp.thread.currentProviderThread(),
+            providerTurnId: terminal.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+        }
+        yield* acp
+          .controller()
+          .emitSessionUpdate(
+            isTerminal
+              ? u.term("late-command", { exitStatus: { exitCode: 0 } })
+              : u.done("late-command"),
+          );
+        // Lets the failed run stop reading; sent after the row's last update.
+        yield* acp.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.status === "idle" && e.pendingBackgroundWork !== true,
+        );
+        assert.equal(rows().at(-1)?.status, status);
+        assert.equal(new Set(rows().map((item) => item.id)).size, 1);
       }).pipe(Effect.provide(layerTest)),
   );
 
