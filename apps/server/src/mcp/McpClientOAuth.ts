@@ -155,22 +155,23 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
-const CHALLENGE_TOKEN =
-  /([!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:[ \t]*(=)[ \t]*(?:"((?:\\.|[^"\\])*)"|(?!")([^\s,;]+))?)?/g;
-
 function parseBearerChallenge(header: string) {
   let scheme = "";
   let metadata: string | undefined;
   let scope: ReadonlyArray<string> = [];
-  for (const [, raw, eq, quoted, unquoted] of header.matchAll(CHALLENGE_TOKEN)) {
-    const name = raw!.toLowerCase();
-    if (!eq) scheme = name;
-    else if (scheme === "bearer") {
-      const val =
-        quoted?.replace(/\\(.)/g, "$1") ?? (unquoted?.includes('"') ? undefined : unquoted);
+  let lastEnd = 0;
+  for (const m of header.matchAll(
+    /([!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:[ \t]*(=)[ \t]*(?:"((?:\\.|[^"\\])*)"|(?!")([^\s,;]+))?)?/g,
+  )) {
+    const gap = header.slice(lastEnd, m.index);
+    const name = m[1]!.toLowerCase();
+    if (!m[2] && (lastEnd === 0 ? /^[ \t,]*$/ : /^[ \t]*,[ \t,]*$/).test(gap)) scheme = name;
+    else if (m[2] && scheme === "bearer" && /^[ \t,;]+$/.test(gap)) {
+      const val = m[3]?.replace(/\\(.)/g, "$1") ?? (m[4]?.includes('"') ? undefined : m[4]);
       if (name === "resource_metadata" && val && !metadata) metadata = val;
       else if (name === "scope" && val && !scope.length) scope = val.split(/\s+/).filter(Boolean);
     }
+    lastEnd = m.index + m[0].length;
   }
   return { metadata, scope };
 }
@@ -228,12 +229,8 @@ function discoveryFrom(
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
-  challengeScopes: ReadonlyArray<string> = [],
+  challengeScopes: ReadonlyArray<string> | undefined,
 ): Discovery | null {
-  // The metadata must name the issuer it was fetched for, or another server's endpoints could
-  // stand in for it (RFC 8414 §3.3).
-  const named = stringOf(authServer?.issuer);
-  if (named === undefined || !sameIdentifier(named, issuer)) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {
@@ -244,9 +241,6 @@ function discoveryFrom(
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
   if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
   const scopes = protectedResource?.scopes_supported;
-  const listedScopes = Array.isArray(scopes)
-    ? scopes.filter((scope): scope is string => typeof scope === "string" && scope.length > 0)
-    : [];
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
     issuer,
@@ -255,7 +249,11 @@ function discoveryFrom(
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
     registrationEndpoint: endpoint(authServer?.registration_endpoint),
-    scopes: listedScopes.length > 0 ? listedScopes : challengeScopes,
+    scopes: challengeScopes?.length
+      ? challengeScopes
+      : (Array.isArray(scopes) ? scopes : []).flatMap((s) =>
+          typeof s === "string" && s.trim() ? [s.trim()] : [],
+        ),
     // RFC 8414 §2: without the list, the server takes `client_secret_basic`.
     basicAuthOnly:
       methods === undefined ||
@@ -358,10 +356,6 @@ const make = Effect.gen(function* () {
       Effect.timeout(REQUEST_TIMEOUT),
     );
 
-  /**
-   * A server may name its resource metadata only in the challenge to an unauthenticated request
-   * (MCP authorization, RFC 9728 §5.1). Only an address on the server's own origin is followed.
-   */
   const probe = (request: HttpClientRequest.HttpClientRequest) =>
     http.execute(request).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
@@ -370,28 +364,23 @@ const make = Effect.gen(function* () {
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.orElseSucceed(() => undefined),
     );
-  const challengedMetadata = (resource: URL) =>
-    probe(HttpClientRequest.get(resource.toString())).pipe(
-      Effect.filterOrElse(
-        (res) => !(res && [400, 405, 406, 501].includes(res.status)),
-        () =>
-          probe(
-            HttpClientRequest.post(resource.toString()).pipe(
-              HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
-              HttpClientRequest.bodyText("{}", "application/json"),
-            ),
-          ),
-      ),
-      Effect.flatMap((res) => {
-        if (res?.status !== 401) return Effect.undefined;
-        const parsed = parseBearerChallenge(res.headers["www-authenticate"] ?? "");
-        const url = parsed.metadata ? parseCredentialDestination(parsed.metadata) : undefined;
-        const doc = url?.origin === resource.origin ? metadata(url.toString()) : Effect.undefined;
-        return doc.pipe(Effect.map((body) => ({ doc: body, scopes: parsed.scope })));
-      }),
-    );
+  type MetadataCheck = (doc: Record<string, unknown>) => boolean;
+  // Untraced: inside `discover`'s span; tries POST when GET is rejected (RFC 9728 §5.1).
+  const challengedMetadata = Effect.fnUntraced(function* (url: URL, accept: MetadataCheck) {
+    const target = url.toString();
+    let res = yield* probe(HttpClientRequest.get(target));
+    if (res && [400, 404, 405, 406, 501].includes(res.status)) {
+      const req = HttpClientRequest.post(target, { accept: "application/json, text/event-stream" });
+      res = yield* probe(HttpClientRequest.bodyText(req, "{}", "application/json"));
+    }
+    if (res?.status !== 401) return undefined;
+    const parsed = parseBearerChallenge(res.headers["www-authenticate"] ?? "");
+    const dest = parsed.metadata ? parseCredentialDestination(parsed.metadata) : undefined;
+    const doc = dest?.origin === url.origin ? yield* metadata(dest.toString(), accept) : undefined;
+    return { doc, scopes: parsed.scope };
+  });
 
-  const metadata = (url: string, accept = (_doc: Readonly<Record<string, unknown>>) => true) =>
+  const metadata = (url: string, accept: MetadataCheck) =>
     send(HttpClientRequest.get(url)).pipe(
       Effect.map((r) => (r.status === 200 && r.body && accept(r.body) ? r.body : undefined)),
       Effect.orElseSucceed(() => undefined),
@@ -407,17 +396,17 @@ const make = Effect.gen(function* () {
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
     let sawMismatched = false;
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
-    const isResource = (doc: Readonly<Record<string, unknown>>) => {
-      const ok = doc.resource === undefined || sameIdentifier(stringOf(doc.resource) ?? "", url);
+    const isResource = (d: Record<string, unknown>) => {
+      const ok = d.resource === undefined || sameIdentifier(stringOf(d.resource) ?? "", url);
       if (!ok) sawMismatched = true;
       return ok;
     };
     const prm = `${resource.origin}/.well-known/oauth-protected-resource`;
-    let protectedResource =
+    const wellKnown =
       (resourcePath ? yield* metadata(`${prm}${resourcePath}`, isResource) : undefined) ??
       (yield* metadata(prm, isResource));
-    const challenged = protectedResource ? undefined : yield* challengedMetadata(resource);
-    if (challenged?.doc && isResource(challenged.doc)) protectedResource = challenged.doc;
+    const challenged = wellKnown ? undefined : yield* challengedMetadata(resource, isResource);
+    const protectedResource = wellKnown ?? challenged?.doc;
     if (!protectedResource && sawMismatched) {
       discovered.set(url, { at: now, value: null });
       return null;
@@ -428,10 +417,10 @@ const make = Effect.gen(function* () {
     const issuer = parseCredentialDestination(issuerText);
     if (issuer === undefined) return null;
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
-    const issuerMeta = (path: string) =>
-      metadata(`${issuer.origin}${path}`, (doc) =>
-        sameIdentifier(stringOf(doc.issuer) ?? "", issuer.toString()),
-      );
+    const issuerUrl = issuer.toString();
+    // RFC 8414 §3.3: metadata must name the issuer it was fetched for.
+    const issuerMeta = (p: string) =>
+      metadata(`${issuer.origin}${p}`, (d) => sameIdentifier(stringOf(d.issuer) ?? "", issuerUrl));
     const authServer =
       (yield* issuerMeta(`/.well-known/oauth-authorization-server${issuerPath}`)) ??
       (yield* issuerMeta(`/.well-known/openid-configuration${issuerPath}`)) ??
@@ -439,8 +428,7 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* issuerMeta(`${issuerPath}/.well-known/openid-configuration`));
-    const scopes = challenged?.scopes;
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer, scopes);
+    const value = discoveryFrom(issuerUrl, protectedResource, authServer, challenged?.scopes);
     discovered.set(url, { at: now, value });
     return value;
   });

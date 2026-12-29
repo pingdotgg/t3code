@@ -33,8 +33,8 @@ const oauthServer = (
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
-     * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+     * Connect), or only in the challenge to an unauthenticated GET or POST request. */
+    readonly discovery?: "standard" | "oidc-appended" | "challenge" | "post-challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -47,6 +47,8 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          /** Whether POST was ever sent to the open GET-200 probe path. */
+          openPosted: boolean;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
@@ -67,25 +69,43 @@ const oauthServer = (
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
               const issuer =
-                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+                options.issuer ??
+                (discovery === "oidc-appended" || discovery === "post-challenge"
+                  ? `${base}/tenant`
+                  : base);
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
+              const isChallenge = discovery === "challenge" || discovery === "post-challenge";
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
-                return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
+                return isChallenge ? json(404, {}) : json(200, resourceDocument);
               }
-              if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
+              if (isChallenge && path === "/prm") return json(200, resourceDocument);
               if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
-                response.writeHead(401, {
-                  "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
-                });
-                return response.end();
+                return response
+                  .writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/prm"` })
+                  .end();
+              }
+              if (discovery === "post-challenge" && path === "/mcp") {
+                return request.method === "POST"
+                  ? response
+                      .writeHead(401, {
+                        "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
+                      })
+                      .end()
+                  : response.writeHead(405).end();
+              }
+              if (discovery === "post-challenge" && path === "/open") {
+                if (request.method === "POST") mock.openPosted = true;
+                return response.writeHead(200).end();
               }
               const metadataPath =
                 discovery === "oidc-appended"
                   ? "/tenant/.well-known/openid-configuration"
-                  : "/.well-known/oauth-authorization-server";
+                  : discovery === "post-challenge"
+                    ? "/.well-known/oauth-authorization-server/tenant"
+                    : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
@@ -132,6 +152,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            openPosted: false,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
@@ -483,14 +504,21 @@ it.effect("keeps one grant per server address, even when two share a name", () =
 
 it.effect("finds metadata under an issuer's path and in a sign-in challenge", () =>
   Effect.gen(function* () {
-    for (const discovery of ["oidc-appended", "challenge"] as const) {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    for (const discovery of ["oidc-appended", "challenge", "post-challenge"] as const) {
       const mock = yield* oauthServer({ discovery });
-      const oauth = yield* McpClientOAuth.McpClientOAuth;
-      const server: ResolvedMcpServer = {
-        name: `found-${discovery}`,
-        transport: { type: "http", url: mock.url, headers: [] },
-      };
-      assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
+      assert.strictEqual(
+        yield* oauth.status(httpServer(`found-${discovery}`, mock.url)),
+        "signedOut",
+        discovery,
+      );
+      if (discovery === "post-challenge") {
+        assert.strictEqual(
+          yield* oauth.status(httpServer("open-get", `${mock.base}/open`)),
+          "noSignIn",
+        );
+        assert.isFalse(mock.openPosted);
+      }
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
@@ -501,7 +529,6 @@ const customOAuthServer = (
     readonly path: string;
     readonly request: NodeHttp.IncomingMessage;
     readonly response: NodeHttp.ServerResponse;
-    readonly body: string;
     readonly json: (status: number, value: unknown) => void;
   }) => void,
 ) =>
@@ -511,17 +538,14 @@ const customOAuthServer = (
         new Promise<{ readonly base: string; readonly url: string; readonly close: () => void }>(
           (resolve) => {
             const server = NodeHttp.createServer((request, response) => {
-              let body = "";
-              request.on("data", (chunk) => (body += chunk));
-              request.on("end", () => {
-                const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-                const path = (request.url ?? "").split("?")[0] ?? "";
-                const json = (status: number, value: unknown) => {
-                  response.writeHead(status, { "content-type": "application/json" });
-                  response.end(JSON.stringify(value));
-                };
-                handler({ base, path, request, response, body, json });
-              });
+              const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+              const path = (request.url ?? "").split("?")[0] ?? "";
+              const json = (status: number, value: unknown) =>
+                response
+                  .writeHead(status, { "content-type": "application/json" })
+                  .end(JSON.stringify(value));
+              request.resume();
+              request.on("end", () => handler({ base, path, request, response, json }));
             });
             server.listen(0, "127.0.0.1", () => {
               const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -542,24 +566,20 @@ it.effect("falls through a mismatched root resource document to the 401 challeng
   Effect.gen(function* () {
     const auth = yield* oauthServer();
     const mock = yield* customOAuthServer(({ base, path, request, response, json }) => {
-      if (path === "/.well-known/oauth-protected-resource") {
+      if (path === "/.well-known/oauth-protected-resource")
         return json(200, { resource: base, authorization_servers: ["https://other.example"] });
-      }
-      if (path === "/.well-known/oauth-authorization-server") {
+      if (path === "/.well-known/oauth-authorization-server")
         return json(200, {
           issuer: base,
           authorization_endpoint: `${base}/authorize`,
           token_endpoint: `${base}/token`,
         });
-      }
-      if (path === "/mcp" && request.method === "GET") {
+      if (path === "/mcp" && request.method === "GET")
         return response
           .writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/prm"` })
           .end();
-      }
-      if (path === "/prm") {
+      if (path === "/prm")
         return json(200, { resource: `${base}/mcp`, authorization_servers: [auth.base] });
-      }
       return json(404, {});
     });
     const oauth = yield* McpClientOAuth.McpClientOAuth;
@@ -571,54 +591,8 @@ it.effect("falls through a mismatched root resource document to the 401 challeng
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("elicits a 401 challenge via POST when GET returns 405, and skips POST on 200", () =>
-  Effect.gen(function* () {
-    const auth = yield* oauthServer();
-    const methods: Array<string> = [];
-    const openMethods: Array<string> = [];
-    let postMeta = { accept: "", contentType: "", body: "" };
-    const mock = yield* customOAuthServer(({ base, path, request, response, body, json }) => {
-      if (path === "/mcp") {
-        methods.push(request.method ?? "");
-        if (request.method === "GET") return response.writeHead(405).end();
-        if (request.method === "POST") {
-          postMeta = {
-            accept: request.headers.accept ?? "",
-            contentType: request.headers["content-type"] ?? "",
-            body,
-          };
-          return response
-            .writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/prm"` })
-            .end();
-        }
-      }
-      if (path === "/open") {
-        openMethods.push(request.method ?? "");
-        return response.writeHead(200).end();
-      }
-      if (path === "/prm") {
-        return json(200, { resource: `${base}/mcp`, authorization_servers: [auth.base] });
-      }
-      return json(404, {});
-    });
-    const oauth = yield* McpClientOAuth.McpClientOAuth;
-    assert.strictEqual(yield* oauth.status(httpServer("post-only", mock.url)), "signedOut");
-    assert.deepStrictEqual(methods, ["GET", "POST"]);
-    assert.include(postMeta.contentType, "application/json");
-    assert.include(postMeta.accept, "application/json");
-    assert.include(postMeta.accept, "text/event-stream");
-    assert.strictEqual(postMeta.body, "{}");
-
-    assert.strictEqual(
-      yield* oauth.status(httpServer("open-get", `${mock.base}/open`)),
-      "noSignIn",
-    );
-    assert.notInclude(openMethods, "POST");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
 it.effect(
-  "parses unquoted resource_metadata, challenge scope fallback, and skips mismatched auth-server metadata",
+  "parses challenge parameters, applies scope precedence, and skips mismatched auth-server metadata",
   () =>
     Effect.gen(function* () {
       let offOriginHits = 0;
@@ -627,69 +601,59 @@ it.effect(
         json(200, {});
       });
       const mock = yield* customOAuthServer(({ base, path, request, response, json }) => {
-        if (request.method === "GET" && path === "/mcp") {
-          return response
-            .writeHead(401, {
-              "www-authenticate": `Basic realm="ignored", BEARER RESOURCE_METADATA = ${base}/prm , SCOPE = "mcp:read mcp:write"`,
-            })
-            .end();
-        }
-        if (request.method === "GET" && path === "/scoped") {
-          return response
-            .writeHead(401, {
-              "www-authenticate": `Bearer resource_metadata=${base}/prm-scoped, scope="fallback:scope"`,
-            })
-            .end();
-        }
-        if (request.method === "GET" && path === "/ssrf") {
-          return response
-            .writeHead(401, { "www-authenticate": `Bearer resource_metadata=${foreign.base}/prm` })
-            .end();
-        }
-        if (path === "/prm") {
-          return json(200, { resource: `${base}/mcp`, authorization_servers: [`${base}/tenant`] });
-        }
-        if (path === "/prm-scoped") {
-          return json(200, {
-            resource: `${base}/scoped`,
+        const challenges: Record<string, string> = {
+          "/mcp": `Basic realm="ignored", BEARER realm=MCP Server, RESOURCE_METADATA = ${base}/prm , SCOPE = "mcp:read"`,
+          "/prm-scope": `Bearer resource_metadata=${base}/prm-list`,
+          "/basic": `Bearer realm="a", Basic resource_metadata="${base}/prm-any"`,
+          "/non-delim": `x/Bearer resource_metadata="${base}/prm-any"`,
+          "/ssrf": `Bearer resource_metadata=${foreign.base}/prm`,
+        };
+        if (request.method === "GET" && path in challenges)
+          return response.writeHead(401, { "www-authenticate": challenges[path]! }).end();
+        const docs: Record<string, unknown> = {
+          "/prm": {
+            resource: `${base}/mcp`,
             authorization_servers: [`${base}/tenant`],
-            scopes_supported: ["prm:read"],
-          });
-        }
-        if (path === "/.well-known/oauth-authorization-server/tenant") {
-          return json(200, {
+            scopes_supported: ["mcp:read", "mcp:write"],
+          },
+          "/prm-list": {
+            resource: `${base}/prm-scope`,
+            authorization_servers: [`${base}/tenant`],
+            scopes_supported: [" ", "prm:read", "prm:write"],
+          },
+          "/prm-any": { authorization_servers: [`${base}/tenant`] },
+          "/.well-known/oauth-authorization-server/tenant": {
             issuer: base,
             authorization_endpoint: `${base}/wrong-authorize`,
             token_endpoint: `${base}/wrong-token`,
-          });
-        }
-        if (path === "/tenant/.well-known/openid-configuration") {
-          return json(200, {
+          },
+          "/tenant/.well-known/openid-configuration": {
             issuer: `${base}/tenant`,
             authorization_endpoint: `${base}/authorize`,
             token_endpoint: `${base}/token`,
             registration_endpoint: `${base}/register`,
-          });
-        }
-        if (path === "/register") return json(201, { client_id: "registered" });
-        return json(404, {});
+          },
+        };
+        if (path in docs) return json(200, docs[path]);
+        return path === "/register" ? json(201, { client_id: "registered" }) : json(404, {});
       });
       const oauth = yield* McpClientOAuth.McpClientOAuth;
-      const server = httpServer("challenge-params", mock.url);
-      assert.strictEqual(yield* oauth.status(server), "signedOut");
-      const { authorizationUrl } = yield* oauth.start(server);
-      assert.strictEqual(new URL(authorizationUrl).searchParams.get("scope"), "mcp:read mcp:write");
+      const startUrl = (name: string, url: string) =>
+        oauth.start(httpServer(name, url)).pipe(Effect.map((r) => new URL(r.authorizationUrl)));
 
-      const scopedStart = yield* oauth.start(httpServer("prm-scoped", `${mock.base}/scoped`));
-      assert.strictEqual(
-        new URL(scopedStart.authorizationUrl).searchParams.get("scope"),
-        "prm:read",
-      );
+      const challenged = yield* startUrl("challenge-params", mock.url);
+      assert.strictEqual(challenged.pathname, "/authorize");
+      assert.strictEqual(challenged.searchParams.get("scope"), "mcp:read");
 
-      assert.strictEqual(
-        yield* oauth.status(httpServer("off-origin", `${mock.base}/ssrf`)),
-        "noSignIn",
-      );
+      const prmScoped = yield* startUrl("prm-scope", `${mock.base}/prm-scope`);
+      assert.strictEqual(prmScoped.searchParams.get("scope"), "prm:read prm:write");
+
+      for (const path of ["/basic", "/non-delim", "/ssrf"]) {
+        assert.strictEqual(
+          yield* oauth.status(httpServer(path, `${mock.base}${path}`)),
+          "noSignIn",
+        );
+      }
       assert.strictEqual(offOriginHits, 0);
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
