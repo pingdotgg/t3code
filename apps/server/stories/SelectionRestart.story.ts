@@ -81,12 +81,19 @@ describe("Spec: Selection Restart & Account Switches", () => {
     );
   });
 
-  const accountSwitchModes = ["active", "pooled", "active-pooled", "separate-home"] as const;
+  const accountSwitchModes = [
+    "active",
+    "pooled",
+    "active-pooled",
+    "separate-home",
+    "send-now",
+  ] as const;
 
   it.effect.each(accountSwitchModes)(
     "preserves native history only for compatible account switches (%s)",
     (mode) => {
       const active = mode === "active" || mode === "active-pooled";
+      const sendNow = mode === "send-now";
       const separateHome = mode === "separate-home";
       const pooled = mode === "pooled" || mode === "active-pooled";
       const capabilities = pooled
@@ -126,7 +133,15 @@ describe("Spec: Selection Restart & Account Switches", () => {
         Story.when(Thread.create(t1)),
         Story.when(Thread.send(t1, "first")),
         Story.turnStarts(t1, "first", { provider: primary }),
-        ...(active ? [] : [Story.emit(Provider.turnCompleted(t1))]),
+        ...(sendNow
+          ? [
+              Story.when(Thread.queue(t1, "second", { modelSelection: primarySelection })),
+              Story.when(Thread.stop(t1)),
+              Story.turnInterrupts(t1, { provider: primary }),
+            ]
+          : active
+            ? []
+            : [Story.emit(Provider.turnCompleted(t1))]),
         Story.projection(t1, (p) => {
           const current = p.providerThreads.find((pt) => pt.id === p.thread.activeProviderThreadId);
           assert.isDefined(current);
@@ -134,11 +149,15 @@ describe("Spec: Selection Restart & Account Switches", () => {
           originalSessionId = current.providerSessionId ?? "";
         }),
 
-        Story.when(
-          active
-            ? Thread.restart(t1, "second", { modelSelection: shadowSelection })
-            : Thread.send(t1, "second", { modelSelection: shadowSelection }),
-        ),
+        ...(sendNow
+          ? [Story.when(Thread.setModel(t1, shadowSelection)), Story.when(Thread.startQueued(t1))]
+          : [
+              Story.when(
+                active
+                  ? Thread.restart(t1, "second", { modelSelection: shadowSelection })
+                  : Thread.send(t1, "second", { modelSelection: shadowSelection }),
+              ),
+            ]),
         ...(active ? [Story.turnInterrupts(t1, { provider: primary })] : []),
         ...(pooled
           ? [
@@ -171,7 +190,10 @@ describe("Spec: Selection Restart & Account Switches", () => {
           : [
               // Compatible account home resumes the native thread directly with no handoff,
               // then round-trips back to the original instance just as cleanly.
-              Story.call(shadow.resumeThread, { threadId: t1 }),
+              Story.call(shadow.resumeThread, {
+                threadId: t1,
+                nativeThreadId: `native:codex_primary:${t1}`,
+              }),
               Story.succeed(shadow.resumeThread),
               Story.turnStarts(t1, "second", { provider: shadow }),
               Story.emit(Provider.turnCompleted(t1)),
@@ -180,7 +202,7 @@ describe("Spec: Selection Restart & Account Switches", () => {
                   (pt) => pt.id === p.thread.activeProviderThreadId,
                 );
                 assert.isDefined(target);
-                assert.equal(target.id, originalProviderThreadId);
+                if (!sendNow) assert.equal(target.id, originalProviderThreadId);
                 assert.equal(target.providerInstanceId, shadowId);
                 assert.notEqual(target.providerSessionId, originalSessionId);
                 assert.isEmpty(p.contextHandoffs);
@@ -194,7 +216,10 @@ describe("Spec: Selection Restart & Account Switches", () => {
                     Story.succeed(shadow.unloadThread),
                   ]
                 : []),
-              Story.call(primary.resumeThread, { threadId: t1 }),
+              Story.call(primary.resumeThread, {
+                threadId: t1,
+                nativeThreadId: `native:codex_primary:${t1}`,
+              }),
               Story.succeed(primary.resumeThread),
               Story.turnStarts(t1, "third", { provider: primary }),
               Story.emit(Provider.turnCompleted(t1)),
@@ -202,7 +227,7 @@ describe("Spec: Selection Restart & Account Switches", () => {
                 const returned = p.providerThreads.find(
                   (pt) => pt.id === p.thread.activeProviderThreadId,
                 );
-                assert.equal(returned?.id, originalProviderThreadId);
+                if (!sendNow) assert.equal(returned?.id, originalProviderThreadId);
                 assert.equal(returned?.providerInstanceId, primaryId);
                 assert.isEmpty(p.contextHandoffs);
               }),

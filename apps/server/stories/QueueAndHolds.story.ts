@@ -69,7 +69,11 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect.each(["the reset passes", "the user resumes"] as const)(
+  it.effect.each([
+    "the reset passes",
+    "the user resumes",
+    "the user sends on the current provider",
+  ] as const)(
     "holds a limited provider's queue through another provider's turn until %s",
     (release) => {
       const story = Story.make({
@@ -81,6 +85,8 @@ describe("Spec: Queue and Holds", () => {
         },
       });
       const t1 = Thread.ref(`limit-switch-${release}`);
+      const sendOnCurrent = release === "the user sends on the current provider";
+      const destination = sendOnCurrent ? story.providers.codex_alt : story.providers.codex;
       return story(
         Story.when(Thread.create(t1, { modelSelection: codexModel })),
         Story.when(Thread.send(t1, "limited")),
@@ -108,13 +114,15 @@ describe("Spec: Queue and Holds", () => {
 
         ...(release === "the reset passes"
           ? [Story.advance("61 minutes"), Story.resumeQueuedRuns()]
-          : [
-              Story.when(Thread.resumeQueue(t1)),
-              Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
-              Story.succeed(story.providers.codex_alt.unloadThread),
-            ]),
-        Story.call(story.providers.codex.startTurn, { threadId: t1, text: /queued-codex/ }),
-        Story.succeed(story.providers.codex.startTurn),
+          : sendOnCurrent
+            ? [Story.when(Thread.startQueued(t1))]
+            : [
+                Story.when(Thread.resumeQueue(t1)),
+                Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
+                Story.succeed(story.providers.codex_alt.unloadThread),
+              ]),
+        Story.call(destination.startTurn, { threadId: t1, text: /queued-codex/ }),
+        Story.succeed(destination.startTurn),
         Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["failed", "completed", "completed"]),
@@ -183,6 +191,160 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect(
+    "rejects Send now before releasing a goal control unsupported by the current provider",
+    () => {
+      const story = Story.make({
+        name: "queue-goal-provider",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" }, codex: { driver: "codex" } },
+      });
+      const t1 = Thread.ref("queued-goal");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "/goal pause", { modelSelection: codexModel })),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.startQueued(t1)),
+        Story.rejected("OrchestratorDispatchError", /Claude goals cannot be paused/),
+        Story.runs(t1, ["interrupted", "queued:held"]),
+        Story.projection(t1, (p) => assert.deepEqual(p.runs[1]?.modelSelection, codexModel)),
+      );
+    },
+  );
+
+  it.effect(
+    "Send now steers the active provider even when the message names another provider",
+    () => {
+      const story = Story.make({
+        name: "queue-steer-provider",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      });
+      const t1 = Thread.ref("queued-steer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "follow up", { modelSelection: claudeModel })),
+        Story.when(Thread.promoteQueued(t1)),
+        Story.call(story.providers.codex.steerTurn, { threadId: t1, text: "follow up" }),
+        Story.succeed(story.providers.codex.steerTurn),
+      );
+    },
+  );
+
+  it.effect.each(["elapsed", "unknown"] as const)(
+    "Send now on another provider handles a limited sibling with an %s reset",
+    (resetKind) => {
+      const story = Story.make({
+        name: `queue-limit-sibling-${resetKind}`,
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+      });
+      const t1 = Thread.ref(`limit-sibling-${resetKind}`);
+      const elapsed = resetKind === "elapsed";
+      return story(
+        Story.when(Thread.create(t1, { modelSelection: codexModel })),
+        Story.when(Thread.send(t1, "limited")),
+        Story.turnStarts(t1, "limited", { provider: story.providers.codex }),
+        Story.when(
+          Thread.queue(t1, "send-on-alt", { modelSelection: codexModel }),
+          Thread.queue(t1, "sibling-codex", { modelSelection: codexModel }),
+        ),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            ...(elapsed ? { resetInMs: 60 * 60_000 } : {}),
+          }),
+        ),
+        ...(elapsed ? [Story.advance("61 minutes")] : []),
+        Story.when(Thread.setModel(t1, altModel)),
+        Story.when(Thread.startQueued(t1, 0)),
+        ...(elapsed
+          ? []
+          : [
+              Story.call(story.providers.codex.unloadThread, { threadId: t1 }),
+              Story.succeed(story.providers.codex.unloadThread),
+            ]),
+        Story.call(story.providers.codex_alt.startTurn, { threadId: t1, text: /send-on-alt/ }),
+        Story.succeed(story.providers.codex_alt.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.emit(Provider.turnCompleted(t1)),
+        ...(elapsed
+          ? [
+              Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
+              Story.succeed(story.providers.codex_alt.unloadThread),
+              Story.call(story.providers.codex.startTurn, { threadId: t1, text: /sibling-codex/ }),
+              Story.succeed(story.providers.codex.startTurn),
+              Story.emit(Provider.turnRunning(t1)),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "completed", "completed"]),
+            ]
+          : [Story.runs(t1, ["failed", "completed", "queued:held"])]),
+      );
+    },
+  );
+
+  it.effect(
+    "promotes queued slash commands and compaction skips while Stop is in flight but rejects steers",
+    () => {
+      const story = Story.make({ name: "queue-promote-during-stop" });
+      const tSlash = Thread.ref("slash-during-stop");
+      const tCompact = Thread.ref("compact-during-stop");
+      return story(
+        Story.runningTurn(tSlash, "active"),
+        Story.when(Thread.queue(tSlash, "ordinary"), Thread.queue(tSlash, "/review changes")),
+        Story.when(Thread.stop(tSlash)),
+        Story.call(Provider.interruptTurn, { threadId: tSlash }),
+        Story.when(Thread.promoteQueued(tSlash, 0)),
+        Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
+        Story.when(Thread.promoteQueued(tSlash, 1)),
+        Story.projection(tSlash, (p) => {
+          const texts = p.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            )
+            .map((run) => p.messages.find((m) => m.id === run.userMessageId)?.text);
+          assert.deepEqual(texts, ["/review changes", "ordinary"]);
+        }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(tSlash)),
+        Story.turnStarts(tSlash, "/review changes"),
+        Story.emit(Provider.turnCompleted(tSlash)),
+        Story.runs(tSlash, ["interrupted", "queued:held", "completed"]),
+
+        Story.runningTurn(tCompact, "seed"),
+        Story.emit(Provider.turnCompleted(tCompact)),
+        Story.when(Thread.send(tCompact, "/compact")),
+        Story.call(Provider.compactThread, { threadId: tCompact }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(tCompact)),
+        Story.when(Thread.queue(tCompact, "first"), Thread.queue(tCompact, "second")),
+        Story.when(Thread.stop(tCompact)),
+        Story.call(Provider.interruptTurn, { threadId: tCompact }),
+        Story.when(Thread.promoteQueued(tCompact, 1)),
+        Story.projection(tCompact, (p) => {
+          const texts = p.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            )
+            .map((run) => p.messages.find((m) => m.id === run.userMessageId)?.text);
+          assert.deepEqual(texts, ["second", "first"]);
+        }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(tCompact)),
+        Story.turnStarts(tCompact, "second"),
+        Story.emit(Provider.turnCompleted(tCompact)),
+        Story.runs(tCompact, ["completed", "interrupted", "queued:held", "completed"]),
+      );
+    },
+  );
+
   const usageLimitReached = {
     message: "Usage limit reached",
     class: "usage_limit",
@@ -219,35 +381,39 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
-  it.effect("drains a prompt sent after Send now while a usage-limited turn rewinds", () => {
-    const story = Story.make({
-      name: "queue-limit-rewind-send-now",
-      defaultModel: codexModel,
-      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
-    });
-    const { codex, claude } = story.providers;
-    const t1 = Thread.ref("limit-rewind-send-now");
-    return story(
-      Story.runningTurn(t1, "limited"),
-      Story.when(Thread.queue(t1, "plain follow-up")),
-      Story.when(Thread.queue(t1, "claude follow-up", { modelSelection: claudeModel })),
-      Story.emit(Provider.turnFailed(t1, usageLimitReached)),
-      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
-      Story.call(codex.rollbackThread, { threadId: t1 }),
-      Story.when(Thread.startQueued(t1, 1)),
-      Story.when(Thread.send(t1, "fresh prompt")),
-      Story.succeed(codex.rollbackThread),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, "claude follow-up", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-      // Neither waits for a second send or Resume. A message that named no model follows the thread.
-      Story.turnStarts(t1, "plain follow-up", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "fresh prompt", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
-  });
+  it.effect(
+    "refuses Send now while a usage-limited turn rewinds, then drains the queue after a new prompt",
+    () => {
+      const story = Story.make({
+        name: "queue-limit-rewind-send-now",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      });
+      const { codex, claude } = story.providers;
+      const t1 = Thread.ref("limit-rewind-send-now");
+      return story(
+        Story.runningTurn(t1, "limited"),
+        Story.when(Thread.queue(t1, "plain follow-up")),
+        Story.when(Thread.queue(t1, "claude follow-up", { modelSelection: claudeModel })),
+        Story.emit(Provider.turnFailed(t1, usageLimitReached)),
+        Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: t1 }),
+        Story.when(Thread.startQueued(t1, 1)),
+        Story.rejected("OrchestratorDispatchError", /Continue the limited thread/),
+        Story.when(Thread.send(t1, "fresh prompt")),
+        Story.succeed(codex.rollbackThread),
+        Story.turnStarts(t1, "fresh prompt", { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "plain follow-up", { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        // Automatic delivery still honors the provider the message was queued for.
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /claude follow-up/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 
   it.effect.each([
     { outcome: "sends the queued message after the limit", name: "once" },
@@ -462,7 +628,7 @@ describe("Spec: Queue and Holds", () => {
   });
 
   it.effect.each(["disabled", "limited"] as const)(
-    "Send now keeps a %s provider's command held, so other held work still runs",
+    "Send now runs a held command queued for a %s provider on the current one",
     (reason) => {
       const story = Story.make({
         name: `send-now-held-${reason}`,
@@ -520,14 +686,14 @@ describe("Spec: Queue and Holds", () => {
         ),
         Story.turnStarts(t1, /tick/),
         Story.when(Thread.promoteQueued(t1, 1)),
-        Story.rejected(
-          "OrchestratorDispatchError",
-          reason === "disabled" ? /is disabled for this project/ : /Continue the limited thread/,
-        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.call(codex.compactThread, { threadId: t1 }),
+        Story.succeed(codex.compactThread),
+        Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "agent-issue"),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, [...earlier, "failed", "queued:held", "completed", "completed"]),
+        Story.runs(t1, [...earlier, "failed", "completed", "completed", "completed"]),
       );
     },
   );
