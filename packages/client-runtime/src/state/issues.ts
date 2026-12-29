@@ -471,6 +471,8 @@ export function createIssueEnvironmentAtoms<R, E>(
       if (input.tracker === "gitlab") registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
+  // Counts the manual refreshes a server answered, which an equal first page does not show.
+  const listRefreshes = Atom.family((_list: Atom.Atom<unknown>) => Atom.make(0));
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
@@ -486,8 +488,16 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(list({ environmentId, input }), (refresh) =>
-        request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const atom = list({ environmentId, input });
+      return yield* readOwing(atom, (refresh) =>
+        refresh
+          ? request(WS_METHODS.issuesList, { ...input, refresh }).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => registry.update(listRefreshes(atom), (count) => count + 1)),
+              ),
+            )
+          : request(WS_METHODS.issuesList, input),
       );
     }),
   });
@@ -506,6 +516,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
     }),
     list,
+    listRefreshes: (target: IssueListTarget) => listRefreshes(list(target)),
     refreshList(
       registry: AtomRegistry.AtomRegistry,
       target: IssueListTarget,
@@ -645,11 +656,13 @@ function refreshFailed<Target, A, E>(
  */
 export function createMergedIssueListAtoms<E>({
   list,
+  listRefreshes,
   refreshList,
 }: {
   readonly list: (
     target: IssueListTarget,
   ) => Atom.Atom<AsyncResult.AsyncResult<IssueListResult, E>>;
+  readonly listRefreshes: (target: IssueListTarget) => Atom.Atom<number>;
   readonly refreshList: (
     registry: AtomRegistry.AtomRegistry,
     target: IssueListTarget,
@@ -657,6 +670,30 @@ export function createMergedIssueListAtoms<E>({
   ) => void;
 }) {
   const empty = Atom.make(NO_ISSUE_LISTS).pipe(Atom.withLabel("issues:merged-list:empty"));
+  interface Answer {
+    readonly result: AsyncResult.AsyncResult<IssueListResult, E>;
+    readonly value: IssueListResult | null;
+    readonly shown: IssueListResult | null;
+    readonly refreshes: number;
+  }
+  // An equal answer keeps its identity, but the pages past it can still have changed. So a manual
+  // refresh that lands shows a new answer, and `holdIssuePages` rereads them.
+  const answerOf = Atom.family((key: string) => {
+    const target = JSON.parse(key) as IssueListTarget;
+    return Atom.make((get): Answer => {
+      const result = get(list(target));
+      const refreshes = get(listRefreshes(target));
+      const value = Option.getOrNull(AsyncResult.value(result));
+      const before = Option.getOrNull(get.self<Answer>());
+      if (before === null) return { result, value, shown: value, refreshes };
+      // The count moves just before the answer it belongs to is published.
+      if (result.waiting || result._tag !== "Success" || refreshes === before.refreshes) {
+        const shown = value === before.value ? before.shown : value;
+        return { result, value, shown, refreshes: before.refreshes };
+      }
+      return { result, value, shown: { ...result.value }, refreshes };
+    }).pipe(Atom.withLabel(`issues:list-answer:${key}`));
+  });
   const family = Atom.family((key: string) =>
     Atom.make((get): MergedIssueList => {
       const answers: Array<readonly [EnvironmentId, IssueListResult]> = [];
@@ -664,12 +701,11 @@ export function createMergedIssueListAtoms<E>({
       let isPending = false;
       let awaitingFirstAnswer = false;
       for (const target of JSON.parse(key) as ReadonlyArray<IssueListTarget>) {
-        const result = get(list(target));
+        const { result, shown } = get(answerOf(JSON.stringify(target)));
         isPending ||= result.waiting;
         awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
-        const value = Option.getOrNull(AsyncResult.value(result));
-        if (value !== null) answers.push([target.environmentId, value]);
+        if (shown !== null) answers.push([target.environmentId, shown]);
       }
       return { answers, failure, isPending, awaitingFirstAnswer };
     }).pipe(Atom.withLabel(`issues:merged-list:${key}`)),

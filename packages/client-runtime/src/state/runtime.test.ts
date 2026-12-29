@@ -41,6 +41,9 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { continueIssuePage, holdIssuePages } from "../issueList.ts";
+import { createIssueEnvironmentAtoms, createMergedIssueListAtoms } from "./issues.ts";
+import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -267,6 +270,64 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
     }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
     expect((yield* readEnvironmentQuery(registry, atom)).sources[0]!.diffHash).toBe("2");
   }),
+);
+
+it.effect(
+  "rereads loaded issue pages after a manual refresh answers with an equal first page",
+  () =>
+    Effect.gen(function* () {
+      const { environmentId } = QUERY_ENVIRONMENT;
+      let reads = 0;
+      const cursors = { "github.com acme/app": "page-2" };
+      const page = (nextCursors: Record<string, string>) => ({
+        viewers: {},
+        trackers: [],
+        entries: [],
+        errors: [],
+        nextCursors,
+      });
+      const rpcSession = {
+        client: {
+          [WS_METHODS.issuesList]: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return page({ ...cursors });
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const issues = createIssueEnvironmentAtoms(
+        harness.runtime as Atom.AtomRuntime<
+          EnvironmentRegistry.EnvironmentRegistry | PullRequestRefreshes
+        >,
+      );
+      const lists = createMergedIssueListAtoms(issues);
+      const target = { environmentId, input: { state: "open" as const } };
+      const list = lists.atom([target]);
+      const registry = yield* mountEnvironmentQuery(list);
+      const settled = readEnvironmentQuery(registry, issues.list(target));
+      yield* settled;
+      const first = holdIssuePages(registry.get(list).answers, new Map()).get(environmentId)!;
+      const pages = new Map([[environmentId, continueIssuePage(first, page({}), cursors)]]);
+      const rereading = () =>
+        holdIssuePages(registry.get(list).answers, pages).get(environmentId)!.rereading;
+
+      lists.refresh(registry, [target], "background");
+      yield* settled;
+      expect(reads).toBe(2);
+      expect(rereading()).toBeNull();
+
+      lists.refresh(registry, [target], "manual");
+      yield* settled;
+      expect(reads).toBe(3);
+      const refreshed = rereading();
+      expect(refreshed).toEqual(first.answer);
+
+      // Later polls keep the refreshed answer, so one refresh rereads once.
+      lists.refresh(registry, [target], "background");
+      yield* settled;
+      expect(rereading()).toBe(refreshed);
+    }),
 );
 
 it.effect("re-reads a file patch read while its preview revalidated to a new fingerprint", () =>

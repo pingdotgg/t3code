@@ -150,6 +150,7 @@ describe("createMergedIssueListAtoms", () => {
     };
     const listings = createMergedIssueListAtoms({
       list,
+      listRefreshes: () => Atom.make(0),
       refreshList: (registry, target) => registry.refresh(list(target)),
     });
     const registry = AtomRegistry.make();
@@ -176,6 +177,7 @@ describe("createMergedIssueListAtoms", () => {
     const results = { retried: Atom.make(initial()), other: Atom.make(initial()) };
     const listings = createMergedIssueListAtoms({
       list: (target) => (target.environmentId === "retried" ? results.retried : results.other),
+      listRefreshes: () => Atom.make(0),
       refreshList: () => {},
     });
     const registry = AtomRegistry.make();
