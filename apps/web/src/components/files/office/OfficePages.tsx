@@ -1,15 +1,38 @@
 /* oxlint-disable react/no-array-index-key -- A page keeps its ordinal throughout incremental layout. */
 import { useGT } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
+
+export const ownerDevicePixelRatio = (view: Window) =>
+  view.closed ? 1 : view.devicePixelRatio || 1;
+
+export function subscribeDevicePixelRatio(view: Window, onChange: () => void): () => void {
+  let query: MediaQueryList | undefined;
+  const watch = () => {
+    query?.removeEventListener("change", handle);
+    query =
+      !view.closed && typeof view.matchMedia === "function"
+        ? view.matchMedia(`(resolution: ${ownerDevicePixelRatio(view)}dppx)`)
+        : undefined;
+    query?.addEventListener("change", handle);
+  };
+  const handle = () => {
+    watch();
+    if (!view.closed) onChange();
+  };
+  watch();
+  return () => query?.removeEventListener("change", handle);
+}
 
 export type PageSize = {
   readonly width: number;
@@ -174,27 +197,27 @@ function OfficePage(props: {
   const { root, rasterScale, index, onError, page, paint, scale, register, kind, overlay, footer } =
     props;
   const gt = useGT();
+  const ownerWindow = useOwnerWindow();
   const row = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
-  const [ratio, setRatio] = useState(window.devicePixelRatio || 1);
+  const ratio = useSyncExternalStore(
+    (onStoreChange) => subscribeDevicePixelRatio(ownerWindow, onStoreChange),
+    () => ownerDevicePixelRatio(ownerWindow),
+    () => 1,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
   useEffect(() => {
-    if (!row.current) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => setNear(entry?.isIntersecting ?? false),
-      { root: root.current, rootMargin: "100% 0px" },
-    );
+    const view = row.current?.ownerDocument.defaultView ?? ownerWindow;
+    if (!row.current || view.closed) return;
+    const Observer = (view as typeof window).IntersectionObserver ?? IntersectionObserver;
+    const observer = new Observer(([entry]) => setNear(entry?.isIntersecting ?? false), {
+      root: root.current,
+      rootMargin: "100% 0px",
+    });
     observer.observe(row.current);
     return () => observer.disconnect();
-  }, [root]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to display density changes so canvas rasters match the current screen.
-  useEffect(() => {
-    const query = matchMedia(`(resolution: ${ratio}dppx)`);
-    const change = () => setRatio(window.devicePixelRatio || 1);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, [ratio]);
+  }, [ownerWindow, root]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the visible page canvas at the current raster scale and cancel obsolete paint requests.
   useEffect(() => {
     const target = canvas.current;

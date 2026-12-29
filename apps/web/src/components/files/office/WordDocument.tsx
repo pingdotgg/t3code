@@ -4,7 +4,7 @@ import { useMessages, msg, plural, part } from "gt-react";
 import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
 
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
-import { OfficePages, type PaintPage } from "./OfficePages";
+import { OfficePages, ownerDevicePixelRatio, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
 import {
@@ -16,6 +16,7 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
 type Opened = {
   pages: readonly WordPageSize[];
@@ -30,6 +31,8 @@ export default function WordDocument(props: {
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
+  const ownerWindow = useOwnerWindow();
+  const readOwnerWindow = useEffectEvent(() => ownerWindow);
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
@@ -66,7 +69,7 @@ export default function WordDocument(props: {
     ): Promise<void> => {
       const painted = await engine.call(
         "paint",
-        { index, scale, ratio: window.devicePixelRatio || 1 },
+        { index, scale, ratio: ownerDevicePixelRatio(readOwnerWindow()) },
         { key: `paint:${index}`, signal },
       );
       void engine
@@ -113,7 +116,9 @@ export default function WordDocument(props: {
         );
         bookmarks.laidOut = !first.loading;
         if (!first.loading) return;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const raf = (cb: FrameRequestCallback) =>
+          (readOwnerWindow().closed ? window : readOwnerWindow()).requestAnimationFrame(cb);
+        await new Promise((resolve) => raf(() => raf(resolve)));
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
@@ -150,7 +155,7 @@ export default function WordDocument(props: {
   if (!opened) return <FileSurfaceLoading />;
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
-      window.open(link.url, "_blank", "noopener,noreferrer");
+      ownerWindow.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
     const bookmarks = following.current;
