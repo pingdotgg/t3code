@@ -580,3 +580,15 @@ export function hasUnseenPermissionDenial(thread: {
   const endedAtMs = Date.parse(thread.latestRun?.completedAt ?? "");
   return !(Date.parse(thread.lastVisitedAt ?? "") >= endedAtMs);
 }
+
+/** A completed thread that is settled, or about to settle or archive itself, has nothing to announce. */
+export function closesQuietly(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "source"> & {
+    readonly lastVisitedAt?: string | null | undefined;
+  },
+): boolean {
+  const { settledOverride, closesAfterRun } = thread.source;
+  return (
+    (settledOverride === "settled" || closesAfterRun === true) && !hasUnseenPermissionDenial(thread)
+  );
+}

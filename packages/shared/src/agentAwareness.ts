@@ -132,6 +132,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunPermissionDenied"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
@@ -159,12 +160,13 @@ export function projectThreadAwarenessV2(
   }
   // A side chat only announces its result; its waits reach the user through its parent.
   if (sideChat && phase !== "completed" && phase !== "failed") return null;
-  // A stopped run, a scheduled check that said nothing, or a thread closing itself after the run has no result to announce.
+  // A stopped run, a scheduled check that said nothing, or a thread closing itself has no result
+  // to announce. A run that ended on blocked tool calls still asks for the user.
   if (
     phase === "completed" &&
     (thread.latestRunStopRequested === true ||
       thread.latestRunQuiet === true ||
-      thread.closesAfterRun === true)
+      (thread.closesAfterRun === true && thread.latestRunPermissionDenied !== true))
   ) {
     return null;
   }

@@ -50,7 +50,10 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
-import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  closesQuietly,
+  hasUnseenPermissionDenial,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -498,8 +501,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          ((state.raw.settledOverride === "settled" || state.raw.closesAfterRun === true) &&
-            !hasUnseenPermissionDenial(state.thread)) ||
+          closesQuietly(state.thread) ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });

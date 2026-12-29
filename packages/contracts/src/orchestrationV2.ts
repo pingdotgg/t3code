@@ -2891,7 +2891,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Set only while some run blocks a user-started move, a queued one held after Stop included. */
   handoffBlocked: Schema.optional(Schema.Literal(true)),
-  /** Set while the server is waiting for the current run to finish so it can settle or archive the thread. */
+  /** Set on a completed thread that its own agent asked to settle or archive, until the server does. */
   closesAfterRun: Schema.optional(Schema.Literal(true)),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),

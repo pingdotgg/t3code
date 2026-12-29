@@ -26,8 +26,8 @@ export interface BackgroundThreadSnapshot {
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
   readonly snoozed: boolean;
-  /** A thread that is settling or closing itself stays quiet on completion without hiding failures. */
-  readonly quietCompletion?: boolean;
+  /** Silences only a completed run; failures and requests still speak. */
+  readonly quietCompletion: boolean;
 }
 
 /** The request and its id come from the same source, so a subagent's request never takes the parent's id. */
@@ -121,7 +121,7 @@ export function nextBackgroundThreadAnnouncement(
       outcome !== null &&
       thread.runId !== before.settledRunId &&
       !anotherRunWorking &&
-      !(thread.runStatus === "completed" && thread.quietCompletion === true)
+      !(thread.runStatus === "completed" && thread.quietCompletion)
     ) {
       announcements.push(resolve(msg`${{ status: outcome }}: ${{ title: thread.title }}`));
     }

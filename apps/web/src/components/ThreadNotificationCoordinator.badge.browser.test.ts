@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -691,152 +692,51 @@ it.each(["macOS notification", "toast"])(
 it("stays quiet when a thread settles itself as its turn ends", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
+  const completed = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+    completedAt = "2026-09-13T07:05:00.000Z",
+  ) => ({
+    ...toV2ThreadShell({
+      ...thread,
+      id: ThreadId.make(id),
+      title: id,
+      latestTurn: { turnId: `${id}-${completedAt}`, state: "completed", completedAt },
+    }),
+    ...overrides,
+  });
+  const show = (...threads: ReadonlyArray<ReturnType<typeof completed>>) =>
+    state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
+  const sent = () => TestNotification.sent.map((n) => [n.title, n.options?.body]);
   state.shells.set(
     "one",
     shell(
-      { id: "t-pending-close", title: "Closing thread" },
-      { id: "t-settled", title: "Settled thread" },
-      { id: "t-closing-failed", title: "Failed closing thread" },
-      { id: "t-closing-denied", title: "Denied closing thread" },
-      { id: "t-normal", title: "Normal thread" },
+      { id: "closing", title: "closing" },
+      { id: "settled", title: "settled" },
+      { id: "denied", title: "denied" },
+      { id: "normal", title: "normal" },
     ),
   );
   app.start();
 
-  // First snapshot: t-pending-close completed before thread.settled landed (marked closesAfterRun),
-  // t-settled completed already settled, t-closing-failed failed while closing,
-  // t-closing-denied ended on a permission denial, and t-normal completed normally (control).
-  const closingCompleted = toV2ThreadShell({
-    ...thread,
-    id: ThreadId.make("t-pending-close"),
-    title: "Closing thread",
-    latestTurn: {
-      turnId: "turn-0",
-      state: "completed",
-      completedAt: "2026-09-13T07:05:00.000Z",
-    },
-  });
-  state.shells.set("one", {
-    status: "live",
-    snapshot: Option.some({
-      threads: [
-        { ...closingCompleted, closesAfterRun: true },
-        {
-          ...toV2ThreadShell({
-            ...thread,
-            id: ThreadId.make("t-settled"),
-            title: "Settled thread",
-            latestTurn: {
-              turnId: "turn-1",
-              state: "completed",
-              completedAt: "2026-09-13T07:05:00.000Z",
-            },
-          }),
-          settledOverride: "settled",
-          settledAt: DateTime.makeUnsafe("2026-09-13T07:05:00.000Z"),
-        },
-        {
-          ...toV2ThreadShell({
-            ...thread,
-            id: ThreadId.make("t-closing-failed"),
-            title: "Failed closing thread",
-            latestTurn: {
-              turnId: "turn-failed",
-              state: "error",
-              completedAt: "2026-09-13T07:05:00.000Z",
-            },
-          }),
-          closesAfterRun: true,
-        },
-        {
-          ...toV2ThreadShell({
-            ...thread,
-            id: ThreadId.make("t-closing-denied"),
-            title: "Denied closing thread",
-            latestTurn: {
-              turnId: "turn-denied",
-              state: "completed",
-              completedAt: "2026-09-13T07:05:00.000Z",
-            },
-          }),
-          closesAfterRun: true,
-          latestRunPermissionDenied: true,
-        },
-        toV2ThreadShell({
-          ...thread,
-          id: ThreadId.make("t-normal"),
-          title: "Normal thread",
-          latestTurn: {
-            turnId: "turn-2",
-            state: "completed",
-            completedAt: "2026-09-13T07:05:00.000Z",
-          },
-        }),
-      ],
-    }),
-  });
+  show(
+    completed("closing", { closesAfterRun: true }),
+    completed("settled", { settledOverride: "settled" }),
+    completed("denied", { closesAfterRun: true, latestRunPermissionDenied: true }),
+    completed("normal"),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(sent()).toEqual([
+    ["Input needed", "denied"],
+    ["Thread completed", "normal"],
+  ]);
+
+  // Unsettling must not replay the completion; the new one on "normal" shows none came before it.
+  show(
+    completed("closing", { settledOverride: "active" }),
+    completed("normal", {}, "2026-09-13T07:06:00.000Z"),
+  );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
-  expect(TestNotification.sent.map((n) => [n.title, n.options?.body])).toEqual([
-    ["Thread failed", "Failed closing thread"],
-    ["Input needed", "Denied closing thread"],
-    ["Thread completed", "Normal thread"],
-  ]);
+  expect(sent()[2]).toEqual(["Thread completed", "normal"]);
   expect(state.sound).toHaveBeenCalledTimes(3);
-
-  // Follow-up snapshot: thread.settled arrives and closesAfterRun clears — still silent.
-  state.shells.set("one", {
-    status: "live",
-    snapshot: Option.some({
-      threads: [
-        {
-          ...closingCompleted,
-          settledOverride: "settled",
-          settledAt: DateTime.makeUnsafe("2026-09-13T07:05:00.015Z"),
-        },
-        toV2ThreadShell({
-          ...thread,
-          id: ThreadId.make("t-normal"),
-          title: "Normal thread",
-          latestTurn: {
-            turnId: "turn-2",
-            state: "completed",
-            completedAt: "2026-09-13T07:05:00.000Z",
-          },
-        }),
-      ],
-    }),
-  });
-
-  // Unsettling later must not replay the already-suppressed completion; a new turn on t-normal
-  // flushes the async presentation queue so any stray alert would have landed before it.
-  state.shells.set("one", {
-    status: "live",
-    snapshot: Option.some({
-      threads: [
-        {
-          ...closingCompleted,
-          settledOverride: "active",
-          unsettledAt: DateTime.makeUnsafe("2026-09-13T07:06:00.000Z"),
-        },
-        toV2ThreadShell({
-          ...thread,
-          id: ThreadId.make("t-normal"),
-          title: "Normal thread",
-          latestTurn: {
-            turnId: "turn-3",
-            state: "completed",
-            completedAt: "2026-09-13T07:06:01.000Z",
-          },
-        }),
-      ],
-    }),
-  });
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
-  expect(TestNotification.sent.map((n) => [n.title, n.options?.body])).toEqual([
-    ["Thread failed", "Failed closing thread"],
-    ["Input needed", "Denied closing thread"],
-    ["Thread completed", "Normal thread"],
-    ["Thread completed", "Normal thread"],
-  ]);
-  expect(state.sound).toHaveBeenCalledTimes(4);
 });

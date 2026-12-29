@@ -27,6 +27,7 @@ describe("projectThreadAwarenessV2", () => {
         | "activityRunStatus"
         | "closesAfterRun"
         | "latestRunBackgroundWake"
+        | "latestRunPermissionDenied"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -289,20 +290,15 @@ describe("projectThreadAwarenessV2", () => {
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
   });
 
-  it("suppresses completion awareness while a thread is closing after its run, but still reports failure", () => {
-    expect(
+  it("announces a thread closing itself only when its run failed or was blocked", () => {
+    const phaseOf = (overrides: Parameters<typeof v2Thread>[0]) =>
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({ status: "completed", closesAfterRun: true }),
-      }),
-    ).toBeNull();
-    expect(
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({ status: "failed", closesAfterRun: true }),
-      }),
-    ).toMatchObject({ phase: "failed" });
+        thread: v2Thread({ closesAfterRun: true, ...overrides }),
+      })?.phase;
+    expect(phaseOf({ status: "completed" })).toBeUndefined();
+    expect(phaseOf({ status: "completed", latestRunPermissionDenied: true })).toBe("completed");
+    expect(phaseOf({ status: "failed" })).toBe("failed");
   });
 });
