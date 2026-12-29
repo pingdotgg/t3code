@@ -840,7 +840,18 @@ it.effect("keeps one conversation working across accounts without a user", () =>
         { continuationKeys: { [a]: "shared", [b]: "shared", [c]: "shared" } },
       ),
     });
+    let switchesToC = 0;
     const layerTest = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+        ...threads,
+        // The first switch to C fails for a moment.
+        dispatch: (command) =>
+          command.type === "message.dispatch" &&
+          command.modelSelection?.instanceId === c &&
+          switchesToC++ === 0
+            ? Effect.die("database is locked")
+            : threads.dispatch(command),
+      })),
       Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
         ...registry,
         getProviders: Effect.sync(() => [a, b, c].map(account)),

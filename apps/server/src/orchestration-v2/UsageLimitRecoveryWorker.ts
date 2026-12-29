@@ -364,20 +364,24 @@ const makeSweep = Effect.gen(function* () {
           .getThreadProjection(threadId)
           .pipe(Effect.orElseSucceed(() => null));
         const failedAt = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
+        const retryable = nowMs - failedAt < ACCOUNT_SWITCH_WINDOW_MS;
         // The read can fail for a moment, or for good when the thread is gone.
-        if (projection === null && nowMs - failedAt < ACCOUNT_SWITCH_WINDOW_MS) {
+        if (projection === null && retryable) {
           acted = true;
           continue;
         }
-        failedSwitches.delete(threadId);
-        if (projection === null) continue;
-        const command = failedSwitchCommand(projection, run.id, {
-          providers,
-          settings: preferences,
-          nowMs,
-          excludedInstances,
-        });
-        if (command === null) continue;
+        const command =
+          projection &&
+          failedSwitchCommand(projection, run.id, {
+            providers,
+            settings: preferences,
+            nowMs,
+            excludedInstances,
+          });
+        if (command === null) {
+          failedSwitches.delete(threadId);
+          continue;
+        }
         acted = true;
         limited.set(run.modelSelection.instanceId, {
           until: nowMs + UNUSABLE_ACCOUNT_MS,
@@ -385,7 +389,11 @@ const makeSweep = Effect.gen(function* () {
         });
         excludedInstances.add(run.modelSelection.instanceId);
         excludedInstances.add(command.modelSelection.instanceId);
-        yield* switchAccount(command, run.modelSelection, nowMs);
+        const switched = yield* switchAccount(command, run.modelSelection, nowMs);
+        // Nothing else finds this failure again, so a dispatch that failed stays for the next sweep.
+        if (!switched && retryable) assigned.delete(command.modelSelection.instanceId);
+        // Meanwhile the new run can have failed too.
+        else if (failedSwitches.get(threadId) === run) failedSwitches.delete(threadId);
       }
       for (const thread of candidates) {
         const switchCommand = switchAccounts

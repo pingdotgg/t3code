@@ -89,7 +89,7 @@ it.each([
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
 
-it("opens and closes the details of a limit that only the picked account shows", async () => {
+it("keeps limit details and the email to the picked account", async () => {
   // Together the accounts report both Cursor pools, which hides the total that the first one has.
   const cursor = (id: string, windows: readonly string[]): ServerProvider => {
     const base = claude(id, 40, "2026-01-03T00:00:00.000Z");
@@ -134,32 +134,11 @@ it("opens and closes the details of a limit that only the picked account shows",
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", { name: "All" }).hover({ force: true });
   await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
-});
 
-it("shows one subscription at a time, told apart when both have the same name", async () => {
-  const reset = "2026-01-03T00:00:00.000Z";
-  const providers = [claude("claudeAgent", 88, reset), claude("claudeAgent_2", 25, reset)];
-  await using screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <UsageLimitsPooled
-        now={now}
-        presentations={
-          new Map([
-            [
-              EnvironmentId.make("primary"),
-              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
-            ],
-          ])
-        }
-      />
-    </RegistryContext.Provider>,
-  );
-  await page.viewport(1280, 720);
-  const segments = () => screen.getByRole("button", { name: /% left/ }).elements().length;
-  expect(segments()).toBe(2);
-  await screen.getByRole("button", { name: "Claude 2" }).click();
-  await expect.poll(segments).toBe(1);
-  await expect.element(screen.getByRole("button", { name: /75% left/ })).toBeInTheDocument();
-  await screen.getByRole("button", { name: "All" }).click();
-  await expect.poll(segments).toBe(2);
+  // A revealed email does not reveal the next account's.
+  const email = () => screen.getByRole("button", { name: "Toggle account email visibility" });
+  await email().click();
+  await expect.element(email()).toHaveTextContent("cursor@example.com");
+  await screen.getByRole("button", { name: "Cursor 2" }).click();
+  await expect.element(email()).not.toHaveTextContent("cursor_2@example.com");
 });

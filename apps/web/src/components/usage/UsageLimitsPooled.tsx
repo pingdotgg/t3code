@@ -858,7 +858,9 @@ function AccountPicker({
             variant="ghost"
             className="w-auto min-w-0"
           >
-            <SelectValue>{options.find((option) => option.key === value)?.name}</SelectValue>
+            <SelectValue dir="auto">
+              {options.find((option) => option.key === value)?.name}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {options.map((option) => (
@@ -910,6 +912,7 @@ function PoolSection({
             {account.plan ? <span className="shrink-0">{account.plan}</span> : null}
             {account.email ? (
               <RedactedSensitiveText
+                key={account.key}
                 value={account.email}
                 ariaLabel={gt`Toggle account email visibility`}
                 revealTooltip={gt`Click to reveal email`}
