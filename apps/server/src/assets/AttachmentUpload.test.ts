@@ -91,6 +91,7 @@ describe("AttachmentUpload", () => {
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.docx`);
+        expect((yield* fileSystem.stat(filePath)).mode & 0o222).toBe(0);
         const sidecar = extractedTextPath(filePath);
         expect(yield* fileSystem.readFileString(sidecar)).toContain("Violet crates: 19");
         const replacement = docxFixture(docxParagraph("Violet crates: 28"));
@@ -113,6 +114,7 @@ describe("AttachmentUpload", () => {
           ],
         });
         expect(claimed.claimedPaths).toHaveLength(2);
+        expect((yield* fileSystem.stat(claimed.claimedPaths[0]!)).mode & 0o222).toBe(0);
         expect(yield* fileSystem.readFileString(claimed.claimedPaths[1]!)).toContain(
           "Violet crates: 19",
         );

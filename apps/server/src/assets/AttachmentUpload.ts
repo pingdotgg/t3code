@@ -268,6 +268,8 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       } satisfies StoreAttachmentUploadResult;
     }
     // Publishing without replacement keeps an upload and its cached text immutable.
+    // Read-only on disk too, so a command run against other files cannot overwrite it.
+    yield* fileSystem.chmod(partPath, 0o444);
     const published = yield* fileSystem.link(partPath, finalPath).pipe(
       Effect.as(true),
       Effect.catch((error) => {
