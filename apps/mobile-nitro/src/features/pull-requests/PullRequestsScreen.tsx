@@ -15,6 +15,7 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
+import { orderByEnvironmentId } from "@t3tools/client-runtime/state/presentation";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -236,9 +237,10 @@ export function PullRequestsScreen() {
   const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
   const targets = useMemo(
     () =>
-      serving
-        .map((environment) => ({ environmentId: environment.environmentId, input }))
-        .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId)),
+      orderByEnvironmentId(serving).map((environment) => ({
+        environmentId: environment.environmentId,
+        input,
+      })),
     [input, serving],
   );
   const list = usePullRequestList(targets, environments);
@@ -312,7 +314,7 @@ export function PullRequestsScreen() {
       navigation.push("PullRequestFilterSearch", {
         kind,
         environmentId,
-        environmentIds: serving.map((environment) => environment.environmentId),
+        environmentIds: targets.map((target) => target.environmentId),
         suggestions: shownFacets[kind],
         labelColors: shownFacets.labelColors,
       }),

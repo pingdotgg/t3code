@@ -68,6 +68,16 @@ export function orderPinnedEnvironmentsFirst<T>(
   return [...pinned, ...rest];
 }
 
+/**
+ * Orders query targets independently of how environments are shown. Lists key their loaded pages
+ * by their targets, so pinning an environment must not reorder them.
+ */
+export function orderByEnvironmentId<T extends { readonly environmentId: EnvironmentId }>(
+  items: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  return [...items].sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+}
+
 function orderedCatalogEntries(
   entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
 ): ReadonlyArray<readonly [EnvironmentId, ConnectionCatalogEntry]> {

@@ -13,6 +13,7 @@ import {
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
+import { orderByEnvironmentId } from "@t3tools/client-runtime/state/presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -173,9 +174,10 @@ export function IssuesScreen(
     project === null
       ? connected
       : connected.filter((environment) => environment.environmentId === project.environmentId);
-  const targets = scopedConnected
-    .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
-    .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+  const targets = orderByEnvironmentId(scopedConnected).map((environment) => ({
+    environmentId: environment.environmentId,
+    input: listInput,
+  }));
   const list = useIssueList(targets);
   const reconnecting =
     useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;

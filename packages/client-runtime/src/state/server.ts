@@ -1496,7 +1496,7 @@ export function createServerEnvironmentAtoms<R, E>(
     return (get: Atom.AtomContext) => Option.getOrUndefined(AsyncResult.value(get(live)));
   };
   // Keyed by a JSON array of environment ids, like the compaction notice, to read them as one.
-  const workflowsLiveAcross = Atom.family((environmentIdsKey: string) => {
+  const workflowsLiveAcrossFamily = Atom.family((environmentIdsKey: string) => {
     const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
       environmentId,
       atom: workflowsLive({ environmentId, input: {} }),
@@ -1505,6 +1505,9 @@ export function createServerEnvironmentAtoms<R, E>(
       sources.map(({ environmentId, atom }) => ({ environmentId, result: get(atom) })),
     ).pipe(Atom.withLabel(`environment-data:server:workflows:live-across:${environmentIdsKey}`));
   });
+  /** In environment ID order, so a list that shows them in another order looks them up by ID. */
+  const workflowsLiveAcross = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    workflowsLiveAcrossFamily(JSON.stringify([...environmentIds].sort()));
   // One change of a run or file at a time per target, so a double click does not act twice.
   const workflowRunConcurrency = {
     mode: "singleFlight" as const,

@@ -14,6 +14,7 @@ import {
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
+import { orderByEnvironmentId } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -312,10 +313,8 @@ export function IssuesScreen() {
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
   };
-  const capable = environments
-    .filter((environment) => environment.issues)
-    .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
-  const targets = capable
+  const capable = environments.filter((environment) => environment.issues);
+  const targets = orderByEnvironmentId(capable)
     .filter(
       (environment) =>
         environment.connected &&

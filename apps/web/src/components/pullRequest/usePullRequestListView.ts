@@ -12,6 +12,7 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
+import { orderByEnvironmentId } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestInvolvement,
@@ -75,14 +76,14 @@ export function usePullRequestScope(
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
-  const capableEnvironments = environments
-    .filter((environment) => environment.serverConfig !== null)
-    .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
+  const capableEnvironments = environments.filter(
+    (environment) => environment.serverConfig !== null,
+  );
   const scopedEnvironmentId =
     capableEnvironments.find((environment) => environment.environmentId === search.environmentId)
       ?.environmentId ?? null;
   const knownEnvironmentIds = new Set(environments.map((environment) => environment.environmentId));
-  const environmentIds = capableEnvironments
+  const environmentIds = orderByEnvironmentId(capableEnvironments)
     .filter(
       (environment) =>
         scopedEnvironmentId === null || environment.environmentId === scopedEnvironmentId,

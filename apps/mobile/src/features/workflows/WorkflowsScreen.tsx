@@ -230,7 +230,7 @@ export function WorkflowsScreen() {
   const m = useMessages();
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(
-      JSON.stringify(environments.map((environment) => environment.environmentId)),
+      environments.map((environment) => environment.environmentId),
     ),
   );
   const preferences = useAtomValue(mobilePreferencesAtom);

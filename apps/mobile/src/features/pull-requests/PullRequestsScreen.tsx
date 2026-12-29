@@ -6,6 +6,7 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
+import { orderByEnvironmentId } from "@t3tools/client-runtime/state/presentation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -159,7 +160,7 @@ export function PullRequestsScreen(
   );
   const targets = useMemo(
     () =>
-      environments
+      orderByEnvironmentId(environments)
         .filter(
           (environment) =>
             configs.get(environment.environmentId) !== undefined &&
@@ -167,7 +168,6 @@ export function PullRequestsScreen(
             (!controls.projectEnvironmentId ||
               environment.environmentId === controls.projectEnvironmentId),
         )
-        .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
         .map((environment) => ({
           environmentId: environment.environmentId,
           input: pullRequestListInput(controls, query),
