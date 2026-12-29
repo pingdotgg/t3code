@@ -1270,18 +1270,19 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       yield* git(["add", "locked.txt"]);
       yield* git(["commit", "-m", "locked"]);
       yield* fileSystem.writeFileString(path.join(cwd, "locked.txt"), "changed\n");
+      const secret = "drafts/quote'\nfile";
       yield* fileSystem.makeDirectory(path.join(cwd, "drafts"));
-      yield* fileSystem.writeFileString(path.join(cwd, "drafts/secret.txt"), "untracked\n");
+      yield* fileSystem.writeFileString(path.join(cwd, secret), "untracked\n");
       yield* fileSystem.writeFileString(path.join(cwd, "untracked.txt"), "new\n");
       yield* Effect.acquireRelease(
         Effect.all([
           fileSystem.chmod(path.join(cwd, "locked.txt"), 0),
-          fileSystem.chmod(path.join(cwd, "drafts/secret.txt"), 0),
+          fileSystem.chmod(path.join(cwd, secret), 0),
         ]),
         () =>
           Effect.all([
             fileSystem.chmod(path.join(cwd, "locked.txt"), 0o644),
-            fileSystem.chmod(path.join(cwd, "drafts/secret.txt"), 0o644),
+            fileSystem.chmod(path.join(cwd, secret), 0o644),
           ]).pipe(Effect.orDie),
       );
 
@@ -1293,13 +1294,10 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         (yield* git(["show", `${checkpointRef}:locked.txt`])).stdout,
         "committed\n",
       );
-      assert.strictEqual(
-        (yield* git(["ls-tree", checkpointRef, "--", "drafts/secret.txt"])).stdout,
-        "",
-      );
+      assert.strictEqual((yield* git(["ls-tree", checkpointRef, "--", secret])).stdout, "");
 
       yield* fileSystem.chmod(path.join(cwd, "locked.txt"), 0o644);
-      yield* fileSystem.chmod(path.join(cwd, "drafts/secret.txt"), 0o644);
+      yield* fileSystem.chmod(path.join(cwd, secret), 0o644);
       const currentCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/current");
       for (const targeted of [true, false]) {
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "turn\n");
@@ -1316,7 +1314,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         assert.strictEqual(yield* read("file.txt"), "unstaged\n");
         assert.isFalse(yield* fileSystem.exists(path.join(cwd, "drafts/turn.txt")));
         assert.strictEqual(yield* read("locked.txt"), "changed\n");
-        assert.strictEqual(yield* read("drafts/secret.txt"), "untracked\n");
+        assert.strictEqual(yield* read(secret), "untracked\n");
       }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
@@ -2614,6 +2612,18 @@ it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusio
       assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/s space")), "original\n");
       assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/normal")), "original\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "out")));
+    }
+
+    if (HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0) {
+      const locked = path.join(captureCwd, "skipped");
+      yield* git(["update-index", "--skip-worktree", "in/skipped"]);
+      yield* fs.writeFileString(locked, "keep my edit\n");
+      yield* fs.chmod(locked, 0);
+      yield* driver.checkpoints
+        .captureCheckpoint({ cwd: captureCwd, checkpointRef })
+        .pipe(Effect.ensuring(fs.chmod(locked, 0o644).pipe(Effect.orDie)));
+      yield* driver.checkpoints.restoreCheckpoint({ cwd: captureCwd, checkpointRef });
+      assert.strictEqual(yield* fs.readFileString(locked), "keep my edit\n");
     }
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

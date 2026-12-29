@@ -2686,6 +2686,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
         let captureIncomplete = false;
         let skipped: string[] = [];
+        let stagingErrors = "";
         const addFiles = (exclusions: ReadonlyArray<string>, ignoreErrors: boolean) =>
           gitCommand(
             vcsProcess,
@@ -2718,14 +2719,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
               classifyFailure: (stderr) => {
                 if (isNulFileFailure(stderr, hostPlatform)) nulFileFolders.add(input.cwd);
-                // Git reports failed paths from the repo root. A later ls-files --modified also
-                // sees saves to files that were successfully staged.
-                if (ignoreErrors) {
-                  skipped = Array.from(
-                    stderr.matchAll(/^error: unable to index file '([\s\S]+?)'$/gm),
-                    ([, entry = ""]) => quoteGitPatchPath(entry.slice(prefix.length)),
-                  );
-                }
+                if (ignoreErrors) stagingErrors = stderr;
                 return null;
               },
             },
@@ -2762,15 +2756,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 );
               }),
             ),
-            // With --ignore-errors, exit 1 only reports the files it skipped.
-            Effect.catchIf(
-              (error) =>
-                ignoreErrors &&
-                skipped.length > 0 &&
-                error._tag === "VcsProcessExitError" &&
-                error.exitCode === 1,
-              () => Effect.void,
-            ),
           );
         const headMoves = yield* Fiber.join(moves);
         const lastMove = headMoves.at(0);
@@ -2790,13 +2775,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }
                 captureIncomplete = true;
                 // Git cannot stage uncommitted embedded repos; scan for them only after staging fails.
-                const untracked = yield* execute({
+                const pending = yield* execute({
                   operation,
                   cwd: input.cwd,
                   args: [
                     ...longPaths,
                     "ls-files",
                     "--others",
+                    "--modified",
                     "--exclude-standard",
                     "-z",
                     "--",
@@ -2805,10 +2791,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   env: commitEnv,
                   maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
                 });
-                if (untracked.stdoutTruncated) return yield* error;
-                const candidates = splitNullSeparatedGitStdoutPaths(untracked).filter((entry) =>
-                  entry.endsWith("/"),
-                );
+                if (pending.stdoutTruncated || pending.stdoutInvalidUtf8) return yield* error;
+                const paths = splitNullSeparatedGitStdoutPaths(pending);
+                const candidates = paths.filter((entry) => entry.endsWith("/"));
                 if (candidates.length > CHECKPOINT_RECOVERY_MAX_CANDIDATES) return yield* error;
                 const nestedRepoEnv: NodeJS.ProcessEnv = {
                   ...hostEnv,
@@ -2832,7 +2817,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     exclusions.push(`:(exclude,literal)${entry}`);
                   }
                 }
-                return yield* stageFiles(exclusions, true);
+                yield* stageFiles(exclusions, true).pipe(
+                  Effect.catchIf(
+                    (cause) => cause._tag === "VcsProcessExitError" && cause.exitCode === 1,
+                    (cause) => {
+                      // Git prints raw names, including quotes and newlines. Match whole paths
+                      // from ls-files -z and refuse an ambiguous or incomplete list.
+                      const marker = "error: unable to index file '";
+                      const failures = stagingErrors
+                        .split("\n")
+                        .filter((line) => line.startsWith(marker));
+                      const lines = new Set(failures);
+                      skipped = paths
+                        .filter((entry) => {
+                          const line = marker + prefix + entry + "'";
+                          return line.includes("\n")
+                            ? stagingErrors.includes(line + "\n")
+                            : lines.has(line);
+                        })
+                        .map(quoteGitPatchPath);
+                      return skipped.length > 0 && skipped.length === failures.length
+                        ? Effect.void
+                        : Effect.fail(cause);
+                    },
+                  ),
+                );
               }).pipe(
                 Effect.timeoutOrElse({
                   duration: preparing
@@ -4404,9 +4413,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               maxOutputBytes: Buffer.byteLength(stdin),
               outputMode: "error",
             });
+            const prefix =
+              prepared?.prefix ?? (yield* resolveCaptureRepository(input.cwd, operation)).prefix;
             return rules.stdout
               .split("\0")
-              .filter((entry) => entry.length > 0 && !protectedPaths.has(entry));
+              .filter(
+                (entry) => entry.length > 0 && !protectedPaths.has(entry.slice(prefix.length)),
+              );
           }).pipe(
             // A Git without ls-files --sparse or check-rules keeps the plain restore's result.
             Effect.orElseSucceed((): string[] => []),
