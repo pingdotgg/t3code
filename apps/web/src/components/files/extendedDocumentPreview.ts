@@ -31,6 +31,7 @@ import {
   joinNotebookText,
   notebookAttachedImages,
   notebookImage,
+  notebookJsonText,
   notebookRecord as record,
 } from "@t3tools/client-runtime/notebook-images";
 import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
@@ -820,7 +821,12 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(trimmedPlain);
+    const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
+      trimmedPlain,
+    );
+    if (label?.[1] === "JSON") {
+      return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT) || plain;
+    }
     if (label) {
       // This source is optional; when oversized, keep the label instead of failing the preview.
       const mime = label[1] === "Markdown" ? "text/markdown" : "text/latex";
@@ -840,7 +846,10 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  if (text.trim()) return text;
+  if (output.output_type !== "error") {
+    return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT);
+  }
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
     .map((part) => terminalOutputPlainText(notebookText(part)))
@@ -968,6 +977,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     italic: false,
     underline: false,
     strike: false,
+    caps: false,
     script: null as "sup" | "sub" | null,
     uc: 1,
     font: 0,
@@ -1076,6 +1086,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.italic) span = `<em>${span}</em>`;
     if (state.underline) span = `<u>${span}</u>`;
     if (state.strike) span = `<s>${span}</s>`;
+    // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
+    if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1333,6 +1345,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (RTF_UNDERLINE_WORD.test(word!)) state.underline = arg !== 0;
       else if (word === "ulnone") state.underline = false;
       else if (word === "strike" || word === "striked") state.strike = arg !== 0;
+      else if (word === "caps") state.caps = arg !== 0;
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
@@ -1366,6 +1379,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           italic: false,
           underline: false,
           strike: false,
+          caps: false,
           script: null,
           font: defaultFont,
         };

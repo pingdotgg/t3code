@@ -337,8 +337,32 @@ const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
     Effect.orElseSucceed(() => undefined),
   );
 
-const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
+// Git finds a worktree by its .git entry and, before 2.38, any Git directory by its HEAD, here or in
+// a parent. Reading a link fails with NotFound only when there is no entry at all, so a dangling
+// symlink counts as one. Every other outcome leaves the answer to Git.
+const hasNoGitDirectory = Effect.fn("RepositoryIdentityResolver.hasNoGitDirectory")(
   function* (cwd: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let folder = yield* fileSystem.realPath(cwd);
+    while (true) {
+      for (const entry of [".git", "HEAD"]) {
+        const isMissing = yield* fileSystem.readLink(path.join(folder, entry)).pipe(
+          Effect.as(false),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+        );
+        if (!isMissing) return false;
+      }
+      const parent = path.dirname(folder);
+      if (parent === folder) return true;
+      folder = parent;
+    }
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
+  function* (cwd: string, hadNoRepository: boolean) {
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -351,6 +375,10 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       Effect.orElseSucceed(() => true),
     );
     if (!isFolder) return null;
+
+    // Starting Git in a plain folder can take seconds on macOS. Only a folder Git already found
+    // nothing in pays for this walk.
+    if (hadNoRepository && (yield* hasNoGitDirectory(cwd))) return null;
 
     // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
     const topLevelResult = yield* runGitProbe(processRunner, cwd, {
@@ -508,13 +536,26 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
       onFailure: () => Duration.zero,
     });
 
+  // Outlives the short TTL of a miss, so the next lookup knows Git found nothing here.
+  const foldersWithoutRepository = yield* Cache.make({
+    capacity: cacheCapacity,
+    lookup: (_cwd: string) => Effect.succeed(true),
+  });
   const repositoryRootCache = yield* Cache.makeWith<
     string,
     RepositoryIdentityCacheKey | null,
     RepositoryIdentityUnavailableError
   >(
     (cwd) =>
-      resolveRepositoryIdentityCacheKey(cwd).pipe(
+      Cache.has(foldersWithoutRepository, cwd).pipe(
+        Effect.flatMap((hadNoRepository) =>
+          resolveRepositoryIdentityCacheKey(cwd, hadNoRepository),
+        ),
+        Effect.tap((cacheKey) =>
+          cacheKey === null
+            ? Cache.set(foldersWithoutRepository, cwd, true)
+            : Cache.invalidate(foldersWithoutRepository, cwd),
+        ),
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
