@@ -455,6 +455,11 @@ describe("DesktopServerExposure", () => {
         yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
         commands.length = 0;
 
+        // A port that normalizes back to the saved one (0 -> 443) is not a
+        // move, so the live route must stay up.
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: true, port: 0 });
+        assert.deepEqual(commands, []);
+
         const change = yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
 
         assert.equal(change.state.tailscaleServeEnabled, false);

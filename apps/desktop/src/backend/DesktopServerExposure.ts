@@ -585,8 +585,10 @@ export const make = Effect.gen(function* () {
   // root handler could be another app's. The old backend is still running here and
   // its repair loop can republish the route before it dies, so the retired route is
   // also recorded for disableRetiredTailscaleServeRoutes at shutdown.
-  const disableOwnedTailscaleServeRoute = (previous: RuntimeState) =>
-    Effect.all(
+  const disableOwnedTailscaleServeRoute = Effect.fn(
+    "desktop.serverExposure.disableOwnedTailscaleServeRoute",
+  )(function* (previous: RuntimeState) {
+    yield* Effect.all(
       [
         readTailscaleServeRoutesTo({
           host:
@@ -628,6 +630,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
+  });
 
   const disableRetiredTailscaleServeRoutes = Ref.getAndSet(retiredServeRoutesRef, []).pipe(
     Effect.flatMap((retired) =>
@@ -661,7 +664,7 @@ export const make = Effect.gen(function* () {
       if (
         previous.tailscaleServeEnabled &&
         previous.port > 0 &&
-        (!input.enabled || (input.port !== undefined && input.port !== previous.tailscaleServePort))
+        (!input.enabled || result.settings.tailscaleServePort !== previous.tailscaleServePort)
       ) {
         yield* Ref.update(retiredServeRoutesRef, (retired) => [
           ...retired.filter((route) => route.tailscaleServePort !== previous.tailscaleServePort),
