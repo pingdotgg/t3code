@@ -126,6 +126,7 @@ import {
   type MessagesTimelineRow,
   type TimelineLatestRun,
   timelineEntryRunId,
+  TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
@@ -599,7 +600,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const list = listRef.current;
       if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
       list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey, releaseAtEnd: true });
+      // The list lets go of the row at the distance where follow re-arms, so the two agree.
+      list.anchorVisibleContent({
+        key: anchorKey,
+        releaseAtEnd: TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
+      });
     },
   );
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
@@ -1686,7 +1691,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
           const rowId = frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
           if (rowId && list) {
             list.cancelScroll();
-            list.anchorVisibleContent({ key: rowId, releaseAtEnd: true });
+            list.anchorVisibleContent({
+              key: rowId,
+              releaseAtEnd: TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
+            });
           }
         })
       : null;

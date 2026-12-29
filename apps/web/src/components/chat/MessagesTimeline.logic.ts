@@ -380,7 +380,7 @@ interface TimelineEndState {
 }
 
 // Streaming can briefly unset isAtEnd; re-arm near the content bottom.
-const TIMELINE_FOLLOW_REARM_THRESHOLD_PX = 40;
+export const TIMELINE_FOLLOW_REARM_THRESHOLD_PX = 40;
 
 export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boolean | undefined {
   if (!state) {

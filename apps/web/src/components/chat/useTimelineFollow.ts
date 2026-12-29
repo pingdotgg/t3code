@@ -80,6 +80,8 @@ function createVisitScrollState(
       readonly offset: number;
     } | null,
     anchorScrollRestoreFrame: null as number | null,
+    // Follow was released already away from the end, so no state change will show the pill.
+    scrollToEndOwed: false,
   };
 }
 type VisitScrollState = ReturnType<typeof createVisitScrollState>;
@@ -301,10 +303,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       scroll.anchorScrollRestoreFrame = null;
     }
     if (before.mode === "following") legendListRef.current?.cancelScroll();
-    // Released away from the end, no later scroll report changes the state to show the pill.
-    if (after !== before && after.mode === "released" && !after.atEnd) {
-      scroll.showScrollDebouncer.maybeExecute();
-    }
+    scroll.scrollToEndOwed = after !== before && after.mode === "released" && !after.atEnd;
   };
 
   // A run that starts while the live end is followed anchors its user message
@@ -588,7 +587,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     const { before, after } = followStore.dispatch(visit, {
       type: isAtEnd ? "reachedEnd" : "leftEnd",
     });
-    if (after === before) return;
+    if (after === before) {
+      if (!isAtEnd && scroll.scrollToEndOwed) {
+        scroll.scrollToEndOwed = false;
+        scroll.showScrollDebouncer.maybeExecute();
+      }
+      return;
+    }
+    scroll.scrollToEndOwed = false;
     if (after.mode === "following") {
       setTimelineAnchor(releaseChatTimelineAnchor);
       scroll.showScrollDebouncer.cancel();
