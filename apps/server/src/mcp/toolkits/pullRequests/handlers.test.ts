@@ -1091,6 +1091,42 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
+      Effect.gen(function* () {
+        const collapsed = `<details class="open" open-x="1"><summary>Log</summary>${"x".repeat(500)}</details>`;
+        const reports = ['<details class="files" open>', "<details OPEN>", "<details open/>"].map(
+          (tag) =>
+            `**NOT APPROVED**\n\n${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`,
+        );
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () =>
+              Effect.succeed({
+                ...activity,
+                comments: reports.map((body, index) => ({
+                  id: `status-${index}`,
+                  kind: "issue-comment" as const,
+                  author: { login: "prow", name: null, avatarUrl: null, isBot: true },
+                  body,
+                  createdAt: "2026-07-01T00:00:00Z",
+                  url: null,
+                  path: null,
+                  reviewState: null,
+                })),
+                commentCount: reports.length,
+              }),
+          },
+        });
+        const read = yield* harness.call("pull_request_read", { include: ["comments"] });
+        const marker = `[Log: ${collapsed.length} characters left out, read with fullTextCursor]`;
+        expect(read.conversation?.comments?.map((comment) => comment.body)).toEqual(
+          reports.map((body) => body.replace(collapsed, marker)),
+        );
+      }),
+    );
+
     it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
