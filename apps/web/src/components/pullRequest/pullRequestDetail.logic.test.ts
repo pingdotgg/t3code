@@ -399,6 +399,23 @@ describe("fix findings handoff", () => {
     };
   }
 
+  it.each([
+    [21, "1 further finding was omitted."],
+    [22, "2 further findings were omitted."],
+  ])("counts the findings left out of %i", (length, notice) => {
+    const handoff = buildFixFindingsHandoff({
+      ...base,
+      reviewThreads: [],
+      checks: Array.from({ length }, (_, index) => ({
+        name: `check ${index}`,
+        status: "failure" as const,
+        description: null,
+        url: null,
+      })),
+    });
+    expect(handoff.prompt.split("\n").at(-1)).toBe(notice);
+  });
+
   it("attaches a review thread as an annotation instead of quoting it in the prompt", () => {
     const handoff = buildFixFindingsHandoff({
       ...base,
