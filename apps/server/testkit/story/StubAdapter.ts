@@ -344,6 +344,10 @@ export const make = (input: {
             .pipe(Effect.asVoid),
         stopSubagent: ({ providerThread, nativeTaskId }) =>
           calls.suspend("stopSubagent", { ...threadOf(providerThread), nativeTaskId }),
+        restoreTaskList: ({ providerThread, taskList }) =>
+          calls
+            .suspend("restoreTaskList", { ...threadOf(providerThread), taskListId: taskList.id })
+            .pipe(Effect.asVoid, Effect.ignore),
         unloadThread: ({ providerThread, archive }) =>
           calls
             .suspend("unloadThread", { ...threadOf(providerThread), archive })

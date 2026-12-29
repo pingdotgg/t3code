@@ -687,6 +687,27 @@ export const layer: Layer.Layer<
               }),
             );
           }
+          // The run that retired a kept turn's task list is gone, so that list is current again.
+          for (const plan of freshContext.restoredTaskLists ?? []) {
+            if (plan.kind !== "todo_list" || plan.runId === null) continue;
+            events.push(
+              yield* makeEvent({
+                type: "plan.updated",
+                threadId: input.threadId,
+                runId: plan.runId,
+                nodeId: plan.nodeId,
+                providerInstanceId: providerThread.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...plan,
+                  status: plan.steps.every((step) => step.status === "completed")
+                    ? "completed"
+                    : "active",
+                  reportedByRunId: plan.runId,
+                },
+              }),
+            );
+          }
           const rootNodesById = new Map(freshContext.rootNodes.map((node) => [node.id, node]));
           for (const run of freshContext.runsToRollback) {
             const rootNode =
@@ -721,6 +742,15 @@ export const layer: Layer.Layer<
         }),
       );
       if (committed === null) return;
+
+      // Only now: a rewind that failed above keeps the later turn, and the provider's tasks with it.
+      const restoredTaskList = committed.restoredTaskLists?.[0];
+      if (restoredTaskList?.kind === "todo_list" && session?.restoreTaskList !== undefined) {
+        yield* session.restoreTaskList({
+          providerThread: snapshot.providerThread,
+          taskList: restoredTaskList,
+        });
+      }
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline

@@ -7236,6 +7236,86 @@ const readClaudeTaskList = Effect.fnUntraced(
   Effect.orElseSucceed((): ClaudeTaskList | undefined => undefined),
 );
 
+const decodeClaudeTaskFileFields = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+// Only a list the task tools wrote maps back to Claude's task files; TodoWrite steps do not.
+function claudeTaskListFromSteps(
+  steps: ReadonlyArray<OrchestrationV2PlanStep>,
+): ClaudeTaskList | undefined {
+  const tasks = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
+  for (const step of steps) {
+    const id = /^task-(\d+)$/.exec(step.id)?.[1];
+    if (id === undefined) return undefined;
+    tasks.set(id, { text: step.text, status: step.status });
+  }
+  return tasks.size === 0 ? undefined : tasks;
+}
+
+// Runs with Claude's process closed. Everything is read before anything is written, so a failed
+// read changes nothing. A file T3 cannot read as an ordinary task keeps its path and its bytes.
+const restoreClaudeTaskFiles = Effect.fnUntraced(
+  function* (input: {
+    readonly environment: NodeJS.ProcessEnv;
+    readonly cwd: string | null | undefined;
+    readonly threadId: ThreadId;
+    readonly tasks: ClaudeTaskList;
+  }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
+    const names = (yield* fileSystem.exists(directory))
+      ? yield* fileSystem.readDirectory(directory)
+      : [];
+    const missing = new Map(input.tasks);
+    const removals: Array<string> = [];
+    const rewrites: Array<readonly [file: string, contents: string]> = [];
+    for (const name of names) {
+      if (!/^\d+\.json$/.test(name)) continue;
+      missing.delete(name.slice(0, -".json".length));
+      const file = path.join(directory, name);
+      const contents = yield* fileSystem.readFileString(file);
+      const task = Option.getOrUndefined(decodeClaudeTaskFile(contents));
+      const fields = Option.getOrUndefined(decodeClaudeTaskFileFields(contents));
+      if (task === undefined || fields === undefined || task.metadata?._internal) continue;
+      missing.delete(task.id);
+      const kept = input.tasks.get(task.id);
+      if (kept === undefined) {
+        removals.push(file);
+        continue;
+      }
+      const status = kept.status === "running" ? "in_progress" : kept.status;
+      if (task.status === status && task.subject === kept.text) continue;
+      rewrites.push([file, encodeClaudeJson({ ...fields, subject: kept.text, status })]);
+    }
+    for (const file of removals) yield* fileSystem.remove(file);
+    for (const [file, contents] of rewrites) yield* fileSystem.writeFileString(file, contents);
+    if (missing.size === 0) return;
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    for (const [id, task] of missing) {
+      yield* fileSystem.writeFileString(
+        path.join(directory, `${id}.json`),
+        encodeClaudeJson({
+          id,
+          subject: task.text,
+          description: "",
+          status: task.status === "running" ? "in_progress" : task.status,
+          blocks: [],
+          blockedBy: [],
+        }),
+        // Never over a file that appeared or could not be listed.
+        { flag: "wx" },
+      );
+    }
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    ),
+);
+
 function claudeTaskSteps(tasks: ClaudeTaskList): ReadonlyArray<OrchestrationV2PlanStep> {
   return [...tasks].map(([id, task]) => ({ id: `task-${id}`, ...task }));
 }
@@ -20212,6 +20292,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 cause: "Claude V2 adapter does not implement snapshots.",
               }),
             ),
+          restoreTaskList: Effect.fn("ClaudeAdapter.restoreTaskList")(function* ({
+            providerThread,
+            taskList,
+          }) {
+            // The next list replaces this one, not the discarded list, so a rewind restores it again.
+            yield* Ref.update(latestPlanByKind, (current) =>
+              new Map(current).set(`${taskList.threadId}:todo_list`, taskList),
+            );
+            const tasks = claudeTaskListFromSteps(taskList.steps);
+            // A list id set in the environment is shared with sessions outside this thread.
+            if (
+              tasks === undefined ||
+              adapterOptions.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()
+            ) {
+              return;
+            }
+            const written = yield* restoreClaudeTaskFiles({
+              environment: adapterOptions.environment,
+              cwd: input.runtimePolicy.cwd,
+              threadId: taskList.threadId,
+              tasks,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+            const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            // Kept warm, so the next task tool needs no read of the files. A failed restore
+            // leaves the cached list as it was, like the files it could not change.
+            if (!written || nativeThreadId == null) return;
+            yield* Ref.update(taskListsByNativeThread, (current) =>
+              new Map(current).set(resolveAdoptedNativeThreadId(nativeThreadId), tasks),
+            );
+          }),
           rollbackThread: Effect.fn("ClaudeAdapter.rollbackThread")(
             function* (rollbackInput) {
               const currentTurn = yield* Ref.get(activeTurn);

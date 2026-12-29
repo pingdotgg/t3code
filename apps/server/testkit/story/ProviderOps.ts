@@ -93,6 +93,11 @@ export interface RollbackThreadCallView extends CallViewBase {
   readonly turnCount: number;
 }
 
+export interface RestoreTaskListCallView extends CallViewBase {
+  readonly providerThreadId: ProviderThreadId;
+  readonly taskListId: string;
+}
+
 export interface ApplyModelSelectionCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly modelSelection: ModelSelection;
@@ -153,6 +158,7 @@ export interface ProviderOpSpec {
     readonly view: StopSubagentCallView;
     readonly reply: ProviderAdapter.ProviderAdapterSubagentOutcome;
   };
+  readonly restoreTaskList: { readonly view: RestoreTaskListCallView; readonly reply: never };
   readonly unloadThread: { readonly view: UnloadThreadCallView; readonly reply: never };
 }
 
@@ -201,6 +207,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     applyThreadTitle: op("applyThreadTitle"),
     forkThread: op("forkThread"),
     stopSubagent: op("stopSubagent"),
+    restoreTaskList: op("restoreTaskList"),
     unloadThread: op("unloadThread"),
   };
 };

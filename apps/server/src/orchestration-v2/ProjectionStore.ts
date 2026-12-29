@@ -591,6 +591,8 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
+  /** Task lists of kept runs that a run being rolled back replaced or removed, newest run first. */
+  readonly restoredTaskLists?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   readonly hasActiveRun?: boolean;
@@ -10110,23 +10112,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
-            const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows] =
-              yield* Effect.all([
-                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+            const [
+              nodeRows,
+              turnRows,
+              discardedInlineHandoffRows,
+              discardedPlanRows,
+              restoredTaskListRows,
+            ] = yield* Effect.all([
+              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
               "node_id",
               runsToRollback.map((run) => run.rootNodeId),
             )}
             ORDER BY node_id ASC`,
-                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
+              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
             WHERE thread_id = ${threadId} AND (
               provider_thread_id = ${providerThread.id}
               OR provider_turn_id = ${targetAttempt?.providerTurnId ?? null}
               OR run_attempt_id = ${targetAttempt?.id ?? null})
             ORDER BY provider_thread_id ASC, ordinal ASC`,
-                rolledBackRunIds.length === 0
-                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
               AND json_extract(payload_json, '$.delivery.status') = 'inline'
@@ -10138,17 +10145,42 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
             ORDER BY rowid ASC`,
-                rolledBackRunIds.length === 0
-                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
             WHERE thread_id = ${threadId} AND status <> 'superseded'
               AND run_id IN ${sql.in(rolledBackRunIds)}
             ORDER BY plan_id ASC`,
-              ]);
+              // The ingestor stamps the run that retired a list as its last reporter.
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT plan.payload_json
+            FROM orchestration_v2_projection_plans AS plan
+            INNER JOIN orchestration_v2_projection_runs AS owner
+              ON owner.thread_id = plan.thread_id AND owner.run_id = plan.run_id
+            WHERE plan.thread_id = ${threadId}
+              AND plan.kind = 'todo_list' AND plan.status = 'superseded'
+              AND owner.status <> 'rolled_back'
+              AND plan.run_id NOT IN ${sql.in(rolledBackRunIds)}
+              AND json_extract(plan.payload_json, '$.reportedByRunId')
+                IN ${sql.in(rolledBackRunIds)}
+              -- A newer kept list is the current one; an older list must not replace it.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_plans AS newer
+                INNER JOIN orchestration_v2_projection_runs AS newer_owner
+                  ON newer_owner.thread_id = newer.thread_id AND newer_owner.run_id = newer.run_id
+                WHERE newer.thread_id = ${threadId} AND newer.kind = 'todo_list'
+                  AND newer_owner.status <> 'rolled_back'
+                  AND newer.run_id NOT IN ${sql.in(rolledBackRunIds)}
+                  AND newer_owner.ordinal > owner.ordinal
+              )
+            ORDER BY owner.ordinal DESC, plan.plan_id ASC`,
+            ]);
             return {
               ...context,
               rewindHandoff,
               discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
+              restoredTaskLists: yield* decodeRows(decodePlanJson, threadId)(restoredTaskListRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,
                 threadId,

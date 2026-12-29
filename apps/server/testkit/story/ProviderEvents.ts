@@ -112,6 +112,12 @@ const runtimeRequestIs =
     event.threadId === turn.threadId &&
     event.payload.id === id;
 
+interface StoryPlanStep {
+  readonly id: string;
+  readonly text: string;
+  readonly status: "pending" | "running" | "completed";
+}
+
 const builder = (
   threadId: ThreadId,
   label: string,
@@ -495,11 +501,10 @@ export const ProviderEvents = {
       | {
           readonly id: string;
           readonly kind: "todo_list";
-          readonly steps: ReadonlyArray<{
-            readonly id: string;
-            readonly text: string;
-            readonly status: "pending" | "running" | "completed";
-          }>;
+          readonly steps: ReadonlyArray<StoryPlanStep>;
+          readonly status?: "active" | "superseded";
+          /** The previous turn's task list, which this one retires as Claude does. */
+          readonly replaces?: { readonly id: string; readonly steps: ReadonlyArray<StoryPlanStep> };
         },
   ) =>
     builder(threadId, `plan ${input.id} (${input.kind})`, (turn) => {
@@ -511,15 +516,39 @@ export const ProviderEvents = {
         nodeId: turn.rootNodeId,
         status: "active" as const,
       };
+      const replaced =
+        input.kind === "todo_list" && input.replaces !== undefined ? turn.previous : undefined;
       return Effect.succeed({
         events: [
+          ...(replaced === undefined || input.kind !== "todo_list" || input.replaces === undefined
+            ? []
+            : [
+                {
+                  type: "plan.updated" as const,
+                  driver: turn.driver,
+                  plan: {
+                    id: PlanId.make(input.replaces.id),
+                    threadId: turn.threadId,
+                    runId: replaced.runId,
+                    nodeId: replaced.rootNodeId,
+                    kind: "todo_list" as const,
+                    status: "superseded" as const,
+                    steps: [...input.replaces.steps],
+                  },
+                },
+              ]),
           {
             type: "plan.updated",
             driver: turn.driver,
             plan:
               input.kind === "proposed_plan"
                 ? { ...scope, kind: "proposed_plan", markdown: input.markdown }
-                : { ...scope, kind: "todo_list", steps: [...input.steps] },
+                : {
+                    ...scope,
+                    kind: "todo_list",
+                    status: input.status ?? "active",
+                    steps: [...input.steps],
+                  },
           },
         ],
         ingested: (event) =>
