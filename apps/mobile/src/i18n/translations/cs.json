@@ -3265,7 +3265,7 @@
   "19f516bedbfd712b": ["Toto vlákno se nepodařilo přečíst přes prostředí ", ["via"]],
   "7f700cec3baf64a3": ["Prostředí ", ["via"], " možná potřebuje aktualizaci, aby mohlo číst propojená vlákna."],
   "7e59fcb08a09e02e": ["Propojená prostředí jsou v prostředí ", ["via"], " vypnutá"],
-  "568fddcf0fabb55d": ["Pokud chcete číst vlákna na propojených počítačích, zapněte tuto funkci v prostředí ", ["via"], " v části Nastavení → Labs."],
+  "568fddcf0fabb55d": ["Pokud chcete číst vlákna na propojených počítačích, zapněte tuto funkci v prostředí ", ["via"], " v části Nastavení → Laboratoř."],
   "8c390d604223f58f": ["Prostředí ", ["via"], " už není propojené s prostředím ", ["label"]],
   "3a6f11d4be6c0bfe": ["Pokud chcete jeho vlákna číst odsud, propojte ho v prostředí ", ["via"], " znovu v části Nastavení → Připojení."],
   "47719334d5ef34c0": ["Propojení z prostředí ", ["via"], " do prostředí ", ["label"], " vypršelo"],
