@@ -13,7 +13,10 @@ I want to see your UI edits live in my running T3 Code desktop app.
 Reuse the Vite server for the worktree you're editing, or start one
 with `vp run dev:web` from that worktree's root. Don't start a backend.
 As soon as Vite is ready, run `t3 frontend use <Local URL>` to switch
-my app to it, and keep Vite running while you work.
+my app to it, and keep Vite running while you work. If that command is
+missing or can't reach the app, send me the URL to paste into
+View → Use Custom Frontend… instead. If the app asks me to compare a
+fingerprint, send me the one from the Vite terminal and wait for me.
 ```
 
 **If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. If the app asks the user to compare a fingerprint, `t3 frontend use` waits for their answer. Run it in the background and send them the fingerprint from the server terminal. This happens for [Tailscale or LAN](#connect-over-tailscale-or-a-lan) addresses, and for a localhost address that another checkout used before.

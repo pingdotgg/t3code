@@ -67,6 +67,21 @@ class DesktopAppUnreachableError extends Schema.TaggedError<DesktopAppUnreachabl
   }
 }
 
+class DesktopAppNoAnswerError extends Schema.TaggedError<DesktopAppNoAnswerError>()(
+  "DesktopAppNoAnswerError",
+  { command: Schema.String },
+) {
+  override get message(): string {
+    return `T3 Code did not answer \`${this.command}\` in time. Run it again and answer any prompt in the desktop app.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
+const isDesktopAppNoAnswerError = Schema.is(DesktopAppNoAnswerError);
+
 const isSocketUnavailable = (cause: unknown) =>
   cause instanceof Error &&
   "code" in cause &&
@@ -78,6 +93,7 @@ function isDesktopPlatform(platform: NodeJS.Platform): platform is DesktopAppAct
 
 async function exchange<Response extends { readonly requestId: string }>(
   input: {
+    readonly command: string;
     readonly address: DesktopAppControlAddress;
     readonly fallbackAddress?: DesktopAppControlAddress;
     readonly userId: number | undefined;
@@ -140,7 +156,7 @@ async function exchange<Response extends { readonly requestId: string }>(
     const timeout = setTimeout(() => {
       finish({
         type: "failure",
-        error: new Error("The desktop app did not respond in time."),
+        error: new DesktopAppNoAnswerError({ command: input.command }),
       });
     }, input.responseTimeoutMs);
 
@@ -246,6 +262,7 @@ export const requestDesktopApp = Effect.fn("cli.requestDesktopApp")(function* <
   return yield* Effect.tryPromise({
     try: () =>
       exchange({
+        command,
         address,
         userId,
         platform,
@@ -255,19 +272,21 @@ export const requestDesktopApp = Effect.fn("cli.requestDesktopApp")(function* <
         request: input.makeRequest({ requestId, platform }),
       }),
     catch: (cause) =>
-      new DesktopAppUnreachableError({
-        command,
-        candidateAddresses:
-          fallbackAddress === undefined
-            ? [address.address]
-            : [address.address, fallbackAddress.address],
-        requestId,
-        cause,
-      }),
+      isDesktopAppNoAnswerError(cause)
+        ? cause
+        : new DesktopAppUnreachableError({
+            command,
+            candidateAddresses:
+              fallbackAddress === undefined
+                ? [address.address]
+                : [address.address, fallbackAddress.address],
+            requestId,
+            cause,
+          }),
   }).pipe(
     // A desktop app that is not running is an expected outcome: print its message, not a stack.
     Effect.catchIf(
-      (error) => isSocketUnavailable(error.cause),
+      (error) => error._tag === "DesktopAppUnreachableError" && isSocketUnavailable(error.cause),
       (error) => Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
     ),
   );

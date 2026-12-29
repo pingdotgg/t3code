@@ -72,6 +72,11 @@ const useCommand = Command.make("use", {
     Effect.fnUntraced(function* (flags) {
       const path = yield* Path.Path;
       const value = flags.source.trim();
+      // An unset shell variable must not select the current directory.
+      if (value === "") {
+        const userMessage = "Give the URL of a development server or a build folder.";
+        return yield* new CliError.UserError({ cause: userMessage, userMessage });
+      }
       const source = /^https?:\/\//i.test(value)
         ? { server: value }
         : { directory: path.resolve(yield* expandHomePath(value)) };
