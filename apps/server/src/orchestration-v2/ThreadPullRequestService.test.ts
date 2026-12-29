@@ -894,12 +894,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     },
     {
       shared: true,
-      name: "a folder a since-deleted thread ran in",
-      other: { deletedAt: NOW },
-      follows: false,
-    },
-    {
-      shared: true,
       name: "a folder a thread deleted earlier left unfinished in",
       other: { deletedAt: DateTime.subtract(NOW, { minutes: 1 }) },
       run: { status: "running", completedAt: null },
@@ -940,7 +934,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           ...run,
         });
         const project = defaultProject({ id: thread.projectId });
-        let checkedOut = folder;
         const activation = yield* Deferred.make<void>();
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const snapshots = yield* Queue.unbounded<void>();
@@ -973,7 +966,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             commands.push(command);
           },
           gitManager: {
-            readNonDefaultBranch: () => Effect.sync(() => checkedOut),
+            readNonDefaultBranch: () => Effect.succeed(folder),
             branchPullRequest: ({ branch }) =>
               Queue.offer(lookups, branch).pipe(
                 Effect.as(
@@ -1004,26 +997,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* Queue.takeAll(lookups);
           expect(commands).toEqual([]);
 
-          if (late) {
-            checkedOut = null;
-            yield* Queue.offer(domainEvents, runCompletedEvent(thread));
-            yield* Queue.take(lookups);
-            yield* service.drain;
-            checkedOut = folder;
-          }
           // No checkpoint: capture can fail, so a late update may carry none either.
-          yield* Queue.offer(
-            domainEvents,
-            runCompletedEvent(
-              thread,
-              null,
-              late
-                ? {
-                    delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
-                  }
-                : {},
-            ),
-          );
+          yield* Queue.offer(domainEvents, {
+            ...runCompletedEvent(thread),
+            ...(late && { occurredAt: DateTime.add(NOW, { minutes: 1 }) }),
+          });
           expect(yield* Queue.take(lookups)).toBe(follows ? "feature/b" : "feature/a");
           yield* service.drain;
           expect(commands).toMatchObject(

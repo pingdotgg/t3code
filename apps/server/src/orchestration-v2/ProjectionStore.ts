@@ -14659,13 +14659,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           UNION
           SELECT t.thread_id FROM orchestration_v2_projection_threads t
           WHERE EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_runs r
-            WHERE r.thread_id = t.thread_id
-              AND (
-                r.completed_at >= ${since}
-                OR (r.completed_at IS NULL AND (t.deleted_at IS NULL OR t.deleted_at >= ${since}))
-              )
-              AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
+            SELECT 1 FROM (
+              SELECT run_id FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+              WHERE thread_id = t.thread_id AND (completed_at IS NULL) = 0
+                AND completed_at >= ${since}
+                AND status <> 'queued'
+                AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+              UNION ALL
+              SELECT run_id FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+              WHERE thread_id = t.thread_id AND (completed_at IS NULL) = 1
+                AND (t.deleted_at IS NULL OR t.deleted_at >= ${since})
+                AND status <> 'queued'
+                AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+            ) recent
+            CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = recent.run_id
+            WHERE json_extract(r.payload_json, '$.startedAt') IS NOT NULL
               AND (
                 (
                   t.project_id = ${input.projectId}

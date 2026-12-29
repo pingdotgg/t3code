@@ -1,4 +1,4 @@
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2DomainEvent,
@@ -246,43 +246,43 @@ export const make = Effect.gen(function* () {
   const followProjectFolderBranch = Effect.fn(
     "ThreadPullRequestServiceV2.followProjectFolderBranch",
   )(
-    function* (threadId: ThreadId, turnStartedAt: DateTime.Utc) {
-      const { threads } = yield* orchestrator.getPullRequestSnapshot({ threadId });
-      const thread = threads[0];
-      if (thread === undefined || thread.archivedAt !== null || thread.worktreePath !== null)
-        return;
-      const project = yield* projectStore.getShell(thread.projectId);
-      if (Option.isNone(project)) return;
-      const branch = yield* git.readNonDefaultBranch(project.value.workspaceRoot);
-      if (branch === null || branch === thread.branch) return;
+    function* (
+      thread: Pick<OrchestrationV2ThreadShell, "id" | "branch" | "worktreePath">,
+      project: OrchestrationProjectShell,
+      turnStartedAt: DateTime.Utc,
+    ) {
+      if (thread.worktreePath !== null) return false;
+      const branch = yield* git.readNonDefaultBranch(project.workspaceRoot);
+      if (branch === null || branch === thread.branch) return false;
       const shared = yield* orchestrator.hasOtherProjectFolderRun({
-        threadId,
-        projectId: thread.projectId,
-        workspaceRoot: project.value.workspaceRoot,
+        threadId: thread.id,
+        projectId: project.id,
+        workspaceRoot: project.workspaceRoot,
         since: turnStartedAt,
       });
-      if (shared) return;
-      const currentProject = yield* projectStore.getShell(thread.projectId);
-      if (!projectWorkspaceMatchesSnapshot(currentProject, project.value.workspaceRoot)) return;
+      if (shared) return false;
+      const currentProject = yield* projectStore.getShell(project.id);
+      if (!projectWorkspaceMatchesSnapshot(currentProject, project.workspaceRoot)) return false;
       const uuid = yield* random.uuidV4();
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
-        commandId: CommandId.make(`server:thread-project-folder-branch:${threadId}:${uuid}`),
-        threadId,
+        commandId: CommandId.make(`server:thread-project-folder-branch:${thread.id}:${uuid}`),
+        threadId: thread.id,
         branch,
         expectedBranch: thread.branch,
         expectedWorktreePath: null,
       });
+      return true;
     },
-    (effect, threadId) =>
+    (effect, thread) =>
       effect.pipe(
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
           (cause) =>
             Effect.logWarning("project folder branch update failed", {
-              threadId,
+              threadId: thread.id,
               cause: Cause.pretty(cause),
-            }),
+            }).pipe(Effect.as(false)),
         ),
       ),
   );
@@ -290,11 +290,12 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
-    const { threads: snapshotThreads, snapshotSequence } = yield* readThreadSnapshot(request);
-    const requested =
+    let snapshot = yield* readThreadSnapshot(request);
+    const findRequested = () =>
       request.threadId === null
         ? undefined
-        : snapshotThreads.find((thread) => thread.id === request.threadId);
+        : snapshot.threads.find((thread) => thread.id === request.threadId);
+    let requested = findRequested();
     // A thread without a branch can still link pull requests from its tracked folders.
     const projectShells =
       request.threadId === null
@@ -303,6 +304,17 @@ export const make = Effect.gen(function* () {
           ? yield* projectStore.listShells({ projectIds: [requested.projectId] })
           : [];
     const projects = new Map(projectShells.map((project) => [project.id, project]));
+    const turnProject = requested && projects.get(requested.projectId);
+    if (
+      requested !== undefined &&
+      turnProject !== undefined &&
+      request.turnStartedAt != null &&
+      (yield* followProjectFolderBranch(requested, turnProject, request.turnStartedAt))
+    ) {
+      snapshot = yield* readThreadSnapshot(request);
+      requested = findRequested();
+    }
+    const { threads: snapshotThreads, snapshotSequence } = snapshot;
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     if (request.backfill) {
       for (const thread of snapshotThreads) {
@@ -588,11 +600,7 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
       if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
-      const follow =
-        request.threadId !== null && request.turnStartedAt != null
-          ? followProjectFolderBranch(request.threadId, request.turnStartedAt)
-          : Effect.void;
-      return Effect.andThen(follow, synchronize(request));
+      return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
       Effect.provideService(VcsProcess.Background, true),
@@ -627,7 +635,6 @@ export const make = Effect.gen(function* () {
       return worker.enqueue(request);
     });
 
-  const endedRuns = new Set<RunId>();
   const linkedThreadsChange = makeLinkedThreadsChangeDetector();
   // A running linked thread can reorder its answers on every event, so reorders refresh readers at
   // most once per 10s, the cadence clients used to poll at.
@@ -682,12 +689,11 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.void;
           }
-          // A delegated task can update a run long after its turn, when the folder may have moved.
+          // Only the update that ends a run happens at its completion. A delegated task can update
+          // the run long after its turn, when the folder may have moved.
           const turnEnded =
-            !endedRuns.has(event.payload.id) &&
-            (event.payload.delegatedCompletion === undefined ||
-              DateTime.isGreaterThanOrEqualTo(event.payload.requestedAt, listeningSince));
-          endedRuns.add(event.payload.id);
+            event.payload.completedAt !== null &&
+            DateTime.Equivalence(event.occurredAt, event.payload.completedAt);
           return enqueueThread(event.threadId, true, {
             turnStartedAt: turnEnded ? event.payload.startedAt : null,
           });
