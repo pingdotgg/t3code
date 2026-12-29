@@ -568,3 +568,275 @@ export function gitGraphRepositoryScopeKey(repositoryScope: string): string {
   }
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
+
+export function gitGraphStatusDetail(
+  branchRevision: string | undefined,
+  workingTreeRevision: string | undefined,
+): string | undefined {
+  return branchRevision === undefined && workingTreeRevision === undefined
+    ? undefined
+    : `${branchRevision ?? ""}|${workingTreeRevision ?? ""}`;
+}
+
+export interface GitGraphRailMetrics {
+  readonly step: number;
+  readonly width: number;
+}
+
+export function gitGraphRailMetrics(
+  maxLanes: number,
+  maxRailWidth: number,
+  defaultLaneWidth = 14,
+  minLaneWidth = 10,
+): GitGraphRailMetrics {
+  const step =
+    maxLanes <= 0
+      ? defaultLaneWidth
+      : Math.max(minLaneWidth, Math.min(defaultLaneWidth, Math.floor(maxRailWidth / maxLanes)));
+  const width = Math.min(maxRailWidth, Math.max(step, maxLanes * step));
+  return { step, width };
+}
+
+export function gitGraphContinuationLanes(
+  row: GitGraphLayoutRow<ReviewCommitGraphCommit>,
+): ReadonlyArray<GitGraphPassingLane> {
+  return [
+    ...row.passing,
+    ...row.outgoing
+      .filter((edge) => !row.passing.some((passing) => passing.lane === edge.toLane))
+      .map((edge) => ({
+        lane: edge.toLane,
+        colorIndex: edge.colorIndex,
+        ...(edge.dashed ? { dashed: true } : {}),
+      })),
+  ];
+}
+
+export interface GitGraphRailVerticalSegment {
+  readonly key: string;
+  readonly x: number;
+  readonly y1: number;
+  readonly y2: number;
+  readonly colorIndex: number;
+  readonly dashed: boolean;
+}
+
+export interface GitGraphRailElbowSegment {
+  readonly key: string;
+  readonly fromX: number;
+  readonly toX: number;
+  readonly y1: number;
+  readonly y2: number;
+  readonly colorIndex: number;
+  readonly dashed: boolean;
+  readonly direction: "incoming" | "outgoing";
+}
+
+export interface GitGraphRailSegments {
+  readonly step: number;
+  readonly width: number;
+  readonly nodeX: number;
+  readonly isCurrent: boolean;
+  readonly isUncommitted: boolean;
+  readonly verticals: ReadonlyArray<GitGraphRailVerticalSegment>;
+  readonly elbows: ReadonlyArray<GitGraphRailElbowSegment>;
+  readonly offWindowBranchColorIndex: number | null;
+}
+
+export function buildGitGraphRailSegments(
+  row: GitGraphLayoutRow<ReviewCommitGraphCommit>,
+  options: {
+    readonly maxLanes: number;
+    readonly maxRailWidth: number;
+    readonly rowHeight: number;
+    readonly midY: number;
+    readonly roundX?: boolean;
+  },
+): GitGraphRailSegments {
+  const { step, width } = gitGraphRailMetrics(options.maxLanes, options.maxRailWidth);
+  const laneX = (lane: number) => {
+    const raw = step / 2 + lane * step;
+    return options.roundX ? Math.round(raw) : raw;
+  };
+  const nodeX = laneX(row.lane);
+  const isUncommitted = row.kind === "uncommitted";
+  const isCurrent = row.kind === "commit" && row.commit.refs.some((ref) => ref.isCurrent === true);
+  const straightIncoming = row.incoming.find((edge) => edge.fromLane === row.lane);
+  const straightOutgoing = row.outgoing.find((edge) => edge.toLane === row.lane);
+  const sameColorStraight =
+    straightIncoming !== undefined &&
+    straightOutgoing !== undefined &&
+    straightIncoming.colorIndex === straightOutgoing.colorIndex &&
+    Boolean(straightIncoming.dashed) === Boolean(straightOutgoing.dashed);
+
+  const verticals: GitGraphRailVerticalSegment[] = [];
+  const elbows: GitGraphRailElbowSegment[] = [];
+
+  for (const passingLane of row.passing) {
+    verticals.push({
+      key: `p${passingLane.lane}`,
+      x: laneX(passingLane.lane),
+      y1: 0,
+      y2: options.rowHeight,
+      colorIndex: passingLane.colorIndex,
+      dashed: Boolean(passingLane.dashed),
+    });
+  }
+
+  if (sameColorStraight) {
+    verticals.push({
+      key: `s${row.lane}`,
+      x: nodeX,
+      y1: 0,
+      y2: options.rowHeight,
+      colorIndex: straightIncoming.colorIndex,
+      dashed: Boolean(straightIncoming.dashed),
+    });
+  }
+
+  for (const edge of row.incoming) {
+    if (edge.fromLane === row.lane) {
+      if (sameColorStraight) continue;
+      verticals.push({
+        key: `i${edge.fromLane}`,
+        x: nodeX,
+        y1: 0,
+        y2: options.midY,
+        colorIndex: edge.colorIndex,
+        dashed: Boolean(edge.dashed),
+      });
+      continue;
+    }
+    elbows.push({
+      key: `i${edge.fromLane}`,
+      fromX: laneX(edge.fromLane),
+      toX: nodeX,
+      y1: 0,
+      y2: options.midY,
+      colorIndex: edge.colorIndex,
+      dashed: Boolean(edge.dashed),
+      direction: "incoming",
+    });
+  }
+
+  for (const edge of row.outgoing) {
+    if (edge.toLane === row.lane) {
+      if (sameColorStraight) continue;
+      verticals.push({
+        key: `o${edge.toLane}`,
+        x: nodeX,
+        y1: options.midY,
+        y2: options.rowHeight,
+        colorIndex: edge.colorIndex,
+        dashed: Boolean(edge.dashed),
+      });
+      continue;
+    }
+    elbows.push({
+      key: `o${edge.toLane}`,
+      fromX: nodeX,
+      toX: laneX(edge.toLane),
+      y1: options.midY,
+      y2: options.rowHeight,
+      colorIndex: edge.colorIndex,
+      dashed: Boolean(edge.dashed),
+      direction: "outgoing",
+    });
+  }
+
+  let offWindowBranchColorIndex: number | null = null;
+  if (row.hasOffWindowParents) {
+    if (row.outgoing.length === 0) {
+      verticals.push({
+        key: "ow",
+        x: nodeX,
+        y1: options.midY,
+        y2: options.rowHeight,
+        colorIndex: row.colorIndex,
+        dashed: true,
+      });
+    } else {
+      offWindowBranchColorIndex =
+        1 + (Math.max(0, row.colorIndex) % (GIT_GRAPH_LANE_COLORS.length - 1));
+    }
+  }
+
+  return {
+    step,
+    width,
+    nodeX,
+    isCurrent,
+    isUncommitted,
+    verticals,
+    elbows,
+    offWindowBranchColorIndex,
+  };
+}
+
+export interface GitGraphRailSvgPath {
+  readonly key: string;
+  readonly d: string;
+  readonly colorIndex: number;
+  readonly dashArray?: string;
+}
+
+export interface GitGraphRailSvgModel {
+  readonly width: number;
+  readonly nodeX: number;
+  readonly isCurrent: boolean;
+  readonly isUncommitted: boolean;
+  readonly paths: ReadonlyArray<GitGraphRailSvgPath>;
+}
+
+export function buildGitGraphRailSvg(
+  row: GitGraphLayoutRow<ReviewCommitGraphCommit>,
+  options: {
+    readonly maxLanes: number;
+    readonly maxRailWidth: number;
+    readonly rowHeight: number;
+    readonly midY: number;
+    readonly dashArray: string;
+    readonly offWindowDashArray: string;
+  },
+): GitGraphRailSvgModel {
+  const geometry = buildGitGraphRailSegments(row, options);
+  const paths: GitGraphRailSvgPath[] = [];
+
+  for (const segment of geometry.verticals) {
+    paths.push({
+      key: segment.key,
+      d: `M${segment.x} ${segment.y1}V${segment.y2}`,
+      colorIndex: segment.colorIndex,
+      ...(segment.dashed ? { dashArray: options.dashArray } : {}),
+    });
+  }
+
+  for (const elbow of geometry.elbows) {
+    const span = elbow.y2 - elbow.y1;
+    paths.push({
+      key: elbow.key,
+      d: `M${elbow.fromX} ${elbow.y1} C${elbow.fromX} ${elbow.y1 + span * 0.65} ${elbow.toX} ${elbow.y1 + span * 0.35} ${elbow.toX} ${elbow.y2}`,
+      colorIndex: elbow.colorIndex,
+      ...(elbow.dashed ? { dashArray: options.dashArray } : {}),
+    });
+  }
+
+  if (geometry.offWindowBranchColorIndex !== null) {
+    const clampX = (offset: number) => Math.min(geometry.width - 1.5, geometry.nodeX + offset);
+    const padY = Math.min(8, Math.max(6, Math.round((options.rowHeight - options.midY) * 0.35)));
+    paths.push({
+      key: "ow-branch",
+      d: `M${geometry.nodeX} ${options.midY} C${clampX(4)} ${options.midY + padY} ${clampX(6)} ${options.rowHeight - padY} ${clampX(7)} ${options.rowHeight - 2}`,
+      colorIndex: geometry.offWindowBranchColorIndex,
+      dashArray: options.offWindowDashArray,
+    });
+  }
+
+  return {
+    width: geometry.width,
+    nodeX: geometry.nodeX,
+    isCurrent: geometry.isCurrent,
+    isUncommitted: geometry.isUncommitted,
+    paths,
+  };
+}

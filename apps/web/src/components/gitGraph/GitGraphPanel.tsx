@@ -4,7 +4,9 @@ import {
   GIT_GRAPH_LANE_COLORS,
   GIT_GRAPH_UNCOMMITTED_COLOR,
   applyGitGraphPageResult,
+  buildGitGraphRailSvg,
   gitGraphRefBadgeColors,
+  gitGraphStatusDetail,
   layoutGitGraph,
   orderCommitRefs,
   partitionCommitRefs,
@@ -73,8 +75,6 @@ import { selectGitGraphThreadState, useGitGraphStore } from "./gitGraphStore";
 
 const ROW_H = 30;
 const MID_Y = ROW_H / 2;
-const DEFAULT_LANE_W = 14;
-const MIN_LANE_W = 10;
 const MAX_VISIBLE_LANES = 10;
 const MAX_RAIL_W = 128;
 const THREAD_FOLDER = "__thread__";
@@ -87,12 +87,6 @@ const UNCOMMITTED_STROKE = `light-dark(${GIT_GRAPH_UNCOMMITTED_COLOR.light}, ${G
 
 const laneColor = (colorIndex: number) =>
   colorIndex < 0 ? UNCOMMITTED_STROKE : LANE_COLORS[colorIndex % LANE_COLORS.length]!;
-
-function laneStep(maxLanes: number): number {
-  if (maxLanes <= 0) return DEFAULT_LANE_W;
-  const ideal = Math.floor(MAX_RAIL_W / maxLanes);
-  return Math.max(MIN_LANE_W, Math.min(DEFAULT_LANE_W, ideal));
-}
 
 function refBadgeStyle(ref: ReviewCommitGraphRef, colorIndex: number) {
   const palette = gitGraphRefBadgeColors(ref, colorIndex);
@@ -156,105 +150,38 @@ function CommitGraphRail({
   row: GitGraphLayoutRow<ReviewCommitGraphCommit>;
   maxLanes: number;
 }) {
-  const step = laneStep(maxLanes);
-  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
-  const laneX = (lane: number) => step / 2 + lane * step;
-  const nodeX = laneX(row.lane);
+  const rail = buildGitGraphRailSvg(row, {
+    maxLanes,
+    maxRailWidth: MAX_RAIL_W,
+    rowHeight: ROW_H,
+    midY: MID_Y,
+    dashArray: "2 2.5",
+    offWindowDashArray: "2 2",
+  });
   const nodeColor = laneColor(row.colorIndex);
-  const isUncommitted = row.kind === "uncommitted";
-  const isCurrent = row.kind === "commit" && row.commit.refs.some((ref) => ref.isCurrent === true);
-  const straightIncoming = row.incoming.find((edge) => edge.fromLane === row.lane);
-  const straightOutgoing = row.outgoing.find((edge) => edge.toLane === row.lane);
-  const sameColorStraight =
-    straightIncoming !== undefined &&
-    straightOutgoing !== undefined &&
-    straightIncoming.colorIndex === straightOutgoing.colorIndex &&
-    Boolean(straightIncoming.dashed) === Boolean(straightOutgoing.dashed);
 
   return (
     <svg
-      width={width}
+      width={rail.width}
       height={ROW_H}
-      viewBox={`0 0 ${width} ${ROW_H}`}
+      viewBox={`0 0 ${rail.width} ${ROW_H}`}
       fill="none"
       strokeWidth={1.5}
       strokeLinecap="round"
       aria-hidden="true"
       className="shrink-0"
     >
-      {row.passing.map((passingLane) => (
+      {rail.paths.map((segment) => (
         <path
-          key={`p${passingLane.lane}`}
-          d={`M${laneX(passingLane.lane)} 0V${ROW_H}`}
-          stroke={laneColor(passingLane.colorIndex)}
-          strokeDasharray={passingLane.dashed ? "2 2.5" : undefined}
+          key={segment.key}
+          d={segment.d}
+          stroke={laneColor(segment.colorIndex)}
+          strokeDasharray={segment.dashArray}
         />
       ))}
-      {sameColorStraight ? (
-        <path
-          d={`M${nodeX} 0V${ROW_H}`}
-          stroke={laneColor(straightIncoming.colorIndex)}
-          strokeDasharray={straightIncoming.dashed ? "2 2.5" : undefined}
-        />
-      ) : null}
-      {row.incoming.map((edge) => {
-        if (edge.fromLane === row.lane) {
-          if (sameColorStraight) return null;
-          return (
-            <path
-              key={`i${edge.fromLane}`}
-              d={`M${nodeX} 0V${MID_Y}`}
-              stroke={laneColor(edge.colorIndex)}
-              strokeDasharray={edge.dashed ? "2 2.5" : undefined}
-            />
-          );
-        }
-        const fromX = laneX(edge.fromLane);
-        return (
-          <path
-            key={`i${edge.fromLane}`}
-            d={`M${fromX} 0 C${fromX} ${MID_Y * 0.65} ${nodeX} ${MID_Y * 0.35} ${nodeX} ${MID_Y}`}
-            stroke={laneColor(edge.colorIndex)}
-            strokeDasharray={edge.dashed ? "2 2.5" : undefined}
-          />
-        );
-      })}
-      {row.outgoing.map((edge) => {
-        if (edge.toLane === row.lane) {
-          if (sameColorStraight) return null;
-          return (
-            <path
-              key={`o${edge.toLane}`}
-              d={`M${nodeX} ${MID_Y}V${ROW_H}`}
-              stroke={laneColor(edge.colorIndex)}
-              strokeDasharray={edge.dashed ? "2 2.5" : undefined}
-            />
-          );
-        }
-        const toX = laneX(edge.toLane);
-        return (
-          <path
-            key={`o${edge.toLane}`}
-            d={`M${nodeX} ${MID_Y} C${nodeX} ${MID_Y + (ROW_H - MID_Y) * 0.65} ${toX} ${MID_Y + (ROW_H - MID_Y) * 0.35} ${toX} ${ROW_H}`}
-            stroke={laneColor(edge.colorIndex)}
-            strokeDasharray={edge.dashed ? "2 2.5" : undefined}
-          />
-        );
-      })}
-      {row.hasOffWindowParents ? (
-        row.outgoing.length === 0 ? (
-          <path d={`M${nodeX} ${MID_Y}V${ROW_H}`} stroke={nodeColor} strokeDasharray="2 2.5" />
-        ) : (
-          <path
-            d={`M${nodeX} ${MID_Y} C${Math.min(width - 1.5, nodeX + 4)} ${MID_Y + 6} ${Math.min(width - 1.5, nodeX + 6)} ${ROW_H - 6} ${Math.min(width - 1.5, nodeX + 7)} ${ROW_H - 2}`}
-            stroke={laneColor(1 + (Math.max(0, row.colorIndex) % (LANE_COLORS.length - 1)))}
-            strokeDasharray="2 2"
-          />
-        )
-      ) : null}
-      {isCurrent ? (
+      {rail.isCurrent ? (
         <circle
-          cx={nodeX}
+          cx={rail.nodeX}
           cy={MID_Y}
           r={5.5}
           stroke={nodeColor}
@@ -263,13 +190,13 @@ function CommitGraphRail({
         />
       ) : null}
       <circle
-        cx={nodeX}
+        cx={rail.nodeX}
         cy={MID_Y}
         r={3.5}
         stroke={nodeColor}
-        strokeWidth={row.isMerge || isUncommitted ? 1.75 : 1.5}
-        strokeDasharray={isUncommitted ? "2 1.75" : undefined}
-        fill={row.isMerge || isUncommitted ? "var(--background)" : nodeColor}
+        strokeWidth={row.isMerge || rail.isUncommitted ? 1.75 : 1.5}
+        strokeDasharray={rail.isUncommitted ? "2 1.75" : undefined}
+        fill={row.isMerge || rail.isUncommitted ? "var(--background)" : nodeColor}
       />
     </svg>
   );
@@ -702,10 +629,7 @@ export default function GitGraphPanel({
   const activeGitStatus = cwd === threadCwd ? threadFolderStatus.data : cwdStatusQuery.data;
   const branchRevision = branchChangesStatusRevision(activeGitStatus);
   const workingTreeRevision = workingTreeStatusRevision(activeGitStatus);
-  const statusDetail =
-    branchRevision === undefined && workingTreeRevision === undefined
-      ? undefined
-      : `${branchRevision ?? ""}|${workingTreeRevision ?? ""}`;
+  const statusDetail = gitGraphStatusDetail(branchRevision, workingTreeRevision);
 
   const graphAtom =
     visible && supported && cwd !== null && fileAccess.canReadFiles

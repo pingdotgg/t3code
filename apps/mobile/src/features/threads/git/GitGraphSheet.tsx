@@ -2,8 +2,12 @@ import { LegendList } from "@legendapp/list/react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   applyGitGraphPageResult,
+  buildGitGraphRailSvg,
+  gitGraphContinuationLanes,
   gitGraphLaneColor,
+  gitGraphRailMetrics,
   gitGraphRefBadgeColors,
+  gitGraphStatusDetail,
   layoutGitGraph,
   orderCommitRefs,
   partitionCommitRefs,
@@ -71,8 +75,6 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 
 const ROW_H = 54;
 const MID_Y = 20;
-const DEFAULT_LANE_W = 14;
-const MIN_LANE_W = 10;
 const MAX_VISIBLE_LANES = 7;
 const MAX_RAIL_W = 96;
 const THREAD_FOLDER = "__thread__";
@@ -87,12 +89,6 @@ type GitGraphSheetProps = StaticScreenProps<
   readonly presentation?: "sheet" | "inspector";
 };
 
-function laneStep(maxLanes: number): number {
-  if (maxLanes <= 0) return DEFAULT_LANE_W;
-  const ideal = Math.floor(MAX_RAIL_W / maxLanes);
-  return Math.max(MIN_LANE_W, Math.min(DEFAULT_LANE_W, ideal));
-}
-
 function CommitRailSvg(props: {
   readonly row: GitGraphLayoutRow<ReviewCommitGraphCommit>;
   readonly maxLanes: number;
@@ -100,122 +96,32 @@ function CommitRailSvg(props: {
   readonly backgroundColor: string;
 }) {
   const { row, maxLanes, isDark, backgroundColor } = props;
-  const step = laneStep(maxLanes);
-  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
-  const laneX = (lane: number) => step / 2 + lane * step;
-  const nodeX = laneX(row.lane);
+  const rail = buildGitGraphRailSvg(row, {
+    maxLanes,
+    maxRailWidth: MAX_RAIL_W,
+    rowHeight: ROW_H,
+    midY: MID_Y,
+    dashArray: "2 3",
+    offWindowDashArray: "2 2.5",
+  });
   const nodeColor = gitGraphLaneColor(row.colorIndex, isDark);
-  const isUncommitted = row.kind === "uncommitted";
-  const isCurrent = row.kind === "commit" && row.commit.refs.some((ref) => ref.isCurrent === true);
-  const straightIncoming = row.incoming.find((edge) => edge.fromLane === row.lane);
-  const straightOutgoing = row.outgoing.find((edge) => edge.toLane === row.lane);
-  const sameColorStraight =
-    straightIncoming !== undefined &&
-    straightOutgoing !== undefined &&
-    straightIncoming.colorIndex === straightOutgoing.colorIndex &&
-    Boolean(straightIncoming.dashed) === Boolean(straightOutgoing.dashed);
 
   return (
-    <Svg width={width} height={ROW_H} viewBox={`0 0 ${width} ${ROW_H}`}>
-      {row.passing.map((passingLane) => (
+    <Svg width={rail.width} height={ROW_H} viewBox={`0 0 ${rail.width} ${ROW_H}`}>
+      {rail.paths.map((segment) => (
         <Path
-          key={`p${passingLane.lane}`}
-          d={`M${laneX(passingLane.lane)} 0V${ROW_H}`}
-          stroke={gitGraphLaneColor(passingLane.colorIndex, isDark)}
-          strokeWidth={1.75}
+          key={segment.key}
+          d={segment.d}
+          stroke={gitGraphLaneColor(segment.colorIndex, isDark)}
+          strokeWidth={segment.key === "ow-branch" ? 1.5 : 1.75}
           strokeLinecap="round"
-          strokeDasharray={passingLane.dashed ? "2 3" : undefined}
+          strokeDasharray={segment.dashArray}
           fill="none"
         />
       ))}
-      {sameColorStraight ? (
-        <Path
-          d={`M${nodeX} 0V${ROW_H}`}
-          stroke={gitGraphLaneColor(straightIncoming.colorIndex, isDark)}
-          strokeWidth={1.75}
-          strokeLinecap="round"
-          strokeDasharray={straightIncoming.dashed ? "2 3" : undefined}
-          fill="none"
-        />
-      ) : null}
-      {row.incoming.map((edge) => {
-        if (edge.fromLane === row.lane) {
-          if (sameColorStraight) return null;
-          return (
-            <Path
-              key={`i${edge.fromLane}`}
-              d={`M${nodeX} 0V${MID_Y}`}
-              stroke={gitGraphLaneColor(edge.colorIndex, isDark)}
-              strokeWidth={1.75}
-              strokeLinecap="round"
-              strokeDasharray={edge.dashed ? "2 3" : undefined}
-              fill="none"
-            />
-          );
-        }
-        const fromX = laneX(edge.fromLane);
-        return (
-          <Path
-            key={`i${edge.fromLane}`}
-            d={`M${fromX} 0 C${fromX} ${MID_Y * 0.65} ${nodeX} ${MID_Y * 0.35} ${nodeX} ${MID_Y}`}
-            stroke={gitGraphLaneColor(edge.colorIndex, isDark)}
-            strokeWidth={1.75}
-            strokeLinecap="round"
-            strokeDasharray={edge.dashed ? "2 3" : undefined}
-            fill="none"
-          />
-        );
-      })}
-      {row.outgoing.map((edge) => {
-        if (edge.toLane === row.lane) {
-          if (sameColorStraight) return null;
-          return (
-            <Path
-              key={`o${edge.toLane}`}
-              d={`M${nodeX} ${MID_Y}V${ROW_H}`}
-              stroke={gitGraphLaneColor(edge.colorIndex, isDark)}
-              strokeWidth={1.75}
-              strokeLinecap="round"
-              strokeDasharray={edge.dashed ? "2 3" : undefined}
-              fill="none"
-            />
-          );
-        }
-        const toX = laneX(edge.toLane);
-        return (
-          <Path
-            key={`o${edge.toLane}`}
-            d={`M${nodeX} ${MID_Y} C${nodeX} ${MID_Y + (ROW_H - MID_Y) * 0.65} ${toX} ${MID_Y + (ROW_H - MID_Y) * 0.35} ${toX} ${ROW_H}`}
-            stroke={gitGraphLaneColor(edge.colorIndex, isDark)}
-            strokeWidth={1.75}
-            strokeLinecap="round"
-            strokeDasharray={edge.dashed ? "2 3" : undefined}
-            fill="none"
-          />
-        );
-      })}
-      {row.hasOffWindowParents ? (
-        row.outgoing.length === 0 ? (
-          <Path
-            d={`M${nodeX} ${MID_Y}V${ROW_H}`}
-            stroke={nodeColor}
-            strokeWidth={1.75}
-            strokeDasharray="2 3"
-            fill="none"
-          />
-        ) : (
-          <Path
-            d={`M${nodeX} ${MID_Y} C${Math.min(width - 1.5, nodeX + 4)} ${MID_Y + 8} ${Math.min(width - 1.5, nodeX + 6)} ${ROW_H - 8} ${Math.min(width - 1.5, nodeX + 7)} ${ROW_H - 3}`}
-            stroke={gitGraphLaneColor(row.colorIndex <= 0 ? 1 : row.colorIndex, isDark)}
-            strokeWidth={1.5}
-            strokeDasharray="2 2.5"
-            fill="none"
-          />
-        )
-      ) : null}
-      {isCurrent ? (
+      {rail.isCurrent ? (
         <Circle
-          cx={nodeX}
+          cx={rail.nodeX}
           cy={MID_Y}
           r={6}
           stroke={nodeColor}
@@ -225,13 +131,13 @@ function CommitRailSvg(props: {
         />
       ) : null}
       <Circle
-        cx={nodeX}
+        cx={rail.nodeX}
         cy={MID_Y}
         r={3.75}
         stroke={nodeColor}
-        strokeWidth={row.isMerge || isUncommitted ? 2 : 1.5}
-        strokeDasharray={isUncommitted ? "2 1.75" : undefined}
-        fill={row.isMerge || isUncommitted ? backgroundColor : nodeColor}
+        strokeWidth={row.isMerge || rail.isUncommitted ? 2 : 1.5}
+        strokeDasharray={rail.isUncommitted ? "2 1.75" : undefined}
+        fill={row.isMerge || rail.isUncommitted ? backgroundColor : nodeColor}
       />
     </Svg>
   );
@@ -279,18 +185,8 @@ function ContinuationRail(props: {
   readonly isDark: boolean;
 }) {
   const { row, maxLanes, isDark } = props;
-  const step = laneStep(maxLanes);
-  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
-  const lanes = [
-    ...row.passing,
-    ...row.outgoing
-      .filter((edge) => !row.passing.some((p) => p.lane === edge.toLane))
-      .map((edge) => ({
-        lane: edge.toLane,
-        colorIndex: edge.colorIndex,
-        ...(edge.dashed ? { dashed: true } : {}),
-      })),
-  ];
+  const { step, width } = gitGraphRailMetrics(maxLanes, MAX_RAIL_W);
+  const lanes = gitGraphContinuationLanes(row);
   return (
     <View style={{ width, alignSelf: "stretch", position: "relative" }}>
       {lanes.map((lane) => (
@@ -537,12 +433,10 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
   const gitStatus = useEnvironmentQuery(
     cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
   );
-  const branchRevision = branchChangesStatusRevision(gitStatus.data);
-  const workingTreeRevision = workingTreeStatusRevision(gitStatus.data);
-  const statusDetail =
-    branchRevision === undefined && workingTreeRevision === undefined
-      ? undefined
-      : `${branchRevision ?? ""}|${workingTreeRevision ?? ""}`;
+  const statusDetail = gitGraphStatusDetail(
+    branchChangesStatusRevision(gitStatus.data),
+    workingTreeStatusRevision(gitStatus.data),
+  );
 
   const graphAtom =
     supported && cwd !== null && fileAccess.canReadFiles

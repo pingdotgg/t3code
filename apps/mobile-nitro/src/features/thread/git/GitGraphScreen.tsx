@@ -2,8 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   applyGitGraphPageResult,
+  buildGitGraphRailSegments,
+  gitGraphContinuationLanes,
   gitGraphLaneColor,
+  gitGraphRailMetrics,
   gitGraphRefBadgeColors,
+  gitGraphStatusDetail,
   layoutGitGraph,
   orderCommitRefs,
   partitionCommitRefs,
@@ -62,8 +66,6 @@ import { useThreadGit } from "./threadGit.ts";
 const ROW_H = 56;
 const MID_Y = 20;
 const STROKE = 2;
-const DEFAULT_LANE_W = 14;
-const MIN_LANE_W = 10;
 const MAX_VISIBLE_LANES = 7;
 const MAX_RAIL_W = 92;
 const THREAD_FOLDER = "__thread__";
@@ -72,12 +74,6 @@ const NO_GIT_REPOSITORIES: ReadonlyArray<never> = [];
 interface GitGraphInspectorProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-}
-
-function laneStep(maxLanes: number): number {
-  if (maxLanes <= 0) return DEFAULT_LANE_W;
-  const ideal = Math.floor(MAX_RAIL_W / maxLanes);
-  return Math.max(MIN_LANE_W, Math.min(DEFAULT_LANE_W, ideal));
 }
 
 function NativeElbow(props: {
@@ -161,161 +157,67 @@ function CommitRail(props: {
   readonly backgroundColor: string;
 }) {
   const { row, maxLanes, isDark, backgroundColor } = props;
-  const step = laneStep(maxLanes);
-  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
-  const laneX = (lane: number) => Math.round(step / 2 + lane * step);
-  const nodeX = laneX(row.lane);
+  const rail = buildGitGraphRailSegments(row, {
+    maxLanes,
+    maxRailWidth: MAX_RAIL_W,
+    rowHeight: ROW_H,
+    midY: MID_Y,
+    roundX: true,
+  });
   const nodeColor = gitGraphLaneColor(row.colorIndex, isDark);
-  const isUncommitted = row.kind === "uncommitted";
-  const isCurrent = row.kind === "commit" && row.commit.refs.some((ref) => ref.isCurrent === true);
-  const straightIncoming = row.incoming.find((edge) => edge.fromLane === row.lane);
-  const straightOutgoing = row.outgoing.find((edge) => edge.toLane === row.lane);
-  const sameColorStraight =
-    straightIncoming !== undefined &&
-    straightOutgoing !== undefined &&
-    straightIncoming.colorIndex === straightOutgoing.colorIndex &&
-    Boolean(straightIncoming.dashed) === Boolean(straightOutgoing.dashed);
 
   return (
-    <View layout={{ width, height: ROW_H, flexShrink: 0 }}>
-      {row.passing.map((passingLane) => {
-        const color = gitGraphLaneColor(passingLane.colorIndex, isDark);
-        return passingLane.dashed ? (
+    <View layout={{ width: rail.width, height: ROW_H, flexShrink: 0 }}>
+      {rail.verticals.map((segment) => {
+        const color = gitGraphLaneColor(segment.colorIndex, isDark);
+        const top = segment.key === "ow" ? MID_Y + 6 : segment.y1;
+        const height = segment.key === "ow" ? ROW_H - MID_Y - 8 : segment.y2 - segment.y1;
+        return segment.dashed ? (
           <DashedVerticalLine
-            key={`p${passingLane.lane}`}
-            x={laneX(passingLane.lane)}
-            top={0}
-            height={ROW_H}
+            key={segment.key}
+            x={segment.x}
+            top={top}
+            height={height}
             color={color}
           />
         ) : (
           <View
-            key={`p${passingLane.lane}`}
+            key={segment.key}
             layout={{
               position: "absolute",
-              left: laneX(passingLane.lane) - STROKE / 2,
-              top: 0,
+              left: segment.x - STROKE / 2,
+              top,
               width: STROKE,
-              height: ROW_H,
+              height,
             }}
             style={{ background: color }}
           />
         );
       })}
-      {sameColorStraight ? (
-        straightIncoming.dashed ? (
-          <DashedVerticalLine
-            x={nodeX}
-            top={0}
-            height={ROW_H}
-            color={gitGraphLaneColor(straightIncoming.colorIndex, isDark)}
-          />
-        ) : (
-          <View
-            layout={{
-              position: "absolute",
-              left: nodeX - STROKE / 2,
-              top: 0,
-              width: STROKE,
-              height: ROW_H,
-            }}
-            style={{ background: gitGraphLaneColor(straightIncoming.colorIndex, isDark) }}
-          />
-        )
-      ) : null}
-      {row.incoming.map((edge) => {
-        const color = gitGraphLaneColor(edge.colorIndex, isDark);
-        if (edge.fromLane === row.lane) {
-          if (sameColorStraight) return null;
-          return edge.dashed ? (
-            <DashedVerticalLine
-              key={`i${edge.fromLane}`}
-              x={nodeX}
-              top={0}
-              height={MID_Y}
-              color={color}
-            />
-          ) : (
-            <View
-              key={`i${edge.fromLane}`}
-              layout={{
-                position: "absolute",
-                left: nodeX - STROKE / 2,
-                top: 0,
-                width: STROKE,
-                height: MID_Y,
-              }}
-              style={{ background: color }}
-            />
-          );
-        }
-        return (
-          <NativeElbow
-            key={`i${edge.fromLane}`}
-            fromX={laneX(edge.fromLane)}
-            toX={nodeX}
-            top={0}
-            height={MID_Y}
-            color={color}
-            anchor="bottom-to-top"
-          />
-        );
-      })}
-      {row.outgoing.map((edge) => {
-        const color = gitGraphLaneColor(edge.colorIndex, isDark);
-        if (edge.toLane === row.lane) {
-          if (sameColorStraight) return null;
-          return edge.dashed ? (
-            <DashedVerticalLine
-              key={`o${edge.toLane}`}
-              x={nodeX}
-              top={MID_Y}
-              height={ROW_H - MID_Y}
-              color={color}
-            />
-          ) : (
-            <View
-              key={`o${edge.toLane}`}
-              layout={{
-                position: "absolute",
-                left: nodeX - STROKE / 2,
-                top: MID_Y,
-                width: STROKE,
-                height: ROW_H - MID_Y,
-              }}
-              style={{ background: color }}
-            />
-          );
-        }
-        return (
-          <NativeElbow
-            key={`o${edge.toLane}`}
-            fromX={nodeX}
-            toX={laneX(edge.toLane)}
-            top={MID_Y}
-            height={ROW_H - MID_Y}
-            color={color}
-            anchor="top-to-bottom"
-          />
-        );
-      })}
-      {row.hasOffWindowParents ? (
+      {rail.elbows.map((elbow) => (
+        <NativeElbow
+          key={elbow.key}
+          fromX={elbow.fromX}
+          toX={elbow.toX}
+          top={elbow.y1}
+          height={elbow.y2 - elbow.y1}
+          color={gitGraphLaneColor(elbow.colorIndex, isDark)}
+          anchor={elbow.direction === "incoming" ? "bottom-to-top" : "top-to-bottom"}
+        />
+      ))}
+      {rail.offWindowBranchColorIndex !== null ? (
         <DashedVerticalLine
-          x={Math.min(width - 2, row.outgoing.length === 0 ? nodeX : nodeX + 6)}
+          x={Math.min(rail.width - 2, rail.nodeX + 6)}
           top={MID_Y + 6}
           height={ROW_H - MID_Y - 8}
-          color={
-            row.outgoing.length === 0
-              ? nodeColor
-              : gitGraphLaneColor(row.colorIndex <= 0 ? 1 : row.colorIndex, isDark)
-          }
+          color={gitGraphLaneColor(rail.offWindowBranchColorIndex, isDark)}
         />
       ) : null}
-      {isCurrent ? (
+      {rail.isCurrent ? (
         <View
           layout={{
             position: "absolute",
-            left: nodeX - 6,
+            left: rail.nodeX - 6,
             top: MID_Y - 6,
             width: 12,
             height: 12,
@@ -327,15 +229,15 @@ function CommitRail(props: {
       <View
         layout={{
           position: "absolute",
-          left: nodeX - 4,
+          left: rail.nodeX - 4,
           top: MID_Y - 4,
           width: 8,
           height: 8,
-          borderWidth: row.isMerge || isUncommitted ? 2 : 1.5,
+          borderWidth: row.isMerge || rail.isUncommitted ? 2 : 1.5,
         }}
         style={{
           borderColor: nodeColor,
-          background: row.isMerge || isUncommitted ? backgroundColor : nodeColor,
+          background: row.isMerge || rail.isUncommitted ? backgroundColor : nodeColor,
           cornerRadius: 4,
         }}
       />
@@ -382,25 +284,14 @@ function RefPill(props: {
   );
 }
 
-/** apps/mobile's GitGraphSheet: read-only commit lane graph with HEAD and All branches scopes. */
 function NitroContinuationRail(props: {
   readonly row: GitGraphLayoutRow<ReviewCommitGraphCommit>;
   readonly maxLanes: number;
   readonly isDark: boolean;
 }) {
   const { row, maxLanes, isDark } = props;
-  const step = laneStep(maxLanes);
-  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
-  const lanes = [
-    ...row.passing,
-    ...row.outgoing
-      .filter((edge) => !row.passing.some((p) => p.lane === edge.toLane))
-      .map((edge) => ({
-        lane: edge.toLane,
-        colorIndex: edge.colorIndex,
-        ...(edge.dashed ? { dashed: true } : {}),
-      })),
-  ];
+  const { step, width } = gitGraphRailMetrics(maxLanes, MAX_RAIL_W);
+  const lanes = gitGraphContinuationLanes(row);
   return (
     <View layout={{ width, alignSelf: "stretch" }}>
       {lanes.map((lane) => (
@@ -652,12 +543,10 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
       : selectedCwdStatusResult != null
         ? AsyncResult.getOrElse(selectedCwdStatusResult, () => null)
         : null;
-  const branchRevision = branchChangesStatusRevision(activeStatus);
-  const workingTreeRevision = workingTreeStatusRevision(activeStatus);
-  const statusDetail =
-    branchRevision === undefined && workingTreeRevision === undefined
-      ? undefined
-      : `${branchRevision ?? ""}|${workingTreeRevision ?? ""}`;
+  const statusDetail = gitGraphStatusDetail(
+    branchChangesStatusRevision(activeStatus),
+    workingTreeStatusRevision(activeStatus),
+  );
 
   const graphAtom =
     supported && cwd !== null && fileAccess.canReadFiles
