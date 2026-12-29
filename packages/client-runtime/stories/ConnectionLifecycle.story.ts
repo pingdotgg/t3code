@@ -1168,11 +1168,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.pushDiscovery(learnedBox, {
           directEndpoints: [{ httpBaseUrl: staleLan, kind: "lan" }],
         }),
-        Connection.stepUntil(learnedBox, {
-          step: "100 millis",
-          maxSteps: 10,
-          preparedUrlIncludes: staleLan,
-        }),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 2 }),
         Connection.expectState(learnedBox, {
           phase: "connected",
           prepared: { httpBaseUrlContains: staleLan },
@@ -1190,27 +1186,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Auth.rememberCounts(learnedBox, { origin: staleLan }),
         Story.Host.dropSockets(learnedBox),
-        Connection.stepUntil(learnedBox, {
-          step: "1 second",
-          maxSteps: 20,
-          phase: ["backoff", "blocked"],
-        }),
+        Story.Client.awaitPhase(learnedBox, "backoff"),
+        Story.advance("300 millis"),
+        Story.advance("2500 millis"),
+        Story.advance("10 seconds"),
         Connection.expectState(learnedBox, {
           phase: "backoff",
+          minAttempt: 2,
           failure: { tag: "ConnectionTransientError" },
         }),
         Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
 
         // Subsequent retries keep backing off (including across silent-route rotation) instead of blocking.
-        Story.advance("30 seconds"),
-        Connection.stepUntil(learnedBox, {
-          step: "1 second",
-          maxSteps: 20,
-          phase: ["backoff", "blocked"],
-        }),
+        Story.advance("4 seconds"),
+        Story.advance("2500 millis"),
+        Story.advance("10 seconds"),
         Connection.expectState(learnedBox, {
           phase: "backoff",
-          minAttempt: 2,
+          minAttempt: 3,
           failure: { tag: "ConnectionTransientError" },
         }),
         Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
@@ -1221,7 +1214,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           httpSilent: false,
           socketSilent: false,
         }),
-        Story.advance("30 seconds"),
+        Story.advance("8 seconds"),
         Story.Client.awaitConnected(learnedBox, { minGeneration: 3 }),
         Connection.expectState(learnedBox, {
           phase: "connected",
@@ -1230,11 +1223,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.pushDiscovery(learnedBox, {
           directEndpoints: [{ httpBaseUrl: freshLan, kind: "lan" }],
         }),
-        Connection.stepUntil(learnedBox, {
-          step: "100 millis",
-          maxSteps: 10,
-          preparedUrlIncludes: freshLan,
-        }),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 4 }),
         Connection.expectState(learnedBox, {
           phase: "connected",
           prepared: { httpBaseUrlContains: freshLan },
@@ -1258,11 +1247,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           httpBaseUrl: savedMismatchAlt,
           connectionId: "bearer:saved-mismatch-alt",
         }),
-        Connection.stepUntil(savedMismatchBox, {
-          step: "1 second",
-          maxSteps: 20,
-          phase: ["blocked", "backoff"],
-        }),
+        Story.advance("3 seconds"),
+        Story.advance("11 seconds"),
         Connection.expectState(savedMismatchBox, {
           phase: "blocked",
           failure: { tag: "ConnectionBlockedError", reason: "configuration" },
