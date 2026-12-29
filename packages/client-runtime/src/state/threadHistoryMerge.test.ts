@@ -25,6 +25,7 @@ import {
   EMPTY_THREAD_HISTORY_META,
   heldRowsAbovePage,
   historyGapSeamsByRow,
+  keepHeldRowsAbovePage,
   MAX_AUTO_CONTINUE_HISTORY_BYTES,
   MAX_AUTO_CONTINUE_HISTORY_ITEMS,
   MAX_AUTO_CONTINUE_HISTORY_PAGES,
@@ -280,6 +281,17 @@ describe("threadHistoryMerge", () => {
     const gaps = [{ seamItemId: "item-95", ordinal: 96, afterOrdinal: 2, cursor: "before-95" }];
     expect(heldRowsAbovePage([row(1), ...held], page, gaps)).toEqual([row(1), row(90), row(94)]);
     expect(heldRowsAbovePage(held, page, gaps)).toBeNull();
+
+    // A gap below a retained turn cannot round-trip through the single leading gap cursor.
+    const joined = keepHeldRowsAbovePage(
+      { data: v2Projection, history: EMPTY_THREAD_HISTORY_META },
+      [row(0)],
+      {
+        data: { ...v2Projection, visibleTurnItems: page },
+        history: { ...EMPTY_THREAD_HISTORY_META, gaps },
+      },
+    );
+    expect(joined.history).toMatchObject({ expanded: true, gaps });
   });
 
   it("prepends older rows and dedupes by source identity", () => {

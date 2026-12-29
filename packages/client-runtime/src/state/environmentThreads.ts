@@ -368,7 +368,7 @@ function changesRecord(
   );
 }
 
-const PAGE_REQUEST_DELAYS_BESIDE_SILENT_SESSION = [0, 300, 600].map((ms) => Duration.millis(ms));
+const PAGE_REQUEST_DELAYS_BESIDE_SILENT_SESSION = [0, 300].map((ms) => Duration.millis(ms));
 
 // One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
 const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
@@ -844,12 +844,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           readonly sequence: number;
           readonly mismatch: OrchestrationV2ThreadTextDelta;
         }
-      | {
-          readonly _tag: "applied";
-          readonly sequence: number;
-          readonly projection: OrchestrationV2ThreadProjection;
-          readonly history: ThreadHistoryMeta;
-        };
+      | { readonly _tag: "applied"; readonly sequence: number };
 
     const partialFor = (current: EnvironmentThreadState) =>
       current.history.hasMoreHistory ||
@@ -1087,6 +1082,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             );
           }
         }
+        // Updating rows above the page must not move the page's activity time backwards.
+        if (
+          heldAbovePage &&
+          Option.isSome(initial.data) &&
+          Option.isSome(current.data) &&
+          DateTime.isLessThan(current.data.value.updatedAt, initial.data.value.updatedAt)
+        ) {
+          current = {
+            ...current,
+            data: Option.some({ ...current.data.value, updatedAt: initial.data.value.updatedAt }),
+          };
+        }
         committedSequence = Math.max(committedSequence, appliedSequence);
         if (mismatch !== null) {
           // Keep failed catch-up or live delta batches out of "live" until snapshot repair completes.
@@ -1109,12 +1116,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // A batch that changed nothing keeps its state object, so readers do not re-render.
         if (applied && Option.isSome(current.data)) {
           return [
-            {
-              _tag: "applied",
-              sequence: committedSequence,
-              projection: current.data.value,
-              history: current.history,
-            },
+            { _tag: "applied", sequence: committedSequence },
             {
               ...current,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),

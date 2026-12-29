@@ -376,7 +376,7 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 const NO_APPROVALS: ReadonlyArray<never> = [];
 
-/** A new thread's first message as its feed row, until the server lists the real one. */
+/** A local message as its feed row until the server lists it. */
 function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
   const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
   const media: string[] = [];
@@ -407,6 +407,19 @@ function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"
       sourceThreadId: pending.threadId,
       createdAt: pending.createdAt,
       updatedAt: pending.createdAt,
+    },
+  };
+}
+
+function pendingRow(entry: TimelineRow["entry"]): ListItem<Rows> {
+  return {
+    type: "user-message",
+    key: entry.id,
+    data: {
+      entry,
+      expandedRowIds: NO_EXPANDED_ROWS,
+      showAssistantMeta: false,
+      compactionActive: false,
     },
   };
 }
@@ -1880,16 +1893,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
     if (pendingEntry !== null && presented.length === 0) {
-      listed.unshift({
-        type: "user-message",
-        key: pendingEntry.id,
-        data: {
-          entry: pendingEntry,
-          expandedRowIds: NO_EXPANDED_ROWS,
-          showAssistantMeta: false,
-          compactionActive: false,
-        },
-      });
+      listed.unshift(pendingRow(pendingEntry));
       if (loadError !== null) {
         listed.splice(1, 0, {
           type: "history",
@@ -1902,18 +1906,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         });
       }
     }
-    for (const sentEntry of sentEntries) {
-      listed.push({
-        type: "user-message",
-        key: sentEntry.id,
-        data: {
-          entry: sentEntry,
-          expandedRowIds: NO_EXPANDED_ROWS,
-          showAssistantMeta: false,
-          compactionActive: false,
-        },
-      });
-    }
+    for (const entry of sentEntries) listed.push(pendingRow(entry));
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
         type: "history",

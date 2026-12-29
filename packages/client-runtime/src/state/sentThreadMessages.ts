@@ -5,7 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { type EnvironmentThreadState, threadHasCaughtUpTo } from "./threadState.ts";
+import type { EnvironmentThreadState } from "./threadState.ts";
 
 export interface SentThreadMessage {
   readonly messageId: MessageId;
@@ -36,14 +36,15 @@ export function createSentThreadMessages(input: {
     Atom.withLabel("sent-thread-messages"),
   );
   const readers = new Set<string>();
-  const entriesOf = (key: string) => registry.get(entriesAtom).get(key) ?? NO_ENTRIES;
   const keep = (key: string, wanted: (entry: SentEntry) => boolean) => {
     // Disposing the registry runs the reader's finalizer after its nodes are gone.
     if (!registry.getNodes().has(entriesAtom)) return;
-    const entries = entriesOf(key);
+    const current = registry.get(entriesAtom);
+    const entries = current.get(key);
+    if (!entries) return;
     const kept = entries.filter(wanted);
     if (kept.length === entries.length) return;
-    const next = new Map(registry.get(entriesAtom));
+    const next = new Map(current);
     if (kept.length === 0) next.delete(key);
     else next.set(key, kept);
     registry.set(entriesAtom, next);
@@ -55,14 +56,14 @@ export function createSentThreadMessages(input: {
     const { sequence } = entry.accepted;
     // The timeline draws turn items, which can arrive after the message record. Every update of
     // the thread runs this, so only a server that reports no sequence has its rows walked.
-    const messages =
-      sequence === undefined
-        ? Option.getOrUndefined(state.data)?.visibleTurnItems.flatMap(({ item }) =>
-            item.type === "user_message" ? [{ id: item.messageId }] : [],
-          )
-        : undefined;
-    const write = { messageId: entry.message.messageId, sequence };
-    if (threadHasCaughtUpTo(write, { sequence: state.sequence, messages })) return false;
+    const caughtUp =
+      sequence !== undefined
+        ? state.sequence >= sequence
+        : Option.getOrUndefined(state.data)?.visibleTurnItems.some(
+            ({ item }) =>
+              item.type === "user_message" && item.messageId === entry.message.messageId,
+          );
+    if (caughtUp) return false;
     // A sync that began after the server accepted the send would have brought it, so a server
     // restored from a backup no longer has it.
     if (state.status !== "live") {
@@ -79,11 +80,8 @@ export function createSentThreadMessages(input: {
   const readerAtom = Atom.family((key: string) =>
     Atom.make((get) => {
       readers.add(key);
-      const stop = registry.subscribe(input.stateAtom(parseThreadKey(key)), (state) =>
-        reconcile(key, state),
-      );
+      get.subscribe(input.stateAtom(parseThreadKey(key)), (state) => reconcile(key, state));
       get.addFinalizer(() => {
-        stop();
         readers.delete(key);
         // The next open loads what the server accepted.
         keep(key, (entry) => entry.accepted === undefined);
@@ -105,10 +103,9 @@ export function createSentThreadMessages(input: {
   const show = (ref: ScopedThreadRef, message: SentThreadMessage) => {
     const key = threadKey(ref);
     const entry: SentEntry = { message, sync: "unseen" };
-    registry.set(
-      entriesAtom,
-      new Map(registry.get(entriesAtom)).set(key, [...entriesOf(key), entry]),
-    );
+    const next = new Map(registry.get(entriesAtom));
+    next.set(key, [...(next.get(key) ?? NO_ENTRIES), entry]);
+    registry.set(entriesAtom, next);
     return {
       settle: (accepted: { readonly sequence?: number | undefined } | null) => {
         if (accepted === null || !readers.has(key)) {

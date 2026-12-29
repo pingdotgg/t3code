@@ -130,6 +130,10 @@ export function keepHeldRowsAbovePage(
     data,
     history: {
       ...pageHistory,
+      // The cache can encode only one gap, immediately after the first visible row.
+      expanded:
+        gaps.length > 1 ||
+        (gaps.length === 1 && gaps[0]!.afterOrdinal !== data.visibleTurnItems[0]?.item.ordinal),
       historyCursor,
       hasMoreHistory,
       ...(topSeam === undefined ? {} : { topSeam }),
