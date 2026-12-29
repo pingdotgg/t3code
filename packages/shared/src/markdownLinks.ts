@@ -1585,5 +1585,16 @@ export function absoluteFilePathMatches(
   return paths;
 }
 
+/** A path in a compact table cell can touch either pipe. Only the precheck needs
+ * spaces in their place: the Markdown parser gives us the cell text without them. */
+export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
+  if (absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0) return true;
+  return (
+    markdown.includes("|") &&
+    (markdown.includes("/") || (windowsDrivePaths !== false && markdown.includes("\\"))) &&
+    absoluteFilePathMatches(markdown.replaceAll("|", " "), windowsDrivePaths, true).length > 0
+  );
+}
+
 // A drive path that has not reached whitespace yet: `C:`, `C:\Users\me`, `C:/work`.
 export const UNFINISHED_DRIVE_PATH = /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/;
