@@ -116,6 +116,7 @@ export interface ExistingOutboxHost {
     message: QueuedExistingMessage,
     signal: AbortSignal,
     onCompacted: () => Promise<void>,
+    onBeforeDispatch: () => Promise<void>,
   ) => Promise<void>;
   readonly onDelivered: (message: QueuedExistingMessage) => void;
   readonly onRemoved?: (message: QueuedExistingMessage) => void;
@@ -243,9 +244,28 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
 
   const attempts = new Map<MessageId, number>();
   const retryTimers = new Map<MessageId, ReturnType<typeof setTimeout>>();
+  const heldCounts = new Map<MessageId, number>();
   const inFlightThreads = new Set<string>();
   const acceptedPendingCleanup = new Set<MessageId>();
   const pendingEnqueuesByThread = new Map<string, number>();
+
+  const acquireHold = (messageId: MessageId): (() => void) => {
+    const nextCount = (heldCounts.get(messageId) ?? 0) + 1;
+    heldCounts.set(messageId, nextCount);
+    if (nextCount === 1) toggle(heldAtom, messageId, true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const remaining = (heldCounts.get(messageId) ?? 1) - 1;
+      if (remaining <= 0) {
+        heldCounts.delete(messageId);
+        toggle(heldAtom, messageId, false);
+      } else {
+        heldCounts.set(messageId, remaining);
+      }
+    };
+  };
   const familyHandles = new Map<
     MessageId,
     {
@@ -413,18 +433,36 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
         return;
       }
 
-      await host.dispatchMessage(head, signal, async () => {
-        await host
-          .runSerialized(async () => {
-            const current = readMessages();
-            const next = current.map((entry) =>
-              entry.messageId === head.messageId ? { ...entry, compactBeforeSend: false } : entry,
-            );
-            registry.set(messagesAtom, next);
-            await host.persistAll(next);
-          })
-          .catch(() => undefined);
-      });
+      await host.dispatchMessage(
+        head,
+        signal,
+        async () => {
+          await host
+            .runSerialized(async () => {
+              const current = readMessages();
+              const next = current.map((entry) =>
+                entry.messageId === head.messageId ? { ...entry, compactBeforeSend: false } : entry,
+              );
+              registry.set(messagesAtom, next);
+              await host.persistAll(next);
+            })
+            .catch(() => undefined);
+        },
+        async () => {
+          await host
+            .runSerialized(async () => {
+              const current = readMessages();
+              const target = current.find((entry) => entry.messageId === head.messageId);
+              if (!target || target.dispatchAttempted === true) return;
+              const next = current.map((entry) =>
+                entry.messageId === head.messageId ? { ...entry, dispatchAttempted: true } : entry,
+              );
+              registry.set(messagesAtom, next);
+              await host.persistAll(next);
+            })
+            .catch(() => undefined);
+        },
+      );
       if (signal.aborted) return;
 
       host.onDelivered(head);
@@ -591,10 +629,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
       return true;
     });
 
-  const holdMessage = (messageId: MessageId): (() => void) => {
-    toggle(heldAtom, messageId, true);
-    return () => toggle(heldAtom, messageId, false);
-  };
+  const holdMessage = (messageId: MessageId): (() => void) => acquireHold(messageId);
 
   const editMessage = (
     messageId: MessageId,
@@ -642,7 +677,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
   const removeMessage = async (messageId: MessageId): Promise<RemoveExistingMessageResult> => {
     if (registry.get(inFlightIdsAtom)[messageId] === true) return "sending";
     // Synchronously hold before awaiting serialization so drain cannot start delivering it mid-removal.
-    toggle(heldAtom, messageId, true);
+    const releaseHold = acquireHold(messageId);
     try {
       return await host.runSerialized(async () => {
         if (registry.get(inFlightIdsAtom)[messageId] === true) return "sending";
@@ -663,7 +698,7 @@ export function createExistingThreadOutboxController(host: ExistingOutboxHost) {
         return "removed";
       });
     } finally {
-      toggle(heldAtom, messageId, false);
+      releaseHold();
     }
   };
 

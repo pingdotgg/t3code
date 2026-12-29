@@ -59,7 +59,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
-import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { type SetStateAction, useEffect, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -154,6 +154,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readVoiceRecording } from "../../lib/voiceRecordingStore";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -240,35 +241,50 @@ function withReplyReference(prompt: string, replyTo: ResponseContextRecord | nul
     : prompt;
 }
 
-function mapAttachmentsForOutbox(
+async function mapAttachmentsForOutbox(
   attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
   environmentId: EnvironmentId,
 ) {
   const adoptedIds = new Set<string>();
-  const outboxAttachments = attachments.map((attachment) => {
-    const upload = readAttachmentUpload(attachment.id);
-    const uploadedAttachmentId =
-      upload?.status === "ready" && upload.environmentId === environmentId
-        ? upload.attachmentId
-        : attachment.type === "file" && attachment.uploadEnvironmentId === environmentId
-          ? attachment.uploadedAttachmentId
-          : undefined;
-    if (uploadedAttachmentId !== undefined) adoptedIds.add(uploadedAttachmentId);
-    return {
-      id: attachment.id,
-      type: attachment.type,
-      name: attachment.name,
-      mimeType: attachment.mimeType,
-      sizeBytes: attachment.sizeBytes,
-      ...(attachment.file ? { blob: attachment.file } : {}),
-      ...(uploadedAttachmentId ? { uploadedAttachmentId } : {}),
-      ...(attachment.type === "image" && attachment.source
-        ? { imageSource: attachment.source }
-        : {}),
-      ...(attachment.type === "file" && attachment.source ? { fileSource: attachment.source } : {}),
-    };
-  });
-  return { outboxAttachments, adoptedIds };
+  const persistedVoiceIds = new Set<string>();
+  const outboxAttachments = await Promise.all(
+    attachments.map(async (attachment) => {
+      const upload = readAttachmentUpload(attachment.id);
+      const uploadedAttachmentId =
+        upload?.status === "ready" && upload.environmentId === environmentId
+          ? upload.attachmentId
+          : attachment.type === "file" && attachment.uploadEnvironmentId === environmentId
+            ? attachment.uploadedAttachmentId
+            : undefined;
+      if (uploadedAttachmentId !== undefined) adoptedIds.add(uploadedAttachmentId);
+      // Recover persisted voice recording bytes when `file` is null after reload so the outbox
+      // owns durable bytes before `adoptDraftAttachments` forgets the recovery copy.
+      const blob =
+        attachment.file ??
+        (attachment.type === "file"
+          ? await readVoiceRecording({ name: attachment.name, sizeBytes: attachment.sizeBytes })
+          : null);
+      if (attachment.type === "file" && blob !== null) {
+        persistedVoiceIds.add(attachment.id);
+      }
+      return {
+        id: attachment.id,
+        type: attachment.type,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+        ...(blob ? { blob } : {}),
+        ...(uploadedAttachmentId ? { uploadedAttachmentId } : {}),
+        ...(attachment.type === "image" && attachment.source
+          ? { imageSource: attachment.source }
+          : {}),
+        ...(attachment.type === "file" && attachment.source
+          ? { fileSource: attachment.source }
+          : {}),
+      };
+    }),
+  );
+  return { outboxAttachments, adoptedIds, persistedVoiceIds };
 }
 
 function draftHasNonPromptContent(target: ComposerThreadTarget) {
@@ -512,14 +528,40 @@ export function useComposerSend(input: ComposerSendInput) {
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   const deferredSendToastId = `chat-send-deferred:${routeThreadKey}`;
+  const sendBusyBlocksDeferred = isSendBusy && !sendQueuesBehindSetup;
   const finishInFlightAndFlushDeferred = (previousSucceeded: boolean) => {
-    const deferred = deferredSendRef.current;
-    deferredSendRef.current = null;
-    toastManager.close(deferredSendToastId);
-    if (!previousSucceeded || deferred === null) return;
-    // Wait one task so React commits `isSendBusy = false` before the deferred send enters `onSend`.
+    if (!previousSucceeded) {
+      deferredSendRef.current = null;
+      toastManager.close(deferredSendToastId);
+      return;
+    }
+    if (deferredSendRef.current === null) {
+      toastManager.close(deferredSendToastId);
+      return;
+    }
+    // Wait one task so React commits `isSendBusy = false` (or a remount registers its runner).
     setTimeout(() => {
-      deferred.dispatch();
+      const runner = deferredDispatchRunnerRef.current;
+      if (runner) {
+        runner();
+        return;
+      }
+      const deferred = deferredSendRef.current;
+      if (!deferred) return;
+      deferredSendRef.current = null;
+      toastManager.close(deferredSendToastId);
+      const currentDraft = useComposerDraftStore
+        .getState()
+        .getComposerDraft(deferred.composerDraftTarget);
+      if (!composerDraftContentChanged(deferred.draft, currentDraft)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title: m(msg("Message not sent")),
+            description: m(msg("Your follow-up draft was kept in the composer.")),
+          }),
+        );
+      }
     }, 0);
   };
   const releaseSendInFlight = (previousSucceeded = false) => {
@@ -698,29 +740,7 @@ export function useComposerSend(input: ComposerSendInput) {
           draft: liveDraft,
           dispatchMode,
           submissionIntent,
-          dispatch: () => {
-            const currentDraft = useComposerDraftStore
-              .getState()
-              .getComposerDraft(composerDraftTarget);
-            if (composerDraftContentChanged(liveDraft, currentDraft)) {
-              return;
-            }
-            if (
-              currentRouteThreadKeyRef.current !== routeThreadKey ||
-              !deferredDispatchRunnerRef.current
-            ) {
-              toastManager.add(
-                stackedThreadToast({
-                  type: "info",
-                  title: m(msg("Message not sent")),
-                  description: m(msg("Your follow-up draft was kept in the composer.")),
-                }),
-              );
-              return;
-            }
-            if (promptRef.current !== promptAtSend) return;
-            deferredDispatchRunnerRef.current(dispatchMode, submissionIntent);
-          },
+          composerDraftTarget,
         };
         toastManager.add({
           id: deferredSendToastId,
@@ -1425,8 +1445,6 @@ export function useComposerSend(input: ComposerSendInput) {
           : null;
       const offlineMessageId = newMessageId();
       const offlineCreatedAt = new Date().toISOString();
-      const { outboxAttachments: offlineAttachments, adoptedIds: offlineAdoptedIds } =
-        mapAttachmentsForOutbox(composerAttachmentsSnapshot, environmentId);
       // Normalize implicit offline/backlogged sends to FIFO "queue" so reconnect drain does not
       // accidentally steer or interrupt the first message's turn.
       const offlineDispatchMode: ComposerDispatchMode = offlinePlan.compactBeforeSend
@@ -1435,6 +1453,11 @@ export function useComposerSend(input: ComposerSendInput) {
           ? dispatchMode
           : "queue";
       enqueueInFlightRef.current = true;
+      const {
+        outboxAttachments: offlineAttachments,
+        adoptedIds: offlineAdoptedIds,
+        persistedVoiceIds: offlinePersistedVoiceIds,
+      } = await mapAttachmentsForOutbox(composerAttachmentsSnapshot, environmentId);
       const enqueueResult = await settlePromise(() =>
         enqueueWebOutboxMessage({
           environmentId,
@@ -1486,7 +1509,11 @@ export function useComposerSend(input: ComposerSendInput) {
       if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
       if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
       clearUsageLimitsFor(routeThreadKey);
-      adoptDraftAttachments(composerAttachmentsSnapshot, offlineAdoptedIds);
+      adoptDraftAttachments(
+        composerAttachmentsSnapshot,
+        offlineAdoptedIds,
+        offlinePersistedVoiceIds,
+      );
       const currentDraftAfterEnqueue = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -2303,8 +2330,11 @@ export function useComposerSend(input: ComposerSendInput) {
         shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(failure)) ||
         environmentDisconnected)
     ) {
-      const { outboxAttachments: capturedAttachments, adoptedIds: capturedAdoptedIds } =
-        mapAttachmentsForOutbox(composerAttachmentsSnapshot, environmentId);
+      const {
+        outboxAttachments: capturedAttachments,
+        adoptedIds: capturedAdoptedIds,
+        persistedVoiceIds: capturedPersistedVoiceIds,
+      } = await mapAttachmentsForOutbox(composerAttachmentsSnapshot, environmentId);
       const capturedWorktreeBootstrap =
         prepareWorktree && !isLocalDraftThread
           ? {
@@ -2366,7 +2396,11 @@ export function useComposerSend(input: ComposerSendInput) {
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
         clearUsageLimitsFor(routeThreadKey);
         if (turnUsesAttachmentUploads) {
-          adoptDraftAttachments(composerAttachmentsSnapshot, capturedAdoptedIds);
+          adoptDraftAttachments(
+            composerAttachmentsSnapshot,
+            capturedAdoptedIds,
+            capturedPersistedVoiceIds,
+          );
         }
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           if (submissionIntent === "background") handleNewThreadInActiveProject();
@@ -2559,18 +2593,45 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   const onSendLatest = useStableCallback(onSend);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes latest send runner to deferred sends that survive pop-outs and remounts
+  const flushDeferredSend = useStableCallback(() => {
+    const deferred = deferredSendRef.current;
+    if (deferred === null) return;
+    if (sendBusyBlocksDeferred || sendInFlightRef.current || enqueueInFlightRef.current) return;
+    deferredSendRef.current = null;
+    toastManager.close(deferredSendToastId);
+    const currentDraft = useComposerDraftStore
+      .getState()
+      .getComposerDraft(deferred.composerDraftTarget);
+    if (composerDraftContentChanged(deferred.draft, currentDraft)) {
+      return;
+    }
+    if (currentRouteThreadKeyRef.current !== routeThreadKey) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Message not sent")),
+          description: m(msg("Your follow-up draft was kept in the composer.")),
+        }),
+      );
+      return;
+    }
+    if (promptRef.current !== deferred.prompt) return;
+    void onSendLatest(undefined, deferred.dispatchMode, deferred.submissionIntent);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes latest flush runner to deferred sends that survive pop-outs and remounts
   useLayoutEffect(() => {
-    const runner = (mode: ComposerDispatchMode, intent: ComposerSubmissionIntent) => {
-      void onSendLatest(undefined, mode, intent);
-    };
-    deferredDispatchRunnerRef.current = runner;
+    deferredDispatchRunnerRef.current = flushDeferredSend;
     return () => {
-      if (deferredDispatchRunnerRef.current === runner) {
+      if (deferredDispatchRunnerRef.current === flushDeferredSend) {
         deferredDispatchRunnerRef.current = null;
       }
     };
-  }, [deferredDispatchRunnerRef, onSendLatest]);
+  }, [deferredDispatchRunnerRef, flushDeferredSend]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes deferred follow-up sends once composer busy state clears
+  useEffect(() => {
+    if (sendBusyBlocksDeferred) return;
+    flushDeferredSend();
+  }, [sendBusyBlocksDeferred, flushDeferredSend]);
   const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   // Auto balance can move a draft to another machine, and so to another key, while it stays open.
   const isStillOpen = () => currentRouteThreadKeyRef.current !== null;

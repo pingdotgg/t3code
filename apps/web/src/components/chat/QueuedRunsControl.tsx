@@ -332,6 +332,7 @@ export function QueuedRunsControl({
             name: attachment.name,
             mimeType: attachment.mimeType,
             sizeBytes: attachment.sizeBytes,
+            ...(attachment.imageSource ? { source: attachment.imageSource } : {}),
             ...(previewUrl ? { previewUrl } : {}),
           };
         }),

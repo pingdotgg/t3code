@@ -342,6 +342,7 @@ import {
   saveEditedWebOutboxMessage,
   setWebOfflineEditSaving,
   setWebOfflineEditSession,
+  updateWebOfflineEditExpectedRevision,
   webOfflineEditForThreadAtom,
   webOfflineEditSavingForThreadAtom,
   webOutboxForThreadAtom,
@@ -783,11 +784,13 @@ export default function ChatView(props: ChatViewProps) {
     store.clearComposerContent(editDraftId);
     store.clearDraftThread(editDraftId);
     store.setPrompt(editDraftId, initialPrompt);
+    store.setRuntimeMode(editDraftId, message.runtimeMode);
     setWebOfflineEditSession(routeThreadKey, {
       messageId: message.messageId,
       threadKey: routeThreadKey,
       editDraftId,
       expectedRevision: message.revision ?? 0,
+      retainedAttachmentCount: message.attachments.length,
     });
     window.requestAnimationFrame(() => {
       if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
@@ -818,11 +821,14 @@ export default function ChatView(props: ChatViewProps) {
         replyRecord && !collectInlineContextIds(formattedText).includes(replyRecord.contextId)
           ? `${formatInlineContextReference(responseContextReference(replyRecord))} ${formattedText}`
           : formattedText;
+      const editedRuntimeMode =
+        store.getComposerDraft(session.editDraftId)?.runtimeMode ?? existingEntry?.runtimeMode;
       setWebOfflineEditSaving(routeThreadKey, true);
       const saveAttempt = await settlePromise(() =>
         saveEditedWebOutboxMessage(session.messageId, {
           text: finalText,
           draftText: submittedRawPrompt,
+          ...(editedRuntimeMode !== undefined ? { runtimeMode: editedRuntimeMode } : {}),
           expectedRevision: session.expectedRevision,
         }),
       );
@@ -857,6 +863,11 @@ export default function ChatView(props: ChatViewProps) {
           latestSession?.messageId === session.messageId &&
           currentEditPrompt !== submittedRawPrompt
         ) {
+          updateWebOfflineEditExpectedRevision(
+            routeThreadKey,
+            session.messageId,
+            result.message.revision ?? session.expectedRevision + 1,
+          );
           toastManager.add(
             stackedThreadToast({
               type: "info",
@@ -1808,6 +1819,7 @@ export default function ChatView(props: ChatViewProps) {
   const canQueueOfflineBanner =
     isServerThread &&
     !operateScopeDenied &&
+    missingWorkspace === null &&
     !queuedRunEdit.isEditing &&
     !isEditingOfflineMessage &&
     (serverPendingRequests?.approvals.length ?? 0) === 0 &&
@@ -3317,7 +3329,10 @@ export default function ChatView(props: ChatViewProps) {
   };
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
   const canRunThreadCommand =
-    activePendingApproval === null && pendingUserInputs.length === 0 && !queuedRunEdit.isEditing;
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !queuedRunEdit.isEditing &&
+    !isEditingOfflineMessage;
   const freshSessionCommandAvailable = freshSessionAvailable && canRunThreadCommand;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
@@ -4847,6 +4862,9 @@ export default function ChatView(props: ChatViewProps) {
                                   pendingUserInputs.length === 0
                                 }
                                 isEditingOfflineMessage={isEditingOfflineMessage}
+                                offlineEditAttachmentCount={
+                                  offlineEditSession?.retainedAttachmentCount ?? 0
+                                }
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}

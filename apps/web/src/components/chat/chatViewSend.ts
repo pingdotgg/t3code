@@ -77,7 +77,7 @@ export interface DeferredComposerSend {
   readonly draft: ComposerThreadDraftState | null;
   readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
-  readonly dispatch: () => void;
+  readonly composerDraftTarget: ComposerThreadTarget;
 }
 
 const draftSendStateByRouteKey = new Map<
@@ -86,9 +86,7 @@ const draftSendStateByRouteKey = new Map<
     readonly sendInFlight: { current: boolean };
     readonly enqueueInFlight: { current: boolean };
     readonly deferredSend: { current: DeferredComposerSend | null };
-    readonly deferredRunner: {
-      current: ((mode: ComposerDispatchMode, intent: ComposerSubmissionIntent) => void) | null;
-    };
+    readonly deferredRunner: { current: (() => void) | null };
     readonly uncertainSubmissions: { current: Map<string, ThreadId> };
   }
 >();

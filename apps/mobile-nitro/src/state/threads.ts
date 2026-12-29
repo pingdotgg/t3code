@@ -419,6 +419,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** Explicit runtime mode captured at send time so offline fallback matches what was sent. */
+    readonly runtimeMode?: RuntimeMode;
     /** Pre-allocated command/message identity for safe offline fallback without duplicates. */
     readonly commandId?: CommandId;
     readonly messageId?: MessageId;
@@ -448,7 +450,8 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
+  const runtimeMode =
+    input.runtimeMode ?? settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {

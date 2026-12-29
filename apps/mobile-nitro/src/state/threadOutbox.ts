@@ -43,6 +43,7 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { OutboxPairings } from "../connection/storage.ts";
+import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
@@ -635,7 +636,7 @@ const existingOutbox = createExistingThreadOutboxController({
       return "retry";
     }
   },
-  async dispatchMessage(message, signal, onCompacted) {
+  async dispatchMessage(message, signal, onCompacted, onBeforeDispatch) {
     const uploaded = await uploadAttachmentsForSend(
       message.environmentId,
       message.attachments,
@@ -662,6 +663,8 @@ const existingOutbox = createExistingThreadOutboxController({
     );
     const effectiveRuntimeMode = message.runtimeMode ?? threadShell?.runtimeMode ?? "full-access";
     const interactionMode = message.interactionMode ?? threadShell?.interactionMode ?? "default";
+    await onBeforeDispatch();
+    if (signal.aborted) return;
     if (
       message.runtimeMode !== undefined &&
       threadShell &&
@@ -827,27 +830,52 @@ export interface NitroOfflineEditSession {
 const offlineEditsAtom = Atom.make<Readonly<Partial<Record<string, NitroOfflineEditSession>>>>(
   {},
 ).pipe(Atom.keepAlive, Atom.withLabel("nitro:thread-outbox:offline-edits"));
+const offlineEditSavingAtom = Atom.make<Readonly<Partial<Record<string, true>>>>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:thread-outbox:offline-edit-saving"),
+);
 const offlineEditHolds = new Map<string, () => void>();
 
 export const offlineEditForThreadAtom = Atom.family((threadKey: string) =>
   Atom.make((get): NitroOfflineEditSession | null => get(offlineEditsAtom)[threadKey] ?? null),
 );
 
+export const offlineEditSavingForThreadAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): boolean => get(offlineEditSavingAtom)[threadKey] === true),
+);
+
+export function readOfflineEdit(threadKey: string): NitroOfflineEditSession | null {
+  return appAtomRegistry.get(offlineEditsAtom)[threadKey] ?? null;
+}
+
+export function isOfflineEditSaving(threadKey: string): boolean {
+  return appAtomRegistry.get(offlineEditSavingAtom)[threadKey] === true;
+}
+
+export function setOfflineEditSaving(threadKey: string, saving: boolean): void {
+  const current = appAtomRegistry.get(offlineEditSavingAtom);
+  if (saving) {
+    if (current[threadKey] === true) return;
+    appAtomRegistry.set(offlineEditSavingAtom, { ...current, [threadKey]: true });
+    return;
+  }
+  if (!(threadKey in current)) return;
+  const { [threadKey]: _removed, ...rest } = current;
+  appAtomRegistry.set(offlineEditSavingAtom, rest);
+}
+
 export function beginOfflineMessageEdit(
   threadKey: string,
   entry: Pick<QueuedExistingMessage, "messageId" | "text">,
 ): void {
-  const prev = offlineEditHolds.get(threadKey);
-  if (prev) {
-    offlineEditHolds.delete(threadKey);
-    prev();
-  }
   const prevSession = appAtomRegistry.get(offlineEditsAtom)[threadKey];
-  if (prevSession) {
-    clearComposerDraft(queuedEditDraftKey(threadKey, prevSession.messageId));
-  }
+  if (prevSession?.messageId === entry.messageId) return;
+  globalVoiceSession.cancel(threadKey);
+  const prevHold = offlineEditHolds.get(threadKey);
+  // Acquire the new hold before releasing the previous hold so synchronous subscribers never slip through.
+  const nextHold = existingOutbox.holdMessage(entry.messageId);
+  offlineEditHolds.set(threadKey, nextHold);
   setComposerDraftText(queuedEditDraftKey(threadKey, entry.messageId), entry.text);
-  offlineEditHolds.set(threadKey, existingOutbox.holdMessage(entry.messageId));
   appAtomRegistry.set(offlineEditsAtom, {
     ...appAtomRegistry.get(offlineEditsAtom),
     [threadKey]: {
@@ -856,9 +884,14 @@ export function beginOfflineMessageEdit(
       originalText: entry.text,
     },
   });
+  if (prevSession) {
+    clearComposerDraft(queuedEditDraftKey(threadKey, prevSession.messageId));
+  }
+  prevHold?.();
 }
 
 export function endOfflineMessageEdit(threadKey: string): void {
+  setOfflineEditSaving(threadKey, false);
   const prev = offlineEditHolds.get(threadKey);
   if (prev) {
     offlineEditHolds.delete(threadKey);

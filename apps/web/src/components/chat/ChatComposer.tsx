@@ -576,6 +576,7 @@ export interface ChatComposerProps {
   } | null;
   canQueueOffline?: boolean;
   isEditingOfflineMessage?: boolean;
+  offlineEditAttachmentCount?: number;
 
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
@@ -794,6 +795,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentUnavailable,
     canQueueOffline = false,
     isEditingOfflineMessage = false,
+    offlineEditAttachmentCount = 0,
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
     onHeldRequestIdsChange,
@@ -1573,7 +1575,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSendState = deriveComposerSendState({
     prompt,
     imageCount: composerImages.length + composerFiles.length,
-    existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
+    existingAttachmentCount: (editingQueuedAttachments?.length ?? 0) + offlineEditAttachmentCount,
     terminalContexts: composerTerminalContexts,
     elementContextCount:
       composerPreviewAnnotations.length +

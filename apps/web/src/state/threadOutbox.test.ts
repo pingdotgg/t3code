@@ -644,4 +644,55 @@ describe("web threadOutbox store and delivery", () => {
       delivery.dispose();
     }
   });
+
+  it("persists runtimeMode changes and allows empty captions for attachment-only offline edits", async () => {
+    const attachmentRow = await enqueueWebOutboxMessage(
+      makeDraft({
+        messageId: MessageId.make("m-att-edit"),
+        text: "original caption",
+        blob: new Blob(["1234"], { type: "image/png" }),
+      }),
+    );
+    const saved = await saveEditedWebOutboxMessage(attachmentRow.messageId, {
+      text: "[User attached one or more files]",
+      draftText: "",
+      runtimeMode: "approval-required",
+      expectedRevision: 0,
+    });
+    expect(saved._tag).toBe("saved");
+    const updated = appAtomRegistry.get(webOutboxForThreadAtom(keyA))[0];
+    expect(updated?.runtimeMode).toBe("approval-required");
+    expect(updated?.draftText).toBe("");
+    expect(updated?.revision).toBe(1);
+  });
+
+  it("keeps a failed environment clear pending so removed rows cannot resurrect on re-pair", async () => {
+    let failClearOnce = true;
+    const base = createMemoryWebOutboxStorage();
+    const wrapped: WebOutboxStorage = {
+      ...base,
+      async clearEnvironment(environmentId) {
+        if (failClearOnce) {
+          failClearOnce = false;
+          throw new Error("IndexedDB locked");
+        }
+        await base.clearEnvironment(environmentId);
+      },
+    };
+    setWebOutboxStorageForTests(wrapped);
+
+    await enqueueWebOutboxMessage(
+      makeDraft({ messageId: MessageId.make("m-old-pairing"), text: "stale" }),
+    );
+    await expect(clearWebThreadOutboxEnvironment(env1)).rejects.toThrow("IndexedDB locked");
+    // In-memory state must immediately drop the removed environment's rows.
+    expect(appAtomRegistry.get(webOutboxForThreadAtom(keyA))).toEqual([]);
+
+    // Re-pairing and enqueuing must first flush the pending clear so stale rows are deleted before the new row lands.
+    await enqueueWebOutboxMessage(
+      makeDraft({ messageId: MessageId.make("m-new-pairing"), text: "fresh" }),
+    );
+    const loaded = await base.loadMessages();
+    expect(loaded.map((row) => row.messageId)).toEqual(["m-new-pairing"]);
+  });
 });

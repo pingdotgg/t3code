@@ -43,6 +43,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
+  endQueuedRunEdit,
   isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
@@ -53,9 +54,12 @@ import {
 } from "../../state/threadRun.ts";
 import {
   beginOfflineMessageEdit,
+  endOfflineMessageEdit,
   existingCountForThreadAtom,
   existingMessagesForThreadAtom,
   isExistingMessageInFlightAtom,
+  offlineEditForThreadAtom,
+  offlineEditSavingForThreadAtom,
   removeQueuedExistingMessage,
   retryQueuedExistingMessage,
   type QueuedExistingMessage,
@@ -120,6 +124,7 @@ function QueueContent() {
 function OfflineQueuedRow(props: {
   readonly entry: QueuedExistingMessage;
   readonly busy: boolean;
+  readonly isEditing: boolean;
   readonly canEdit: boolean;
   readonly onEdit: (entry: QueuedExistingMessage) => void;
   readonly onRetry: (messageId: MessageId) => void;
@@ -139,6 +144,7 @@ function OfflineQueuedRow(props: {
   const failed = props.entry.failure !== undefined;
   const editable =
     props.canEdit &&
+    !props.isEditing &&
     !inFlight &&
     canEditOutboxMessage(failed ? "failed" : "queued", props.entry.dispatchAttempted);
   return (
@@ -159,7 +165,12 @@ function OfflineQueuedRow(props: {
           color={failed ? theme.danger : theme.muted}
         />
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={14} color={theme.foreground} numberOfLines={2} iosRenderer="label">
+          <Text
+            fontSize={14}
+            color={props.isEditing ? theme.muted : theme.foreground}
+            numberOfLines={2}
+            iosRenderer="label"
+          >
             {title}
           </Text>
           <Text
@@ -175,6 +186,13 @@ function OfflineQueuedRow(props: {
                 : m(msg("Queued offline"))}
           </Text>
         </View>
+        {props.isEditing ? (
+          <Text fontSize={11} color={theme.primaryText}>
+            {m(
+              msg({ context: "status badge on the queued message being edited" })`Editing`,
+            ).toUpperCase()}
+          </Text>
+        ) : null}
         {editable ? (
           <Pressable
             onPress={() => {
@@ -228,6 +246,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const savingEdit = useQueuedRunEditSaving(target);
+  const offlineEditing = useAtomValue(offlineEditForThreadAtom(threadKey));
+  const savingOfflineEdit = useAtomValue(offlineEditSavingForThreadAtom(threadKey));
+  const anySavingEdit = savingEdit || savingOfflineEdit;
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [busyOfflineId, setBusyOfflineId] = useState<MessageId | null>(null);
   const [resuming, setResuming] = useState(false);
@@ -254,7 +275,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   }, [totalQueued]);
 
   const editOffline = (entry: QueuedExistingMessage) => {
-    if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
+    if (
+      editBlockedReason !== null ||
+      anySavingEdit ||
+      isQueuedRunEditSaving(target) ||
+      offlineEditing?.messageId === entry.messageId
+    ) {
+      return;
+    }
+    if (editing !== null) endQueuedRunEdit(target);
     beginOfflineMessageEdit(threadKey, {
       messageId: entry.messageId,
       text: stripAttachmentOnlyBootstrapPrompt(entry.text),
@@ -289,7 +318,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
+      if (editBlockedReason !== null || anySavingEdit || isQueuedRunEditSaving(target)) return;
+      if (offlineEditing !== null) endOfflineMessageEdit(threadKey);
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -400,7 +430,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy &&
-          !savingEdit &&
+          !anySavingEdit &&
           !isEditing &&
           context?.guest === undefined &&
           editBlockedReason === null;
@@ -539,8 +569,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         <OfflineQueuedRow
           key={`offline:${entry.messageId}`}
           entry={entry}
-          busy={busyOfflineId === entry.messageId}
-          canEdit={editBlockedReason === null && !savingEdit && editing === null}
+          busy={busyOfflineId !== null}
+          isEditing={offlineEditing?.messageId === entry.messageId}
+          canEdit={editBlockedReason === null && !anySavingEdit}
           onEdit={(targetEntry) => editOffline(targetEntry)}
           onRetry={(id) => void retryOffline(id)}
           onRemove={(id) => void removeOffline(id)}

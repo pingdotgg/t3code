@@ -47,6 +47,7 @@ function makeHarness(options?: {
     message: QueuedExistingMessage,
     signal: AbortSignal,
     onCompacted: () => Promise<void>,
+    onBeforeDispatch: () => Promise<void>,
   ) => Promise<void>;
   readonly checkMissingThread?: () => Promise<MissingExistingThreadResult>;
 }) {
@@ -412,6 +413,46 @@ describe("mobile-nitro existing-thread outbox controller", () => {
       ]);
       expect(firstRetry).toBe(true);
       expect(secondRetry).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it("ref-counts holds across failed removals and blocks edits after dispatchAttempted is persisted", async () => {
+    let failTransient = true;
+    const h = makeHarness({
+      dispatch: async (message, _signal, _onCompacted, onBeforeDispatch) => {
+        await onBeforeDispatch();
+        if (failTransient) {
+          failTransient = false;
+          throw Object.assign(new Error("socket dropped"), { _tag: "ConnectionTransientError" });
+        }
+        h.delivered.push(message.messageId);
+      },
+    });
+    const stop = h.controller.start();
+    try {
+      await h.controller.enqueue(makeMessage("m-hold"), async () => "p1");
+      // Editor holds m-hold; a failed removeMessage must NOT drop the editor's hold.
+      const releaseEditHold = h.controller.holdMessage(MessageId.make("m-hold"));
+      h.setFailNextPersist(true);
+      expect(await h.controller.removeMessage(MessageId.make("m-hold"))).toBe("storage_error");
+      h.registry.set(h.threadExistsAtom, true);
+      h.registry.set(h.shellStatusAtom, "live");
+      h.registry.set(h.connectedAtom, true);
+      await Promise.resolve();
+      expect(h.delivered).toEqual([]);
+      expect(h.getPersisted()[0]?.dispatchAttempted).toBeUndefined();
+
+      // Releasing editor hold lets delivery attempt and persist dispatchAttempted before failing transiently.
+      releaseEditHold();
+      await vi.waitFor(() => {
+        expect(h.getPersisted()[0]?.dispatchAttempted).toBe(true);
+      });
+      // Because dispatch may have reached the server, in-place edit is rejected.
+      expect(await h.controller.editMessage(MessageId.make("m-hold"), { text: "mutated" })).toBe(
+        "sending",
+      );
     } finally {
       stop();
     }

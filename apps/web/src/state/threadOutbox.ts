@@ -33,6 +33,7 @@ const ORDER_INDEX = "by_order";
 const NEXT_ORDER_META_KEY = "nextOrder";
 const BROADCAST_CHANNEL_NAME = "t3code:thread-outbox";
 const OUTBOX_STATE_KEY = "t3code:thread-outbox:state";
+const OUTBOX_PENDING_CLEARS_KEY = "t3code:thread-outbox:pending-clears:v1";
 
 export const WebQueuedAttachmentSchema = Schema.Struct({
   id: Schema.String,
@@ -538,6 +539,7 @@ function sameWebOutboxMessage(
     left.text !== right.text ||
     left.draftText !== right.draftText ||
     left.commandId !== right.commandId ||
+    left.runtimeMode !== right.runtimeMode ||
     left.compactBeforeSend !== right.compactBeforeSend ||
     left.compactCommandId !== right.compactCommandId ||
     left.dispatchAttempted !== right.dispatchAttempted ||
@@ -635,6 +637,7 @@ export interface WebOfflineEditSession {
   readonly threadKey: string;
   readonly editDraftId: DraftId;
   readonly expectedRevision: number;
+  readonly retainedAttachmentCount: number;
 }
 
 const webOfflineEditsAtom = Atom.make<Readonly<Partial<Record<string, WebOfflineEditSession>>>>(
@@ -693,6 +696,21 @@ export function setWebOfflineEditSession(
   appAtomRegistry.set(webOfflineEditsAtom, rest);
 }
 
+export function updateWebOfflineEditExpectedRevision(
+  threadKey: string,
+  messageId: MessageId,
+  expectedRevision: number,
+): void {
+  const current = appAtomRegistry.get(webOfflineEditsAtom);
+  const existing = current[threadKey];
+  if (!existing || existing.messageId !== messageId) return;
+  if (existing.expectedRevision === expectedRevision) return;
+  appAtomRegistry.set(webOfflineEditsAtom, {
+    ...current,
+    [threadKey]: { ...existing, expectedRevision },
+  });
+}
+
 export function setWebOfflineEditSaving(threadKey: string, saving: boolean): void {
   const current = appAtomRegistry.get(webOfflineEditSavingAtom);
   if (saving) {
@@ -707,9 +725,70 @@ export function setWebOfflineEditSaving(threadKey: string, saving: boolean): voi
 
 /** Tracks synchronous in-flight enqueues per thread so an online send never races ahead of an IndexedDB write. */
 const pendingEnqueuesByThread = new Map<string, number>();
+const pendingEnvironmentClears = new Set<EnvironmentId>();
 const environmentClearEpochs = new Map<EnvironmentId, number>();
 const environmentAbortListeners = new Set<(environmentId: EnvironmentId) => void>();
 const crossTabWakeListeners = new Set<(threadKey?: string) => void>();
+
+function readPendingClearEnvironments(): Set<EnvironmentId> {
+  const pending = new Set<EnvironmentId>(pendingEnvironmentClears);
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(OUTBOX_PENDING_CLEARS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === "string" && item.length > 0) {
+              pending.add(EnvironmentId.make(item));
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore storage/parse errors and fall back to in-memory set.
+  }
+  return pending;
+}
+
+function writePendingClearEnvironments(pending: ReadonlySet<EnvironmentId>): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (pending.size === 0) localStorage.removeItem(OUTBOX_PENDING_CLEARS_KEY);
+    else localStorage.setItem(OUTBOX_PENDING_CLEARS_KEY, JSON.stringify([...pending]));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+function markEnvironmentClearPending(environmentId: EnvironmentId): void {
+  pendingEnvironmentClears.add(environmentId);
+  const all = readPendingClearEnvironments();
+  all.add(environmentId);
+  writePendingClearEnvironments(all);
+}
+
+function clearEnvironmentClearPending(environmentId: EnvironmentId): void {
+  pendingEnvironmentClears.delete(environmentId);
+  const all = readPendingClearEnvironments();
+  all.delete(environmentId);
+  writePendingClearEnvironments(all);
+}
+
+async function flushPendingEnvironmentClears(targetEnvironmentId?: EnvironmentId): Promise<void> {
+  const pending = readPendingClearEnvironments();
+  const targets =
+    targetEnvironmentId !== undefined
+      ? pending.has(targetEnvironmentId)
+        ? [targetEnvironmentId]
+        : []
+      : [...pending];
+  for (const environmentId of targets) {
+    await activeStorage.clearEnvironment(environmentId);
+    clearEnvironmentClearPending(environmentId);
+  }
+}
 
 export function onWebOutboxEnvironmentCleared(
   listener: (environmentId: EnvironmentId) => void,
@@ -744,7 +823,6 @@ function readStorageVersion(): string | null {
 
 function writeStorageVersion(): string {
   const version = `${Date.now()}:${randomUUID()}`;
-  syncedStorageVersion = version;
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(OUTBOX_STATE_KEY, version);
@@ -833,8 +911,12 @@ export function loadWebThreadOutbox(): Promise<void> {
   attachCrossTabListeners();
   // Always hydrate authoritatively from IndexedDB once per document lifetime (count()===0 skips row deserialization).
   loadPromise = serialize(async () => {
+    await flushPendingEnvironmentClears().catch(() => undefined);
     const versionBefore = readStorageVersion();
-    const loaded = await activeStorage.loadMessages();
+    const pendingClears = readPendingClearEnvironments();
+    const loaded = (await activeStorage.loadMessages()).filter(
+      (entry) => !pendingClears.has(entry.environmentId),
+    );
     syncedStorageVersion = versionBefore ?? syncedStorageVersion;
     setMessages(loaded);
   }).catch((error: unknown) => {
@@ -847,8 +929,12 @@ export function loadWebThreadOutbox(): Promise<void> {
 function reloadWebThreadOutbox(expectedVersion?: string): Promise<void> {
   return serialize(async () => {
     if (expectedVersion !== undefined && expectedVersion === syncedStorageVersion) return;
+    await flushPendingEnvironmentClears().catch(() => undefined);
     const versionBefore = readStorageVersion();
-    const loaded = await activeStorage.loadMessages();
+    const pendingClears = readPendingClearEnvironments();
+    const loaded = (await activeStorage.loadMessages()).filter(
+      (entry) => !pendingClears.has(entry.environmentId),
+    );
     syncedStorageVersion = versionBefore ?? expectedVersion ?? syncedStorageVersion;
     setMessages(loaded);
   });
@@ -895,6 +981,10 @@ export async function enqueueWebOutboxMessage(
     const message = await serialize(async () => {
       if ((environmentClearEpochs.get(input.environmentId) ?? 0) !== clearEpochAtStart) {
         throw new Error("Environment was removed while queueing message.");
+      }
+      // If a prior removal failed to clear IndexedDB, finish clearing stale pre-removal rows first.
+      if (readPendingClearEnvironments().has(input.environmentId)) {
+        await flushPendingEnvironmentClears(input.environmentId);
       }
       const nextMessage: WebQueuedThreadMessage = {
         environmentId: input.environmentId,
@@ -1041,6 +1131,7 @@ export async function saveEditedWebOutboxMessage(
   update: {
     readonly text: string;
     readonly draftText: string;
+    readonly runtimeMode?: RuntimeMode;
     readonly expectedRevision?: number;
   },
 ): Promise<SaveEditedWebOutboxResult> {
@@ -1065,6 +1156,7 @@ export async function saveEditedWebOutboxMessage(
       ...current,
       text: update.text,
       draftText: update.draftText,
+      ...(update.runtimeMode !== undefined ? { runtimeMode: update.runtimeMode } : {}),
       revision: (current.revision ?? 0) + 1,
       ...(current.status === "failed"
         ? {
@@ -1145,14 +1237,20 @@ export function readWebOutboxBlob(blobKey: string): Promise<Blob | null> {
 
 export function clearWebThreadOutboxEnvironment(environmentId: EnvironmentId): Promise<void> {
   environmentClearEpochs.set(environmentId, (environmentClearEpochs.get(environmentId) ?? 0) + 1);
+  markEnvironmentClearPending(environmentId);
   for (const listener of environmentAbortListeners) listener(environmentId);
   for (const [threadKey, session] of Object.entries(appAtomRegistry.get(webOfflineEditsAtom))) {
     if (session && threadKey.startsWith(`${environmentId}:`)) {
       setWebOfflineEditSession(threadKey, null);
     }
   }
+  const remainingInMemory = readWebOutboxMessages().filter(
+    (entry) => entry.environmentId !== environmentId,
+  );
+  setMessages(remainingInMemory);
   return serialize(async () => {
     await activeStorage.clearEnvironment(environmentId);
+    clearEnvironmentClearPending(environmentId);
     const remaining = readWebOutboxMessages().filter(
       (entry) => entry.environmentId !== environmentId,
     );
@@ -1168,6 +1266,8 @@ export function setWebOutboxStorageForTests(storage: WebOutboxStorage): void {
   mutationQueue = Promise.resolve();
   syncedStorageVersion = null;
   pendingEnqueuesByThread.clear();
+  pendingEnvironmentClears.clear();
+  writePendingClearEnvironments(new Set());
   environmentClearEpochs.clear();
   for (const release of offlineEditHoldsByThreadKey.values()) release();
   offlineEditHoldsByThreadKey.clear();

@@ -24,6 +24,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -167,8 +168,12 @@ import {
   endOfflineMessageEdit,
   enqueueExistingThreadMessage,
   hasQueuedExistingMessages,
+  isOfflineEditSaving,
   isThreadOutboxStarted,
   offlineEditForThreadAtom,
+  offlineEditSavingForThreadAtom,
+  readOfflineEdit,
+  setOfflineEditSaving,
   startThreadOutbox,
 } from "../../state/threadOutbox.ts";
 import {
@@ -779,6 +784,8 @@ export const Composer = memo(function Composer(props: {
     inlineWidth: 0,
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
+  const savingOfflineEdit = useAtomValue(offlineEditSavingForThreadAtom(composerKey));
+  const savingAnyEdit = savingEdit || savingOfflineEdit;
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
@@ -1071,7 +1078,7 @@ export const Composer = memo(function Composer(props: {
   const summary = useModelSummary(picks.current, picks.selection);
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
-  const canEdit = !uploading && !savingEdit && !handingOff;
+  const canEdit = !uploading && !savingAnyEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -1265,7 +1272,7 @@ export const Composer = memo(function Composer(props: {
   });
   const presentation = resolveComposerSendPresentation(
     {
-      editingQueuedMessage: queuedEdit !== null,
+      editingQueuedMessage: queuedEdit !== null || offlineEdit !== null,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
@@ -1275,15 +1282,22 @@ export const Composer = memo(function Composer(props: {
   );
   const empty = !hasContent;
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
-  const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
+  const showStop =
+    empty && onStop !== null && queuedEdit === null && offlineEdit === null && !dictating;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !showStop &&
+    !workspaceBlocked &&
+    queuedEdit === null &&
+    offlineEdit === null &&
+    controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
       props.onSend === undefined &&
       connected &&
       queuedEdit === null &&
+      offlineEdit === null &&
       !showResume &&
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
@@ -1303,6 +1317,7 @@ export const Composer = memo(function Composer(props: {
     setError(null);
     const approvals = props.run?.approvals ?? [];
     if (offlineEdit !== null) {
+      if (isOfflineEditSaving(composerKey)) return;
       if (parseSideChatCommand(text)) {
         void showAlert(
           "Queued message not updated",
@@ -1310,14 +1325,21 @@ export const Composer = memo(function Composer(props: {
         );
         return;
       }
-      if (sending.length > 0 || records.length > 0 || sendingReviewCommentIds.size > 0) {
+      if (sending.length > 0 || records.length > 0) {
         void showAlert(
           "Queued message not updated",
           m(msg("Attachments and context can't be added when editing an offline queued message.")),
         );
         return;
       }
-      const editResult = await editQueuedExistingMessage(offlineEdit.messageId, { text });
+      const targetMessageId = offlineEdit.messageId;
+      setOfflineEditSaving(composerKey, true);
+      let editResult: Awaited<ReturnType<typeof editQueuedExistingMessage>>;
+      try {
+        editResult = await editQueuedExistingMessage(targetMessageId, { text });
+      } finally {
+        setOfflineEditSaving(composerKey, false);
+      }
       if (editResult === "empty") {
         setError(m(msg("A queued message cannot be left empty.")));
         return;
@@ -1327,7 +1349,9 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       if (editResult === "saved") {
-        endOfflineMessageEdit(composerKey);
+        if (readOfflineEdit(composerKey)?.messageId === targetMessageId) {
+          endOfflineMessageEdit(composerKey);
+        }
         editor.current?.blur();
         void flushComposerDrafts();
         return;
@@ -1337,7 +1361,9 @@ export const Composer = memo(function Composer(props: {
       const mergedDraft =
         existingDraft.trim().length === 0 ? typed : `${existingDraft}\n\n${typed}`;
       setComposerDraftText(composerKey, mergedDraft);
-      endOfflineMessageEdit(composerKey);
+      if (readOfflineEdit(composerKey)?.messageId === targetMessageId) {
+        endOfflineMessageEdit(composerKey);
+      }
       void showAlert(
         editResult === "sending"
           ? m(msg("Message is already sending."))
@@ -1455,37 +1481,58 @@ export const Composer = memo(function Composer(props: {
       props.onSend === undefined
         ? appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))
         : null;
-    const threadShell =
-      props.onSend === undefined
-        ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))
-        : null;
-    const explicitSettings =
-      props.onSend === undefined
-        ? appAtomRegistry.get(composerSettingsAtom(props.threadRef))
-        : null;
     const offlineModelSelection =
       picks.selection ?? threadDetail?.projection.thread.modelSelection ?? null;
-    // Never substitute a presentation default ("full-access") when neither explicit pick nor
-    // authoritative thread metadata is loaded; leave undefined so delivery preserves server mode.
-    const resolvedRuntimeMode =
-      explicitSettings?.runtimeMode ??
-      threadDetail?.projection.thread.runtimeMode ??
-      threadShell?.runtimeMode;
-    const isThreadRunning = () =>
-      threadDetail?.projection.runs.some(
-        (run) =>
-          run.status === "preparing" ||
-          run.status === "queued" ||
-          run.status === "starting" ||
-          run.status === "running" ||
-          run.status === "waiting",
-      ) ?? false;
-    const resolveOutboxDispatchMode = (compactFirstFlag: boolean) =>
-      compactFirstFlag
-        ? ("queue" as const)
-        : followUp === "steer" || followUp === "restart"
-          ? followUp
-          : ("queue" as const);
+    // Re-read latest composer/thread permission mode at each capture point so permission changes
+    // made during attachment uploads are respected; never invent "full-access" when unknown.
+    const readResolvedRuntimeMode = () => {
+      if (props.onSend !== undefined) return undefined;
+      const latestSettings = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
+      const latestDetail = appAtomRegistry.get(
+        environmentThreadDetails.threadAtom(props.threadRef),
+      );
+      const latestShell = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom(props.threadRef),
+      );
+      return (
+        latestSettings.runtimeMode ??
+        latestDetail?.projection.thread.runtimeMode ??
+        latestShell?.runtimeMode
+      );
+    };
+    const isThreadRunning = () => {
+      const latestDetail = appAtomRegistry.get(
+        environmentThreadDetails.threadAtom(props.threadRef),
+      );
+      return (
+        controls?.busy === true ||
+        (latestDetail?.projection.runs.some(
+          (run) =>
+            run.status === "preparing" ||
+            run.status === "queued" ||
+            run.status === "starting" ||
+            run.status === "running" ||
+            run.status === "waiting",
+        ) ??
+          false)
+      );
+    };
+    const resolveOutboxDispatchMode = (
+      compactFirstFlag: boolean,
+    ): "queue" | "steer" | "restart" => {
+      if (compactFirstFlag) return "queue";
+      if (followUp === "steer" || followUp === "restart" || followUp === "queue") {
+        return followUp;
+      }
+      if (!isThreadRunning()) return "queue";
+      const resolved = resolveComposerDispatchMode({
+        running: true,
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        ...(controls ? { canSteer: controls.canSteer } : {}),
+      });
+      return resolved === "auto" ? "queue" : resolved;
+    };
     if (
       props.onSend === undefined &&
       !sideChat &&
@@ -1516,6 +1563,7 @@ export const Composer = memo(function Composer(props: {
         compaction.compactsOnSend(reviewComments.text, keptFullHistory);
       const threadInteractionMode = threadDetail?.projection.thread.interactionMode;
       const resolvedDispatchMode = resolveOutboxDispatchMode(compactBeforeSend);
+      const enqueueRuntimeMode = readResolvedRuntimeMode();
       const queued = await enqueueExistingThreadMessage({
         environmentId,
         threadId: props.threadRef.threadId,
@@ -1525,7 +1573,7 @@ export const Composer = memo(function Composer(props: {
         attachments: sending,
         ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
         modelSelection: offlineModelSelection,
-        ...(resolvedRuntimeMode !== undefined ? { runtimeMode: resolvedRuntimeMode } : {}),
+        ...(enqueueRuntimeMode !== undefined ? { runtimeMode: enqueueRuntimeMode } : {}),
         ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
         dispatchMode: resolvedDispatchMode,
         ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
@@ -1577,6 +1625,7 @@ export const Composer = memo(function Composer(props: {
             followUp === undefined &&
             compaction.compactsOnSend(reviewComments.text, keptFullHistory);
           const threadInteractionMode = threadDetail?.projection.thread.interactionMode;
+          const uploadFallbackRuntimeMode = readResolvedRuntimeMode();
           const queued = await enqueueExistingThreadMessage({
             environmentId,
             threadId: props.threadRef.threadId,
@@ -1588,7 +1637,9 @@ export const Composer = memo(function Composer(props: {
               ? { context: { version: 1, records: mergedRecords } }
               : {}),
             modelSelection: offlineModelSelection,
-            ...(resolvedRuntimeMode !== undefined ? { runtimeMode: resolvedRuntimeMode } : {}),
+            ...(uploadFallbackRuntimeMode !== undefined
+              ? { runtimeMode: uploadFallbackRuntimeMode }
+              : {}),
             ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
             dispatchMode: resolveOutboxDispatchMode(compactBeforeSend),
             ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
@@ -1759,6 +1810,7 @@ export const Composer = memo(function Composer(props: {
     const sendMessageId = MessageId.make(randomUUID());
     const sendCompactCommandId = compactFirst ? CommandId.make(randomUUID()) : undefined;
     const sendCompactMessageId = compactFirst ? MessageId.make(randomUUID()) : undefined;
+    const sendRuntimeMode = readResolvedRuntimeMode();
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1774,6 +1826,7 @@ export const Composer = memo(function Composer(props: {
       ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
       ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
       modelSelection: picks.selection,
+      ...(sendRuntimeMode !== undefined ? { runtimeMode: sendRuntimeMode } : {}),
       ...(approvals.length === 0 ? { resendAfterSocketLoss: false } : {}),
       onSent: messageSent,
     });
@@ -1787,12 +1840,8 @@ export const Composer = memo(function Composer(props: {
         shouldRetryThreadOutboxDelivery(Cause.squash(result.cause)))
     ) {
       const threadInteractionMode = threadDetail?.projection.thread.interactionMode;
-      const captureDispatchMode =
-        compactFirst || !isThreadRunning()
-          ? resolveOutboxDispatchMode(compactFirst)
-          : followUp !== undefined
-            ? followUp
-            : ("queue" as const);
+      const captureDispatchMode = resolveOutboxDispatchMode(compactFirst);
+      const captureRuntimeMode = readResolvedRuntimeMode() ?? sendRuntimeMode;
       const captured = await enqueueExistingThreadMessage({
         environmentId,
         threadId: props.threadRef.threadId,
@@ -1802,7 +1851,7 @@ export const Composer = memo(function Composer(props: {
         attachments: sending,
         ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
         modelSelection: offlineModelSelection,
-        ...(resolvedRuntimeMode !== undefined ? { runtimeMode: resolvedRuntimeMode } : {}),
+        ...(captureRuntimeMode !== undefined ? { runtimeMode: captureRuntimeMode } : {}),
         ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
         dispatchMode: captureDispatchMode,
         dispatchAttempted: true,
@@ -2314,7 +2363,7 @@ export const Composer = memo(function Composer(props: {
           </Text>
           <Pressable
             onPress={() => {
-              if (savingEdit) return;
+              if (savingAnyEdit) return;
               dictation.cancel();
               if (offlineEdit !== null) endOfflineMessageEdit(composerKey);
               else endQueuedRunEdit(props.threadRef);
@@ -2324,7 +2373,7 @@ export const Composer = memo(function Composer(props: {
             <Text
               fontSize={15}
               fontWeight="medium"
-              color={savingEdit ? theme.muted : theme.primaryText}
+              color={savingAnyEdit ? theme.muted : theme.primaryText}
             >
               {m(msg("Cancel"))}
             </Text>
@@ -2350,7 +2399,11 @@ export const Composer = memo(function Composer(props: {
           </Text>
         </Pressable>
       ) : null}
-      {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
+      {freshSession &&
+      local.offersFreshSession &&
+      queuedEdit === null &&
+      offlineEdit === null &&
+      !redirectsApproval ? (
         <ComposerNotice
           icon="arrow.clockwise"
           text={m(

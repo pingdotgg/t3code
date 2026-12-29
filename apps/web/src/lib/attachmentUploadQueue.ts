@@ -712,9 +712,15 @@ export function releaseDraftAttachments(
 export function adoptDraftAttachments(
   attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
   adoptedAttachmentIds: ReadonlySet<string>,
+  persistedVoiceAttachmentIds?: ReadonlySet<string>,
 ): void {
   for (const attachment of attachments) {
-    if (attachment.type === "file") forgetVoiceRecording(attachment.name);
+    if (
+      attachment.type === "file" &&
+      (persistedVoiceAttachmentIds === undefined || persistedVoiceAttachmentIds.has(attachment.id))
+    ) {
+      forgetVoiceRecording(attachment.name);
+    }
     const upload = readAttachmentUpload(attachment.id);
     const readyId = upload?.status === "ready" ? upload.attachmentId : undefined;
     const persistedId = attachment.type === "file" ? attachment.uploadedAttachmentId : undefined;
