@@ -125,6 +125,7 @@ private final class ComposerTextView: UITextView {
   /// Change in how many pasted images are still loading: +n when a paste is accepted, -n once it settles.
   var onPasteImagesPending: ((Int) -> Void)?
   var imagePasteGeneration = 0
+  var pasteLoadDeadline: TimeInterval = 60
   var onPasteContext: (([String: String]) -> Void)?
   var onPasteText: ((String, NSRange) -> Void)?
   var clipboardFragment = ""
@@ -360,6 +361,19 @@ private final class ComposerTextView: UITextView {
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
     var files = [String?](repeating: nil, count: providers.count)
+    // A provider whose bytes never arrive, such as a file still in the cloud, is given up on
+    // after `pasteLoadDeadline`. Each provider settles once: what it loads after that is dropped.
+    var settled = [Bool](repeating: false, count: providers.count)
+    let settle = { (index: Int) -> Bool in
+      lock.lock()
+      defer { lock.unlock() }
+      if settled[index] { return false }
+      settled[index] = true
+      return true
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + pasteLoadDeadline) {
+      for index in providers.indices where settle(index) { group.leave() }
+    }
 
     for (index, provider) in providers.enumerated() {
       group.enter()
@@ -368,6 +382,10 @@ private final class ComposerTextView: UITextView {
           _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
             // The provider deletes its file when this handler returns.
             let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
+            guard settle(index) else {
+              if let late = file.flatMap(URL.init(string:)) { try? FileManager.default.removeItem(at: late) }
+              return
+            }
             lock.lock()
             files[index] = file
             lock.unlock()
@@ -383,6 +401,7 @@ private final class ComposerTextView: UITextView {
         continue
       }
       let store = { (image: (data: Data, fileExtension: String)?) in
+        guard settle(index) else { return }
         lock.lock()
         images[index] = image
         lock.unlock()

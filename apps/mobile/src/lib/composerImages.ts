@@ -784,6 +784,8 @@ export async function convertPastedFilesToAttachments(input: {
   return { attachments, error };
 }
 
+const PASTED_IMAGE_READ_DEADLINE_MS = 60_000;
+
 /** Leave out existingCount when the draft store caps after its duplicate check. */
 export async function convertPastedImagesToAttachments(input: {
   readonly uris: ReadonlyArray<string>;
@@ -803,11 +805,15 @@ export async function convertPastedImagesToAttachments(input: {
   const attachments: DraftComposerImageAttachment[] = [];
   let error: string | null = null;
 
-  for (const [index, uri] of input.uris.entries()) {
+  const unreadable = m(msg("Could not read a pasted image."));
+  const convert = async (
+    uri: string,
+    index: number,
+  ): Promise<DraftComposerImageAttachment | string | null> => {
     const temporaryUris = isOwnedPastedImageUri(uri) ? [uri] : [];
     try {
       if (index >= Math.max(0, remainingSlots)) {
-        continue;
+        return null;
       }
       const file = new File(uri);
       const reportedMimeType = file.type;
@@ -854,11 +860,9 @@ export async function convertPastedImagesToAttachments(input: {
       }
       const sizeBytes = estimateBase64ByteSize(base64);
       if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-        error =
-          sizeBytes > 0
-            ? m(msg("A pasted image exceeds the 10 MB attachment limit."))
-            : m(msg("Could not read a pasted image."));
-        continue;
+        return sizeBytes > 0
+          ? m(msg("A pasted image exceeds the 10 MB attachment limit."))
+          : unreadable;
       }
       const extension = mimeType.split("/")[1] ?? "png";
       const name = originalName
@@ -873,12 +877,10 @@ export async function convertPastedImagesToAttachments(input: {
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
-      );
+      return await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest });
     } catch (cause) {
       console.warn("Failed to read pasted image", uri, cause);
-      error = m(msg("Could not read a pasted image."));
+      return unreadable;
     } finally {
       for (const temporaryUri of temporaryUris) {
         try {
@@ -890,6 +892,31 @@ export async function convertPastedImagesToAttachments(input: {
           console.warn("Failed to remove temporary pasted image", temporaryUri, error);
         }
       }
+    }
+  };
+
+  for (const [index, uri] of input.uris.entries()) {
+    // Android hands over the clipboard's own content URI, whose provider may never supply bytes.
+    const conversion = convert(uri, index);
+    let cancelDeadline = () => {};
+    const converted = await Promise.race([
+      conversion,
+      new Promise<undefined>((resolve) => {
+        const deadline = setTimeout(resolve, PASTED_IMAGE_READ_DEADLINE_MS);
+        cancelDeadline = () => clearTimeout(deadline);
+      }),
+    ]);
+    cancelDeadline();
+    if (converted === undefined) {
+      error = unreadable;
+      void conversion.then((late) => {
+        if (late !== null && typeof late !== "string" && late.fileUri !== undefined)
+          void removePersistedComposerAttachmentFile(late.fileUri);
+      });
+    } else if (typeof converted === "string") {
+      error = converted;
+    } else if (converted !== null) {
+      attachments.push(converted);
     }
   }
 

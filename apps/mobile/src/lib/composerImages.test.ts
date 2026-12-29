@@ -3,7 +3,7 @@ import type { ComposerAttachmentUploadState } from "./composerAttachmentUploadQu
 
 const files = new Map<
   string,
-  { base64: string; deleted: boolean; text?: string; mimeType?: string }
+  { base64: string; deleted: boolean; text?: string; mimeType?: string; stalled?: boolean }
 >();
 
 const manipulator = vi.hoisted(() => {
@@ -75,6 +75,7 @@ vi.mock("expo-file-system", () => ({
       if (!entry || entry.deleted) {
         throw new Error("missing file");
       }
+      if (entry.stalled) return new Promise<string>(() => {});
       return entry.base64;
     }
 
@@ -164,6 +165,25 @@ describe("native pasted image cleanup", () => {
     expect(attachments[0]).not.toHaveProperty("dataUrl");
     expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe("aGVsbG8=");
     expect(files.get(uri)?.deleted).toBe(false);
+  });
+
+  it("gives up on a content URI whose bytes never arrive and attaches the rest", async () => {
+    vi.useFakeTimers();
+    const stalled = "content://cloud/images/1";
+    const local = "content://media/external/images/media/44";
+    files.set(stalled, { base64: "", deleted: false, mimeType: "image/png", stalled: true });
+    files.set(local, { base64: "aGVsbG8=", deleted: false, mimeType: "image/jpeg" });
+
+    try {
+      const converting = convertPastedImagesToAttachments({ uris: [stalled, local] });
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+      const { attachments, error } = await converting;
+      expect(attachments.map((attachment) => attachment.mimeType)).toEqual(["image/jpeg"]);
+      expect(error).toBe("Could not read a pasted image.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders unsupported images to JPEG and removes the cache file after attaching", async () => {

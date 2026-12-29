@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -37,6 +39,7 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.util.UUID
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -202,8 +205,8 @@ private constructor(
     editor.onLargeTextPaste = { pastedText ->
       onPasteText?.callAndForget(pastedText, readDocument())
     }
-    editor.onImagePaste = { urls, providerFailed ->
-      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
+    editor.onImagePaste = { urls, loading, providerFailed ->
+      onPasteImages?.callAndForget(urls.toTypedArray(), loading, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -480,7 +483,8 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
+  var onImagePaste: ((List<String>, Boolean, Boolean) -> Unit)? = null
+  private var pendingImagePastes = 0
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -691,17 +695,37 @@ class ComposerEditText(context: Context) : EditText(context) {
 
   private fun pasteImages(clip: ClipData): Boolean {
     if (!hasImagePasteHandler) return false
-    val urls = ArrayList<String>()
-    var failed = false
+    val images = ArrayList<Pair<Uri, String>>()
     for (i in 0 until clip.itemCount) {
       val uri = clip.getItemAt(i).uri ?: continue
       val mime = context.contentResolver.getType(uri) ?: continue
-      if (!mime.startsWith("image/")) continue
-      val url = copyImageUriToTempFile(uri, mime)
-      if (url == null) failed = true else urls.add(url)
+      if (mime.startsWith("image/")) images.add(uri to mime)
     }
-    if (urls.isEmpty() && !failed) return false
-    onImagePaste?.invoke(urls, failed)
+    if (images.isEmpty()) return false
+    // The provider's stream can stall, for a file still in the cloud, so it is copied off the UI
+    // thread and given up on after a minute. `finish` runs once; a later copy is deleted.
+    pendingImagePastes += 1
+    onImagePaste?.invoke(emptyList(), true, false)
+    val main = Handler(Looper.getMainLooper())
+    var finished = false
+    val finish = { urls: List<String> ->
+      if (finished) {
+        urls.forEach { Uri.parse(it).path?.let { path -> File(path).delete() } }
+      } else {
+        finished = true
+        pendingImagePastes -= 1
+        onImagePaste?.invoke(urls, pendingImagePastes > 0, urls.size != images.size)
+      }
+    }
+    val giveUp = Runnable { finish(emptyList()) }
+    main.postDelayed(giveUp, 60_000)
+    thread {
+      val urls = images.mapNotNull { (uri, mime) -> copyImageUriToTempFile(uri, mime) }
+      main.post {
+        main.removeCallbacks(giveUp)
+        finish(urls)
+      }
+    }
     return true
   }
 
