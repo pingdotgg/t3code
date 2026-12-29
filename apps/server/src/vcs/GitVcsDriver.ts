@@ -1440,6 +1440,46 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return paths;
   });
 
+  // Whether an untracked ignore file governs any of `paths`, given from the repository root. One can
+  // ignore itself, so ask about those above the paths rather than search ignored folders.
+  const hasUntrackedRules = Effect.fnUntraced(function* (
+    operation: string,
+    topLevel: string,
+    paths: Iterable<string>,
+  ) {
+    const folders = new Set([""]);
+    for (const entry of paths) {
+      let end = entry.lastIndexOf("/");
+      while (end > 0 && !folders.has(entry.slice(0, end + 1))) {
+        folders.add(entry.slice(0, end + 1));
+        end = entry.lastIndexOf("/", end - 1);
+      }
+    }
+    const ruleFiles = yield* Effect.filter(
+      Array.from(folders, (folder) => `${folder}.gitignore`),
+      (file) => fileSystem.exists(path.join(topLevel, file)).pipe(Effect.orElseSucceed(() => true)),
+      { concurrency: 32 },
+    );
+    if (ruleFiles.length === 0) return false;
+    // More would not fit a Windows command line.
+    if (ruleFiles.length > 100) return true;
+    const untracked = yield* execute({
+      operation,
+      cwd: topLevel,
+      args: [
+        ...longPaths,
+        "ls-files",
+        "--others",
+        "-z",
+        "--",
+        ...ruleFiles.map((file) => `:(top,literal)${file}`),
+      ],
+      maxOutputBytes: 1,
+      outputMode: "truncate",
+    });
+    return untracked.stdoutTruncated;
+  });
+
   // Entries that only hold names in an index; no command here reads their object.
   const placeholderEntries = (oid: string, paths: Iterable<string>) =>
     Array.from(paths, (entry) => `100644 ${oid}\t${entry}\n`).join("");
@@ -1459,15 +1499,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd,
         args: ["rev-parse", "--show-prefix"],
       })).stdout.replace(/\n$/, "");
-    const parentIgnoreFiles: string[] = [];
+    const ignoreFiles = [":(glob,icase)**/.gitignore", ...excludedPathspecs(excludePaths)];
     let parent = "";
     for (const folder of prefix.split("/")) {
       if (!folder) break;
-      parentIgnoreFiles.push(`:(top,literal,icase)${parent}.gitignore`);
+      ignoreFiles.push(`:(top,literal,icase)${parent}.gitignore`);
       parent += `${folder}/`;
     }
-    const excluded = excludedPathspecs(excludePaths);
-    const ignoreFiles = [":(glob,icase)**/.gitignore", ...excluded, ...parentIgnoreFiles];
     // Even ls-files --cached reads ignore rules from disk. An unstaged edit can expose a
     // local file to an ordinary git add.
     const changes = yield* execute({
@@ -1487,11 +1525,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     });
     const untracked = yield* listUntrackedPaths(operation, cwd, [
       ".",
-      ...excluded,
-      ...parentIgnoreFiles,
+      ...excludedPathspecs(excludePaths),
     ]);
-    const addsRules = [...untracked].some((entry) => /(?:^"?|\/)\.gitignore"?$/i.test(entry));
-    if (!changes.stdoutTruncated && !addsRules) return undefined;
+    const topLevel =
+      prepared?.topLevel ??
+      (yield* execute({
+        operation,
+        cwd,
+        args: ["rev-parse", "--show-toplevel"],
+      })).stdout.replace(/\n$/, "");
+    if (
+      !changes.stdoutTruncated &&
+      !(yield* hasUntrackedRules(operation, topLevel, Array.from(untracked, unquoteGitPatchPath)))
+    ) {
+      return undefined;
+    }
 
     // A required checkout filter can run a script relative to the repository root.
     // Keep Git there and redirect only the output of checking out the ignore files.
@@ -1526,13 +1574,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     });
     yield* execute({
       operation,
-      cwd:
-        prepared?.topLevel ??
-        (yield* execute({
-          operation,
-          cwd,
-          args: ["rev-parse", "--show-toplevel"],
-        })).stdout.replace(/\n$/, ""),
+      cwd: topLevel,
       args: [...config, "checkout-index", "--all", `--prefix=${workTree}/`],
       env,
     });
@@ -4179,10 +4221,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const deletesIgnored =
           (yield* filterIgnoredPaths(input.cwd, deletions).pipe(Effect.orElseSucceed(() => [])))
             .length < deletions.length;
-        // A parent .gitignore is outside the scoped tree diff but still governs these paths.
+        // A parent .gitignore, or one that ignores itself, is not in the scoped tree diff but still
+        // governs these paths.
         const deletesCheckpointIgnored =
-          prepared.prefix !== "" &&
           deletions.length > 0 &&
+          (prepared.prefix !== "" ||
+            (yield* hasUntrackedRules(operation, prepared.topLevel, plan?.toDelete ?? []))) &&
           ((yield* checkpointIgnores)?.paths.size ?? 0) > 0;
         if (plan !== undefined && !deletesIgnored && !deletesCheckpointIgnored) {
           // Before the first deletion, so that a failure leaves the files as they are.
@@ -4429,8 +4473,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // The turn's ignore rules can still apply here: in a new file clean has yet to remove, or above
       // a nested workspace. A file they expose is in no checkpoint, so it stays indexed through clean.
       if (ignoredAtCheckpoint !== undefined && ignoredAtCheckpoint.paths.size > 0) {
-        const exposed = [...(yield* listUntrackedPaths(operation, input.cwd, scope))].filter(
-          (entry) => ignoredAtCheckpoint.paths.has(entry),
+        const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
+        const exposed = yield* Effect.filter(
+          yield* listUntrackedPaths(operation, input.cwd, scope),
+          (entry) => {
+            if (!ignoredAtCheckpoint.paths.has(entry)) return Effect.succeed(false);
+            if (!/(?:^"?|\/)\.gitignore"?$/i.test(entry)) return Effect.succeed(true);
+            // Kept, the turn's own rule file would go on hiding its other files.
+            return fileSystem
+              .lstat(path.join(prepared?.topLevel ?? input.cwd, unquoteGitPatchPath(entry)))
+              .pipe(
+                Effect.map(
+                  ({ birthtime }) =>
+                    since === undefined ||
+                    Option.isNone(since) ||
+                    !Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since.value),
+                ),
+                Effect.orElseSucceed(() => true),
+              );
+          },
+          { concurrency: 32 },
         );
         if (exposed.length > 0) {
           indexNeedsReset = true;
