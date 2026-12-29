@@ -5,8 +5,9 @@ import * as NodeFS from "node:fs";
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
 
 // Node closes the pipe while Electron is still shutting down, so EOF alone is too early: also wait
-// until the parent is gone or a zombie. The pipe spares polling through a long quit.
-const WAIT_FOR_PARENT_EXIT_THEN_EXEC = `read -r; exec </dev/null; while IFS= read -r stat < "/proc/$PPID/stat"; do case \${stat##*) } in [ZX]*) break ;; esac; sleep 0.05; done; ${CLOSE_INHERITED_FDS_THEN_EXEC}`;
+// until this process ($1) is gone or a zombie. Not $PPID: if bash starts after the exit, that is
+// whichever process adopted it. The pipe spares polling through a long quit.
+const WAIT_FOR_EXIT_THEN_EXEC = `read -r; exec </dev/null; while IFS= read -r stat < "/proc/$1/stat"; do case \${stat##*) } in [ZX]*) break ;; esac; sleep 0.05; done; shift; ${CLOSE_INHERITED_FDS_THEN_EXEC}`;
 
 // The mount this process runs from is gone once it exits. APPIMAGE alone proves nothing: a parent
 // terminal or a channel switch can leak another app's.
@@ -31,8 +32,9 @@ export const relaunchOnLinux = (execPath: string, args: ReadonlyArray<string>): 
     [
       "-p",
       "-c",
-      WAIT_FOR_PARENT_EXIT_THEN_EXEC,
+      WAIT_FOR_EXIT_THEN_EXEC,
       "t3code-relaunch",
+      String(process.pid),
       outsideAppImageMount(execPath),
       ...args,
     ],
