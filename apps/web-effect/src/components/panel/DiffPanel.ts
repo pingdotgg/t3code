@@ -3778,7 +3778,7 @@ const commentDraftView = (
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
         h.span
           .class("mr-auto text-3xs text-muted-foreground/70")
-          .children(m(msg`${{ shortcut: commentSendShortcut() }} to send`)),
+          .children(m(msg`${{ shortcut: commentSendShortcut() }} to add to draft`)),
         Button(h, {
           variant: "ghost-muted",
           size: "xs",

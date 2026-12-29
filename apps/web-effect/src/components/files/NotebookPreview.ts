@@ -6,6 +6,7 @@ import {
   joinNotebookText as notebookText,
   notebookAttachedImages,
   notebookImage,
+  notebookJsonText,
 } from "@t3tools/client-runtime/notebook-images";
 import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
@@ -118,7 +119,12 @@ function notebookOutputText(
   const plainIsBlank = !plain.trim();
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
     // IPython's display objects save a label as their text and their source beside it.
-    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(plain.trim());
+    const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
+      plain.trim(),
+    );
+    if (label?.[1] === "JSON") {
+      return notebookJsonText(data["application/json"], MAX_FALLBACK_TEXT) || plain;
+    }
     if (label) {
       // This source is optional; when oversized, keep the label instead of failing the preview.
       const raw = notebookText(data[label[1] === "Markdown" ? "text/markdown" : "text/latex"]);
@@ -127,14 +133,20 @@ function notebookOutputText(
     }
     return plain;
   }
+  // Oversized LaTeX is left out instead of failing the preview.
+  const latex = notebookText(data["text/latex"]);
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      (latex.length > MAX_FALLBACK_TEXT ? undefined : data["text/latex"]) ??
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  if (text.trim()) return text;
+  if (output.output_type !== "error") {
+    return notebookJsonText(data["application/json"], MAX_FALLBACK_TEXT);
+  }
   return [output.ename, output.evalue]
     .filter((value): value is string => typeof value === "string")
     .map(terminalOutputPlainText)

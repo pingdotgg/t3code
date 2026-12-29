@@ -90,6 +90,52 @@ it.effect(
 );
 
 it.effect(
+  "a folder picked from the Files search opens in the tree with its only-child folder, as apps/web (#67718)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.type(HtmlLocator.label("Search codething-mvp files"), "dist");
+      yield* TestClock.adjust("200 millis");
+      yield* play.click(HtmlLocator.role("treeitem", { name: "packages/app/dist" }));
+      // The only folder inside opens as its listing arrives, as a folder opened by hand, and
+      // shares the row of the folders above it.
+      yield* play
+        .expect(HtmlLocator.role("treeitem", { name: "packages/app/dist/assets" }))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("treeitem", { name: "index.js" })).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [
+                  thread({
+                    id: "thread-1",
+                    projectId: "proj-1",
+                    title: "Try Effect UI",
+                    updatedAt: at("2026-01-01T03:00:00.000Z"),
+                  }),
+                ],
+              },
+              workspace: {
+                files: {
+                  "README.md": "# codething-mvp\n",
+                  "packages/app/dist/assets/index.js": "export {};\n",
+                },
+                searches: { dist: ["packages/app/dist/"] },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "the + button names its shortcut (#53210) and its menu opens a surface by letter; Markdown opens as source and images preview",
   () =>
     Effect.gen(function* () {
