@@ -350,6 +350,12 @@ describe("OpenCode2Client usage limits", () => {
           "Most used model across Unknown spend on the individual Console budget",
         ],
       );
+      assert.deepStrictEqual(
+        first?.windows
+          .filter((window) => window.id.startsWith("go_") && !window.windowDurationMins)
+          .map(({ id }) => id),
+        [],
+      );
       assert.deepStrictEqual(first?.windows[4]?.modelIds, ["opencode/a"]);
       assert.strictEqual(first?.windows[3]?.modelIds, undefined);
       assert.deepStrictEqual(first?.windows[3]?.providerIds, ["opencode", "console-custom"]);

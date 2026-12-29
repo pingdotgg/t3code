@@ -97,6 +97,10 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
         { kind: "monthly", usedPercent: 100, reset: resetsAt },
       ],
     );
+    NodeAssert.deepEqual(
+      limits.windows.filter((window) => !window.windowDurationMins).map(({ id }) => id),
+      [],
+    );
   }),
 );
 
