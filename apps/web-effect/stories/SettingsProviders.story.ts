@@ -84,7 +84,7 @@ it.effect(
       // apps/web's two steps: Codex, then its Details, which ask how it runs.
       yield* play.click(Locator.text("Next", { exact: false }));
       yield* play
-        .expect(HtmlLocator.role("radio", { name: /^Codex CLI/, checked: true }))
+        .expect(HtmlLocator.role("button", { name: "Connect a ChatGPT account instead" }))
         .toExist();
       yield* play.expect(HtmlLocator.role("textbox", { name: "Instance ID" })).toHaveCount(0);
       yield* play.type(HtmlLocator.role("textbox", { name: "Name" }), "Work");
@@ -661,7 +661,7 @@ it.effect(
       yield* play
         .expect(
           Locator.text(
-            "The switch applies to this project. Everything below applies to the whole environment.",
+            "Turning it on or off applies to this project. Everything below applies to the whole environment.",
           ),
         )
         .toExist();
@@ -1050,4 +1050,70 @@ it.effect("copying a sign-in link records consent, as opening it does, as apps/w
       }),
     ),
   ),
+);
+
+const local = ProviderInstanceId.make("local");
+const withTextGeneration = (instanceId: ProviderInstanceId, model: string) => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  textGenerators: {
+    [local]: {
+      kind: "openaiCompatible" as const,
+      baseUrl: "http://127.0.0.1:1234/v1",
+      apiKey: "",
+      enabled: true,
+    },
+  },
+  textGenerationModelSelection: { instanceId, model },
+});
+
+it.effect("turning off the provider that writes titles resets that choice, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const host = (yield* PlayServers).primary.host;
+    yield* play.click(providerRow("Claude"));
+    yield* play.click(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }));
+    yield* play
+      .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: false }))
+      .toExist();
+    assert.deepStrictEqual(
+      host.serverConfig.settings.textGenerationModelSelection,
+      DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+    );
+  }).pipe(
+    Effect.provide(
+      providersApp("/settings/providers", {
+        serverConfig: {
+          providers: [codex, claude],
+          settings: withTextGeneration(ProviderInstanceId.make("claudeAgent"), "claude-haiku"),
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "turning off a provider keeps a custom text generator chosen to write titles, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      yield* play.click(providerRow("Codex"));
+      yield* play.click(HtmlLocator.role("switch", { name: "Enable Codex", checked: true }));
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Codex", checked: false }))
+        .toExist();
+      assert.deepStrictEqual(host.serverConfig.settings.textGenerationModelSelection, {
+        instanceId: local,
+        model: "qwen-coder",
+      });
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, claude],
+            settings: withTextGeneration(local, "qwen-coder"),
+          },
+        }),
+      ),
+    ),
 );

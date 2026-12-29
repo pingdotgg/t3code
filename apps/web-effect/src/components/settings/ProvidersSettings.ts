@@ -1,9 +1,13 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { chatGptSwitchBack, codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
 import {
   buildProviderInstanceOverridePatch,
   canManageProviderAccount,
   canWriteProviderOverride,
   missingProviderProgram,
+  planProviderInstanceUpdate,
+  providerInstanceName,
   providerInstanceRemovalPrompt,
   resolveProviderInstanceEnablement,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -129,6 +133,12 @@ import {
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { CodexManagedRuntime, CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
+import {
+  CHATGPT_SWITCH_BACK,
+  chatGptSwitchBackPrompt,
+  CODEX_CLI_SWITCH,
+  codexCliSwitchPrompt,
+} from "./codexCliSwitchCopy.ts";
 import { factsOfProjection, type ProviderVersionFacts } from "./AgentsProviderVersion.ts";
 import {
   LiveProviderUpdateMachines,
@@ -228,7 +238,10 @@ class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
 class MutateProviderInstance extends Command.Service<MutateProviderInstance>()(
   "settings/ProvidersSettings/MutateProviderInstance",
   {
-    args: { mutation: ProviderInstanceMutation },
+    args: {
+      mutation: ProviderInstanceMutation,
+      patch: Schema.optionalKey(ClientServerSettingsPatch),
+    },
     success: Schema.Void,
     error: SettingsAgentsApi.SettingsAgentsError,
     mode: "queue",
@@ -238,7 +251,8 @@ class MutateProviderInstance extends Command.Service<MutateProviderInstance>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ mutation }) => api.mutateProviderInstance(mutation).pipe(Effect.asVoid);
+      return ({ mutation, patch }) =>
+        api.mutateProviderInstance(mutation, patch).pipe(Effect.asVoid);
     }),
   );
 }
@@ -1740,6 +1754,60 @@ const Editor = (
   const locks = managedLocks(policy, row.driver, m);
   const codexManaged =
     row.driver === "codex" && configValue(row.instance.config, "setupMode") === "managed";
+  // apps/web's useCodexCliSwitch: a ChatGPT connection offers the Codex CLI, and a switched one the way back.
+  const switchInput = {
+    instanceId: row.instanceId,
+    instance: row.instance,
+    provider: pushed,
+    policy: policy ?? undefined,
+  };
+  const cliOffer = codexCliSwitch(switchInput);
+  const switchBackRow =
+    chatGptSwitchBack(switchInput) === null
+      ? null
+      : Settings.Row(h, {
+          title: m(CHATGPT_SWITCH_BACK.title),
+          description: m(CHATGPT_SWITCH_BACK.reason),
+          control: Button(h, {
+            size: "sm",
+            variant: "ghost",
+            onPress: Msg.PressedCodexCliSwitch({ instanceId: row.instanceId, to: "chatgpt" }),
+          }).children(m(CHATGPT_SWITCH_BACK.action)),
+        });
+  const cliNotice =
+    cliOffer === null
+      ? null
+      : h.div.class("px-3 sm:px-4").children(
+          Alert(h, { variant: "warning" })
+            .attr("role", "note")
+            .children(
+              AlertLayout(h, {
+                icon: LucideIcon(h, TriangleAlert),
+                content: [
+                  AlertTitle(h).class("text-foreground").children(m(CODEX_CLI_SWITCH.title)),
+                  AlertDescription(h).children(
+                    h.p.class("text-muted-foreground").children(m(CODEX_CLI_SWITCH.body)),
+                    cliOffer.kind === "updateServer"
+                      ? h.p
+                          .class("text-muted-foreground")
+                          .children(m(CODEX_CLI_SWITCH.updateServer))
+                      : null,
+                  ),
+                ],
+                ...(cliOffer.kind === "ready"
+                  ? {
+                      action: Button(h, {
+                        size: "xs",
+                        onPress: Msg.PressedCodexCliSwitch({
+                          instanceId: row.instanceId,
+                          to: "cli",
+                        }),
+                      }).children(m(CODEX_CLI_SWITCH.action)),
+                    }
+                  : {}),
+              }),
+            ),
+        );
   // apps/web's account slot: Antigravity and managed Codex get their own setup, others sign in.
   const accountRows = [
     // apps/web's CodexSetupSection owns a managed Codex instance's runtime and ChatGPT sign-in.
@@ -1753,14 +1821,9 @@ const Editor = (
             enabled: row.enabled,
             readOnly: false,
             autoStart: false,
-            allowExistingCli: true,
             headerOffersUpdate: view.version.run !== null,
             signInPlace,
           },
-          onEmit: (event) =>
-            event._tag === "RequestedExistingCli"
-              ? Msg.ChangedCodexSetupMode({ instanceId: row.instanceId, mode: "existing" })
-              : undefined,
         })
       : null,
     // apps/web's ProviderSetupSection: Antigravity, and any agent the server can install itself.
@@ -1828,7 +1891,7 @@ const Editor = (
             .children(
               m(
                 msg(
-                  "The switch applies to this project. Everything below applies to the whole environment.",
+                  "Turning it on or off applies to this project. Everything below applies to the whole environment.",
                 ),
               ),
             ),
@@ -1887,12 +1950,13 @@ const Editor = (
             ),
         )
       : null,
+    cliNotice,
     DetailAlerts(h, m, row, view, pushed),
-    accountRows.length > 0 || usageRow !== null
+    accountRows.length > 0 || switchBackRow !== null || usageRow !== null
       ? Settings.Section(h, {
           title: m(msg("Account")),
           hideTitle: true,
-          children: [...accountRows, usageRow],
+          children: [...accountRows, switchBackRow, usageRow],
         })
       : null,
     codexManaged
@@ -1984,6 +2048,7 @@ export const restoreProvidersSettings = (
   updatingAll: false,
   confirmSignOut: null,
   confirmRemoveRuntime: null,
+  confirmCodexCliSwitch: null,
   removingRuntime: null,
   actionsOpen: null,
   accountMenu: null,
@@ -2147,6 +2212,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     modelFilter: "",
     overrideInheritanceOpen: false,
     confirmRemoveRuntime: null,
+    confirmCodexCliSwitch: null,
     removingRuntime: null,
     nowMs: 0,
     manualRefresh: null,
@@ -2161,8 +2227,30 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         customModelEdit: null,
         modelFilter: "",
       }),
+    // apps/web's updateInstance: turning off the text generation provider also resets that choice.
     ToggledProviderEnabled: ($, { instanceId, enabled }) =>
-      withRow($, instanceId, (row) => $.run(upsert(row, { ...row.instance, enabled }))),
+      withRow($, instanceId, (row, environment) => {
+        const settings = providerSettingsOf($.queries.settings);
+        const config = $.queries.config;
+        const next = { ...row.instance, enabled };
+        if (settings === null) return $.run(upsert(row, next));
+        const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
+          settings: settings.settings,
+          providers:
+            (AsyncResult.isSuccess(config)
+              ? config.value.providers
+              : environment.serverProviders) ?? [],
+          instanceId,
+          previous: row.instance,
+          next,
+          canWriteSettings: settings.scopes.includes(AuthSettingsWriteScope),
+        });
+        return $.run(
+          MutateProviderInstance.make({ mutation: providerInstanceMutation, patch }).pipe(
+            agentsResult((error) => Msg.CompletedMutation({ error })),
+          ),
+        );
+      }),
     PressedRefresh: ($) =>
       $.model.refreshing
         ? $.model
@@ -2944,15 +3032,49 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ),
       );
     },
-    ChangedCodexSetupMode: ($, { instanceId, mode }) =>
-      withRow($, instanceId, (row) =>
-        $.run(
-          upsert(row, {
-            ...withConfigValue(row.instance, "setupMode", mode, { clearWhenEmpty: "persist" }),
-            enabled: true,
-          }),
-        ),
-      ),
+    PressedCodexCliSwitch: ($, { instanceId, to }) =>
+      withRow($, instanceId, (row, environment) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const name = providerInstanceName(row.instance);
+        const question =
+          to === "cli"
+            ? codexCliSwitchPrompt(
+                {
+                  name,
+                  environment: environment.environmentLabel,
+                  email: pushedProviderOf($.queries.config, environment, row)?.auth.email?.trim(),
+                },
+                m,
+              )
+            : chatGptSwitchBackPrompt(name, m);
+        return $.evolve({
+          confirmCodexCliSwitch: ConfirmDialog.opened(question, { instanceId, to }),
+        });
+      }),
+    CancelledCodexCliSwitch: ($) =>
+      $.evolve({ confirmCodexCliSwitch: (confirm) => ConfirmDialog.closed(confirm) }),
+    ConfirmedCodexCliSwitch: ($) => {
+      const confirm = $.model.confirmCodexCliSwitch;
+      if (confirm === null || !confirm.open) return $.model;
+      const { instanceId, to } = confirm.subject;
+      const closed = $.evolve({ confirmCodexCliSwitch: ConfirmDialog.closed(confirm) });
+      return withRow($, instanceId, (row, environment) => {
+        const input = {
+          instanceId,
+          instance: row.instance,
+          provider: pushedProviderOf($.queries.config, environment, row),
+          policy: providerSettingsOf($.queries.settings)?.managedPolicy ?? undefined,
+        };
+        const offer = to === "cli" ? codexCliSwitch(input) : null;
+        const next =
+          to === "cli" ? (offer?.kind === "ready" ? offer.next : null) : chatGptSwitchBack(input);
+        return next === null
+          ? closed
+          : $.evolve({ confirmCodexCliSwitch: ConfirmDialog.closed(confirm) }).run(
+              upsert(row, next),
+            );
+      });
+    },
     ChangedProjectOverride: ($, { instanceId, enabled }) => {
       const settings = providerSettingsOf($.queries.settings);
       const members = projectScopeMembers($.props);
@@ -3449,6 +3571,13 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           state: model.confirmRemoveRuntime,
           onConfirm: Msg.ConfirmedRemoveRuntime(),
           onCancel: Msg.CancelledRemoveRuntime(),
+        }),
+        ConfirmDialog.Root(h, {
+          key: "provider-codex-cli-switch",
+          m,
+          state: model.confirmCodexCliSwitch,
+          onConfirm: Msg.ConfirmedCodexCliSwitch(),
+          onCancel: Msg.CancelledCodexCliSwitch(),
         }),
         ConfirmDialog.Root(h, {
           key: "provider-sign-out",

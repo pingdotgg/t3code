@@ -223,7 +223,7 @@ const agentsEnvironment = (
   providers: [...environment.providers],
   binaryPaths: { ...environment.binaryPaths },
   codexModes: { ...environment.codexModes },
-  setupModeLocked: [...environment.setupModeLocked],
+  codexCliReady: [...environment.codexCliReady],
 });
 
 /**

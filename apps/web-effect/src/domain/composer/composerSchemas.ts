@@ -436,6 +436,13 @@ export const LimitRecoveryNotice = Schema.Struct({
 });
 export type LimitRecoveryNotice = typeof LimitRecoveryNotice.Type;
 
+/** apps/web's useCodexCliNotice: the composer's ChatGPT connection, which can switch to the Codex CLI. */
+export const CodexCliNoticeTarget = Schema.Struct({
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+});
+export type CodexCliNoticeTarget = typeof CodexCliNoticeTarget.Type;
+
 /** apps/web's ProviderStatusBanner inputs for the composer's provider. */
 export const ProviderStatusNotice = Schema.Struct({
   /** getProviderStatusBannerKey, scoped to the environment: a dismissal hides this exact state. */

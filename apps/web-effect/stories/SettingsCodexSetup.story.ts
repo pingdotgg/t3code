@@ -366,3 +366,65 @@ it.effect(
       ),
     ),
 );
+
+const codexHome = { homePath: "/home/me/.codex", shadowHomePath: null };
+
+it.effect(
+  "a ChatGPT connection switches to the Codex CLI in the folder it already uses, and back, as apps/web (#67562)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const saved = () =>
+        host.serverConfig.settings.providerInstances[ProviderInstanceId.make(INSTANCE)];
+      yield* play.expect(Locator.text("Switch to Codex CLI")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /^Switch$/ }));
+      yield* play
+        .expect(Locator.inside(confirmDialog, Locator.text("Switch Codex to the CLI?")))
+        .toExist();
+      yield* play.click(
+        Locator.inside(confirmDialog, HtmlLocator.role("button", { name: /^Switch$/ })),
+      );
+      yield* play.expect(HtmlLocator.role("button", { name: "Switch back" })).toExist();
+      assert.deepStrictEqual(saved()?.config, {
+        setupMode: "existing",
+        switchedFromChatGpt: true,
+        homePath: "/home/me/.codex",
+      });
+      yield* play.expect(Locator.text("Switch to Codex CLI")).toBeAbsent();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Switch back" }));
+      yield* play.click(
+        Locator.inside(confirmDialog, HtmlLocator.role("button", { name: "Switch back" })),
+      );
+      yield* play.expect(Locator.text("Switch to Codex CLI")).toExist();
+      assert.deepStrictEqual(saved()?.config, {
+        setupMode: "managed",
+        homePath: "/home/me/.codex",
+      });
+    }).pipe(
+      Effect.provide(
+        codexApp({
+          primary: codexHost({
+            origin: LOOPBACK,
+            serverConfig: {
+              providers: [replay, { ...signedInCodex, runtimePaths: codexHome }],
+              settings: managedCodex,
+            },
+          }),
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "an older server's ChatGPT connection says to update T3 Code to switch, as apps/web (#67562)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Update T3 Code on this environment to switch to the Codex CLI."))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: /^Switch$/ })).toBeAbsent();
+    }).pipe(Effect.provide(signedInApp)),
+);

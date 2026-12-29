@@ -570,8 +570,12 @@ export const WelcomeAgents = Html.component({
           const id = provider.instanceId;
           return [
             provider.setup?.canInstall === true &&
-              Subscription.make(`install:${id}`, [environmentId, id], ([environment, instance]) =>
-                installUpdates(environment, instance),
+              // The server picks the installer when watched; only a ChatGPT connection reports
+              // runtime paths, so a switch to the CLI watches again.
+              Subscription.make(
+                `install:${id}`,
+                [environmentId, id, provider.runtimePaths !== undefined],
+                ([environment, instance]) => installUpdates(environment, instance),
               ),
             provider.setup?.canAuthenticate === true &&
               Subscription.make(

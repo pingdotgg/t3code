@@ -1,3 +1,4 @@
+import { showsCodexCliNotice } from "@t3tools/client-runtime/codex-cli-switch";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
@@ -128,6 +129,7 @@ import {
   type LimitRecoveryNotice,
   type ProjectCloneNotice,
   type ProviderStatusNotice,
+  type CodexCliNoticeTarget,
   type ModelOptionSelection,
   ThreadMention,
   ThreadSearchResult,
@@ -566,6 +568,13 @@ export class ComposerApi extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Stream.Stream<ProviderStatusNotice | null>;
     readonly refreshProviderStatus: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    /**
+     * apps/web's useCodexCliNotice before its dismissals: the provider when it is a ChatGPT
+     * connection this session may switch to the Codex CLI, else null.
+     */
+    readonly codexCliNotice: (
+      instanceId: ProviderInstanceId,
+    ) => Stream.Stream<CodexCliNoticeTarget | null>;
     /** The project's clone or file copy still in progress or failed, as useProjectClone reads it. */
     readonly projectClone: (projectId: ProjectId) => Stream.Stream<ProjectCloneNotice | null>;
     readonly projectCloneAction: (input: {
@@ -2610,6 +2619,22 @@ const make = Effect.gen(function* () {
       }),
     ).pipe(Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 
+  const codexCliNotice = (instanceId: ProviderInstanceId) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const environmentId = yield* rpc.environmentId;
+        if (!(yield* canManageProviders)) return Stream.make(null);
+        return servers.config(environmentId).pipe(
+          Stream.map((config) => {
+            const provider = config?.providers.find((p) => p.instanceId === instanceId);
+            return showsCodexCliNotice({ environmentId, provider, config, dismissals: {}, now: 0 })
+              ? { environmentId, instanceId }
+              : null;
+          }),
+        );
+      }),
+    ).pipe(Stream.changesWith((a, b) => a?.instanceId === b?.instanceId));
+
   const refreshProviderStatus = (instanceId: ProviderInstanceId) =>
     rpc.client.pipe(
       Effect.flatMap((client) =>
@@ -2652,6 +2677,7 @@ const make = Effect.gen(function* () {
     limitRecovery,
     updateLimitRecovery,
     providerStatus,
+    codexCliNotice,
     refreshProviderStatus,
     projectClone,
     projectCloneAction,

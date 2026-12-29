@@ -138,6 +138,10 @@ export const ProvidersSettingsModel = Schema.Struct({
   ),
   /** apps/web asks before removing the runtime T3 Code downloaded. */
   confirmRemoveRuntime: ConfirmDialog.State(Schema.Struct({ instanceId: ProviderInstanceId })),
+  /** apps/web asks before moving Codex between its ChatGPT connection and the Codex CLI. */
+  confirmCodexCliSwitch: ConfirmDialog.State(
+    Schema.Struct({ instanceId: ProviderInstanceId, to: Schema.Literals(["cli", "chatgpt"]) }),
+  ),
   removingRuntime: Schema.NullOr(ProviderInstanceId),
   variableDraft: Schema.NullOr(VariableDraft),
   customModelDraft: Schema.NullOr(CustomModelDraft),
@@ -284,7 +288,9 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedCancelInstall: Instance,
   CompletedInstall: { ...Instance, state: Schema.NullOr(AgentsInstallState), ...NullableError },
   ReceivedInstallState: { ...Instance, state: AgentsInstallState },
-  ChangedCodexSetupMode: { ...Instance, mode: Schema.String },
+  PressedCodexCliSwitch: { ...Instance, to: Schema.Literals(["cli", "chatgpt"]) },
+  ConfirmedCodexCliSwitch: {},
+  CancelledCodexCliSwitch: {},
   PressedRemoveRuntime: Instance,
   CancelledRemoveRuntime: {},
   ConfirmedRemoveRuntime: {},

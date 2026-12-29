@@ -20,6 +20,7 @@ import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { SpeechBenchmarkTier } from "@t3tools/contracts/speech";
 import { VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
 import { MarkedText } from "@t3tools/client-runtime/errors";
+import { CodexCliNoticeDismissals } from "@t3tools/client-runtime/codex-cli-switch";
 import * as UiAtom from "effect/ui/UiAtom";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Atom from "effect/reactivity/Atom";
@@ -42,6 +43,7 @@ import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
 import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
+import { storedAtom } from "../../lib/storage.ts";
 import {
   CitedContextRecord,
   ComposerCatalog,
@@ -52,6 +54,7 @@ import {
   LimitRecoveryNotice,
   ProjectCloneNotice,
   ProviderStatusNotice,
+  CodexCliNoticeTarget,
   ModelFavorite,
   ModelOptionSelection,
   PickerTab,
@@ -305,6 +308,8 @@ export const ComposerProps = Schema.Struct({
    * answered from it. Sending submits it, emitting `AnsweredQuestion`.
    */
   pendingQuestion: Schema.optional(Schema.NullOr(PendingQuestion)),
+  /** An approval waits on the user, so apps/web holds back the Codex CLI notice. */
+  awaitsApproval: Schema.optional(Schema.Boolean),
   /** The answer, or a dismissal, is on its way. */
   answeringQuestion: Schema.optional(Schema.Boolean),
   /** apps/web's isRevertingCheckpoint: a rewind is running, so no files are taken. */
@@ -839,6 +844,7 @@ export const ComposerModel = Schema.Struct({
   /** The recovery action awaiting the server, so only its button reads Saving. */
   recoveryPending: Schema.NullOr(Schema.Literals(["resume", "snooze"])),
   providerStatus: Schema.NullOr(ProviderStatusNotice),
+  codexCliNotice: Schema.NullOr(CodexCliNoticeTarget),
   providerRefreshing: Schema.Boolean,
   projectClone: Schema.NullOr(ProjectCloneNotice),
   /**
@@ -1520,6 +1526,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedRefreshProviderStatus: {},
   CompletedRefreshProviderStatus: {},
   DismissedProviderStatus: { key: Schema.String },
+  ReceivedCodexCliNotice: { notice: Schema.NullOr(CodexCliNoticeTarget) },
+  DismissedCodexCliNotice: {},
   /** Opens Providers settings, at `instanceId` when the control names one, as apps/web. */
   PressedOpenProviderSetup: { instanceId: Schema.optional(ProviderInstanceId) },
   PressedSetUpProvider: {},
@@ -1712,6 +1720,12 @@ export type ComposerEvents = typeof ComposerEvents.Type;
 export const DismissedProviderStatuses = UiAtom.share(
   Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
   { name: "DismissedProviderStatuses", schema: Schema.Array(Schema.String) },
+);
+
+/** apps/web's Codex CLI notice dismissals on this device, under its key so both apps share them. */
+export const StoredCodexCliNoticeDismissals = UiAtom.share(
+  storedAtom("t3code:codex-cli-notice-dismissals", CodexCliNoticeDismissals, () => ({})),
+  { name: "StoredCodexCliNoticeDismissals", schema: CodexCliNoticeDismissals },
 );
 
 /**

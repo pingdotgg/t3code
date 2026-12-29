@@ -202,8 +202,10 @@ export class SettingsAgentsApi extends Context.Service<
         AgentsConnectionError | AgentsSettingsUnavailableError
       >;
       readonly updateSettings: (patch: AgentsSettingsPatch) => Effect.Effect<void, RequestError>;
+      /** `patch` saves with it, as turning off the text generation provider resets that choice. */
       readonly mutateProviderInstance: (
         mutation: ProviderInstanceMutation,
+        patch?: typeof ClientServerSettingsPatch.Type,
       ) => Effect.Effect<void, RequestError | AgentsProviderSettingUnsupportedError>;
       /** `reloadSecrets` also reads the providers' secrets again, as a manual Refresh does. */
       readonly refreshProviders: (
@@ -568,11 +570,12 @@ const make = Effect.gen(function* () {
 
   const mutateProviderInstance = Effect.fn("SettingsAgentsApi.mutateProviderInstance")(function* (
     mutation: ProviderInstanceMutation,
+    patch: typeof ClientServerSettingsPatch.Type = {},
   ) {
     const client = yield* getClient;
     yield* serverConfig.saved(
       client[WS_METHODS.serverUpdateSettings]({
-        patch: {},
+        patch,
         providerInstanceMutation: mutation,
         ...sparseSettingsReply,
       }).pipe(

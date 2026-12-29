@@ -35,7 +35,7 @@ export const WelcomeAgentsEnvironment = Schema.Struct({
   providers: Schema.Array(ServerProvider),
   binaryPaths: Schema.Record(Schema.String, Schema.String),
   codexModes: Schema.Record(Schema.String, Schema.String),
-  setupModeLocked: Schema.Array(Schema.String),
+  codexCliReady: Schema.Array(Schema.String),
   canManageProviders: Schema.Boolean,
   canOperateTerminal: Schema.Boolean,
 });
@@ -212,7 +212,7 @@ export class PrepareAgent extends Command.Service<PrepareAgent>()("onboarding/Pr
               let step = yield* nextStep((candidate) => candidate !== "wait");
               for (let pass = 0; step !== null && pass < 4; pass += 1) {
                 if (step === "turnOn") {
-                  const turnedOn = yield* api.setUpProvider(instanceId, setupModeLocked).pipe(
+                  const turnedOn = yield* api.setUpProvider(instanceId).pipe(
                     Effect.as(true),
                     Effect.catch((error) =>
                       Effect.as(
@@ -549,8 +549,9 @@ export function deriveAgents(
   const os = environment?.os ?? "darwin";
   const binaryPaths = environment?.binaryPaths ?? {};
   const codexModes = environment?.codexModes ?? {};
+  // apps/web: Set up keeps a ChatGPT connection's mode unless it can move to the Codex CLI.
   const setupModeLocked = (provider: ServerProvider) =>
-    environment?.setupModeLocked.includes(provider.driver) === true;
+    environment?.codexCliReady.includes(provider.instanceId) !== true;
   const terminalCommand = (provider: ServerProvider) => setupCommand(provider, os, binaryPaths);
   const stepOf = (provider: ServerProvider): WelcomeSetupStep => {
     const step = welcomeSetupStep(

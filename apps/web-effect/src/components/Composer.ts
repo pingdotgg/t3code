@@ -1,3 +1,5 @@
+import { codexCliNoticeHidden, hideCodexCliNotice } from "@t3tools/client-runtime/codex-cli-switch";
+import { AppClock, appClockMs } from "../lib/appClock.ts";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -376,6 +378,7 @@ import {
   ComposerProps,
   DismissedPromptSuggestions,
   DismissedProviderStatuses,
+  StoredCodexCliNoticeDismissals,
   linkedPromptReadyToastId,
   promptSuggestionKey,
   type PendingAttachment,
@@ -5052,6 +5055,8 @@ const ComposerDef = Html.component({
   reads: {
     i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
+    codexCliDismissals: StoredCodexCliNoticeDismissals,
+    now: AppClock,
     dismissedPromptSuggestions: DismissedPromptSuggestions,
     dismissedUpdateFailures: DismissedUpdateFailures,
     versionMismatchDismissals: StoredVersionMismatchDismissals,
@@ -9730,6 +9735,7 @@ export const ComposerNoDeps = ComposerDef.make({
       passedRecoveryDeadlines: [],
       recoveryPending: null,
       providerStatus: null,
+      codexCliNotice: null,
       providerRefreshing: false,
       projectClone: null,
       replacing: null,
@@ -12280,6 +12286,23 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     DismissedProviderStatus: ($, { key }) =>
       $.run(DismissedProviderStatuses.set([...$.reads.dismissedProviderStatus, key])),
+    ReceivedCodexCliNotice: ($, { notice }) => $.evolve({ codexCliNotice: notice }),
+    // apps/web hides it for 14 days on this device.
+    DismissedCodexCliNotice: ($) => {
+      const notice = $.model.codexCliNotice;
+      return notice === null
+        ? $.model
+        : $.run(
+            StoredCodexCliNoticeDismissals.set(
+              hideCodexCliNotice(
+                $.reads.codexCliDismissals,
+                notice.environmentId,
+                notice.instanceId,
+                appClockMs($.reads.now),
+              ),
+            ),
+          );
+    },
     PressedSetUpProvider: ($) => {
       const notice = $.model.providerStatus;
       if (notice === null) return $.model;
@@ -12550,6 +12573,15 @@ export const ComposerNoDeps = ComposerDef.make({
             api
               .providerStatus(instanceId)
               .pipe(Stream.map((notice) => ComposerMessage.ReceivedProviderStatus({ notice }))),
+          ),
+        ),
+      ),
+      Subscription.make("composer-codex-cli-notice", props.provider, (instanceId) =>
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            api
+              .codexCliNotice(instanceId)
+              .pipe(Stream.map((notice) => ComposerMessage.ReceivedCodexCliNotice({ notice }))),
           ),
         ),
       ),
@@ -13146,6 +13178,16 @@ export const ComposerNoDeps = ComposerDef.make({
               composerBannerItems(h, {
                 model,
                 dismissedProviderStatus: h.reads.dismissedProviderStatus,
+                codexCliNotice:
+                  model.codexCliNotice !== null &&
+                  !codexCliNoticeHidden(
+                    h.reads.codexCliDismissals,
+                    model.codexCliNotice.environmentId,
+                    model.codexCliNotice.instanceId,
+                    appClockMs(h.reads.now),
+                  )
+                    ? model.codexCliNotice
+                    : null,
                 onThread: props.threadId !== undefined,
                 disconnecting: h.isRunning(DisconnectServer),
                 extensionStatuses: props.extensionStatuses ?? [],

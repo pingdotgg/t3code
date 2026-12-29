@@ -187,3 +187,21 @@ it.effect(
       assert.deepStrictEqual(Object.keys(host.serverConfig.settings.providerInstances), before);
     }).pipe(Effect.provide(providersApp)),
 );
+
+it.effect(
+  "adding Codex uses the Codex CLI, and a ChatGPT account is the warned way back, as apps/web (#67562)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(addProvider);
+      yield* play.click(HtmlLocator.role("radio", { name: "Codex" }));
+      yield* play.click(footerButton("Next"));
+      yield* play.expect(footerButton("Add provider")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Connect a ChatGPT account instead" }));
+      yield* play.expect(Locator.text("Use Codex CLI instead")).toExist();
+      yield* play.expect(footerButton("Continue")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Use the Codex CLI" }));
+      yield* play.expect(Locator.text("Use Codex CLI instead")).toBeAbsent();
+      yield* play.expect(footerButton("Add provider")).toExist();
+    }).pipe(Effect.provide(providersApp)),
+);

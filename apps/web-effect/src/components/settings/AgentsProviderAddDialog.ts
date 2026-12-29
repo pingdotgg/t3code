@@ -1,7 +1,7 @@
 import type * as Html from "effect/ui/html/Html";
 import { MULTIPLE_ACCOUNTS_FAQ_URL } from "@t3tools/client-runtime/new-provider";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { Check, ChevronRight, Info } from "lucide";
+import { Check, ChevronRight, Info, TriangleAlert } from "lucide";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
@@ -12,10 +12,12 @@ import {
   AnimatedHeight,
   AlertDescription,
   AlertLayout,
+  AlertTitle,
   Badge,
   Button,
   Collapsible,
   Dialog,
+  InlineButton,
   Input,
   LucideIcon,
   Settings,
@@ -295,7 +297,6 @@ const ChatGptAccountDialog = (
                           enabled: true,
                           readOnly: !canManage,
                           autoStart: true,
-                          allowExistingCli: false,
                           headerOffersUpdate: false,
                         },
                         onEmit: (event) =>
@@ -355,67 +356,48 @@ const ChatGptAccountDialog = (
   });
 };
 
-/** apps/web's CodexAccountChoice: the Codex CLI, or T3 Code's own copy signed in to ChatGPT. */
-const CodexAccountChoice = (
-  h: H,
-  m: M,
-  value: "cli" | "chatgpt",
-  environment: AgentsEnvironment,
-) => {
-  const options = [
-    {
-      value: "cli",
-      title: m(msg("Codex CLI")),
-      description: m(
-        msg`Uses the Codex CLI on ${{ environment: environment.environmentLabel }} and its sign-in.`,
-      ),
-    },
-    {
-      value: "chatgpt",
-      title: m(msg("ChatGPT account")),
-      description: m(
-        msg("T3 Code installs its own copy of Codex and signs it in with your browser."),
-      ),
-    },
-  ] as const;
-  return RadioGroup.Root(h, {
-    key: "add-codex-account",
-    props: { value, items: options.map((option) => ({ value: option.value })) },
-    onEmit: ({ value: next }) =>
-      Msg.ChangedAddCodexAccount({ value: next === "chatgpt" ? "chatgpt" : "cli" }),
-    view: (radios) =>
-      radios
-        .root(h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-2"))
-        .attr("aria-label", m(msg("How to run Codex")))
+/** apps/web's CodexAccountChoice: Codex runs on the CLI; the ChatGPT connection stays reachable. */
+const CodexAccountChoice = (h: H, m: M, value: "cli" | "chatgpt", environment: AgentsEnvironment) =>
+  value === "cli"
+    ? h.p
+        .class("text-xs text-muted-foreground")
         .children(
-          options.map((option) =>
-            radios
-              .radio({
-                element: h.button.class(
-                  "flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-left",
-                  value === option.value
-                    ? "border-primary bg-primary/8"
-                    : "border-border/60 bg-card/40",
-                ),
-                value: option.value,
-              })
-              .key(option.value)
-              .children(
-                h.span
-                  .class("min-w-0")
+          m(
+            msg`Uses the Codex CLI on ${{ environment: environment.environmentLabel }} and its sign-in.`,
+          ),
+          " ",
+          InlineButton(h, { onPress: Msg.ChangedAddCodexAccount({ value: "chatgpt" }) }).children(
+            m(msg("Connect a ChatGPT account instead")),
+          ),
+        )
+    : Alert(h, { variant: "warning" })
+        .attr("role", "note")
+        .children(
+          AlertLayout(h, {
+            icon: LucideIcon(h, TriangleAlert),
+            content: [
+              AlertTitle(h)
+                .class("text-foreground")
+                .children(m(msg("Use Codex CLI instead"))),
+              AlertDescription(h).children(
+                h.p
+                  .class("text-muted-foreground")
                   .children(
-                    h.span
-                      .class("block text-sm font-medium text-foreground")
-                      .children(option.title),
-                    h.span
-                      .class("mt-0.5 block text-xs text-muted-foreground")
-                      .children(option.description),
+                    m(
+                      msg(
+                        "With a ChatGPT account, T3 Code installs its own copy of Codex and signs it in with your browser.",
+                      ),
+                    ),
                   ),
               ),
-          ),
-        ),
-  });
-};
+            ],
+            action: Button(h, {
+              size: "xs",
+              variant: "outline",
+              onPress: Msg.ChangedAddCodexAccount({ value: "cli" }),
+            }).children(m(msg("Use the Codex CLI"))),
+          }),
+        );
 
 const PANEL_CLASS =
   "min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5";

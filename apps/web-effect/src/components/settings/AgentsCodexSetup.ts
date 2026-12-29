@@ -423,7 +423,6 @@ export const CodexSetupProps = Schema.Struct({
   readOnly: Schema.Boolean,
   /** The add-account dialog starts setup as soon as the new instance can install. */
   autoStart: Schema.Boolean,
-  allowExistingCli: Schema.Boolean,
   /** The page's header offers the runtime's update, so this section doesn't repeat it. */
   headerOffersUpdate: Schema.Boolean,
   /** The environment the sign-in is for, named only while the page can reach several. */
@@ -431,7 +430,6 @@ export const CodexSetupProps = Schema.Struct({
 });
 
 export const CodexSetupEvents = UiSchema.TaggedEnum({
-  RequestedExistingCli: {},
   CancelledSignIn: {},
 });
 
@@ -439,7 +437,6 @@ const CodexSetupMessage = UiSchema.TaggedEnum({
   ReceivedAuth: { state: AgentsAuthState },
   ReceivedInstall: { state: AgentsInstallState },
   PressedConnect: {},
-  PressedExistingCli: {},
   PressedSwitchAccount: {},
   PressedRetryStatus: {},
   ToggledAccountMenu: { open: Schema.Boolean },
@@ -893,7 +890,6 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
       $.evolve({
         error: messagesFor($.reads.i18n.locale)(msg("Could not copy the sign-in link.")),
       }),
-    PressedExistingCli: ($) => $.emit(CodexSetupEvents.RequestedExistingCli()),
     ClosedPicker: ($) => $.evolve({ pickerOpen: false }),
     ChangedPickerSelection: ($, { value }) => $.evolve({ pickerSelection: value }),
     PressedPickerContinue: ($) => {
@@ -1390,14 +1386,6 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
                       : props.provider.canAuthenticate !== true),
                   Msg.PressedConnect(),
                 ),
-                props.allowExistingCli
-                  ? Button(h, {
-                      size: "sm",
-                      variant: "ghost",
-                      disabled: props.readOnly || view.busy,
-                      onPress: Msg.PressedExistingCli(),
-                    }).children(m(msg("Use existing CLI")))
-                  : null,
               ];
 
     const logoutWarning = chatGptSignOutWarning(auth);

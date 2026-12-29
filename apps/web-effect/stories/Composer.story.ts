@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Component from "effect/ui/Component";
 import * as Router from "effect/ui/Router";
@@ -12,6 +12,7 @@ import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1936,4 +1937,70 @@ it.effect(
       yield* play.type(search, "zzz");
       yield* play.expect(Locator.text("No matching languages.", { exact: false })).toExist();
     }).pipe(Effect.provide(playComposer())),
+);
+
+const chatGptConnection = composerApp({
+  url: "/threads/thread-1",
+  primary: {
+    serverConfig: {
+      providers: [
+        replay,
+        provider({
+          ...CODEX_ENCODED,
+          auth: { status: "authenticated", subscriptionSharing: true },
+          runtimePaths: { homePath: "/home/me/.codex", shadowHomePath: null },
+        }),
+      ],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { setupMode: "managed" },
+          },
+        },
+      },
+    },
+  },
+});
+
+it.effect(
+  "a thread on a ChatGPT connection points to its provider page, and a dismissal hides it for 14 days, as apps/web (#67562)",
+  () =>
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      const notice = Locator.text("Switch to Codex CLI");
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(notice).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /^Switch$/ }));
+      const url = new URL(router.location().url, "http://localhost");
+      assert.strictEqual(url.pathname, "/settings/providers");
+      assert.strictEqual(url.searchParams.get("instanceId"), "codex");
+
+      yield* play.click(HtmlLocator.role("button", { name: "Dismiss Codex CLI notice" }));
+      yield* play.expect(notice).toBeAbsent();
+      // Under apps/web's key, so both apps keep the same dismissal.
+      const stored = Reflect.get(globalThis, "window")?.localStorage.getItem(
+        "t3code:codex-cli-notice-dismissals",
+      );
+      const hiddenUntil = (yield* Clock.currentTimeMillis) + 14 * 24 * 60 * 60 * 1000;
+      assert.strictEqual(stored, `{"${PRIMARY_ENVIRONMENT_ID}:codex":${hiddenUntil}}`);
+      const other = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        threadId: ThreadId.make("thread-2"),
+      });
+      yield* other.expect(HtmlLocator.label("Message")).toExist();
+      yield* other.expect(notice).toBeAbsent();
+    }).pipe(Effect.provide(chatGptConnection)),
+);
+
+it.effect("the Codex CLI notice waits while an approval does, as apps/web (#67562)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      awaitsApproval: true,
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* play.expect(Locator.text("Switch to Codex CLI")).toBeAbsent();
+  }).pipe(Effect.provide(chatGptConnection)),
 );
