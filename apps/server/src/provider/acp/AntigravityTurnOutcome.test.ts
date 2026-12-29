@@ -238,12 +238,15 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
-      const warned = errorPayload(
-        "RESOURCE_EXHAUSTED (code 429): ⚠️ Third-party quota reached. Resets in 1h.",
-      );
-      assert.deepInclude(yield* turn([[ERROR_MESSAGE, warned]], { stopReason: "refusal" }), {
-        modelCooldown: { resetAt: "1970-01-01T01:00:00.000Z" },
-      });
+      for (const notice of [
+        "⚠️ Third-party quota reached.",
+        "5-hour third-party usage limit reached.",
+      ]) {
+        const payload = errorPayload(`RESOURCE_EXHAUSTED (code 429): ${notice} Resets in 1h.`);
+        assert.deepInclude(yield* turn([[ERROR_MESSAGE, payload]], { stopReason: "refusal" }), {
+          modelCooldown: { resetAt: "1970-01-01T01:00:00.000Z" },
+        });
+      }
       for (const compact of [false, true]) {
         assert.deepEqual(
           yield* turn([

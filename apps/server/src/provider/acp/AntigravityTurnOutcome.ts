@@ -60,7 +60,8 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
-const THIRD_PARTY_QUOTA = /^(?:\u26A0\uFE0F? )?Third-party quota reached\./u;
+const THIRD_PARTY_QUOTA =
+  /^(?:\u26A0\uFE0F? )?(?:Third-party quota reached|5-hour third-party usage limit reached)\./u;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
