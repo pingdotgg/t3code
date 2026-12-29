@@ -2851,59 +2851,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("lets go of scripts OpenCode still lists after Stop, or no longer lists", () =>
-    Effect.gen(function* () {
-      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
-      const job = (id: string, started: number) => ({
-        id,
-        kind: "codemode",
-        sessionID: SESSION,
-        status: "running",
-        time: { started },
-      });
-      // Its process ended before this server started.
-      const orphan = job("cm_orphan", 999);
-      const stopped = job("cm_stopped", 1_000);
-      const cleared = job("cm_cleared", 1_001);
-      const resume = (jobs: ReadonlyArray<ReturnType<typeof job>>) => [
-        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-        ...openRequests(),
-        ...activeSeq(),
-        ...req("rpc.call", "<any>", { output: null }),
-        ...reqData("job.list", { kind: "shell" }, []),
-        ...reqData("job.list", query, jobs),
-      ];
-      const harness = yield* openHarness(
-        [
-          ...opening,
-          ...resume([orphan, stopped, cleared]),
-          // OpenCode accepts this and changes nothing when another process ran the job.
-          ...req("job.cancel", { id: "cm_stopped" }),
-          ...reqData("job.list", query, [orphan, stopped]),
-          ...resume([orphan, stopped]),
-        ],
-        { version: "2.3.1", processExit: Effect.never, startedAt: 1_000 },
-      );
-      const { session } = harness;
-      const thread = yield* harness.ensureThread({
-        existingProviderThread: baseProviderThread(yield* DateTime.now),
-      });
-      const providerThread = thread.currentProviderThread();
-      assert.deepEqual(
-        providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
-        ["cm_stopped", "cm_cleared"],
-      );
-      yield* session.stopTask!({ providerThread, taskId: "cm_stopped" });
-      assert.isTrue(yield* session.hasPendingBackgroundWork!);
-      yield* TestClock.adjust("10 seconds");
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
-      );
-      yield* session.unloadThread!({ providerThread });
-      const resumed = yield* session.resumeThread({ providerThread });
-      assert.deepEqual(resumed.pendingBackgroundTasks ?? [], []);
-    }),
+  it.effect(
+    "keeps another process's scripts when T3's server exits, until cleared or stopped",
+    () =>
+      Effect.gen(function* () {
+        const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+        const job = (id: string, started: number) => ({
+          id,
+          kind: "codemode",
+          sessionID: SESSION,
+          status: "running",
+          time: { started },
+        });
+        // Started before T3's server, so a shared OpenCode service may still run them.
+        const service = job("cm_service", 998);
+        const cleared = job("cm_cleared", 999);
+        const managed = job("cm_managed", 1_000);
+        const gate = makeProviderReplayGate(["server-gone"]);
+        const inventory = [
+          ...req("rpc.call", "<any>", { output: null }),
+          ...reqData("job.list", { kind: "shell" }, []),
+        ];
+        const resume = [
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...activeSeq(),
+          ...inventory,
+        ];
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...resume,
+            ...reqData("job.list", query, [service, cleared, managed]),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...inventory,
+            ...activeSeq(),
+            ...reqData("job.list", query, [service, cleared, managed]),
+            ...reqData("job.list", query, [service, managed]),
+            // OpenCode accepts this and changes nothing when another process runs the job.
+            ...req("job.cancel", { id: "cm_service" }),
+            ...resume,
+            ...reqData("job.list", query, [service, managed]),
+          ],
+          { version: "2.3.1", startedAt: 1_000, replayGate: gate },
+        );
+        const { session } = harness;
+        const awaitTasks = (ids: ReadonlyArray<string>) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) =>
+              event.providerThread.pendingBackgroundTasks?.map((task) => task.taskId).join() ===
+              ids.join(),
+          );
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const providerThread = thread.currentProviderThread();
+        assert.deepEqual(
+          providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+          ["cm_service", "cm_cleared", "cm_managed"],
+        );
+        gate.release("server-gone");
+        yield* awaitTasks(["cm_service", "cm_cleared"]);
+        yield* TestClock.adjust("30 seconds");
+        yield* awaitTasks(["cm_service"]);
+        yield* session.stopTask!({ providerThread, taskId: "cm_service" });
+        yield* session.unloadThread!({ providerThread });
+        const resumed = yield* session.resumeThread({ providerThread });
+        assert.deepEqual(resumed.pendingBackgroundTasks ?? [], []);
+      }),
   );
 
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
