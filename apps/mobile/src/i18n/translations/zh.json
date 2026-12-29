@@ -4145,6 +4145,9 @@
   "8d962e28492f3fd6": [["minutes"], " 分钟"],
   "410d2dafa1c24692": [["hours"], " 小时"],
   "82e06f1c9780e8ed": [["days"], " 天"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["稍后处理，还剩 ", ["remaining"]] }]],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["稍后处理，还剩 ", ["remaining"]] }]],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["稍后处理，还剩 ", ["remaining"]] }]],
   "758efd84eae21704": [["kind", "select", { "other": [["need", "select", { "approval": "子智能体需要批准", "input": "子智能体需要输入", "other": "子智能体需要你处理" }]], "sideChat": [["need", "select", { "approval": "侧聊需要批准", "input": "侧聊需要输入", "other": "侧聊需要你处理" }]] }]],
   "7aeb4495850c05f1": [
     [
@@ -6059,7 +6062,6 @@
   "4ae5ac137a95b084": "无法更新目标",
   "8464aaadfb90bbfd": "停止后台工作",
   "21e816caa15266ba": "稍后处理",
-  "c92b6506debbe40f": ["稍后处理，还剩 ", ["time"]],
   "26eefc67379c4b39": "已搞定",
   "a94e98bb5f6ae323": "已回到收件箱",
   "4a837115df4980bb": "正在唤醒…",
