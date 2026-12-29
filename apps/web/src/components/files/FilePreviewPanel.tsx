@@ -97,7 +97,12 @@ import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  type DraftId,
+  type ComposerThreadTarget,
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import {
   buildFileReviewComment,
   fileLineRange,
@@ -1537,12 +1542,27 @@ function RenderedMarkdownSurface({
 }) {
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
-  const [draft, setDraft] = useState<{ range: FileLineSelectionRange; contents: string } | null>(
-    null,
-  );
-  const submit = (range: FileLineSelectionRange, text: string, source: string) => {
+  const [draft, setDraft] = useState<{
+    range: FileLineSelectionRange;
+    contents: string;
+    target: ComposerThreadTarget;
+  } | null>(null);
+  const submit = (
+    range: FileLineSelectionRange,
+    text: string,
+    source: string,
+    target: ComposerThreadTarget,
+  ) => {
+    const live = draft ? resolveLiveComposerDraftTarget(target) : target;
+    if (live === null) {
+      toastManager.add({
+        type: "error",
+        title: messages(msg("This draft is no longer available.")),
+      });
+      return;
+    }
     addReviewComment(
-      composerDraftTarget,
+      live,
       buildFileReviewComment({
         id: nextFileCommentId(),
         filePath: relativePath,
@@ -1570,9 +1590,13 @@ function RenderedMarkdownSurface({
   return (
     <>
       <ChunkedMarkdown
-        onQuoteSelection={draft ? undefined : (range) => submit(range, "", contents)}
+        onQuoteSelection={
+          draft ? undefined : (range) => submit(range, "", contents, composerDraftTarget)
+        }
         onCommentSelection={
-          readOnly || draft ? undefined : (range) => setDraft({ range, contents })
+          readOnly || draft
+            ? undefined
+            : (range) => setDraft({ range, contents, target: composerDraftTarget })
         }
         text={contents}
         pieces={markdownPieces(contents, math)}
@@ -1595,7 +1619,7 @@ function RenderedMarkdownSurface({
             )}
             text=""
             onCancel={() => setDraft(null)}
-            onComment={(text) => submit(draft.range, text, draft.contents)}
+            onComment={(text) => submit(draft.range, text, draft.contents, draft.target)}
           />
         </div>
       )}

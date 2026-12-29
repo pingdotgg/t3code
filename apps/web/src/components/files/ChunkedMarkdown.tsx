@@ -4,6 +4,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import { decodeHTMLStrict } from "entities";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -229,6 +230,7 @@ function useSelectedRowIndices(container: HTMLElement | null) {
 function markdownSelection(
   container: HTMLElement | null,
   text: string,
+  loading: boolean,
 ): ResolvedFileSelection | null {
   const selection = container?.ownerDocument.getSelection();
   if (!container || !selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
@@ -239,6 +241,19 @@ function markdownSelection(
     Array.from(range.getClientRects()),
   );
   if (!placement) return null;
+
+  // Select All selects the container itself. Its virtualized rows are only a window
+  // into the file, and a download in progress doesn't have the final line yet.
+  if (
+    range.startContainer === container &&
+    range.startOffset === 0 &&
+    range.endContainer === container &&
+    range.endOffset === container.childNodes.length
+  ) {
+    if (loading) return null;
+    const endLine = countLineBreaks(text) + (/[\r\n]$/.test(text) ? 0 : 1);
+    return { range: { startLine: 1, endLine }, placement };
+  }
 
   const runs: string[] = [];
   let first = -1;
@@ -264,39 +279,35 @@ function markdownSelection(
     }
   }
   if (first < 0) return null;
-  const locate = (index: number) => {
-    const value = runs[index]!;
-    const earliest = text.indexOf(value);
-    if (earliest < 0) return null;
-    if (text.indexOf(value, earliest + 1) < 0) return earliest;
-    // Only repeated text needs context. Unrelated labels added by the renderer
-    // must not prevent a unique selection elsewhere in the file.
-    let left = 0;
-    for (let i = 0; i < index; i++) {
-      const run = runs[i]!;
-      const offset = text.indexOf(run, left);
-      if (offset < 0) break;
-      left = offset + run.length;
-    }
-    let right = text.length;
-    for (let i = runs.length - 1; i > index; i--) {
-      const run = runs[i]!;
-      const offset = text.lastIndexOf(run, right - run.length);
-      if (offset < 0) break;
-      right = offset;
-    }
-    const offset = text.indexOf(value, left);
-    return offset >= 0 &&
-      offset + value.length <= right &&
-      offset === text.lastIndexOf(value, right - value.length)
-      ? offset
-      : null;
-  };
-  const start = locate(first);
-  const end = first === last ? start : locate(last);
-  if (start === null || end === null || end < start) return null;
-  const startLine = countLineBreaks(text.slice(0, start)) + 1;
-  const endLine = startLine + countLineBreaks(text.slice(start, end));
+  // Entities and soft breaks in inline code can render exactly like a literal
+  // elsewhere. Keep line breaks in the decoded copy for line numbers and use
+  // the same offsets in its space-folded counterpart for matching.
+  const source = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, (entity) =>
+      decodeHTMLStrict(entity).replace(/[\r\n]/g, " "),
+    );
+  const shown = source.includes("`") ? source.replaceAll("\n", " ") : source;
+  let left = 0;
+  let start = -1;
+  let end = -1;
+  for (let i = 0; i <= last; i++) {
+    const run = runs[i]!;
+    const offset = shown.indexOf(run, left);
+    if (offset < 0) return null;
+    if (i === first) start = offset;
+    if (i === last) end = offset;
+    left = offset + run.length;
+  }
+  let right = shown.length;
+  for (let i = runs.length - 1; i >= first; i--) {
+    const run = runs[i]!;
+    if (right < run.length) return null;
+    right = shown.lastIndexOf(run, right - run.length);
+    if (right < 0 || (i === first && right !== start) || (i === last && right !== end)) return null;
+  }
+  const startLine = countLineBreaks(source.slice(0, start)) + 1;
+  const endLine = startLine + countLineBreaks(source.slice(start, end + runs[last]!.length));
   return { range: { startLine, endLine }, placement };
 }
 
@@ -502,7 +513,7 @@ export function ChunkedMarkdown(props: {
         <FileSelectionToolbar
           container={container}
           resetKey={text}
-          resolveSelection={() => markdownSelection(container, text)}
+          resolveSelection={() => markdownSelection(container, text, props.loading === true)}
           onQuote={(range) => {
             props.onQuoteSelection?.({ ...range, contents: text });
             container?.ownerDocument.getSelection()?.removeAllRanges();
