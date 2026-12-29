@@ -89,6 +89,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
+  offeredSkills,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -1258,6 +1259,11 @@ export const AntigravityDriver: ProviderDriver<
             }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
+              Effect.flatMap((skills) =>
+                provider
+                  .snapshotForCwd(cwd)
+                  .pipe(Effect.map(({ slashCommands }) => offeredSkills(skills, slashCommands))),
+              ),
               Effect.orElseSucceed(() => []),
             ),
           onSessionStarted: (started, cwd, session) =>
