@@ -1,4 +1,5 @@
 import { hydratePartialDiff } from "@pierre/diffs";
+import { TextDocument } from "@pierre/diffs/edit";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import {
@@ -65,6 +66,27 @@ describe("review comment context parsing", () => {
       });
       expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
     }
+  });
+  it("quotes the edited lines through inserts and undo, including a final empty line", () => {
+    const contents = new TextDocument("file:///a.ts", "first\r\nsecond\rthird\n");
+    const quote = (startLine: number, endLine: number) =>
+      buildFileReviewComment({
+        id: "c",
+        filePath: "a.ts",
+        startLine,
+        endLine,
+        text: "Check",
+        contents,
+      }).diff;
+    const position = { line: 1, character: 3 };
+    contents.applyEdits([{ range: { start: position, end: position }, newText: "🦊\r\n!" }]);
+
+    expect(quote(3, 2)).toBe("sec🦊\n!ond");
+    expect(quote(4, 5)).toBe("third\n");
+    expect(quote(6, 8)).toBe("");
+    contents.undo();
+    expect(quote(2, 2)).toBe("second");
+    expect(quote(2, 8)).toBe("second\nthird\n");
   });
   it("does not render a file comment on a .diff file as a patch", () => {
     const comment = buildFileReviewComment({
