@@ -3530,51 +3530,79 @@ const makeWorktreeFixture = Effect.fn("makeWorktreeFixture")(function* () {
   return { fileSystem, path, driver, root, main, git, addWorktree, ref, captureUnnamed, checkout };
 });
 
-it.effect("a turn after a move to another worktree starts from that worktree's own files", () =>
-  Effect.gen(function* () {
-    const { fileSystem, path, driver, git, addWorktree, ref, checkout } =
-      yield* makeWorktreeFixture();
-    const first = yield* addWorktree("first", "first.txt");
-    const second = yield* addWorktree("second", "second.txt");
-    const [lastTurn, turn, start] = [ref("1"), ref("2"), ref("2-moved-start")];
-    yield* driver.checkpoints.captureCheckpoint({ cwd: first, checkpointRef: lastTurn });
+// "unnamed": the last turn's snapshot was saved before checkpoints named their checkout.
+it.effect.each(["named", "unnamed"] as const)(
+  "a turn after a move to another worktree starts from that worktree's own files (%s last turn)",
+  (lastTurnSnapshot) =>
+    Effect.gen(function* () {
+      const {
+        fileSystem,
+        path,
+        driver,
+        git,
+        addWorktree,
+        ref,
+        captureUnnamed,
+        checkout: at,
+      } = yield* makeWorktreeFixture();
+      const first = yield* addWorktree("first", "first.txt");
+      const second = yield* addWorktree("second", "second.txt");
+      const [lastTurn, turn, start] = [ref("1"), ref("2"), ref("2-moved-start")];
+      const named = lastTurnSnapshot === "named";
+      yield* named
+        ? driver.checkpoints.captureCheckpoint({ cwd: first, checkpointRef: lastTurn })
+        : captureUnnamed(first, lastTurn);
+      // The folder the thread's scope first had stands in for the name an older snapshot lacks.
+      const checkout = (cwd: string, checkpointRef: CheckpointRef) =>
+        at(cwd, checkpointRef, named ? undefined : first);
 
-    assert.strictEqual(yield* checkout(first, lastTurn), "here");
-    assert.strictEqual(yield* checkout(second, lastTurn), "elsewhere");
-    assert.strictEqual(yield* checkout(second, start), "absent");
-    assert.isFalse(
-      yield* driver.checkpoints.copyCheckpointRef({
+      assert.strictEqual(yield* checkout(first, lastTurn), "here");
+      assert.strictEqual(yield* checkout(second, lastTurn), "elsewhere");
+      assert.strictEqual(yield* checkout(second, start), "absent");
+      if (named) {
+        assert.isFalse(
+          yield* driver.checkpoints.copyCheckpointRef({
+            cwd: second,
+            fromCheckpointRef: lastTurn,
+            toCheckpointRef: ref("copy"),
+          }),
+        );
+        // A turn whose own start was never saved has no range against the other worktree's files.
+        assert.isNull(
+          yield* driver.checkpoints.captureCheckpoint({
+            cwd: second,
+            checkpointRef: ref("no-start"),
+            previousCheckpointRef: lastTurn,
+            startCheckpointRef: start,
+          }),
+        );
+      }
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd: second, checkpointRef: start });
+      yield* fileSystem.writeFileString(path.join(second, "agent.txt"), "agent\n");
+      const range = yield* driver.checkpoints.captureCheckpoint({
         cwd: second,
-        fromCheckpointRef: lastTurn,
-        toCheckpointRef: ref("copy"),
-      }),
-    );
-
-    yield* driver.checkpoints.captureCheckpoint({ cwd: second, checkpointRef: start });
-    yield* fileSystem.writeFileString(path.join(second, "agent.txt"), "agent\n");
-    const range = yield* driver.checkpoints.captureCheckpoint({
-      cwd: second,
-      checkpointRef: turn,
-      previousCheckpointRef: lastTurn,
-      startCheckpointRef: start,
-    });
-
-    const refs = { cwd: second, fromCheckpointRef: lastTurn, toCheckpointRef: turn };
-    for (const input of [refs, { ...refs, ...(range === null ? {} : { range }) }]) {
-      const files = yield* driver.checkpoints.diffCheckpoints({
-        ...input,
-        ignoreWhitespace: false,
-        format: "numstat",
+        checkpointRef: turn,
+        previousCheckpointRef: lastTurn,
+        startCheckpointRef: start,
       });
-      assert.strictEqual(files.replaceAll("\0", "").trim(), "1\t0\tagent.txt");
-    }
-    assert.isFalse(range?.unchanged);
-    // The turn's checkpoint holds its start, and the last turn's is still the first worktree's.
-    assert.strictEqual(yield* checkout(second, start), "absent");
-    assert.strictEqual(yield* checkout(second, turn), "here");
-    assert.strictEqual(yield* checkout(first, lastTurn), "here");
-    yield* git(first, ["rev-parse", "--verify", lastTurn]);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+
+      const refs = { cwd: second, fromCheckpointRef: lastTurn, toCheckpointRef: turn };
+      for (const input of [refs, { ...refs, ...(range === null ? {} : { range }) }]) {
+        const files = yield* driver.checkpoints.diffCheckpoints({
+          ...input,
+          ignoreWhitespace: false,
+          format: "numstat",
+        });
+        assert.strictEqual(files.replaceAll("\0", "").trim(), "1\t0\tagent.txt");
+      }
+      assert.isFalse(range?.unchanged);
+      // The turn's checkpoint holds its start, and the last turn's is still the first worktree's.
+      assert.strictEqual(yield* checkout(second, start), "absent");
+      assert.strictEqual(yield* checkout(second, turn), "here");
+      assert.strictEqual(yield* checkout(first, lastTurn), "here");
+      yield* git(first, ["rev-parse", "--verify", lastTurn]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("a worktree keeps its checkpoints when it is moved or recreated", () =>

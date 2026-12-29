@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -242,6 +243,7 @@ const makeRealGitRollbackLayer = (options: {
     projectStoreLayer,
     runtimeLayer,
     checkpointsLayer,
+    databaseLayer,
     Layer.fresh(CheckpointRollbackService.layer).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -275,6 +277,8 @@ const seedRealGitRollbackThread = (input: {
   readonly checkpointId: CheckpointId;
   readonly worktreePath: string;
   readonly branch: string | null;
+  /** The folder an earlier run of the thread had, before it moved to `worktreePath`. */
+  readonly movedFrom?: string;
 }) =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -339,6 +343,15 @@ const seedRealGitRollbackThread = (input: {
             },
           }),
         ),
+        ...(input.movedFrom === undefined
+          ? []
+          : [
+              checkpointScopeCreatedEvent(`seed:${input.prefix}:earlier-scope`, {
+                ...scope,
+                nodeId: NodeId.make(`${input.prefix}-earlier-node`),
+                cwd: input.movedFrom,
+              }),
+            ]),
         checkpointScopeCreatedEvent(`seed:${input.prefix}:scope`, scope),
         checkpointCapturedEvent(
           `seed:${input.prefix}:checkpoint`,
@@ -1106,6 +1119,7 @@ it.effect.each([
   { mode: "missing-ref", restoreFiles: true },
   { mode: "index-lock", restoreFiles: true },
   { mode: "other-worktree", restoreFiles: true },
+  { mode: "unnamed-after-prune", restoreFiles: true },
   { mode: "conversation-only", restoreFiles: false },
 ] as const)(
   "validates restore preconditions before provider rollback, mode=$mode",
@@ -1119,6 +1133,7 @@ it.effect.each([
       const repoDir = path.join(parent, "repo");
       const worktreesDir = path.join(parent, "worktrees");
       const worktreePath = path.join(worktreesDir, "worktree");
+      const other = path.join(worktreesDir, "other");
       const readme = path.join(worktreePath, "README.md");
       const threadId = ThreadId.make(`restore-${mode}`);
       const providerThreadId = ProviderThreadId.make("restore-provider");
@@ -1143,6 +1158,7 @@ it.effect.each([
           checkpointId,
           worktreePath,
           branch: "feature",
+          ...(mode === "unnamed-after-prune" ? { movedFrom: other } : {}),
         });
 
         const baselineRef = yield* CheckpointService.checkpointRefForScopeOrdinal({
@@ -1152,9 +1168,17 @@ it.effect.each([
         if (mode === "missing-ref" || mode === "conversation-only") {
           yield* git("update-ref", "-d", baselineRef);
         }
+        if (mode === "unnamed-after-prune") {
+          // Saved by a version that named no checkout, in the folder the thread had first. Event
+          // history is pruned after a day; the checkpoint and its ref are not.
+          yield* git("worktree", "add", "-b", "other", other);
+          yield* git("-C", other, "commit", "--allow-empty", "-m", "t3 checkpoint");
+          yield* git("update-ref", baselineRef, "refs/heads/other");
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM orchestration_events WHERE event_type = 'checkpoint-scope.created'`;
+        }
         if (mode === "other-worktree") {
           // Linked worktrees share refs: the thread's ref now names a snapshot taken in another.
-          const other = path.join(worktreesDir, "other");
           yield* git("worktree", "add", "-b", "other", other);
           yield* git(
             "-C",
@@ -1188,7 +1212,7 @@ it.effect.each([
           CheckpointRollbackService.rollbackFailureClientMessage(error),
           mode === "index-lock"
             ? VcsProcess.GIT_INDEX_LOCKED_DETAIL
-            : mode === "other-worktree"
+            : mode === "other-worktree" || mode === "unnamed-after-prune"
               ? CHECKPOINT_ELSEWHERE_DETAIL
               : CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
         );

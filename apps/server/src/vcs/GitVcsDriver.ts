@@ -2926,7 +2926,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const previousCheckpointRef = input.previousCheckpointRef;
         const startCheckpointRef = input.startCheckpointRef;
         // One read for both: Git skips the start snapshot's ref when there is none, as usual.
-        const { previous, movedStart } =
+        const { previous: readPrevious, movedStart } =
           previousCheckpointRef === undefined
             ? { previous: null, movedStart: null }
             : yield* execute({
@@ -2976,6 +2976,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }).pipe(Effect.as({ previous: null, movedStart: null })),
                 ),
               );
+        // Without a start of its own, a turn has no range against another checkout's snapshot.
+        const previousCheckout =
+          readPrevious === null || movedStart !== null
+            ? null
+            : parseCheckoutTrailer(readPrevious.message);
+        const previous =
+          previousCheckout?.name !== undefined &&
+          gitDir !== undefined &&
+          previousCheckout.path !== input.cwd &&
+          previousCheckout.name !== checkoutName(path, gitDir)
+            ? null
+            : readPrevious;
         // The thread moved here from another checkout: the turn started at the snapshot taken of
         // this one, recorded like a branch switch's start so every later diff finds it.
         const startAfterMove =

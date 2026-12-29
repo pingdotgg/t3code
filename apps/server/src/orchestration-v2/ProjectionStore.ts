@@ -4480,7 +4480,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal_within_parent = excluded.ordinal_within_parent,
                 advances_app_run_count = excluded.advances_app_run_count,
                 created_at = excluded.created_at,
-                payload_json = excluded.payload_json
+                -- The row still names the last run's folder here; after this write nothing would.
+                payload_json = json_set(
+                  excluded.payload_json,
+                  '$.originCwd',
+                  COALESCE(
+                    json_extract(payload_json, '$.originCwd'),
+                    json_extract(payload_json, '$.cwd')
+                  )
+                )
             `);
               break;
             }

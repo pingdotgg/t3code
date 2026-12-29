@@ -741,7 +741,14 @@ it.effect(
               isGitRepository: () => Effect.succeed(true),
               checkpointCheckout: ({ capturedIn }) =>
                 Ref.update(askedWith, (asked) => [...asked, capturedIn]).pipe(
-                  Effect.as(capturedIn === scope.cwd ? "here" : checkout),
+                  // As the driver: a checkout the checkpoint names outweighs the folder on record.
+                  Effect.as(
+                    checkout !== "unknown" || capturedIn === undefined
+                      ? checkout
+                      : capturedIn === scope.cwd
+                        ? "here"
+                        : "elsewhere",
+                  ),
                 ),
               copyCheckpointRef: () => Effect.succeed(true),
               captureCheckpoint: ({ checkpointRef, startCheckpointRef }) =>
@@ -773,11 +780,14 @@ it.effect(
         assert.deepEqual(yield* Ref.get(captures), ["2-moved-start", "2"]);
         assert.deepEqual(yield* Ref.get(turnStarts), [undefined, "2-moved-start"]);
 
-        const validate = (scopeHistory?: ReadonlyArray<CheckpointService.CheckpointScopeFolder>) =>
+        const validate = (
+          target: Partial<OrchestrationV2CheckpointScope> = {},
+          scopeHistory: ReadonlyArray<CheckpointService.CheckpointScopeFolder> = [],
+        ) =>
           checkpoints
             .validateRestore({
-              targets: [{ scope, checkpoint: turn }],
-              ...(scopeHistory === undefined ? {} : { scopeHistory }),
+              targets: [{ scope: { ...scope, ...target }, checkpoint: turn }],
+              scopeHistory,
             })
             .pipe(
               Effect.result,
@@ -785,39 +795,130 @@ it.effect(
             );
         assert.strictEqual(yield* validate(), "Failure");
 
-        // An older checkpoint names no checkout: the thread's kept history answers for it.
+        // An older checkpoint names no checkout. The folder its scope first had answers for it
+        // once the events are pruned; a kept event of its own run answers before that.
         checkout = "unknown";
-        const ran = (cwd: string, nodeId = scope.nodeId) => ({
+        const ran = (cwd: string) => ({
           scopeId: scope.id,
           runId: turn.runId,
-          nodeId,
+          nodeId: scope.nodeId,
           cwd,
         });
         yield* Ref.set(askedWith, []);
         assert.strictEqual(yield* validate(), "Success");
-        assert.strictEqual(yield* validate([ran(scope.cwd)]), "Success");
-        assert.strictEqual(yield* validate([ran("/repo/first"), ran(scope.cwd)]), "Failure");
+        assert.strictEqual(yield* validate({ originCwd: "/repo/first" }), "Failure");
         assert.strictEqual(
-          yield* validate([
-            { ...ran("/repo/first", NodeId.make("node:other")), runId: RunId.make("run:other") },
-            ran(scope.cwd),
-          ]),
+          yield* validate({ originCwd: "/repo/first" }, [ran(scope.cwd)]),
           "Success",
         );
-        // History that shows a move but not this checkpoint's run cannot vouch for it.
-        assert.strictEqual(
-          yield* validate([
-            { ...ran("/repo/first", NodeId.make("node:other")), runId: RunId.make("run:other") },
-          ]),
-          "Failure",
-        );
+        assert.strictEqual(yield* validate({}, [ran("/repo/first")]), "Failure");
         assert.deepEqual(yield* Ref.get(askedWith), [
-          undefined,
-          undefined,
+          scope.cwd,
           "/repo/first",
           scope.cwd,
-          undefined,
+          "/repo/first",
         ]);
+
+        // The same at turn start: the last turn's unnamed checkpoint is the first folder's.
+        yield* Ref.set(captures, []);
+        yield* checkpoints.captureBaseline({
+          scope: { ...scope, originCwd: "/repo/first" },
+          ordinalWithinScope: 2,
+        });
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 2 });
+        assert.deepEqual(yield* Ref.get(captures), ["3-moved-start"]);
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+// A tracked repository's scope is named after the repository, so every task folder's checkout of
+// it shares the scope and, as linked worktrees, the refs.
+it.effect("a tracked repository reached through another task folder starts its turn there", () =>
+  Effect.gen(function* () {
+    const root = scopeFor("moved-repository", "/tasks/second");
+    const folder = yield* Ref.make("/tasks/first/repo");
+    const cleanHead = yield* Ref.make<string | null>(null);
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (all) => [...all, call]);
+    const name = (ref: string | undefined) => ref?.split("/").at(-1);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeServices.layer,
+          workspaceFoldersTestLayer({
+            forThread: () =>
+              Ref.get(folder).pipe(
+                Effect.map((path) => ({
+                  folders: [
+                    { name: "repo", path, isGitRepository: true, repositoryPath: "/tracked/repo" },
+                  ],
+                  extraRoots: [],
+                })),
+              ),
+            submodules: () => Effect.succeed([]),
+          }),
+          checkpointStoreTestLayer({
+            isGitRepository: (cwd) => Effect.succeed(cwd.endsWith("/repo")),
+            resolveCleanHead: () => Ref.get(cleanHead),
+            // Every snapshot under the scope's names so far was taken in the first task folder.
+            checkpointCheckout: ({ cwd, checkpointRef }) =>
+              Effect.succeed(
+                !/\/\d+$/.test(checkpointRef)
+                  ? "absent"
+                  : cwd === "/tasks/first/repo"
+                    ? "here"
+                    : "elsewhere",
+              ),
+            captureCheckpoint: ({ cwd, checkpointRef, startCheckpointRef }) =>
+              record(`capture ${cwd} ${name(checkpointRef)} from ${name(startCheckpointRef)}`).pipe(
+                Effect.as(null),
+              ),
+            captureHeadCheckpoint: ({ cwd, checkpointRef }) =>
+              record(`head ${cwd} ${name(checkpointRef)}`),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const thread = { projectId: ProjectId.make("project:moved-repository"), worktreePath: null };
+      const turnStart = checkpoints.captureBaseline({ scope: root, ordinalWithinScope: 1, thread });
+      const turnEnd = Effect.gen(function* () {
+        const [repository] = yield* checkpoints.repositoryScopes({ rootScope: root, ...thread });
+        yield* checkpoints.captureRepository({
+          scope: repository!,
+          runId: root.runId!,
+          nodeId: root.nodeId,
+          ordinalWithinScope: 2,
+          capturedAt: root.createdAt,
+          baselineCapturedAt: root.createdAt,
+          baselineRecorded: true,
+        });
+      });
+
+      // Uncommitted work in both: what the first folder noted must not stand for the second.
+      yield* turnStart;
+      yield* Ref.set(folder, "/tasks/second/repo");
+      yield* turnStart;
+      yield* turnEnd;
+      assert.deepEqual(yield* Ref.get(calls), [
+        "capture /tasks/second/repo 2-moved-start from undefined",
+        "capture /tasks/second/repo 2 from 2-moved-start",
+      ]);
+
+      // Clean at the start: the commit it was seen on is the start, saved when the turn changed it.
+      yield* Ref.set(calls, []);
+      yield* Ref.set(folder, "/tasks/third/repo");
+      yield* Ref.set(cleanHead, "a".repeat(40));
+      yield* turnStart;
+      yield* Ref.set(cleanHead, "b".repeat(40));
+      yield* turnEnd;
+      assert.deepEqual(yield* Ref.get(calls), [
+        "head /tasks/third/repo 2-moved-start",
+        "capture /tasks/third/repo 2 from 2-moved-start",
+      ]);
+    }).pipe(Effect.provide(layerTest));
+  }),
 );

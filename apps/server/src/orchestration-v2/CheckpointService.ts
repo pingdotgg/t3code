@@ -129,7 +129,8 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 
 type CheckpointRestoreTarget = {
-  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd"> &
+    Pick<Partial<OrchestrationV2CheckpointScope>, "originCwd">;
   readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status"> &
     Partial<Pick<OrchestrationV2Checkpoint, "runId" | "nodeId">>;
 };
@@ -342,6 +343,10 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
 // Storage cleanup knows the name: a mark left behind would keep a deleted thread's snapshot.
 const refusedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
   scopeRef(scopeId, `ordinal/${turnOrdinal}-refused-start`);
+
+// For a checkpoint that names no checkout: the folder its scope had before it first moved.
+const capturedInOrigin = (scope: Pick<OrchestrationV2CheckpointScope, "originCwd">) =>
+  scope.originCwd === undefined ? {} : { capturedIn: scope.originCwd };
 
 // Where a turn that began after the thread moved to another checkout started; see `capture`.
 const movedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
@@ -609,13 +614,21 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
+        /** The scope's folder then: a tracked repository's scope follows the thread's task folder. */
+        readonly cwd: string;
         /** Epoch seconds. */
         readonly seenAt: number;
       }
     >();
+    // Repository scopes whose turn in progress has a start of its own, in a checkout it moved to.
+    const movedRepositoryStarts = new Set<CheckpointScopeId>();
     const noteRepositoryState = Effect.fnUntraced(function* (
       scopeId: CheckpointScopeId,
-      state: { readonly ordinal: number; readonly cleanHead: string | null },
+      state: {
+        readonly ordinal: number;
+        readonly cleanHead: string | null;
+        readonly cwd: string;
+      },
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       repositoryStates.set(scopeId, { ...state, seenAt });
@@ -659,6 +672,7 @@ export const layer: Layer.Layer<
           const checkout = yield* checkpointStore.checkpointCheckout({
             cwd: input.scope.cwd,
             checkpointRef,
+            ...capturedInOrigin(input.scope),
           });
           if (checkout === "here" || checkout === "unknown") {
             return;
@@ -738,7 +752,9 @@ export const layer: Layer.Layer<
         Effect.gen(function* () {
           const { cwd, id } = input.scope;
           // Usually the state its last run ended with, so most turns start without asking Git.
-          if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
+          const noted = repositoryStates.get(id);
+          if (noted?.ordinal === input.ordinalWithinScope && noted.cwd === cwd) return;
+          movedRepositoryStarts.delete(id);
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
           if (cleanHead === null) {
             const checkpointRef = yield* checkpointRefFor({
@@ -747,11 +763,20 @@ export const layer: Layer.Layer<
             });
             if (oversizedScopes.has(id)) return yield* markRefusedStart(input);
             if (yield* FiberMap.has(preparations, cwd)) return;
-            if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
+            const checkout = yield* checkpointStore.checkpointCheckout({
+              cwd,
+              checkpointRef,
+              ...capturedInOrigin(input.scope),
+            });
+            if (checkout === "absent" || checkout === "elsewhere") {
+              if (checkout === "elsewhere") movedRepositoryStarts.add(id);
               yield* checkpointStore
                 .captureCheckpoint({
                   cwd,
-                  checkpointRef,
+                  checkpointRef:
+                    checkout === "elsewhere"
+                      ? yield* movedStartRefFor(id, input.ordinalWithinScope + 1)
+                      : checkpointRef,
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 })
                 .pipe(
@@ -765,7 +790,7 @@ export const layer: Layer.Layer<
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead, cwd });
         }),
       );
 
@@ -1119,24 +1144,21 @@ export const layer: Layer.Layer<
         (target) =>
           Effect.gen(function* () {
             const { scope, checkpoint } = target;
-            // An older checkpoint does not name its checkout. Only a thread whose kept history
-            // shows another folder needs that answered, from the run the checkpoint belongs to.
-            const folders = scopeHistory.filter((entry) => entry.scopeId === scope.id);
-            const moved = folders.some((entry) => entry.cwd !== scope.cwd);
-            const capturedIn = moved
-              ? folders.find(
-                  (entry) =>
-                    (checkpoint.runId != null && entry.runId === checkpoint.runId) ||
-                    (checkpoint.nodeId !== undefined && entry.nodeId === checkpoint.nodeId),
-                )?.cwd
-              : undefined;
+            // An older checkpoint names no checkout. Its run's scope event says where it was
+            // taken while that event is kept; after pruning, the folder the scope first had does.
+            const ran = scopeHistory.find(
+              (entry) =>
+                entry.scopeId === scope.id &&
+                ((checkpoint.runId != null && entry.runId === checkpoint.runId) ||
+                  (checkpoint.nodeId !== undefined && entry.nodeId === checkpoint.nodeId)),
+            );
             const checkout = yield* checkpointStore.checkpointCheckout({
               cwd: scope.cwd,
               checkpointRef: checkpoint.ref,
-              ...(capturedIn === undefined ? {} : { capturedIn }),
+              capturedIn: ran?.cwd ?? scope.originCwd ?? scope.cwd,
             });
             if (checkout === "absent") return yield* Effect.fail("Checkpoint ref is unavailable.");
-            if (checkout === "elsewhere" || (checkout === "unknown" && moved)) {
+            if (checkout === "elsewhere") {
               return yield* new VcsUnsupportedOperationError({
                 operation: "CheckpointService.validateRestore",
                 kind: "git",
@@ -1435,9 +1457,15 @@ export const layer: Layer.Layer<
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
           const stored = repositoryStates.get(id);
-          const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
+          const known =
+            stored?.ordinal === baselineOrdinal && stored.cwd === cwd ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const unchanged = { changed: false as const, cleanHead, unknownStart: false };
+          const unchanged = {
+            changed: false as const,
+            cleanHead,
+            unknownStart: false,
+            moved: false,
+          };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
@@ -1462,9 +1490,16 @@ export const layer: Layer.Layer<
           ) {
             return unchanged;
           }
-          const baselineExists = yield* checkpointStore
-            .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
-            .pipe(Effect.orElseSucceed(() => false));
+          const baselineCheckout = yield* checkpointStore
+            .checkpointCheckout({
+              cwd,
+              checkpointRef: baselineRef,
+              ...capturedInOrigin(input.scope),
+            })
+            .pipe(Effect.orElseSucceed(() => "absent" as const));
+          // Another checkout's snapshot is no start for this one: the turn's own is kept apart.
+          const moved = baselineCheckout === "elsewhere" || movedRepositoryStarts.has(id);
+          const baselineExists = baselineCheckout !== "absent" && !moved;
           // The turn before this one was recorded without its snapshot, or this one started without
           // one. Such a turn is always recorded: a rewind reads no record as no change, and would
           // restore a later turn's files. The record outlives a restart and a retry; the set doesn't.
@@ -1476,7 +1511,9 @@ export const layer: Layer.Layer<
               yield* checkpointStore
                 .captureHeadCheckpoint({
                   cwd,
-                  checkpointRef: baselineRef,
+                  checkpointRef: moved
+                    ? yield* movedStartRefFor(id, input.ordinalWithinScope)
+                    : baselineRef,
                   head: cleanAtStart,
                   seenAt: known.seenAt,
                 })
@@ -1493,10 +1530,11 @@ export const layer: Layer.Layer<
               if (!unknownStart) return unchanged;
             }
           }
-          return { changed: true as const, cleanHead, unknownStart };
+          return { changed: true as const, cleanHead, unknownStart, moved };
         }),
       );
-      const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
+      const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead, cwd };
+      movedRepositoryStarts.delete(id);
       if (!start.changed) {
         yield* noteRepositoryState(id, settled);
         return Option.none();
@@ -1518,7 +1556,8 @@ export const layer: Layer.Layer<
         capturedAt: input.capturedAt,
         capturesBeforeLock,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-        ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
+        // A head snapshot reads no start, and a turn that moved here has one of its own.
+        ...(start.cleanHead === null || start.moved ? {} : { cleanHead: start.cleanHead }),
       });
       if (checkpoint.status !== "ready") {
         repositoryStates.delete(id);
