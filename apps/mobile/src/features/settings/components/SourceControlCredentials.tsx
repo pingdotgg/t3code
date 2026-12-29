@@ -3,10 +3,10 @@ import {
   credentialSummary,
   hostTokenCredential,
   isCredentialSet,
-  newTokenTarget,
   settleCredential,
   type SourceControlCredential,
   sourceControlCredentials,
+  tokenTarget,
 } from "@t3tools/client-runtime/source-control-credentials";
 import {
   type SecretSettingDraft,
@@ -102,11 +102,10 @@ export function SourceControlCredentialSheet(props: {
   const { credentials } = definition;
   const adding = credentialId === null;
   const [host, setHost] = useState("");
-  const added = newTokenTarget(definition, host, m);
-  const target = credentialId ?? added.target;
+  const { target, problem: targetProblem } = tokenTarget(definition, credentialId, host, m);
   const credential: SourceControlCredential =
     sourceControlCredentials(settings, definition, m).find(({ id }) => id === credentialId) ??
-    hostTokenCredential(settings, definition, target, m);
+    hostTokenCredential(settings, definition, credentialId ?? target, m);
   // A token for another host never starts on the public host's reference.
   const [opened] = useState(() => (adding ? EMPTY_DRAFT : credentialDraft(credential)));
   const [draft, setDraft] = useState(opened);
@@ -137,8 +136,8 @@ export function SourceControlCredentialSheet(props: {
   };
   const save = () => {
     Keyboard.dismiss();
-    if (adding && added.problem !== undefined) {
-      setProblem(added.problem);
+    if (targetProblem !== undefined) {
+      setProblem(targetProblem);
       return;
     }
     const settled = settleCredential(credential, draft, sources, adding, m);
@@ -181,7 +180,10 @@ export function SourceControlCredentialSheet(props: {
               }
               keyboard="url"
               disabled={busy}
-              onChangeText={setHost}
+              onChangeText={(next) => {
+                setHost(next);
+                setProblem(undefined);
+              }}
             />
           </ListSection>
         ) : null}

@@ -6,7 +6,7 @@ import {
   sourceControlClients,
   sourceControlTokenKey,
 } from "./sourceControlClients.ts";
-import { newTokenTarget } from "./sourceControlCredentials.ts";
+import { tokenTarget } from "./sourceControlCredentials.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
@@ -268,17 +268,22 @@ describe("sourceControlTokenKey", () => {
 
   it("never falls back to another place for a typed value that names none", () => {
     const azure = sourceControlClients.find("azure-devops")!;
-    expect(newTokenTarget(azure, "https://acme.visualstudio.com/")).toEqual({
+    expect(tokenTarget(azure, null, "https://acme.visualstudio.com/")).toEqual({
       target: "dev.azure.com/acme",
     });
-    for (const typed of ["dev.azure.com", ""]) {
-      expect(newTokenTarget(azure, typed)).toEqual({
+    expect(tokenTarget(azure, "dev.azure.com/acme", "")).toEqual({ target: "dev.azure.com/acme" });
+    for (const [saved, typed] of [
+      [null, "dev.azure.com"],
+      [null, ""],
+      ["acme.visualstudio.com", ""],
+    ] as const) {
+      expect(tokenTarget(azure, saved, typed)).toEqual({
         target: "",
         problem: "Not recognized. Try dev.azure.com/organization.",
       });
     }
     const github = sourceControlClients.find("github")!;
-    expect(newTokenTarget(github, " ")).toEqual({ target: "github.com" });
-    expect(newTokenTarget(github, "GHE.Example.com")).toEqual({ target: "ghe.example.com" });
+    expect(tokenTarget(github, null, " ")).toEqual({ target: "github.com" });
+    expect(tokenTarget(github, null, "GHE.Example.com")).toEqual({ target: "ghe.example.com" });
   });
 });

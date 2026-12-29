@@ -4,18 +4,18 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import {
   type SourceControlDefinition,
-  sourceControlClients,
   sourceControlTokenFormText,
 } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlDefinitionOn } from "@t3tools/client-runtime/source-control-hosts";
 import {
   credentialDraft,
   credentialSummary,
   hostTokenCredential,
   isCredentialSet,
-  newTokenTarget,
   settleCredential,
   type SourceControlCredential,
   sourceControlCredentials,
+  tokenTarget,
 } from "@t3tools/client-runtime/source-control-credentials";
 
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -103,14 +103,15 @@ export function SourceControlCredentialsSection(props: {
 export function SourceControlCredentialScreen() {
   const params = useRoute().params as SettingsRoutes["SourceControlCredential"];
   const m = useMessages();
-  const definition = sourceControlClients.find(params.kind);
   const current = useAtomValue(settingsTargetsAtom).find(
     ({ environmentId }) => environmentId === params.environmentId,
   );
   // Keeps the form, and what was typed into it, while the connection drops.
   const [environment, setEnvironment] = useState(current);
   if (current !== undefined && current !== environment) setEnvironment(current);
-  return definition === undefined || environment === undefined ? (
+  const definition =
+    environment && sourceControlDefinitionOn(params.kind, environment.serverConfig.environment);
+  return environment === undefined || !(definition?.credentials ?? definition?.settings) ? (
     <SettingsPage>
       <Note>{m(msg("Connect this environment to change its settings."))}</Note>
     </SettingsPage>
@@ -151,8 +152,7 @@ function CredentialForm(props: {
       host !== "" || value.text !== opened.text || value.sourceId !== opened.sourceId,
     reopen: () => navigation.push("SourceControlCredential", { environmentId, kind, credentialId }),
   });
-  const added = newTokenTarget(definition, form.host, m);
-  const target = credentialId ?? added.target;
+  const { target, problem: targetProblem } = tokenTarget(definition, credentialId, form.host, m);
   const credential = credentialFor(target);
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -186,8 +186,8 @@ function CredentialForm(props: {
   const save = () => {
     dismissKeyboard();
     if (busy) return;
-    if (adding && added.problem !== undefined) {
-      setProblem(added.problem);
+    if (targetProblem !== undefined) {
+      setProblem(targetProblem);
       return;
     }
     const settled = settleCredential(credential, form.value, sources, adding, m);
@@ -230,7 +230,10 @@ function CredentialForm(props: {
               }
               verbatim
               disabled={busy}
-              onChange={(host) => setForm((now) => ({ ...now, host }))}
+              onChange={(host) => {
+                setForm((now) => ({ ...now, host }));
+                setProblem(undefined);
+              }}
             />
           </GroupedSection>
         ) : null}

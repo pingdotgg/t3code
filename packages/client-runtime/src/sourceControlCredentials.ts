@@ -44,23 +44,30 @@ const savedParts = (value: unknown, secret: boolean) => ({
   stored: secret && typeof value === "string" && value !== "",
 });
 
-/** Where a new token is saved, or why what was typed names no place for one. */
-export function newTokenTarget(
+/** Where a token is saved, or why neither the saved key nor what was typed names a place for one. */
+export function tokenTarget(
   { credentials, publicHost }: Pick<SourceControlDefinition, "credentials" | "publicHost">,
+  savedKey: string | null,
   typed: string,
   resolve: M = mSource,
 ): { readonly target: string; readonly problem?: string } {
+  const tokenKey = credentials?.tokenKey;
   const target =
-    typed.trim() === "" || credentials === undefined
-      ? (publicHost ?? "")
-      : sourceControlTokenKey(credentials, typed);
+    savedKey !== null
+      ? // The server ignores an organization key written by hand in another form.
+        tokenKey === undefined || tokenKey.normalize(savedKey) === savedKey
+        ? savedKey
+        : ""
+      : typed.trim() === "" || credentials === undefined
+        ? (publicHost ?? "")
+        : sourceControlTokenKey(credentials, typed);
   if (target !== "") return { target };
   return {
     target,
     problem:
-      credentials?.tokenKey === undefined
+      tokenKey === undefined
         ? resolve(msg("Enter a host."))
-        : resolve(msg`Not recognized. Try ${{ example: credentials.tokenKey.placeholder }}.`),
+        : resolve(msg`Not recognized. Try ${{ example: tokenKey.placeholder }}.`),
   };
 }
 

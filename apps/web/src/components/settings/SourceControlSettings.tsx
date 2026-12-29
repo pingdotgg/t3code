@@ -57,6 +57,7 @@ import {
   sourceControlClients,
   sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlDefinitionOn } from "@t3tools/client-runtime/source-control-hosts";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -513,7 +514,8 @@ export function SourceControlSettingsPanel() {
     serverEnvironment.updateSettings.permissionAtom(environmentId),
   );
   const hostSettingsPanel = (item: SourceControlProviderDiscoveryItem) => {
-    const definition = sourceControlClients.find(item.kind);
+    const descriptor = environment?.serverConfig?.environment;
+    const definition = descriptor && sourceControlDefinitionOn(item.kind, descriptor);
     if (!definition?.settings || environmentId === null) return undefined;
     const { credentials } = definition;
     if (credentials) {
