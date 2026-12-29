@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   describeModelSetting,
   type ModelSettingKey,
-  modelSettingRefusal,
+  offersPickedModel,
+  skipTargetsWithoutModel,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
@@ -13,9 +14,16 @@ import { useLayoutEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { alert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { ValueRow } from "./controls.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+
+/** Picks out the targets that a save leaves as they are. */
+export type KeepsSetting = (target: ScopedMobileSettingsTarget) => boolean;
+
+// An alert opened over the model sheet would leave with it.
+const SHEET_CLOSE_MS = 600;
 
 const providersAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) =>
@@ -32,7 +40,7 @@ export function ModelSettingRow(props: {
   readonly label: string;
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
   readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
+  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => void;
 }) {
   const m = useMessages();
   const { setting, targets } = props;
@@ -40,6 +48,7 @@ export function ModelSettingRow(props: {
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
   const modelTargets = targets.map(({ environment, projectId, settings }, index) => ({
+    environmentId: environment.environmentId,
     label: environment.label,
     projectId,
     settings,
@@ -75,17 +84,18 @@ export function ModelSettingRow(props: {
             selected: unset,
             onSelect: () => latest.current.onChange({ [setting]: unsetModelSetting(setting) }),
           },
-          refuseModel: (next) =>
-            modelSettingRefusal(
-              {
-                targets: latest.current.modelTargets,
-                shown: shownModels,
-                selection: next,
-                textGeneration,
-              },
+          onSelectModel: (next) => {
+            const current = latest.current;
+            const { keeps, note } = skipTargetsWithoutModel(
+              current.modelTargets,
+              offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
               m,
-            ),
-          onSelectModel: (next) => latest.current.onChange({ [setting]: next }),
+            );
+            current.onChange({ [setting]: next }, ({ environment, projectId }) =>
+              keeps({ environmentId: environment.environmentId, projectId }),
+            );
+            if (note !== null) setTimeout(() => alert(note, ""), SHEET_CLOSE_MS);
+          },
         });
       }}
     />

@@ -123,6 +123,13 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
+vi.mock("../../components/ui/ScopedSwitchRow", () => ({
+  ScopedSwitchRow: (props: { label: string; state: { disabled: boolean } }) => (
+    <button role="switch" disabled={props.state.disabled}>
+      {props.label}
+    </button>
+  ),
+}));
 vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
 vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));

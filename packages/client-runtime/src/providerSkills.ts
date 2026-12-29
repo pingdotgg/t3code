@@ -80,6 +80,7 @@ export function getProviderSkillsForSlashMenu(
 /**
  * Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are.
  * Providers whose same-named commands run natively keep them, and `dedupeSlashMenuItems` drops the skill instead.
+ * Pi can list an extension command and a prompt template under one name. It runs the first, and menus need unique rows.
  */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
@@ -87,12 +88,18 @@ export function getProviderSlashCommandsForSlashMenu(
   driver: ServerProvider["driver"],
   showSkillsInSlashMenu = true,
 ): ReadonlyArray<ServerProviderSlashCommand> {
+  const seenNames = new Set<string>();
+  const commands = slashCommands.filter(({ name }) => {
+    if (seenNames.has(name)) return false;
+    seenNames.add(name);
+    return true;
+  });
   if (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills) {
-    return slashCommands;
+    return commands;
   }
 
   const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
-  return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
+  return commands.filter((command) => !skillNames.has(skillNameKey(command)));
 }
 
 export function dedupeSlashMenuItems<
@@ -173,8 +180,18 @@ function hasCurrentProviderWorkspaceSnapshot(
 // The agent reloads skills on these, but the composer's per-cwd skill list is cached separately.
 const SKILL_RELOAD_COMMANDS = new Set(["/reload-skills", "/reload-plugins"]);
 
-export function isSkillReloadCommand(prompt: string): boolean {
-  return SKILL_RELOAD_COMMANDS.has(prompt.trim().toLowerCase());
+/** The provider refresh a sent message calls for, or null when it does not reload skills. */
+export function skillReloadRefresh(sent: {
+  readonly prompt: string;
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId | null | undefined;
+  readonly cwd: string | null | undefined;
+}) {
+  const { environmentId, instanceId, cwd } = sent;
+  if (!instanceId || !cwd || !SKILL_RELOAD_COMMANDS.has(sent.prompt.trim().toLowerCase())) {
+    return null;
+  }
+  return { environmentId, input: { instanceId, cwd, fresh: true } };
 }
 
 export function resolveProviderSkillsForCwd(

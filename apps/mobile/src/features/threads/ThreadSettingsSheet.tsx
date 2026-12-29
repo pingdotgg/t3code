@@ -315,8 +315,6 @@ type ThreadSettingsSessionProps = {
   readonly textGeneration?: boolean;
   /** A first row for choosing no model. */
   readonly noModel?: NoModelChoice;
-  /** Why a model cannot be chosen, shown instead of choosing it. */
-  readonly refuseModel?: (selection: ModelSelection) => string | null;
 };
 
 type NoModelChoice = {
@@ -579,11 +577,6 @@ function ThreadSettingsSessionProvider(
         gt`Model unavailable`,
         gt`Set up this provider on web or desktop, or select another model.`,
       );
-      return;
-    }
-    const refusal = selection ? (props.refuseModel?.(selection.selection) ?? null) : null;
-    if (refusal !== null) {
-      Dialog.alert(gt`Model unavailable`, refusal);
       return;
     }
     void Haptics.selectionAsync();
@@ -1422,13 +1415,14 @@ export function ExistingThreadSettingsRouteScreen({
       reportedModelSelection={reportedModelSelection}
       onSelectModel={(option) => {
         const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
-        rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+        rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
       restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={(options) => {
-        rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
-        updateModelSelection({ ...modelSelection, options });
+        const selection = { ...modelSelection, options };
+        rememberModelOptions(selection);
+        updateModelSelection(selection);
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}

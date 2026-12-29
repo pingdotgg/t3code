@@ -1,6 +1,9 @@
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -35,6 +38,7 @@ import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
+import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
@@ -289,6 +293,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  const switchState = (key: "promptSuggestionsEnabled" | "enableAgentBrowserAccess") => ({
+    ...settingSwitch(displayTargets, (settings) => settings[key], managed(key), m),
+    disabled: disabledFor(key),
+  });
+
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
@@ -421,22 +430,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     STREAMING_CHOICES,
                   )}
                   {projectSelected ? null : (
-                    <SettingsSwitchRow
+                    <ScopedSwitchRow
                       icon="text.bubble"
                       label={gt`Suggest next prompt`}
-                      subtitle={managed("promptSuggestionsEnabled") ?? gt`After each turn`}
-                      value={uniform("promptSuggestionsEnabled")}
-                      disabled={disabledFor("promptSuggestionsEnabled")}
-                      onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                      description={gt`After each turn`}
+                      state={switchState("promptSuggestionsEnabled")}
+                      saving={false}
+                      onChange={(value) => write({ promptSuggestionsEnabled: value })}
                     />
                   )}
-                  <SettingsSwitchRow
+                  <ScopedSwitchRow
                     icon="globe"
                     label={gt`Agent browser access`}
-                    subtitle={managed("enableAgentBrowserAccess") ?? gt`Let agents use the browser`}
-                    value={uniform("enableAgentBrowserAccess")}
-                    disabled={disabledFor("enableAgentBrowserAccess")}
-                    onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
+                    description={gt`Let agents use the browser`}
+                    state={switchState("enableAgentBrowserAccess")}
+                    saving={false}
+                    onChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
@@ -665,7 +674,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}
-                        icon="server.rack"
+                        icon={
+                          ENVIRONMENT_MACHINE_SYMBOLS[
+                            resolveEnvironmentMachineKind(target.serverConfig)
+                          ]
+                        }
                         label={target.label}
                         value={gt`Server and provider updates`}
                         onPress={() =>

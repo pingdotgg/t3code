@@ -77,7 +77,7 @@ export function TextSettingSheet(props: {
       return;
     }
     const connected = new Set(targetKeys(targets));
-    if (!opened.keys.every((key) => connected.has(key))) {
+    if (opened.keys.length === 0 || !opened.keys.every((key) => connected.has(key))) {
       setProblem(gt`The environment is not connected. Reconnect it and try again.`);
       return;
     }
