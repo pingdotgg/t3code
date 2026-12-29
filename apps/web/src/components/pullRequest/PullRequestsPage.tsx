@@ -1672,9 +1672,11 @@ export function PullRequestsPage() {
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
-      if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-      const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
-      if (isCloseOrToggle && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+      if (
+        command === null ||
+        isRightPanelShortcutBlockedByContextMenu(command) ||
+        document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+      )
         return;
       if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
       if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);

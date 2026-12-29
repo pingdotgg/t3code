@@ -587,6 +587,8 @@ export function IssuesPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
+    if (command === null || isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     if (command === "thread.copyReference") {
       const target = readActiveCopyTarget();
       if (target === null) return;
@@ -597,8 +599,6 @@ export function IssuesPage() {
     }
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
-    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;

@@ -38,11 +38,16 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
+/** Whether an open modal dialog covers `doc` (or covers `target`, allowing controls inside the modal). Excludes sheets. */
+export function hasOpenModalDialog(doc: Document, target?: Node | null): boolean {
+  const modals = doc.querySelectorAll(OPEN_MODAL_DIALOG_SELECTOR);
+  return target == null ? modals.length > 0 : [...modals].some((modal) => !modal.contains(target));
+}
+
 /** Whether a modal covers a chat's composer. The right panel's sheet can hold a side chat, so it covers only the main chat. */
 export function isComposerBehindModal(doc: Document, chat: { readonly embedded: boolean }) {
   return (
-    doc.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null ||
-    (!chat.embedded && doc.querySelector(OPEN_SHEET_SELECTOR) !== null)
+    hasOpenModalDialog(doc) || (!chat.embedded && doc.querySelector(OPEN_SHEET_SELECTOR) !== null)
   );
 }
 
