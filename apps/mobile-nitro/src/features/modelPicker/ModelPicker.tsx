@@ -8,8 +8,9 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
+import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
+import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -55,7 +56,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
@@ -90,6 +91,7 @@ import {
   buildModelOptions,
   findModelOption,
   groupByProvider,
+  isProviderUsable,
   type ModelOption,
   optionDescriptors,
   withOption,
@@ -244,6 +246,9 @@ type MainRowMap = {
   noModel: {
     readonly label: string;
     readonly selected: boolean;
+  };
+  notice: {
+    readonly text: string;
   };
   empty: {
     readonly message: string;
@@ -761,6 +766,7 @@ const mainRenderers: ListRenderers<MainRowMap> = {
   model: ({ item }) => <ModelRowView {...item.data} />,
   legacyToggle: ({ item }) => <LegacyToggleView {...item.data} />,
   noModel: ({ item }) => <NoModelRowView {...item.data} />,
+  notice: ({ item }) => <NoticeView text={item.data.text} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
   options: () => <ListOptionsView />,
 };
@@ -768,6 +774,19 @@ const mainRenderers: ListRenderers<MainRowMap> = {
 function ListOptionsView() {
   const state = useContext(OptionsContext);
   return state === null ? null : <OptionsCardView state={state} bottomInset={0} />;
+}
+
+function NoticeView(props: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={13}
+      color={theme.muted}
+      layout={{ paddingLeft: 20, paddingRight: 16, paddingTop: 8, paddingBottom: 6 }}
+    >
+      {props.text}
+    </Text>
+  );
 }
 
 function EmptyView(props: { readonly message: string }) {
@@ -782,6 +801,7 @@ function EmptyView(props: { readonly message: string }) {
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useLocale();
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const sheetSize = useViewControllerSize(useRootContext());
@@ -811,6 +831,8 @@ function ModelPickerContent() {
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
+  const pickerConfig = draftTarget ? offeredConfig : threadPicks.config;
+  const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
   const options = draftTarget ? draftOptions : threadPicks.options;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
@@ -824,7 +846,7 @@ function ModelPickerContent() {
       (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
     ),
   );
-  const groups = groupByProvider(options);
+  const groups = groupByProvider(options, pickerConfig, projectId);
   const validRailChoice =
     railChoice !== null &&
     (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
@@ -997,6 +1019,7 @@ function ModelPickerContent() {
             left.data.expanded === right.data.expanded,
           noModel: (left, right) =>
             left.data.label === right.data.label && left.data.selected === right.data.selected,
+          notice: (left, right) => left.data.text === right.data.text,
           empty: (left, right) => left.data.message === right.data.message,
           options: (left, right) => left.data.signature === right.data.signature,
         },
@@ -1063,6 +1086,15 @@ function ModelPickerContent() {
     railDataSource.replaceData(railItems);
   }, [railDataSource, railItems]);
 
+  const updateNotices = (pickerConfig?.providers ?? []).flatMap((provider) => {
+    if (!isProviderUsable(pickerConfig, provider, projectId)) return [];
+    if (!searching && provider.instanceId !== rail) return [];
+    const text = formatProviderUpdateRequiredNotice(provider, query, m, locale);
+    return text
+      ? { type: "notice" as const, key: `notice:${provider.instanceId}`, data: { text } }
+      : [];
+  });
+
   const mainItems: Array<
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }
     | { readonly type: "model"; readonly key: string; readonly data: MainRowMap["model"] }
@@ -1072,6 +1104,7 @@ function ModelPickerContent() {
         readonly data: MainRowMap["legacyToggle"];
       }
     | { readonly type: "noModel"; readonly key: string; readonly data: MainRowMap["noModel"] }
+    | { readonly type: "notice"; readonly key: string; readonly data: MainRowMap["notice"] }
     | { readonly type: "empty"; readonly key: string; readonly data: MainRowMap["empty"] }
     | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
@@ -1106,7 +1139,7 @@ function ModelPickerContent() {
     }
   }
 
-  if (visible.length === 0 && !hasFoldedModels) {
+  if (visible.length === 0 && !hasFoldedModels && updateNotices.length === 0) {
     mainItems.push({
       type: "empty",
       key: "empty",
@@ -1140,6 +1173,7 @@ function ModelPickerContent() {
         data: { providerKey: rail, expanded: legacyExpanded },
       });
     }
+    mainItems.push(...updateNotices);
   }
 
   if (hasOptions && !searching && !pinsOptions) {

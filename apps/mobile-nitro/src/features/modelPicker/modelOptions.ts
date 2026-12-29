@@ -118,13 +118,12 @@ function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
     : null;
 }
 
-function computeModelOptions(
+export function isProviderUsable(
   config: ServerConfig | null,
-  current: ModelSelection | null,
+  provider: Provider,
   projectId: ProjectId | null,
-): ReadonlyArray<ModelOption> {
-  const options = new Map<string, ModelOption>();
-  const usable = (provider: Provider) =>
+): boolean {
+  return (
     (!isProviderDriverKind(provider.driver) ||
       isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
     (config?.settings
@@ -132,11 +131,19 @@ function computeModelOptions(
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
-    !(provider.driver === "antigravity" && provider.availability === "unavailable");
+    !(provider.driver === "antigravity" && provider.availability === "unavailable")
+  );
+}
 
+function computeModelOptions(
+  config: ServerConfig | null,
+  current: ModelSelection | null,
+  projectId: ProjectId | null,
+): ReadonlyArray<ModelOption> {
+  const options = new Map<string, ModelOption>();
   const providerBadgeFor = createProviderInstanceBadgeResolver(config);
   for (const provider of config?.providers ?? []) {
-    if (!usable(provider)) continue;
+    if (!isProviderUsable(config, provider, projectId)) continue;
     const providerLabel = resolveProviderInstanceDisplayName({
       instanceId: provider.instanceId,
       driver: provider.driver,
@@ -184,7 +191,11 @@ function computeModelOptions(
   return [...options.values()];
 }
 
-export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {
+export function groupByProvider(
+  options: ReadonlyArray<ModelOption>,
+  config: ServerConfig | null = null,
+  projectId: ProjectId | null = null,
+): ReadonlyArray<ProviderGroup> {
   const groups = new Map<string, ProviderGroup & { models: ModelOption[] }>();
   for (const option of options) {
     const group = groups.get(option.providerKey);
@@ -199,7 +210,23 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
         models: [option],
       });
   }
-  return [...groups.values()];
+  if (!config) return [...groups.values()];
+  const providerBadgeFor = createProviderInstanceBadgeResolver(config);
+  return config.providers.flatMap((provider) => {
+    const existing = groups.get(provider.instanceId);
+    if (existing) return existing;
+    if (!isProviderUsable(config, provider, projectId) || !provider.updateRequiredModels?.length) {
+      return [];
+    }
+    return {
+      providerKey: provider.instanceId,
+      providerLabel: resolveProviderInstanceDisplayName(provider),
+      providerIconUrl: provider.iconUrl ?? null,
+      providerBadge: providerBadgeFor(provider.instanceId),
+      driver: provider.driver,
+      models: [],
+    };
+  });
 }
 
 /** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
