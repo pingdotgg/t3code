@@ -968,7 +968,6 @@ jobs:
             !/apps/mobile/assets/
             !/apps/mobile/modules/t3-terminal/Vendor/
             !/apps/mobile/modules/t3-highlights/Vendor/
-            !/apps/mobile/modules/t3-zstd/Vendor/
             !/packages/client-runtime/*
             /packages/client-runtime/package.json
             !/assets/dev/
