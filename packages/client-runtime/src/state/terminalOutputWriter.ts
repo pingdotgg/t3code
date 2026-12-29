@@ -6,7 +6,7 @@ import {
 
 /** One writer per mounted native view; intermediate snapshots can be coalesced safely. */
 export function createTerminalOutputWriter(
-  writeOutput: (data: string, reset: boolean) => Promise<void>,
+  writeOutput: (data: string, reset: boolean) => void | Promise<void>,
 ) {
   let cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
   let delivered: TerminalOutputState | null = null;
@@ -23,7 +23,11 @@ export function createTerminalOutputWriter(
         pending = null;
         const update = readTerminalOutputUpdate(output, cursor);
         try {
-          if (update.type !== "none") await writeOutput(update.data, update.type === "reset");
+          if (update.type !== "none") {
+            const completion = writeOutput(update.data, update.type === "reset");
+            // Nitro can request replay in the next microtask. Commit synchronous writes before it.
+            if (completion !== undefined) await completion;
+          }
         } catch (error) {
           if (disposed) return;
           // A rejected command may have partially applied. Replay the latest retained history
