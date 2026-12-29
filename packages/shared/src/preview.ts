@@ -165,15 +165,9 @@ export function resolveAddressBarInput(
     try {
       return normalizePreviewUrl(trimmed);
     } catch (error) {
-      if (
-        isPreviewUrlNormalizationError(error) &&
-        error.reason === "parse" &&
-        (error.protocol === "http:" || error.protocol === "https:") &&
-        /\s/.test(trimmed)
-      ) {
-        return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
-      }
-      throw error;
+      // "http://localhost:3000 is not responding" is text that quotes an address.
+      if (!/^https?:/i.test(trimmed) || !/\s/.test(trimmed)) throw error;
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
   }
   const protocolRelative = PROTOCOL_RELATIVE_AUTHORITY_PATTERN.test(trimmed);
