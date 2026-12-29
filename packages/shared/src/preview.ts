@@ -167,10 +167,8 @@ export function resolveAddressBarInput(
     } catch (error) {
       // "http://localhost:3000 is not responding" is a valid URL followed by text. Anything else is
       // a mistyped URL that may hold a password, which must not reach the search engine.
-      const [firstWord = ""] = trimmed.split(/\s/, 1);
-      if (!/^https?:/i.test(trimmed) || trimmed.includes("@") || !URL.canParse(firstWord)) {
-        throw error;
-      }
+      if (!/^https?:/i.test(trimmed) || trimmed.includes("@")) throw error;
+      normalizePreviewUrl(trimmed.split(/\s/, 1)[0] ?? "");
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
   }
