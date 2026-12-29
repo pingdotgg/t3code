@@ -7,6 +7,7 @@ import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
+  promptLinkSourceControl,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
 
@@ -270,10 +271,38 @@ describe("findPromptLinkProjects", () => {
 
     const fork = {
       ...identity(`${host}/upstream/app`),
+      webUrl: `https://${host}:3001/upstream/app`,
       origin: { canonicalKey: key, remoteUrl: `https://${host}:3000/${path}.git` },
     };
     const link = { host, path, url: `https://${host}:3000/${path}` };
     expect(findPromptLinkProjects([{ repositoryIdentity: fork }], link)).toHaveLength(1);
+  });
+
+  it("uses the resolved web port for an SSH checkout, never its transport port", () => {
+    const host = "forgejo.example.com";
+    const path = "team/app";
+    const repo = identity(`${host}/${path}`);
+    const ssh = {
+      ...repo,
+      locator: { ...repo.locator, remoteUrl: `ssh://git@${host}:2222/${path}.git` },
+      webUrl: `https://${host}:3000/${path}`,
+    };
+    const projects = [{ repositoryIdentity: ssh }];
+    const matches = (port: string) =>
+      findPromptLinkProjects(projects, { host, path, url: `https://${host}${port}/${path}` });
+    expect(matches(":3000")).toEqual(projects);
+    expect(matches(":2222")).toEqual([]);
+    expect(matches("")).toEqual([]);
+  });
+
+  it("keeps HTTP port 443 when the clone URL is upgraded to HTTPS", () => {
+    const remoteUrl = "http://forgejo.example.com:443/team/app";
+    const repository = promptLinkSourceControl.repository(remoteUrl);
+    if (!repository) throw new Error("Expected a Forgejo repository");
+    const repo = identity("forgejo.example.com/team/app");
+    const explicit = { ...repo, locator: { ...repo.locator, remoteUrl } };
+    const projects = [{ repositoryIdentity: repo }, { repositoryIdentity: explicit }];
+    expect(findPromptLinkProjects(projects, repository)).toEqual([projects[1]]);
   });
 
   it("matches a Bitbucket checkout cloned over its SSH host", () => {

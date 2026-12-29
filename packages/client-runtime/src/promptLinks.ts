@@ -95,7 +95,8 @@ function readRepository(value: string): PromptLinkRepository | null {
   const host = url.hostname.toLowerCase();
   // A link may say http, but the clone it offers always goes over https.
   const webUrl = `https://${url.host}/${path}`;
-  return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
+  if (!isRepositoryRoot(kind, host, path, webUrl)) return null;
+  return { host, path, url: webUrl, ...(url.port ? { webPort: url.port } : {}) };
 }
 
 // Bitbucket Data Center clones from another path than its web page. An address above the page is a
@@ -168,7 +169,7 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  const port = webPort(repository.url);
+  const port = repository.webPort ?? webPort(repository.url);
   return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
     if (
       archivedAt != null ||
@@ -177,7 +178,10 @@ export function findPromptLinkProjects<
     ) {
       return false;
     }
-    const remote = identity.origin ? identity.origin.remoteUrl : identity.locator.remoteUrl;
+    // A fork's resolved web URL can describe its upstream, not the origin we matched.
+    const remote = identity.origin
+      ? identity.origin.remoteUrl
+      : (identity.webUrl ?? identity.locator.remoteUrl);
     return webPort(remote) === port;
   });
 }

@@ -7,6 +7,8 @@ export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
 export interface PromptLinkRepository {
   /** Lower case, as repository keys spell it. */
   readonly host: string;
+  /** Explicit non-default port before the clone URL is upgraded to HTTPS. */
+  readonly webPort?: string;
   /** The repository's path below the host, as written in the link: `owner/name`. */
   readonly path: string;
   /** The repository's browser URL, which also clones it. */
