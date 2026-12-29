@@ -1341,11 +1341,15 @@ describe("document preview contents", () => {
         const result = await openDocument(archive, kind);
         if (result.type !== "document") throw new Error("Expected document");
         // The start of the list that holds the last item.
-        return /.*<ol(?: start="(\d+)")?><li><p>d</.exec(result.pages[0]!.html)?.[1] ?? "1";
+        const lastList = /.*<ol(?: start="(\d+)")?><li><p>d</.exec(result.pages[0]!.html);
+        return lastList && (lastList[1] ?? "1");
       };
       const deep = (...items: string[]) => p("a") + inner(p("b") + list("", ...items));
       const deepOnly = inner(list("", p("d")));
-      const continued = list('text:style-name="Steps" text:continue-list="one"', deepOnly);
+      const named = (...items: string[]) =>
+        list('text:style-name="Steps" text:continue-list="one"', ...items);
+      const continued = named(deepOnly);
+      const one = top("one", p("a") + list("", p("b"), p("c")));
       expect({
         idNamedUndefined: await starts(
           top("undefined", p("a") + list("", p("b"), p("c"))),
@@ -1365,12 +1369,16 @@ describe("document preview contents", () => {
           top("two", deep(p("b"))),
           continued,
         ),
+        namedTwice: await starts(one, named(list("", p("b"))), named(list("", p("d")))),
+        explicitFalse: await starts(one, named(list('text:continue-numbering="false"', p("d")))),
       }).toEqual({
         idNamedUndefined: "1",
         explicit: "3",
         newList: "1",
         named: "3",
         namedOverAnother: "3",
+        namedTwice: "4",
+        explicitFalse: "1",
       });
     },
   );

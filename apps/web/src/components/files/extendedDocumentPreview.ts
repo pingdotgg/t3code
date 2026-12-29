@@ -410,12 +410,13 @@ async function odfHtml(
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
   if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
+  const numberedItem = node.name === "text:list-item" && !odfMarkerlessItem(node);
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
     : node.children) {
     // Lower levels start again under an item with its own number.
-    if (node.name === "text:list-item" && !odfMarkerlessItem(node)) list[2]?.splice(list[1] + 1);
+    if (numberedItem) list[2]?.splice(list[1] + 1);
     const html = await odfHtml(
       child,
       archive,
@@ -499,8 +500,8 @@ async function odfHtml(
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const continuedFrom =
-    numberingLevel && (continueKey ? listEnds.get(continueKey) : list[2]?.[nextList[1]]);
+  const subEnd = continueNumbering === "false" ? undefined : list[2]?.[nextList[1]];
+  const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
