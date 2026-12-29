@@ -46,6 +46,30 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
     }),
   );
 
+  it.effect("merges a macOS-only release without Windows manifests", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "merge-release-update-manifests-macos-only-",
+      });
+      const fixtures = {
+        "latest-mac.yml": manifest("T3-Code-1.2.3-arm64.zip"),
+        "latest-mac-x64.yml": manifest("T3-Code-1.2.3-x64.zip"),
+      };
+      yield* Effect.forEach(Object.entries(fixtures), ([fileName, contents]) =>
+        fs.writeFileString(path.join(releaseAssetsDir, fileName), contents),
+      );
+
+      yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir);
+
+      const mac = yield* fs.readFileString(path.join(releaseAssetsDir, "latest-mac.yml"));
+      assert.include(mac, "T3-Code-1.2.3-arm64.zip");
+      assert.include(mac, "T3-Code-1.2.3-x64.zip");
+      assert.isFalse(yield* fs.exists(path.join(releaseAssetsDir, "latest.yml")));
+    }),
+  );
+
   it.effect.each([
     {
       platform: "macOS",
