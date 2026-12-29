@@ -630,6 +630,9 @@ const ReadComment = Schema.Struct({
   editedAt: Schema.optional(Schema.String),
 });
 
+// Agents read this from the check's description.
+const { unreported: _unreported, ...checkRunFields } = PullRequestCheck.fields;
+
 export const ReadPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   title: Schema.String,
@@ -661,9 +664,7 @@ export const ReadPullRequestResult = Schema.Struct({
   }),
   body: Schema.optional(Schema.String),
   checkRuns: Schema.optional(
-    Schema.Array(
-      Schema.Struct({ ...PullRequestCheck.fields, description: Schema.optional(Schema.String) }),
-    ),
+    Schema.Array(Schema.Struct({ ...checkRunFields, description: Schema.optional(Schema.String) })),
   ),
   passedAndSkippedRunsCursor: Schema.optional(Schema.String).annotate({
     description: "Set when checkRuns leaves out passed, skipped and neutral runs. Lists every run.",
