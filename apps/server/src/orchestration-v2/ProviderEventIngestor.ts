@@ -1116,43 +1116,7 @@ export const layer: Layer.Layer<
               return ownerResult.storedEvents;
             }
             if (input.writeIfRunCurrent === undefined) {
-              const first = events[0];
-              const second = events[1];
-              if (
-                input.keepLaterEnd === true &&
-                input.event.type === "turn_item.updated" &&
-                input.event.toolNode !== undefined &&
-                events.length === 2 &&
-                first?.type === "node.updated" &&
-                second?.type === "turn-item.updated"
-              ) {
-                const storedNode = yield* eventSink
-                  .write({
-                    ...(compareAtCommit && { skipUnchangedNode: true }),
-                    onlyIf: nodeEndedAfterSnapshot(input.event.toolNode).pipe(
-                      Effect.map((ended) => !ended),
-                      Effect.orDie,
-                    ),
-                    ...(decodedEvents.has(first) && { decoded: true }),
-                    guardPendingRequestCancellations,
-                    ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                    events: [first],
-                  })
-                  .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
-                const storedItem = yield* eventSink
-                  .write({
-                    onlyIf: endedAfterSnapshot(input).pipe(
-                      Effect.map((ended) => !ended),
-                      Effect.orDie,
-                    ),
-                    ...(decodedEvents.has(second) && { decoded: true }),
-                    guardPendingRequestCancellations,
-                    ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                    events: [second],
-                  })
-                  .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
-                return [...storedNode, ...storedItem];
-              }
+              const update = events[0];
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
@@ -1161,6 +1125,13 @@ export const layer: Layer.Layer<
                       Effect.map((ended) => !ended),
                       Effect.orDie,
                     ),
+                    ...(input.event.type === "turn_item.updated" &&
+                      input.event.toolNode !== undefined && {
+                        onlyIfNode: nodeEndedAfterSnapshot(input.event.toolNode).pipe(
+                          Effect.map((ended) => !ended),
+                          Effect.orDie,
+                        ),
+                      }),
                   }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
@@ -1168,9 +1139,9 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  first?.type === "turn-item.updated" &&
-                  first.payload.type === "user_message"
-                    ? { moveTurnItemToEnd: first.payload.id }
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
+                    ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,
                 })

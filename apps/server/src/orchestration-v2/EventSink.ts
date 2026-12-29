@@ -137,6 +137,8 @@ export interface EventSinkV2Shape {
     >;
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
+    /** For a paired [node.updated, turn-item.updated] write, drop the node unless this holds at commit time. */
+    readonly onlyIfNode?: Effect.Effect<boolean>;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -913,7 +915,11 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<
           Parameters<EventSinkV2Shape["write"]>[0],
-          "moveTurnItemToEnd" | "skipUnchangedNode" | "decoded" | "replaceProviderSessionSequences"
+          | "moveTurnItemToEnd"
+          | "onlyIfNode"
+          | "skipUnchangedNode"
+          | "decoded"
+          | "replaceProviderSessionSequences"
         >,
     ) {
       yield* Effect.annotateCurrentSpan({
@@ -942,6 +948,7 @@ const layerBase: Layer.Layer<
         (input.events.length === 1 || pair) &&
         input.effects.length === 0 &&
         input.onlyIf === undefined &&
+        input.onlyIfNode === undefined &&
         input.replaceProviderSessionSequences === undefined &&
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
@@ -999,16 +1006,31 @@ const layerBase: Layer.Layer<
         Effect.gen(function* () {
           let pending = input.events;
           if (
-            input.skipUnchangedNode &&
+            input.events.length === 2 &&
             first?.type === "node.updated" &&
-            (input.events.length === 1 || pair) &&
-            (yield* projectionStore.isNodeStored(first.payload))
+            second?.type === "turn-item.updated" &&
+            input.onlyIfNode !== undefined
           ) {
-            if (!pair) return { committed: [], outcomes: [] };
-            pending = [second];
-          }
-          if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
+            const keepNode =
+              (!(input.skipUnchangedNode && pair) ||
+                !(yield* projectionStore.isNodeStored(first.payload))) &&
+              (yield* input.onlyIfNode);
+            const keepItem = input.onlyIf === undefined || (yield* input.onlyIf);
+            pending = [...(keepNode ? [first] : []), ...(keepItem ? [second] : [])];
+            if (pending.length === 0) return { committed: [], outcomes: [] };
+          } else {
+            if (
+              input.skipUnchangedNode &&
+              first?.type === "node.updated" &&
+              (input.events.length === 1 || pair) &&
+              (yield* projectionStore.isNodeStored(first.payload))
+            ) {
+              if (!pair) return { committed: [], outcomes: [] };
+              pending = [second];
+            }
+            if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
+              return { committed: [], outcomes: [] };
+            }
           }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;

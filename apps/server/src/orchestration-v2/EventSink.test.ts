@@ -615,7 +615,7 @@ describe("EventSinkV2 batching and isolation", () => {
         yield* sql`PRAGMA wal_autocheckpoint = 0`;
         yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
         const stream = sink.stream({ threadId, afterSequence: start!.sequence });
-        const read = stream.pipe(Stream.take(4), Stream.runCollect);
+        const read = stream.pipe(Stream.take(6), Stream.runCollect);
         const live = yield* read.pipe(Effect.forkScoped({ startImmediately: true }));
         const expected = [];
         let sequence = start!.sequence;
@@ -633,6 +633,40 @@ describe("EventSinkV2 batching and isolation", () => {
           assert.deepEqual(records.nodes, [node]);
           assert.deepEqual(records.turnItems, [item]);
         }
+        const failedNode = makeNode(threadId, nodeId, now, { kind: "tool_call", status: "failed" });
+        const failedItem = makeDynamicToolItem(threadId, itemId, now, {
+          nodeId,
+          status: "failed",
+        });
+        const guarded = {
+          skipUnchangedNode: true,
+          onlyIfNode: Effect.succeed(true),
+          onlyIf: Effect.succeed(true),
+        };
+        yield* sink
+          .write({
+            ...guarded,
+            events: [
+              nodeUpdatedEvent("node:rollback", failedNode),
+              turnItemUpdatedEvent("item:completed", failedItem),
+            ],
+          })
+          .pipe(Effect.flip);
+        assert.equal(
+          (yield* projections.getThreadRecords(threadId, ["nodes"])).nodes[0]?.status,
+          "completed",
+        );
+        const guardedEvents = [
+          nodeUpdatedEvent("node:guarded", failedNode),
+          turnItemUpdatedEvent("item:guarded", failedItem),
+        ];
+        const guardedPair = guardedEvents.map((event) => ({
+          sequence: ++sequence,
+          commandId: null,
+          event,
+        }));
+        assert.deepEqual(yield* sink.write({ ...guarded, events: guardedEvents }), guardedPair);
+        expected.push(...guardedPair);
         const bytes = yield* readWal;
         const wal = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         // SQLite records the new database size only on a transaction's last frame.
@@ -643,7 +677,7 @@ describe("EventSinkV2 batching and isolation", () => {
         for (let offset = headerBytes; offset < wal.byteLength; offset += frameSize) {
           if (wal.getUint32(offset + 4) !== 0) commits++;
         }
-        assert.equal(commits, 2);
+        assert.equal(commits, 3);
         assert.deepEqual(yield* Fiber.join(live), expected);
         assert.deepEqual(yield* read, expected);
       }).pipe(Effect.provide(fileLayer));
