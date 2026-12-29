@@ -219,13 +219,12 @@ export class Workflows extends Context.Service<
   }
 >()("t3/workflows/Workflows") {}
 
-const refuseWith = (problem: string) =>
-  Effect.fn("Workflows.disabled")(function* () {
-    return yield* new WorkflowInputError({ problem });
+const refuse = Effect.fn("Workflows.disabled")(function* () {
+  return yield* new WorkflowInputError({
+    problem:
+      "This server defines no workflows yet. Add a file to the workflows folder of its T3 home.",
   });
-const refuse = refuseWith(
-  "This server defines no workflows yet. Add a file to the workflows folder of its T3 home.",
-);
+});
 
 /** The service with nothing registered and no engine behind it. */
 export const disabled = Workflows.of({
@@ -263,21 +262,25 @@ export const disabled = Workflows.of({
   sweep: Effect.void,
 });
 
-/** The service when no engine could start: a request that needs one is refused with `problem`. */
-export const unstarted = (problem: string) => {
-  const refuse = refuseWith(problem);
-  return Workflows.of({
-    ...disabled,
-    start: refuse,
-    signal: refuse,
-    answer: refuse,
-    resume: refuse,
-    cancel: refuse,
-    withdraw: refuse,
-    storeSet: refuse,
-    storeDelete: refuse,
+const refuseUnstarted = Effect.fn("Workflows.unstarted")(function* () {
+  return yield* new WorkflowInputError({
+    problem:
+      "The workflow engine did not start. Look under Definitions on the Workflows page for the reason.",
   });
-};
+});
+
+/** The service when no engine could start: a request that needs one is refused. */
+export const unstarted = Workflows.of({
+  ...disabled,
+  start: refuseUnstarted,
+  signal: refuseUnstarted,
+  answer: refuseUnstarted,
+  resume: refuseUnstarted,
+  cancel: refuseUnstarted,
+  withdraw: refuseUnstarted,
+  storeSet: refuseUnstarted,
+  storeDelete: refuseUnstarted,
+});
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>

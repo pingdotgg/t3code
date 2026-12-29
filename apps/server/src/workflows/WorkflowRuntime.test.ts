@@ -595,7 +595,9 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
         Effect.flip(workflows.start("hold", {}, { idempotencyKey: "h2" })),
         (error) => error.message,
       );
-      const reason = "The workflow engine did not start: database temporarily unavailable";
+      // Fixed text: what the engine failed with stays out of what callers are told.
+      const reason =
+        "The workflow engine did not start. Look under Definitions on the Workflows page for the reason.";
       assert.equal(yield* refused, reason);
       // A retry has nothing to bring back, so its restore starts an engine with no workflows.
       failing = "the replacement";
