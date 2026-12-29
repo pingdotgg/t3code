@@ -92,6 +92,10 @@ describe("thread links", () => {
     expect(threadLinkRefs(`t3-thread://v2/env-1/${thread.threadId}`, local)).toEqual([]);
 
     const uri = "t3-thread://v2/env-1/thread:a/b.2";
+    expect(threadLinkRefs(`_${uri}_ and ${uri}_`, local)).toEqual([
+      ref("env-1", "thread:a/b.2"),
+      ref("env-1", "thread:a/b.2_"),
+    ]);
     expect(threadLinkRefs(`See (${uri}), then t3-thread://v1/task:1.`, local)).toEqual([
       ref("env-1", "thread:a/b.2"),
       ref("local", "task:1"),
@@ -102,6 +106,7 @@ describe("thread links", () => {
           "`" + uri + "`",
           `[${uri}](https://example.org)`,
           `https://example.org/?next=${uri}`,
+          `https://example.org/?next=(${uri})`,
           `${uri}?next=other`,
           "t3-thread://v2/missing",
           "t3-thread://v2//invalid",

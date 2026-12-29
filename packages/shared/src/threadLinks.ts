@@ -75,8 +75,9 @@ const bareLink = (href: string) =>
   String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?:${href})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$(-]|&(?![A-Za-z]+;)))`;
 // Custom IDs can contain colons and thread IDs can span path segments. Keep sentence punctuation out.
 const CUSTOM_SEGMENT = "[A-Za-z0-9_%-]+(?:[.:]+[A-Za-z0-9_%-]+)*";
-const CUSTOM_LINK = String.raw`(?<!\]\()${THREAD_LINK_PROTOCOL}://(?:v1/|v2/${CUSTOM_SEGMENT}/)${CUSTOM_SEGMENT}(?:/${CUSTOM_SEGMENT})*`;
+const CUSTOM_LINK = String.raw`(?<!<|\]\()${THREAD_LINK_PROTOCOL}://(?:v1/|v2/${CUSTOM_SEGMENT}/)${CUSTOM_SEGMENT}(?:/${CUSTOM_SEGMENT})*`;
 const BARE_CUSTOM_LINK = new RegExp(bareLink(CUSTOM_LINK), "g");
+const MAY_HAVE_BARE_CUSTOM_LINK = new RegExp(CUSTOM_LINK);
 const WHOLE_CUSTOM_LINK = new RegExp(`^${CUSTOM_LINK}$`);
 
 /** Plain text nodes only. Markdown source goes through replaceThreadLinks to skip code and links. */
@@ -89,7 +90,7 @@ const LINK_PATTERNS = [
   // A bare destination is read by readDestination, which balances nested parentheses and escapes.
   String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
-  `(?<bare>${bareLink(`${HOSTED_LINK}|${CUSTOM_LINK}`)})`,
+  `(?<bare>${bareLink(HOSTED_LINK)})`,
 ].join("|");
 const THREAD_LINK = new RegExp(`${ESCAPED_CHARACTER}|${LINK_PATTERNS}`, "gm");
 const THREAD_LINK_OUTSIDE_CODE = new RegExp(
@@ -539,17 +540,19 @@ function listMayAffectCode(markdown: string) {
 
 function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
-  // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
+  // Parse code when an indented line could be code, when a list could end an unclosed fence,
+  // or when a footnote or link reference definition may appear.
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
     (FENCE_LIKE_LINE.test(markdown) &&
       (text !== markdown || (LIST_ITEM_LINE.test(markdown) && listMayAffectCode(markdown))));
   const scanLabels = mayHaveComplexLabel(markdown);
+  const scanBare = MAY_HAVE_BARE_CUSTOM_LINK.test(text);
   const source = threadLinkSource(text);
-  const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
+  const links = new Map<number, { end: number; href: string | undefined; label?: string }>();
+  if (!scanCode && !scanLabels && !scanBare)
+    return { text, source, links, skippedRanges: undefined };
 
   const root = parseMarkdown(markdown);
   if (!root) return { text, source, links, skippedRanges: undefined };
@@ -590,7 +593,15 @@ function parsedLinkSource(markdown: string) {
       }
       continue;
     }
-    if (scanLabels && (node.type === "link" || node.type === "image")) {
+    // Text node boundaries exclude emphasis delimiters and destinations inside GFM autolinks.
+    if (scanBare && node.type === "text" && start !== undefined && end !== undefined) {
+      for (const match of bareThreadLinkMatches(markdown.slice(start, end))) {
+        const offset = start + match.index;
+        links.set(offset, { end: offset + match[0].length, href: match[0] });
+      }
+    }
+    if (node.type === "link" || node.type === "image") {
+      if (!scanLabels) continue;
       const resource = resourceStarts.get(node);
       if (start !== undefined && end !== undefined && resource !== undefined) {
         const opening = node.type === "image" ? start + 1 : start;
@@ -603,9 +614,9 @@ function parsedLinkSource(markdown: string) {
               ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
               : undefined;
           links.set(opening, { end, href, label });
-          continue;
         }
       }
+      continue;
     }
     if ("children" in node) {
       for (let index = node.children.length - 1; index >= 0; index--) {
@@ -660,7 +671,7 @@ export function replaceThreadLinks(
   const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
-    links.size ? String.raw`${basePattern.source}|\[` : basePattern.source,
+    links.size ? String.raw`${basePattern.source}|\[|${THREAD_HREF}` : basePattern.source,
     "gm",
   );
   let result = "";
