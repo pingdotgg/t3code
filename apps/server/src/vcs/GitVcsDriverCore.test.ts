@@ -6410,6 +6410,24 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("working tree totals count the lines of untracked files", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "README.md", "# test\nextra\n");
+        yield* writeTextFile(cwd, "new.txt", "one\ntwo\nthree\n");
+
+        // Collapsed repository rows read status without branch totals.
+        const { workingTree } = yield* driver.statusDetailsLocal(cwd, {
+          includeDivergence: false,
+          includeBranchChanges: false,
+        });
+
+        assert.deepStrictEqual([workingTree.insertions, workingTree.deletions], [4, 0]);
+      }),
+    );
+
     it.effect("Changes combines commits, uncommitted edits, and untracked files", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
