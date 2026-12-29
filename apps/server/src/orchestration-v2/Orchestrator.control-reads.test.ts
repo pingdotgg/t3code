@@ -4756,7 +4756,8 @@ it.effect.each<{
                     strength: "strong" as const,
                   },
                 };
-              }),
+                // A slow copy must not cost the start its idle session.
+              }).pipe(Effect.tap(() => TestClock.adjust("5 minutes"))),
             startTurn: (turn) =>
               Effect.sync(() => {
                 providerCalls.push({
