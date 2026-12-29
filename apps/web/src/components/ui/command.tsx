@@ -2,7 +2,6 @@ import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type * as React from "react";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import {
@@ -120,9 +119,7 @@ function CommandDialogPopup({
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const portalContainer = usePortalContainer();
-  const ownerWindow = useOwnerWindow();
-  const ownerDocument = portalContainer?.ownerDocument ?? ownerWindow.document;
+  const ownerDocument = usePortalContainer()?.ownerDocument ?? document;
   // A popup open under the palette had focus, and that element is hidden once the popup closes,
   // so fall back to the popup's trigger.
   const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (closeType) => {
@@ -130,13 +127,12 @@ function CommandDialogPopup({
     if (next === false || next === undefined) return false;
     // A function makes the return explicit, which drops Base UI's check that focus has not
     // already moved elsewhere; keep that check for the default.
-    const doc = popupRef.current?.ownerDocument ?? ownerDocument;
-    const active = doc.activeElement;
+    const active = ownerDocument.activeElement;
     if (
       next === true &&
       typeof finalFocus !== "function" &&
       active &&
-      active !== doc.body &&
+      active !== ownerDocument.body &&
       !popupRef.current?.contains(active)
     )
       return false;
