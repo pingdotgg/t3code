@@ -8734,8 +8734,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let headRevision = "HEAD";
     let allScopeOids: Array<string> | null = null;
     if (scope === "head") {
-      if (skip > 0 && expectedToken !== undefined) {
-        const tokenParts = expectedToken.split(":");
+      if (skip > 0) {
+        const tokenParts = (expectedToken ?? "").split(":");
         const expectedAnchorSha = tokenParts.length === 2 ? (tokenParts[0] ?? "") : "";
         const expectedShallowDigest = tokenParts.length === 2 ? (tokenParts[1] ?? "") : "";
         if (
@@ -8813,8 +8813,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         if (
           skip > 0 &&
-          expectedToken !== undefined &&
-          (shallowDigest === "unknown" || expectedToken !== snapshotToken)
+          (expectedToken === undefined ||
+            shallowDigest === "unknown" ||
+            expectedToken !== snapshotToken)
         ) {
           return {
             isRepo: true,
@@ -8844,6 +8845,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(uncommitted === undefined ? {} : { uncommitted }),
           };
         }
+      } else if (skip > 0) {
+        return {
+          isRepo: true,
+          headSha,
+          commits: [],
+          truncated: false,
+          snapshotStale: true,
+        };
       }
     }
 
