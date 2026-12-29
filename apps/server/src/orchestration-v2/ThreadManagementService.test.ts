@@ -1112,6 +1112,13 @@ it.effect.each(["dismissed", "stopped"] as const)(
   (end) =>
     Effect.gen(function* () {
       const { threads, orchestrator, sink, thread, continuation, wait } = yield* runCutOnQuestion;
+      const awaitRunInterrupt = orchestrator.awaitRunInterrupt;
+      const watchesQuestion = yield* Deferred.make<void>();
+      vi.spyOn(orchestrator, "awaitRunInterrupt").mockImplementation((...args) =>
+        Deferred.succeed(watchesQuestion, undefined).pipe(
+          Effect.andThen(awaitRunInterrupt(...args)),
+        ),
+      );
       yield* sink.write({
         events: [
           runEvent("continued", "run.created", {
@@ -1131,8 +1138,8 @@ it.effect.each(["dismissed", "stopped"] as const)(
           }),
         ],
       });
-      yield* TestClock.adjust(0);
       if (end === "dismissed") {
+        yield* Deferred.await(watchesQuestion);
         yield* orchestrator.dispatch({
           type: "thread.user-input.dismiss",
           commandId: CommandId.make("dismiss"),
