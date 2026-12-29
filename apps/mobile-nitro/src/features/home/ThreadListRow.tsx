@@ -3,9 +3,9 @@ import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
-  threadTitleWarning,
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
@@ -18,6 +18,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -50,6 +51,7 @@ import {
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
@@ -412,6 +414,14 @@ export interface ThreadRowContext {
   readonly syncing?: boolean;
 }
 
+/** A row listed for a message match opens its thread at that message, by tap or by shortcut. */
+export function requestSearchMatchJump(match: EnvironmentThreadSearchMatch | undefined): void {
+  if (!match?.messageId) return;
+  // scopedThreadKey(match) would key by the project a match also names.
+  const { environmentId, threadId } = match;
+  requestThreadMessageJump(scopedThreadKey({ environmentId, threadId }), match.messageId);
+}
+
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
   return (Object.keys(left) as Array<keyof ThreadRowContext>).every((key) =>
     // The fallback lists are rebuilt whenever any project changes; their projects are not.
@@ -735,7 +745,6 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
-  readonly titleWarning: ReactNode;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
@@ -928,7 +937,6 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
           </Pressable>
         ) : undefined
       }
-      titleWarning={live?.titleWarning}
       topTrailing={
         props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
           <>
@@ -1161,7 +1169,6 @@ function defaultThreadCard(
         ) : (
           <View layout={FLEX_ONE_LAYOUT} />
         )}
-        {live.titleWarning}
         <Pressable
           isUserInteractionEnabled={pr !== null}
           onPress={() => {
@@ -1591,6 +1598,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
+    requestSearchMatchJump(context.searchMatch);
     rememberActiveThreadSearch();
     const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
     selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
@@ -1628,39 +1636,7 @@ function ThreadListRowView(props: ThreadRowData) {
             if (issue) openIssue(issue);
           });
         };
-  const warning = threadTitleWarning(thread, m);
-  const openTitleActions = async () => {
-    if (!warning) return;
-    if (!canOperate || !context.titleRegenerationSupported) return alert(warning, "");
-    const index = await chooseOption(warning, [
-      { title: m(msg({ context: "verb, thread action" })`Rename`), selected: false },
-      { title: m(msg("Regenerate title")), selected: false },
-    ]);
-    if (index === 0) Actions.renameThread(thread);
-    if (index === 1) void Actions.regenerateThreadTitle(thread);
-  };
   const live: ThreadCardLive = {
-    titleWarning:
-      warning && !selectionMode ? (
-        <View layout={{ ...PR_PRESSABLE_LAYOUT, minHeight: GROUP_ROW_MIN_HEIGHT, marginRight: 0 }}>
-          <Text
-            fontSize={12}
-            color={theme.warningForeground}
-            numberOfLines={1}
-            iosRenderer="core-text"
-          >
-            {variant === "card"
-              ? m(msg("Title generation failed."))
-              : "⚠︎ " + m(msg("Thread title"))}
-          </Text>
-          <MenuOverlay
-            items={[]}
-            onPress={openTitleActions}
-            onSelect={() => {}}
-            accessibilityTitle={warning + " " + thread.title}
-          />
-        </View>
-      ) : null,
     hostPressure,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
@@ -1839,7 +1815,6 @@ function ThreadListRowView(props: ThreadRowData) {
             />
           )}
         </View>
-        {live.titleWarning}
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}
@@ -2231,10 +2206,24 @@ function threadRowMenu(input: {
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
+  const settle: RowMenuAction = {
+    id: "settle",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+    image: "checkmark",
+  };
   if (input.snoozed) {
     return layout({
       ...shared,
-      direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
+      direct: [
+        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        ...(canSettleSnoozedThread({
+          settledOverride: thread.settledOverride,
+          settlementSupported: context.settlementSupported,
+        })
+          ? [settle]
+          : []),
+        ...quickTail,
+      ],
       organize: organizeBase,
       trailing: trailingWithArchive,
     });
@@ -2277,16 +2266,7 @@ function threadRowMenu(input: {
     : [];
   const entries = layout({
     ...shared,
-    direct: [
-      {
-        id: "settle",
-        title: m(msg({ context: "verb, thread action" })`Settle`),
-        image: "checkmark",
-      },
-      ...snooze,
-      ...pin,
-      ...quickTail,
-    ],
+    direct: [settle, ...snooze, ...pin, ...quickTail],
     organize: [...organizeBase, ...reorder],
     trailing: trailingWithArchive,
   });

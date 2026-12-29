@@ -33,7 +33,6 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
-  threadTitleWarning,
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
@@ -141,6 +140,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -1681,10 +1681,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             },
           )}`
         : null;
-  const warning = threadTitleWarning(thread, m);
   const baseAccessibilityLabel = threadListRowAccessibilityLabel(
     {
-      title: warning ? thread.title + ", " + warning : thread.title,
+      title: thread.title,
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -2055,7 +2054,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
+          direct: [
+            localized(SNOOZED_MENU_ACTIONS[0]!),
+            ...(canSettleSnoozedThread({
+              settledOverride: thread.settledOverride,
+              settlementSupported: props.settlementSupported,
+            })
+              ? [localized(CARD_MENU_ACTIONS[0]!)]
+              : []),
+            ...quickTail,
+          ],
           organize: organizeBase,
           trailing: trailingWithArchive,
           destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
@@ -2136,6 +2144,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     m,
     swipeActions.secondary,
     thread.branch,
+    thread.settledOverride,
   ]);
   const handleMenuAction = useCallback(
     (
@@ -2428,27 +2437,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const showTitleActions = () => {
-    if (!warning) return;
-    if (!canOperateThread || !props.titleRegenerationSupported) return Dialog.alert(warning);
-    void Dialog.choose(warning, [
-      { text: gt({ context: "verb, thread action" })`Rename`, onPress: handleRename },
-      { text: gt`Regenerate title`, onPress: handleRegenerateTitle },
-    ]);
-  };
-  const titleWarning =
-    warning && !props.preview && !selectionMode ? (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={warning}
-        hitSlop={8}
-        onPress={showTitleActions}
-      >
-        <Text className="text-xs text-warning-foreground" numberOfLines={1}>
-          {variant === "card" ? m(msg("Title generation failed.")) : "⚠︎ " + m(msg("Thread title"))}
-        </Text>
-      </Pressable>
-    ) : null;
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
@@ -2537,7 +2525,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             }
           : null
       }
-      titleWarning={titleWarning}
       topTrailing={
         hasTopTrailing ? (
           <>
@@ -2829,7 +2816,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               type="monochrome"
             />
           ) : null}
-          {titleWarning}
           {hostPressure ? (
             <ThreadHostPressureIcon
               note={hostPressure}
@@ -3272,7 +3258,6 @@ export function ThreadRowLines(props: {
   readonly error?: { readonly text: string; readonly className: string } | null;
   /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
   readonly status?: ReactNode;
-  readonly titleWarning?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
 }) {
@@ -3388,7 +3373,6 @@ export function ThreadRowLines(props: {
               ) : (
                 renderItems(shown, isTitleLine)
               )}
-              {line === visibleLines.at(-1) && props.titleWarning}
               {line === "top" && showsTopTrailing ? (
                 <View
                   className="ml-auto flex-row items-center gap-1.5"

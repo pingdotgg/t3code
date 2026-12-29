@@ -473,7 +473,6 @@ export function ThreadRowLines(props: {
   readonly projectIconReplacement?: ReactNode;
   readonly error?: { readonly text: string; readonly color: string } | null;
   readonly status?: ReactNode;
-  readonly titleWarning?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
 }) {
@@ -559,7 +558,6 @@ export function ThreadRowLines(props: {
       );
     });
 
-  const lastLine = VISIBLE_ROW_LINES.findLast((line) => lines[line] !== null);
   const firstLine = VISIBLE_ROW_LINES.find((line) => lines[line] !== null);
   return (
     <>
@@ -600,7 +598,6 @@ export function ThreadRowLines(props: {
               ) : (
                 renderItems(shown, isTitleLine)
               )}
-              {line === lastLine && props.titleWarning}
               {line === "top" && showsTopTrailing ? (
                 <View layout={isTitleLine ? TITLE_TRAILING_LAYOUT : METADATA_TRAILING_LAYOUT}>
                   {props.topTrailing}

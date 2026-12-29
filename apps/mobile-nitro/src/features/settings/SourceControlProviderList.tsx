@@ -1,0 +1,157 @@
+import { useAtomValue } from "@effect/atom-react";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { sourceControlProviderSummary } from "@t3tools/client-runtime/source-control-clients";
+import {
+  hasSourceControlHostSettings,
+  type SourceControlEnvironment,
+  sourceControlHostMatrixRow,
+  sourceControlHostRows,
+  sourceControlHostState,
+  sourceControlHostStatus,
+  sourceControlOfferTargets,
+} from "@t3tools/client-runtime/source-control-hosts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
+
+import { useMessages } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment, useEnvironmentsWithScope } from "../../state/server.ts";
+import { sourceControlEnvironment } from "../../state/sourceControl.ts";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { showAlert } from "../../ui/uikit.ts";
+import { SETTINGS_SECTION_GAP } from "./controls.tsx";
+import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
+import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
+import { Mark } from "./SourceControlScreens.tsx";
+
+function useHostRows(targets: ReadonlyArray<SettingsTarget>) {
+  const environments = targets.map(
+    ({ environmentId, label, serverConfig }): SourceControlEnvironment => ({
+      environmentId,
+      label,
+      machine: resolveEnvironmentMachineKind(serverConfig),
+      online: true,
+      serverConfig,
+    }),
+  );
+  const discoveries = useAtomValue(
+    sourceControlEnvironment.discoveries(environments.map(({ environmentId }) => environmentId)),
+  );
+  return {
+    environments,
+    rows: sourceControlHostRows(environments, discoveries),
+    checking: [...discoveries.values()].some((result) => result.waiting),
+  };
+}
+
+/** Every forge the selected environments know, once each. Its page has the settings. */
+export function SourceControlProviderList(props: {
+  readonly environments: ReadonlyArray<SettingsTarget>;
+}) {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { environments, rows, checking } = useHostRows(props.environments);
+  // Version control, below, says that a scan failed and starts another.
+  if (rows.length === 0 && !checking) return null;
+  return (
+    <EnvironmentMatrix
+      title={m(msg("Source control providers"))}
+      rows={rows.map((host) => ({ ...sourceControlHostMatrixRow(host), host }))}
+      environments={environments}
+      renderIcon={(row) => <Mark mark={row.host.kind} fallback="arrow.triangle.branch" size={22} />}
+      note={(row) => ({ tone: "muted", text: sourceControlHostStatus(row.host, m) })}
+      onOpen={(row) => navigation.push("SourceControlHost", { kind: row.host.kind })}
+    >
+      {rows.length === 0 ? <MatrixListRow title={m(msg("Checking…"))} dimmed /> : null}
+    </EnvironmentMatrix>
+  );
+}
+
+/** Whether the project pickers offer a forge, then how it is doing on each environment. */
+export function SourceControlHostSections(props: {
+  readonly kind: SourceControlProviderKind;
+  readonly environments: ReadonlyArray<SettingsTarget>;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { kind } = props;
+  const { environments, rows } = useHostRows(props.environments);
+  const row = rows.find((entry) => entry.kind === kind);
+  const opens = hasSourceControlHostSettings(kind);
+  return (
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+      <GroupedSection>
+        <OfferSwitch kind={kind} environments={environments} />
+      </GroupedSection>
+      {row === undefined || (opens && environments.length < 2) ? null : (
+        <GroupedSection title={m(msg("Environments"))} separated>
+          {row.cells.map((cell) => {
+            const { environment, item } = cell;
+            return (
+              <MatrixListRow
+                key={environment.environmentId}
+                oneLine
+                leading={
+                  <Icon
+                    name={MACHINE_SYMBOLS[environment.machine]}
+                    size={22}
+                    color={theme.iconMuted}
+                  />
+                }
+                title={environment.label}
+                note={{ tone: "muted", text: sourceControlHostState(cell, m) }}
+                chevron={opens || item !== undefined}
+                onPress={
+                  opens
+                    ? () =>
+                        navigation.push("SourceControlProvider", {
+                          environmentId: environment.environmentId,
+                          kind,
+                        })
+                    : item === undefined
+                      ? undefined
+                      : () => void showAlert(row.label, sourceControlProviderSummary(item, m))
+                }
+              />
+            );
+          })}
+        </GroupedSection>
+      )}
+    </View>
+  );
+}
+
+function OfferSwitch(props: {
+  readonly kind: SourceControlProviderKind;
+  readonly environments: ReadonlyArray<SourceControlEnvironment>;
+}) {
+  const m = useMessages();
+  const { kind, environments } = props;
+  const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
+  return (
+    <ScopedSettingSwitch
+      icon="folder.badge.plus"
+      title={m(msg("Offer for projects"))}
+      description={m(msg("When you add or publish one"))}
+      targets={sourceControlOfferTargets(kind, environments, (id) => writable.has(id))}
+      write={({ environmentId }, on) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId, input: { patch: { offeredSourceControlProviders: { [kind]: on } } } },
+          { reportFailure: false },
+        )
+      }
+    />
+  );
+}

@@ -83,6 +83,7 @@ import {
   caretLineDirection,
   ComposerTextDirectionExtension,
 } from "@t3tools/client-runtime/composer-editor/text-direction";
+import { listToPaste, pasteList } from "@t3tools/client-runtime/composer-editor/list-paste";
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
@@ -112,7 +113,6 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
-  renumberFollowingItems,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -126,6 +126,7 @@ import {
   type SkillMeta,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
+  closedCodeBlockNode,
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
@@ -278,7 +279,7 @@ export type ComposerCitationCommentRequest = {
   previousValue: string;
   value: string;
   citationStart: number;
-  sourceAnchor: AssistantCitationSourceAnchor;
+  sourceAnchor: AssistantCitationSourceAnchor | undefined;
   insertedSpaces: CitationInsertedSpaces;
 };
 
@@ -294,7 +295,7 @@ type CitationInsertedSpaces = { before: boolean; after: boolean };
 
 type OpenCitationComment = {
   key: string;
-  sourceAnchor?: AssistantCitationSourceAnchor;
+  sourceAnchor?: AssistantCitationSourceAnchor | undefined;
   removeOnCancel?: CitationInsertedSpaces;
   voiceIdentity?: AssistantCitationOccurrence | undefined;
 };
@@ -1701,6 +1702,11 @@ function ComposerPromptEditorTiptapInner(
               $paste.node(-1),
             )
           : undefined;
+      // A list or quote cannot hold a code block, so a paste of exactly one closed block ends it.
+      const pastedCode =
+        nested && !onNewLine && !literalLength
+          ? closedCodeBlockNode(view.state.schema, text)
+          : null;
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
@@ -1720,16 +1726,23 @@ function ComposerPromptEditorTiptapInner(
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
               if (pastedList) {
-                // Open edges join the first item to the caret's item and the last to the rest of it.
-                const $at = tr.selection.$from;
-                const listPos = $at.before(-2);
-                const list = tr.doc.type.schema.nodeFromJSON(pastedList);
-                tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
-                if (list.type.name === "orderedList") {
-                  // Number pasted items too: a wider marker (`10.`) moves their nested items.
-                  const marker = String($at.node(-1).attrs.marker);
-                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
+                pasteList(tr, pastedList);
+                return true;
+              }
+              if (pastedCode) {
+                tr.delete(tr.selection.from, tr.selection.to);
+                const { $from, from } = tr.selection;
+                if ($from.depth < 4 && $from.parentOffset === 0 && $from.parent.content.size > 0) {
+                  // Before the first character it goes above the item, which keeps its marker.
+                  tr.insert($from.before($from.index(1) === 0 ? 1 : 2), pastedCode);
+                  return true;
                 }
+                // The rest of the caret's line goes on a new line below. Unlike replaceSelection,
+                // this keeps a list whose only item is empty.
+                const line = tr.doc.type.schema.nodes.paragraph!.create();
+                tr.replace(from, from, new Slice(Fragment.from([pastedCode, line]), 0, 1));
+                const below = from + $from.depth + pastedCode.nodeSize + 1;
+                tr.setSelection(TextSelection.create(tr.doc, below));
                 return true;
               }
               const nodes = Array.isArray(content)
@@ -2834,56 +2847,6 @@ function insertMarkdownParagraphs(
     return;
   }
   insertContent(blocks as JSONContent[]);
-}
-
-/**
- * Several lines pasted at the start of a list item continue its list: a pasted list of the same
- * kind gives its items, and plain lines become one item each. Single lines stay inline edits.
- */
-function listToPaste(
-  blocks: JSONContent[],
-  list: ProseMirrorNode,
-  item: ProseMirrorNode,
-): JSONContent | undefined {
-  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
-    type: item.type.name,
-    attrs:
-      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
-    content: [paragraph],
-  });
-  const [first, ...lines] = blocks;
-  let pasted: JSONContent | undefined;
-  // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
-  if (
-    first?.type === list.type.name &&
-    lines.every((line) => line.type === "paragraph" && !line.content?.length)
-  ) {
-    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
-    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
-  } else if (blocks.every((block) => block.type === "paragraph")) {
-    pasted = { type: list.type.name, content: blocks.map(lineItem) };
-  }
-  if (!pasted?.content || pasted.content.length < 2) return undefined;
-  if (list.type.name !== "orderedList") return pasted;
-  // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
-  const [head, ...rest] = pasted.content;
-  return {
-    ...pasted,
-    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
-  };
-}
-
-/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
-function indentListItems(node: JSONContent, indent: string): JSONContent {
-  if (!indent) return node;
-  const isItem = node.type === "listItem" || node.type === "taskItem";
-  return {
-    ...node,
-    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
-    ...(node.content
-      ? { content: node.content.map((child) => indentListItems(child, indent)) }
-      : {}),
-  };
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */

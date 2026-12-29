@@ -1,12 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import {
-  CommandId,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type {
@@ -66,29 +61,40 @@ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotF
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
-const USAGE_LIMIT =
-  /\b(?:insufficient_quota|usage_limit_reached|usage limit(?: with the model provider)?(?: was)? reached|exceeded your current quota)\b/iu;
-
 const isRetryableFailure = (error: unknown) =>
-  !isTextGenerationError(error) ||
-  !(PROVIDER_REFUSAL.test(error.detail) || USAGE_LIMIT.test(error.detail));
+  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
 
-function failureDetail(cause: Cause.Cause<unknown>) {
+function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  return isTextGenerationError(error) ? error.detail.trimEnd() : "";
-}
-
-function failureMessage(output: string): string {
+  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
   if (output.length === 0) return "Title generation failed.";
   const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
   return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
-function initialFailure(message: string) {
-  const limit = USAGE_LIMIT.test(message);
-  const reason = limit ? "usage-limit" : /\btimed out\b/iu.test(message) ? "timeout" : "other";
-  return { initialFailure: reason } as const;
+const MAX_REFERENCE_SCAN_LENGTH = 8_000;
+const MAX_REFERENCED_THREADS = 5;
+const MIN_THREAD_ID_LENGTH = 32;
+
+/** Ids the message may name threads by: its thread chips, then id-like words, which links end in. */
+function referencedThreadIdCandidates(
+  message: OrchestrationV2ConversationMessage,
+): ReadonlyArray<ThreadId> {
+  const ids = new Set<ThreadId>();
+  for (const record of message.context?.records ?? []) {
+    if (record.kind === "thread" && "threadId" in record) ids.add(record.threadId);
+  }
+  for (const [word] of message.text
+    .slice(0, MAX_REFERENCE_SCAN_LENGTH)
+    .matchAll(/\w+(?:[:%-]+\w+)*/g)) {
+    if (word.length < MIN_THREAD_ID_LENGTH) continue;
+    ids.add(ThreadId.make(word));
+    // Hosted links escape the colons some ids hold.
+    ids.add(ThreadId.make(word.replace(/%3A/gi, ":")));
+  }
+  ids.delete(message.threadId);
+  return [...ids];
 }
 
 const make = Effect.gen(function* () {
@@ -103,7 +109,6 @@ const make = Effect.gen(function* () {
     readonly requestId: CommandId;
     readonly kind: { readonly type: "initial" | "regenerate" };
     readonly outcome: Outcome;
-    readonly retryingTitle: boolean;
   }) =>
     threads
       .dispatch({
@@ -116,17 +121,10 @@ const make = Effect.gen(function* () {
           ? {
               outcome: {
                 status: input.outcome.status,
-                ...(input.outcome.status === "failed"
-                  ? {
-                      message: failureMessage(input.outcome.message),
-                      ...(input.retryingTitle ? initialFailure(input.outcome.message) : {}),
-                    }
-                  : {}),
+                ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
               },
             }
-          : input.outcome.status === "failed"
-            ? { outcome: { status: "failed", ...initialFailure(input.outcome.message) } }
-            : {}),
+          : {}),
       })
       .pipe(Effect.asVoid);
 
@@ -174,10 +172,18 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  const referencedThreadTitles = Effect.fn("ThreadTitleRegenerationService.referencedThreadTitles")(
+    function* (message: OrchestrationV2ConversationMessage) {
+      const ids = referencedThreadIdCandidates(message);
+      if (ids.length === 0) return [];
+      const titles = yield* threads.getThreadTitles(ids);
+      return ids.flatMap((id) => titles[id] ?? []).slice(0, MAX_REFERENCED_THREADS);
+    },
+  );
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    let retryingTitle = false;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -190,7 +196,6 @@ const make = Effect.gen(function* () {
         return { status: "stale" as const };
       }
 
-      retryingTitle = projection.thread.lastTitleRegeneration?.initialFailure !== undefined;
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
@@ -200,6 +205,7 @@ const make = Effect.gen(function* () {
         readonly message: string;
         readonly attachments: ReadonlyArray<ChatAttachment>;
       };
+      let referencedTitles: ReadonlyArray<string> = [];
       if (input.kind.type === "initial") {
         const messageId = input.kind.messageId;
         const message = projection.messages.find(
@@ -212,6 +218,7 @@ const make = Effect.gen(function* () {
                 message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
                 attachments: message.attachments,
               };
+        if (message !== undefined) referencedTitles = yield* referencedThreadTitles(message);
       } else {
         context = formatThreadTitleContext(
           projection.messages.filter((message) => !message.streaming),
@@ -252,6 +259,7 @@ const make = Effect.gen(function* () {
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
+        ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
@@ -284,14 +292,14 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ status: "failed" as const, message: failureDetail(cause) })),
+            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
       ),
     );
 
     if (outcome.status === "stale") {
       return;
     }
-    yield* complete({ ...input, outcome, retryingTitle });
+    yield* complete({ ...input, outcome });
   });
 
   return ThreadTitleRegenerationService.of({ execute });
