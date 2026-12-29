@@ -30,6 +30,7 @@ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { prepareVideoFirstFrame } from "~/lib/videoFirstFrame";
 import { cn } from "~/lib/utils";
 
+import { downloadMedia } from "../media/mediaContent";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -660,11 +661,7 @@ function RecordingProofExpandedBody(props: {
           });
           return;
         }
-        const link = document.createElement("a");
-        link.href = url;
-        link.rel = "noopener noreferrer";
-        link.download = fileName;
-        link.click();
+        return downloadMedia(url, fileName);
       })
       .catch(() => {
         toastManager.add({
