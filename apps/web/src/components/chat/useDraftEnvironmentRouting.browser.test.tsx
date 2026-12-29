@@ -485,7 +485,8 @@ it.each(["manual", "promoted"] as const)(
 );
 
 it("re-checks the machine for attachments drafts when local bytes remain", async () => {
-  const { a, draftId, input, store } = setup();
+  const { a, b, draftId, input, store } = setup();
+  resources.refreshSelection.mockResolvedValue(b);
   const guardedInput = {
     ...input,
     composerHasAttachments: true,
@@ -493,7 +494,7 @@ it("re-checks the machine for attachments drafts when local bytes remain", async
   await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
   await screen.getByRole("button", { name: "Send" }).click();
   expect(resources.refreshSelection).toHaveBeenCalled();
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
 });
 
 it("routes to a machine that reads the other attached threads through a link", async () => {
