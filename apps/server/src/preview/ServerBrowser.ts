@@ -24,6 +24,7 @@ import {
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   type PreviewEvent,
+  type PreviewAccessibilityUpdate,
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
@@ -91,6 +92,7 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import { watchPreviewAccessibility } from "./ServerBrowserAccessibility.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import {
@@ -241,6 +243,7 @@ export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLa
 }
 
 export type ServerBrowserViewerOutput =
+  | { readonly _tag: "accessibility"; readonly page: PreviewAccessibilityUpdate }
   | {
       readonly _tag: "frame";
       readonly data: Uint8Array;
@@ -325,6 +328,7 @@ export class ServerBrowser extends Context.Service<
       readonly quality: number;
       readonly canOperate: boolean;
       readonly paused?: boolean;
+      readonly accessibility?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -3998,6 +4002,7 @@ const make = Effect.gen(function* () {
     let streamGeneration = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let viewerClosed = false;
+    let reader: ReturnType<typeof watchPreviewAccessibility> | undefined;
     let liveFrameGeneration = 0;
     let maxWidth = Math.max(1, Math.round(input.maxWidth));
     let maxHeight = Math.max(1, Math.round(input.maxHeight));
@@ -4030,6 +4035,7 @@ const make = Effect.gen(function* () {
       if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, onReceived })) {
         if (data.byteLength > 0) lastFrameData = data;
         lastFrame = sent;
+        reader?.frame();
         return "queued" as const;
       }
       runFork(ack);
@@ -4127,6 +4133,7 @@ const make = Effect.gen(function* () {
       selectPress: null,
       selectMenu: null,
       push: (next) => {
+        if (next._tag === "control") reader?.setBlocked(next.dialog !== null || streamPaused);
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
         if (next._tag === "frame") {
@@ -4144,6 +4151,7 @@ const make = Effect.gen(function* () {
             "reconnect",
             "control",
             "viewport",
+            "accessibility",
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
@@ -4153,12 +4161,16 @@ const make = Effect.gen(function* () {
           if (dropped._tag === "Failure") return;
           const items = [...dropped.value, next];
           // Without its latest size and control the viewer cannot map input at all.
-          const state = (["control", "viewport"] as const).flatMap(
+          const state = (["control", "viewport", "accessibility"] as const).flatMap(
             (tag) => items.findLast((item) => item._tag === tag) ?? [],
           );
           // Everything else is one-time; if it no longer fits, the oldest goes first.
           const rest = items.filter(
-            (item) => item._tag !== "frame" && item._tag !== "control" && item._tag !== "viewport",
+            (item) =>
+              item._tag !== "frame" &&
+              item._tag !== "control" &&
+              item._tag !== "viewport" &&
+              item._tag !== "accessibility",
           );
           for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
             Queue.offerUnsafe(output, item);
@@ -4187,6 +4199,12 @@ const make = Effect.gen(function* () {
       scrolledAt: 0,
       requestedSize: null,
     };
+    if (input.accessibility && input.canOperate) {
+      reader = watchPreviewAccessibility(tab.page, session, (page) =>
+        viewer.push({ _tag: "accessibility", page }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => reader?.stop()));
+    }
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         tab.viewers.add(viewer);
@@ -4238,6 +4256,7 @@ const make = Effect.gen(function* () {
       framesInFlight += 1;
       const data = Buffer.from(frame.data, "base64");
       const { deviceWidth, deviceHeight } = frame.metadata;
+      reader?.scroll(frame.metadata.scrollOffsetX, frame.metadata.scrollOffsetY);
       // A desktop's metadata ignores its page zoom, so its frames take the size last measured.
       const size = tab.desktop
         ? currentPageSize(tab)
@@ -4295,6 +4314,7 @@ const make = Effect.gen(function* () {
         Effect.promise(async () => {
           if (viewerClosed || streamPaused === paused) return;
           streamPaused = paused;
+          reader?.setBlocked(paused || tab.dialog !== null);
           viewer.paused = paused;
           syncPainting(tab);
           if (!paused) tab.onViewerActive?.();

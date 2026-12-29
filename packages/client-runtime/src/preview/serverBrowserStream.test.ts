@@ -65,6 +65,59 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it("accepts a bounded text view while the agent controls input and clears it on loss of access", () => {
+    const onAccessibility = vi.fn();
+    const onFrame = vi.fn();
+    const events = {
+      onFrame,
+      onAccessibility,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    };
+    const page = {
+      width: 320,
+      height: 200,
+      nodes: [{ id: 1, role: "link", name: "News", lines: [[10, 20, 50, 20, "News"]] }],
+    };
+    const message = JSON.stringify({ type: "accessibility", page });
+    const client = createPreviewStreamClient(target, events);
+    const socket = FakeSocket.current;
+    expect(new URL(socket.url).searchParams.get("accessibility")).toBe("1");
+    socket.message(message);
+    expect(onAccessibility).not.toHaveBeenCalled();
+    socket.control(agent);
+    socket.message(message);
+    expect(onAccessibility).toHaveBeenLastCalledWith(page);
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual(['{"type":"accessibilityAck"}', '{"type":"accessibilityAck"}']);
+    socket.message(message.replace('"link"', '"script"'));
+    expect(onAccessibility).toHaveBeenLastCalledWith(null);
+    socket.message(message);
+    client.setPaused(true);
+    socket.message(message);
+    expect(onAccessibility).toHaveBeenLastCalledWith(null);
+    client.setPaused(false);
+    socket.message(message);
+    expect(onAccessibility).toHaveBeenLastCalledWith(page);
+    socket.control({ ...agent, dialog: { type: "alert", message: "Hold on", defaultValue: "" } });
+    socket.message(message);
+    expect(onAccessibility).toHaveBeenLastCalledWith(null);
+    socket.control({ ...agent, canOperate: false });
+    socket.message(message);
+    expect(onAccessibility).toHaveBeenLastCalledWith(null);
+    socket.control(agent);
+    socket.message(message);
+    client.stop();
+    expect(onAccessibility).toHaveBeenLastCalledWith(null);
+    const readOnly = createPreviewStreamClient({ ...target, interactive: false }, events);
+    expect(new URL(FakeSocket.current.url).searchParams.has("accessibility")).toBe(false);
+    FakeSocket.current.control(agent);
+    FakeSocket.current.message(message);
+    expect(onAccessibility).toHaveBeenLastCalledWith(null);
+    readOnly.stop();
+  });
+
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();
     try {

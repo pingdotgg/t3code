@@ -20,6 +20,10 @@ import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import {
+  readPreviewAccessibility,
+  watchPreviewAccessibility,
+} from "./ServerBrowserAccessibility.ts";
 import { SessionControl } from "./SessionControl.ts";
 
 describe("snapshot deadline diagnostics", () => {
@@ -174,6 +178,98 @@ describe("server browser element refs", () => {
     return locator!;
   };
   const repeatedRows = `<ul>${Array.from({ length: 5 }, (_, i) => `<li>row ${i + 1}<button data-testid="delete-row" onclick="this.parentElement.remove()">delete</button></li>`).join("")}</ul>`;
+
+  it("reads visible names, states and wrapped text without disturbing the agent's references", async () => {
+    await page.setContent(`<!doctype html><main role="main">
+      <h1>Reading test</h1>
+      <p style="width:140px;font:20px monospace"><a href="#next">A link across several lines</a></p>
+      <button aria-label="Continue"><svg aria-hidden="true" width="16" height="16"></svg></button>
+      <label><input type="checkbox" checked>Subscribe</label>
+      <input type="password" value="private password">
+      <div aria-hidden="true">inaccessible</div>
+      <span style="-webkit-text-security:disc">private pin</span>
+      <input value="ordinary text" aria-label="Query">
+      <div style="margin-top:1200px">End of page</div>
+    </main>`);
+    const ref = buttonLocator((await takeSnapshot()).accessibilityTree, "Continue");
+    await cdp.send("Accessibility.enable");
+    const first = await readPreviewAccessibility(cdp);
+    expect(first?.nodes).toContainEqual(
+      expect.objectContaining({ role: "heading", level: 1, name: "Reading test" }),
+    );
+    expect(first?.nodes).toContainEqual(
+      expect.objectContaining({ role: "checkbox", checked: "true", name: "Subscribe" }),
+    );
+    expect(first?.nodes).toContainEqual(
+      expect.objectContaining({ role: "button", name: "Continue" }),
+    );
+    const lines = first?.nodes.find((n) => n.role === "link")?.lines ?? [];
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.map((line) => line[4]).join("")).toBe("A link across several lines");
+    expect(lines[1]![1]).toBeGreaterThan(lines[0]![1]);
+    expect(JSON.stringify(first)).toContain("ordinary text");
+    expect(JSON.stringify(first)).not.toMatch(/private|inaccessible|End of page/);
+    await ServerBrowserPage.click(page, { locator: ref, timeoutMs: 1_000 });
+    expect(await page.locator("button:focus").count()).toBe(1);
+    await page.getByText("End of page").scrollIntoViewIfNeeded();
+    const next = await readPreviewAccessibility(cdp);
+    expect(JSON.stringify(next)).toContain("End of page");
+    expect(JSON.stringify(next)).not.toContain("Reading test");
+  });
+
+  it("includes visible frame and slotted content and avoids duplicate or masked names", async () => {
+    await page.setContent(`<!doctype html>
+      <input type="checkbox" role="button" style="opacity:0;position:fixed;right:0;width:44px;height:44px" aria-label="Main menu">
+      <div role="textbox"><span style="-webkit-text-security:disc">private pin</span></div>
+      <div id="slot-host"><a href="#">Slotted link</a></div>
+      <script>document.querySelector("#slot-host").attachShadow({mode:"open"}).innerHTML="<slot></slot>"</script>
+      <h2><a href="#heading">Linked title</a></h2>
+      <a href="#card"><h3>Card title</h3></a>
+      <iframe style="margin-left:80px" srcdoc="<h3>Inside frame</h3><button>Continue</button>"></iframe>
+      <div style="max-width:200px;height:30px;overflow:hidden">
+        <button><span style="pointer-events:none">Save</span></button>
+        <p>Clipped</p>
+      </div>`);
+    await cdp.send("Accessibility.enable");
+    const snapshot = await readPreviewAccessibility(cdp);
+    const nodes = snapshot?.nodes ?? [];
+    expect(nodes.find((n) => n.name === "Main menu")?.floating).toBe(true);
+    const frame = nodes.find((n) => n.name === "Inside frame");
+    expect(frame?.role).toBe("heading");
+    expect(frame?.lines[0]?.[0]).toBeGreaterThan(80);
+    expect(nodes.map((n) => n.name)).toEqual(
+      expect.arrayContaining(["Main menu", "Slotted link", "Continue", "Save"]),
+    );
+    expect(nodes.filter((n) => n.name === "Linked title")).toMatchObject([
+      { role: "link", level: 2 },
+    ]);
+    expect(nodes.filter((n) => n.name === "Card title")).toMatchObject([
+      { role: "link", level: 3 },
+    ]);
+    expect(JSON.stringify(snapshot)).not.toMatch(/private pin|Clipped/);
+  });
+
+  it("updates a name even when no new video frame arrives and disposes the reader", async () => {
+    await page.setContent('<button aria-label="First">Icon</button>');
+    const initial = Promise.withResolvers<void>();
+    const changed = Promise.withResolvers<void>();
+    const reader = watchPreviewAccessibility(page, cdp, (value) => {
+      const name = value && value !== "moving" ? value.nodes[0]?.name : undefined;
+      if (name === "First") initial.resolve();
+      if (name === "Second") changed.resolve();
+      return true;
+    });
+    try {
+      reader.setBlocked(true);
+      reader.frame();
+      reader.setBlocked(false);
+      await initial.promise;
+      await page.locator("button").evaluate((el) => el.setAttribute("aria-label", "Second"));
+      await changed.promise;
+    } finally {
+      reader.stop();
+    }
+  });
 
   it("clicks the fifth repeated delete control without touching row one", async () => {
     await page.setContent(repeatedRows);

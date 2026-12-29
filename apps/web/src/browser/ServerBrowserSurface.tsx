@@ -1,3 +1,4 @@
+import { createPreviewAccessibility } from "@t3tools/client-runtime/preview/accessibility";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -541,7 +542,11 @@ export function ServerBrowserSurface(props: {
     )
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const reader = inputRef.current
+      ? createPreviewAccessibility(canvas, inputRef.current, (message) => client.send(message))
+      : null;
     const painter = createPreviewFramePainter(canvas, () => {
+      reader?.painted();
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
       syncNoFrameTimer(true);
@@ -558,6 +563,7 @@ export function ServerBrowserSurface(props: {
         paused: getDocumentHidden(),
       },
       {
+        ...(reader ? { onAccessibility: reader.update } : {}),
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
           painter.paint(jpeg);
@@ -657,6 +663,7 @@ export function ServerBrowserSurface(props: {
       syncNoFrameTimer(true);
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
+      reader?.stop();
       if (clientRef.current === client) clientRef.current = null;
       controlRef.current = null;
       setControl(null);
@@ -689,8 +696,8 @@ export function ServerBrowserSurface(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const stage = canvasRef.current?.parentElement;
+    if (!stage) return;
     // Registered natively: React's wheel listener is passive and cannot stop the panel scrolling.
     const onWheel = (event: WheelEvent) => {
       const point = pagePoint(event.clientX, event.clientY, false);
@@ -704,8 +711,8 @@ export function ServerBrowserSurface(props: {
             : 1;
       queueWheel(point, event.deltaX * unit, event.deltaY * unit, previewStreamModifiers(event));
     };
-    canvas.addEventListener("wheel", onWheel, { passive: false });
-    return () => canvas.removeEventListener("wheel", onWheel);
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
@@ -716,7 +723,7 @@ export function ServerBrowserSurface(props: {
     [],
   );
 
-  const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
+  const handlePointer = (event: PointerEvent<HTMLDivElement>) => {
     if (controlRef.current?.controller !== "you") return;
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
@@ -822,7 +829,7 @@ export function ServerBrowserSurface(props: {
     };
     if (type === "pointerdown") {
       focusInput();
-      event.currentTarget.setPointerCapture(pointerId);
+      canvasRef.current?.setPointerCapture(pointerId);
       flushInput();
       mouseButtonsRef.current = event.buttons & 7;
       mouse("down", buttonOf(event.button), event.buttons);
@@ -1013,16 +1020,18 @@ export function ServerBrowserSurface(props: {
             className="absolute inset-0 z-10 size-full border-0"
           />
         ) : null}
-        <canvas
-          ref={canvasRef}
-          className="block size-full touch-none object-contain"
+        <div
+          className="absolute inset-0 touch-none"
+          inert={!!pdfUrl || framesStalled || !!control?.dialog}
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}
           onPointerCancel={handlePointer}
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
-        />
+        >
+          <canvas ref={canvasRef} className="block size-full touch-none object-contain" />
+        </div>
         {!pdfUrl && agentCursor && control?.controller !== "you" ? (
           <AgentCursorMark
             {...agentCursor}

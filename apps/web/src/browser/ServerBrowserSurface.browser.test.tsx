@@ -82,6 +82,110 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
+describe("ServerBrowserSurface accessibility", () => {
+  it("lets a reader hit-test a letterboxed control while the agent operates the page", async () => {
+    setup();
+    const { screen, canvas } = await renderSurface("agent");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    canvas.width = 800;
+    canvas.height = 400;
+    const page = {
+      width: 400,
+      height: 200,
+      nodes: [
+        {
+          id: 1,
+          role: "button",
+          name: "Next passage",
+          floating: true,
+          lines: [[100, 80, 200, 40, "Next passage"]],
+        },
+        { id: 2, role: "checkbox", name: "Read", checked: "true", lines: [[0, 0, 20, 20, "Read"]] },
+        { id: 3, role: "text", lines: [[5, 150, 200, 20, "<img src=x>"]] },
+        { id: 4, role: "text", lines: [[190, 90, 200, 20, "Text beneath the floating menu"]] },
+      ],
+    } as const;
+    await act(() => {
+      handlers.onAccessibility?.(page);
+      handlers.onViewport(page);
+      mocks.painted?.();
+    });
+    const rect = canvas.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    expect(hit?.textContent).toBe("Next passage");
+    expect(hit?.closest('[role="button"]')?.getAttribute("aria-label")).toBe("Next passage");
+    hit?.closest<HTMLElement>('[role="button"]')?.click();
+    expect(
+      canvas.parentElement?.querySelector('[role="checkbox"]')?.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(canvas.parentElement?.querySelector("img")).toBeNull();
+    handlers.onAccessibility?.({ ...page, nodes: page.nodes.slice(0, 1) });
+    expect(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)).toBe(
+      hit,
+    );
+    expect(mocks.sent).toEqual([]);
+    handlers.onAccessibility?.("moving");
+    expect(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)).toBe(
+      canvas,
+    );
+    handlers.onAccessibility?.({
+      ...page,
+      nodes: [{ ...page.nodes[0], lines: [[100, 60, 200, 40, "Next passage"]] }],
+    });
+    expect(canvas.parentElement?.querySelector('[role="button"] span')).toBe(hit);
+    expect(getComputedStyle(hit!).userSelect).toBe("none");
+    handlers.onAccessibility?.(null);
+    expect(canvas.parentElement?.textContent).toBe("");
+    expect(canvas.hasAttribute("aria-hidden")).toBe(false);
+  });
+
+  it("keeps Magnifier's reading gesture local and forwards an ordinary click exactly once", async () => {
+    setup();
+    const { screen, canvas, input } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    canvas.width = 400;
+    canvas.height = 200;
+    await act(() => {
+      handlers.onViewport({ width: 400, height: 200 });
+      mocks.painted?.();
+      handlers.onAccessibility?.({
+        width: 400,
+        height: 200,
+        nodes: [{ id: 1, role: "link", level: 2, name: "Go", lines: [[100, 80, 200, 40, "Go"]] }],
+      });
+    });
+    const link = canvas.parentElement!.querySelector<HTMLElement>('[role="link"]')!;
+    expect(link.hasAttribute("aria-level")).toBe(false);
+    const heading = link.querySelector('[role="heading"][aria-level="2"]');
+    expect(heading?.textContent).toBe("Go");
+    const line = heading!.querySelector<HTMLElement>("span")!;
+    input.focus();
+    await userEvent.keyboard("{Control>}{Alt>}");
+    await userEvent.click(line);
+    await userEvent.keyboard("{/Alt}{/Control}");
+    expect(keys()).toEqual([]);
+    expect(document.activeElement).toBe(input);
+    const clicks = () => mocks.sent.filter((e) => e.type === "mouse" && e.action !== "move");
+    line.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, altKey: true }));
+    expect(clicks()).toEqual([]);
+    await userEvent.click(line);
+    expect(clicks()).toMatchObject([
+      { action: "down", button: "left", x: 200, y: 100 },
+      { action: "up", button: "left", x: 200, y: 100 },
+    ]);
+    await userEvent.keyboard("{Control>}c{/Control}");
+    expect(keys().map((k) => k.key)).toEqual(["Control", "c", "c", "Control"]);
+    // Screen readers can activate the link via the accessibility API without a pointer.
+    link.click();
+    expect(clicks().slice(2)).toMatchObject([
+      { action: "down", button: "left", x: 200, y: 100 },
+      { action: "up", button: "left", x: 200, y: 100 },
+    ]);
+  });
+});
+
 describe("ServerBrowserSurface clipboard commands", () => {
   it("sends a keyboard Copy or Cut once and leaves menu Copy working after any shortcut", async () => {
     setup();

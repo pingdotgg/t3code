@@ -1,11 +1,15 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
+  PREVIEW_ACCESSIBILITY_MAX_BYTES,
+  PreviewAccessibility,
+  type PreviewAccessibilityUpdate,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts/preview";
+import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -246,6 +250,8 @@ export interface PreviewStreamTarget {
 }
 
 export interface PreviewStreamEvents {
+  /** Subscribe to viewport text independently of frame delivery. Null clears the previous page. */
+  readonly onAccessibility?: (page: PreviewAccessibilityUpdate) => void;
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
@@ -279,6 +285,7 @@ export interface PreviewStreamClient {
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
+const isPreviewAccessibility = Schema.is(PreviewAccessibility);
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
@@ -296,6 +303,7 @@ export function createPreviewStreamClient(
       maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
+    else if (events.onAccessibility) query.set("accessibility", "1");
     if (paused) query.set("paused", "true");
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
@@ -380,9 +388,22 @@ export function createPreviewStreamClient(
         options,
         selectedIndex,
         message: reason,
+        page,
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+      } else if (type === "accessibility") {
+        if (events.onAccessibility && page !== null && page !== "moving") {
+          ws.send(JSON.stringify({ type: "accessibilityAck" }));
+        }
+        if (!paused && target.interactive !== false && control?.canOperate && !control.dialog) {
+          events.onAccessibility?.(
+            page === "moving" ||
+              (event.data.length <= PREVIEW_ACCESSIBILITY_MAX_BYTES && isPreviewAccessibility(page))
+              ? page
+              : null,
+          );
+        }
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
@@ -468,6 +489,7 @@ export function createPreviewStreamClient(
           dialog,
         };
         control = nextControl;
+        if (!canOperate || dialog) events.onAccessibility?.(null);
         events.onControl?.(nextControl);
       }
     });
@@ -476,6 +498,7 @@ export function createPreviewStreamClient(
       socket = null;
       control = null;
       pausedFrame = null;
+      events.onAccessibility?.(null);
       withdrawFileChooser();
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
@@ -519,6 +542,7 @@ export function createPreviewStreamClient(
     setPaused: (nextPaused) => {
       if (stopped || paused === nextPaused) return;
       paused = nextPaused;
+      if (paused) events.onAccessibility?.(null);
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       }
@@ -543,6 +567,7 @@ export function createPreviewStreamClient(
       socket = null;
       control = null;
       pausedFrame = null;
+      events.onAccessibility?.(null);
       withdrawFileChooser();
       withdrawSelectMenu();
       ws?.close();

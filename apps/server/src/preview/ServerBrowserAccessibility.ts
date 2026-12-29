@@ -1,0 +1,268 @@
+// oxlint-disable effecttsgo/global-timers -- Event coalescing runs within the viewer's Playwright callbacks.
+import {
+  PREVIEW_ACCESSIBILITY_MAX_BYTES,
+  PREVIEW_ACCESSIBILITY_MAX_NODES,
+  PreviewAccessibility,
+  PreviewAccessibleRole,
+  PreviewAccessibleNode,
+  type PreviewAccessibilityUpdate,
+} from "@t3tools/contracts/preview";
+import * as Schema from "effect/Schema";
+import type { CDPSession, Frame, Page } from "playwright-core";
+import { rawAsset } from "../rawAsset.ts";
+
+const visibleText = rawAsset("preview/visibleText.raw.js");
+const isNode = Schema.is(PreviewAccessibleNode);
+const isRole = Schema.is(PreviewAccessibleRole);
+
+interface Geometry {
+  readonly box: readonly [number, number, number, number] | null;
+  readonly lines: PreviewAccessibleNode["lines"];
+  readonly nested?: boolean;
+  readonly masked?: boolean;
+  readonly floating?: boolean;
+}
+
+const readNode = async (
+  session: CDPSession,
+  objectId: string,
+  { box, lines, nested, masked, floating }: Geometry,
+): Promise<PreviewAccessibleNode | null> => {
+  if (masked) return null;
+  // Requesting a control this way also subscribes the session to its nonvisual
+  // changes (e.g. aria-label). getPartialAXTree alone does not register it.
+  const { nodes } = box
+    ? await session.send("Accessibility.getAXNodeAndAncestors", { objectId })
+    : await session.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false });
+  const node = nodes[0];
+  if (!node?.backendDOMNodeId) return null;
+  const id = node.backendDOMNodeId;
+  // The inner element owns the text geometry. Preserve both roles for a linked
+  // headline, whichever way around the author nested the heading and link.
+  const parent = nodes.slice(1).find((n) => !n.ignored && n.role?.value !== "generic");
+  const control = node.role?.value === "heading" && parent?.role?.value === "link" ? parent : node;
+  const roleName: unknown = control.role?.value;
+  const role = roleName === "image" ? "img" : roleName;
+  const name = typeof node.name?.value === "string" ? node.name.value.trim().slice(0, 2048) : "";
+  // Label text may be ignored by Chromium because it also names its associated input.
+  if (node.ignored || !isRole(role)) {
+    return lines.length ? { id, role: "text", lines, ...(floating && { floating }) } : null;
+  }
+  const property = (key: string, source = control): unknown =>
+    source.properties?.find((p) => p.name === key)?.value.value;
+  const state = (key: string) => {
+    const v = property(key);
+    return v === "mixed"
+      ? "mixed"
+      : v === true || v === "true"
+        ? "true"
+        : v === false || v === "false"
+          ? "false"
+          : undefined;
+  };
+  const checked = state("checked");
+  const pressed = state("pressed");
+  const levelOwner =
+    role === "link" && parent?.role?.value === "heading" && parent.name?.value === node.name?.value
+      ? parent
+      : node;
+  const level = property("level", levelOwner);
+  const expanded = property("expanded");
+  const selected = property("selected");
+  const value: unknown = node.value?.value;
+  const field =
+    role === "textbox" ||
+    role === "searchbox" ||
+    role === "combobox" ||
+    role === "spinbutton" ||
+    role === "slider";
+  const label =
+    field && (typeof value === "string" || typeof value === "number") && String(value)
+      ? String(value).slice(0, 2048)
+      : name;
+  const useBox =
+    !nested && box && label && (lines.length === 0 || (role === "button" && lines.length === 1));
+  if (!useBox && !lines.length) return null;
+  return {
+    id,
+    role,
+    ...(floating && { floating }),
+    ...(name ? { name } : {}),
+    ...(typeof level === "number" && level >= 1 && level <= 6 ? { level } : {}),
+    ...(checked !== undefined ? { checked } : {}),
+    ...(pressed !== undefined ? { pressed } : {}),
+    ...(typeof expanded === "boolean" ? { expanded } : {}),
+    ...(typeof selected === "boolean" ? { selected } : {}),
+    ...(property("disabled") === true ? { disabled: true } : {}),
+    ...(property("focused") === true ? { focused: true } : {}),
+    lines: useBox ? [[...box, label.replace(/[\r\n]+/g, " ")]] : lines,
+  };
+};
+
+// Keep remote DOM handles in this viewer's CDP session. No Playwright aria-ref or focus changes.
+export async function readPreviewAccessibility(
+  session: CDPSession,
+): Promise<PreviewAccessibility | null> {
+  const { frameTree } = await session.send("Page.getFrameTree");
+  const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id,
+    worldName: "t3-preview-accessibility",
+  });
+  const objectGroup = "t3-preview-visible";
+  try {
+    const { result } = await session.send("Runtime.callFunctionOn", {
+      executionContextId,
+      objectGroup,
+      functionDeclaration: visibleText,
+      arguments: [
+        { value: PREVIEW_ACCESSIBILITY_MAX_NODES },
+        { value: PreviewAccessibleRole.literals },
+      ],
+    });
+    const objectId = result.objectId;
+    if (!objectId) return null;
+    const [elements, layout] = await Promise.all([
+      session.send("Runtime.getProperties", { objectId, ownProperties: true }),
+      session.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: "function() { return this.layout; }",
+        returnByValue: true,
+      }),
+    ]);
+    const { width, height, items } = layout.result.value as {
+      width: number;
+      height: number;
+      items: Geometry[];
+    };
+    const nodes: PreviewAccessibleNode[] = [];
+    let bytes = 100;
+    const handles = new Map(
+      elements.result.map(({ name, value }) => [Number(name), value?.objectId]),
+    );
+    for (let start = 0; start < items.length; start += 24) {
+      const batch = await Promise.all(
+        items.slice(start, start + 24).map((geometry, i) => {
+          const handle = handles.get(start + i);
+          // A single element can disappear while the rest of the page stays readable.
+          return handle ? readNode(session, handle, geometry).catch(() => null) : null;
+        }),
+      );
+      for (const node of batch) {
+        if (!node || !isNode(node)) continue;
+        bytes += Buffer.byteLength(JSON.stringify(node)) + 1;
+        if (bytes > PREVIEW_ACCESSIBILITY_MAX_BYTES) break;
+        nodes.push(node);
+      }
+      if (bytes > PREVIEW_ACCESSIBILITY_MAX_BYTES) break;
+    }
+    return { width, height, nodes };
+  } finally {
+    await session.send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => undefined);
+  }
+}
+
+// A frame can change the geometry without changing the AX tree (scrolling), and a
+// label can change without painting a frame. Coalesce both, independently of JPEG acks.
+export function watchPreviewAccessibility(
+  page: Page,
+  session: CDPSession,
+  publish: (page: PreviewAccessibilityUpdate) => void,
+) {
+  let active = false;
+  let blocked = false;
+  let generation = 0;
+  let busy = false;
+  let dirty = false;
+  let last: string | undefined;
+  let offset: { x: number; y: number } | undefined;
+  let moving = false;
+  let failed = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  function schedule() {
+    if (!active || blocked) return;
+    dirty = true;
+    if (busy || timer !== null) return;
+    timer = setTimeout(
+      () => {
+        timer = null;
+        void read();
+      },
+      moving ? 50 : last === undefined && !failed ? 0 : 120,
+    );
+  }
+  async function read() {
+    const before = generation;
+    dirty = false;
+    busy = true;
+    // Navigation can destroy a context mid-read. Never keep stale labels on the new page.
+    const snapshot = await readPreviewAccessibility(session).catch(() => null);
+    if (before === generation) {
+      const key = JSON.stringify(snapshot);
+      if (moving || key !== last) {
+        publish(snapshot);
+        last = key;
+      }
+      moving = false;
+      // A live navigation may lose its isolated world after the final frame.
+      if (!snapshot && !failed) dirty = true;
+      failed = !snapshot;
+    }
+    busy = false;
+    if (dirty) schedule();
+  }
+  function invalidate() {
+    generation++;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    dirty = false;
+    last = undefined;
+  }
+  function navigate(frame: Frame) {
+    if (frame !== page.mainFrame() || !active) return;
+    invalidate();
+    offset = undefined;
+    moving = false;
+    if (!blocked) {
+      publish(null);
+      schedule();
+    }
+  }
+  return {
+    frame() {
+      if (!active) {
+        active = true;
+        session.on("Accessibility.nodesUpdated", schedule);
+        page.on("framenavigated", navigate);
+        if (!blocked) void session.send("Accessibility.enable").catch(() => undefined);
+      }
+      schedule();
+    },
+    scroll(x: number, y: number) {
+      const changed = offset && (offset.x !== x || offset.y !== y);
+      offset = { x, y };
+      if (!active || blocked || !changed) return;
+      invalidate();
+      if (!moving) publish("moving");
+      moving = true;
+      schedule();
+    },
+    setBlocked(value: boolean) {
+      if (blocked === value) return;
+      blocked = value;
+      invalidate();
+      moving = false;
+      if (active)
+        void session
+          .send(blocked ? "Accessibility.disable" : "Accessibility.enable")
+          .catch(() => undefined);
+      if (!blocked) schedule();
+    },
+    stop() {
+      active = false;
+      invalidate();
+      session.off("Accessibility.nodesUpdated", schedule);
+      page.off("framenavigated", navigate);
+      // The per-viewer CDP session is detached by the viewer scope.
+    },
+  };
+}
