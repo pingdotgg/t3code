@@ -8720,18 +8720,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           )
         : Effect.undefined;
 
+    // Deepening or unshallowing a clone changes ancestry without moving HEAD or refs.
+    const shallowDigest = yield* Effect.gen(function* () {
+      const gitCommonDir = yield* resolveGitCommonDir(cwd);
+      const shallowPath = path.join(gitCommonDir, "shallow");
+      if (!(yield* fileSystem.exists(shallowPath))) return "full";
+      return yield* sha256Hex(yield* fileSystem.readFileString(shallowPath));
+    }).pipe(Effect.orElseSucceed(() => "unknown"));
+    const headSnapshotToken = (sha: string) => `${sha}:${shallowDigest}`;
+
     let snapshotToken: string | undefined;
     let headRevision = "HEAD";
     let allScopeOids: Array<string> | null = null;
     if (scope === "head") {
       if (skip > 0 && expectedToken !== undefined) {
-        if (!COMMIT_SHA_PATTERN.test(expectedToken)) {
+        const tokenParts = expectedToken.split(":");
+        const expectedAnchorSha = tokenParts.length === 2 ? (tokenParts[0] ?? "") : "";
+        const expectedShallowDigest = tokenParts.length === 2 ? (tokenParts[1] ?? "") : "";
+        if (
+          !COMMIT_SHA_PATTERN.test(expectedAnchorSha) ||
+          shallowDigest === "unknown" ||
+          expectedShallowDigest !== shallowDigest
+        ) {
           return {
             isRepo: true,
             headSha,
             commits: [],
             truncated: false,
-            ...(headSha ? { snapshotToken: headSha } : {}),
+            ...(headSha ? { snapshotToken: headSnapshotToken(headSha) } : {}),
             snapshotStale: true,
           };
         }
@@ -8743,7 +8759,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "rev-parse",
             "--verify",
             "--quiet",
-            `${expectedToken}^{commit}`,
+            `${expectedAnchorSha}^{commit}`,
           ],
           { allowNonZeroExit: true },
         );
@@ -8753,12 +8769,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             headSha,
             commits: [],
             truncated: false,
-            ...(headSha ? { snapshotToken: headSha } : {}),
+            ...(headSha ? { snapshotToken: headSnapshotToken(headSha) } : {}),
             snapshotStale: true,
           };
         }
-        headRevision = expectedToken;
-        snapshotToken = expectedToken;
+        headRevision = expectedAnchorSha;
+        snapshotToken = headSnapshotToken(expectedAnchorSha);
       } else if (!headSha) {
         const uncommitted = yield* readUncommitted;
         return {
@@ -8766,12 +8782,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           headSha: null,
           commits: [],
           truncated: false,
-          snapshotToken: "unborn",
+          snapshotToken: `unborn:${shallowDigest}`,
           ...(uncommitted === undefined ? {} : { uncommitted }),
         };
       } else {
         headRevision = headSha;
-        snapshotToken = headSha;
+        snapshotToken = headSnapshotToken(headSha);
       }
     } else {
       const refsResult = yield* executeGit(
@@ -8791,8 +8807,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const filteredLines = refsResult.stdout
           .split("\n")
           .filter((line) => line.length > 0 && !/^[^ ]+ refs\/remotes\/[^/]+\/HEAD$/.test(line));
-        snapshotToken = yield* sha256Hex(`${headSha ?? "unborn"}\n${filteredLines.join("\n")}`);
-        if (skip > 0 && expectedToken !== undefined && expectedToken !== snapshotToken) {
+        snapshotToken = yield* sha256Hex(
+          `${headSha ?? "unborn"}\n${shallowDigest}\n${filteredLines.join("\n")}`,
+        );
+        if (
+          skip > 0 &&
+          expectedToken !== undefined &&
+          (shallowDigest === "unknown" || expectedToken !== snapshotToken)
+        ) {
           return {
             isRepo: true,
             headSha,

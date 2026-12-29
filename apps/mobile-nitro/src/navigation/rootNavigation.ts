@@ -257,7 +257,8 @@ export function openScheduledTask(environmentId: EnvironmentId, taskId: Schedule
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
 export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
   if (container === null || !container.isReady()) return;
-  pushInTab(tab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
+  const targetTab: keyof TabRoutes = hasTab(tab) ? tab : "SettingsTab";
+  pushInTab(targetTab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
     if (route.name !== name) return false;
     return JSON.stringify(route.params ?? {}) === JSON.stringify(params ?? {});
   });

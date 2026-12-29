@@ -6750,7 +6750,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const headGraph = yield* driver.getReviewCommitGraph({ cwd, scope: "head" });
           assert.isFalse(headGraph.truncated);
           assert.strictEqual(headGraph.headSha, merge);
-          assert.strictEqual(headGraph.snapshotToken, merge);
+          assert.strictEqual(headGraph.snapshotToken, `${merge}:full`);
           assert.strictEqual(headGraph.commits.length, 4);
           assert.deepStrictEqual(
             headGraph.commits.slice(0, 3).map((c) => [c.sha, c.parents]),
@@ -6821,6 +6821,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             anchoredHeadPage.commits.map((c) => c.sha),
             headGraph.commits.slice(1).map((c) => c.sha),
           );
+          const staleShallowHeadPage = yield* driver.getReviewCommitGraph({
+            cwd,
+            scope: "head",
+            skip: 1,
+            expectedSnapshotToken: `${merge}:different-shallow-boundary`,
+          });
+          assert.strictEqual(staleShallowHeadPage.snapshotStale, true);
+          assert.deepStrictEqual(staleShallowHeadPage.commits, []);
           const staleAllPage = yield* driver.getReviewCommitGraph({
             cwd,
             scope: "all",
