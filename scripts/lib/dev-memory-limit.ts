@@ -2,6 +2,7 @@
 
 import * as NodeOS from "node:os";
 
+import { AGENT_SLICE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,35 +24,17 @@ export class DevRunnerMemoryLimitError extends Schema.TaggedError<DevRunnerMemor
   }
 }
 
-export interface ProcessSample {
-  readonly pid: number;
-  readonly ppid: number;
-}
-
 /** `comm` can hold spaces and parentheses, so fields are read after its last `)`. */
 export function parseProcStatParentPid(stat: string): number | undefined {
   const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
   return Number.isInteger(ppid) ? ppid : undefined;
 }
 
+/** Leaves out file-backed pages: the kernel can drop them, and every Electron process repeats them. */
 export function parseProcStatusBytes(status: string): number {
   const kib = (field: string) =>
     Number(new RegExp(`^${field}:\\s+(\\d+) kB`, "m").exec(status)?.[1] ?? 0);
-  return (kib("VmRSS") + kib("VmSwap")) * 1024;
-}
-
-export function processTreePids(rootPid: number, processes: ReadonlyArray<ProcessSample>) {
-  const tree = new Set([rootPid]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const { pid, ppid } of processes) {
-      if (tree.has(ppid) && !tree.has(pid)) {
-        tree.add(pid);
-        grew = true;
-      }
-    }
-  }
-  return tree;
+  return (kib("RssAnon") + kib("RssShmem") + kib("VmSwap")) * 1024;
 }
 
 const readProcessTreeBytes = Effect.fn("DevRunner.readProcessTreeBytes")(function* (
@@ -59,27 +42,35 @@ const readProcessTreeBytes = Effect.fn("DevRunner.readProcessTreeBytes")(functio
 ) {
   const fs = yield* FileSystem.FileSystem;
   // Processes exit between listing and reading, so each read may fail.
-  const read = (path: string) => fs.readFileString(path).pipe(Effect.option);
+  const read = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
   const entries = yield* fs.readDirectory("/proc").pipe(Effect.orElseSucceed(() => []));
-  const pids = entries.filter((entry) => /^\d+$/.test(entry));
-  const processes: ProcessSample[] = [];
-  for (const pid of pids) {
-    const stat = yield* read(`/proc/${pid}/stat`);
-    const ppid = stat._tag === "Some" ? parseProcStatParentPid(stat.value) : undefined;
-    if (ppid !== undefined) processes.push({ pid: Number(pid), ppid });
+  const children = new Map<number, number[]>();
+  for (const pid of entries.filter((entry) => /^\d+$/.test(entry))) {
+    const ppid = parseProcStatParentPid(yield* read(`/proc/${pid}/stat`));
+    if (ppid === undefined) continue;
+    const siblings = children.get(ppid);
+    if (siblings) siblings.push(Number(pid));
+    else children.set(ppid, [Number(pid)]);
   }
+  // An agent can run this dev server, so its own scope still counts.
+  const ownCgroup = (yield* read(`/proc/${rootPid}/cgroup`)).trim();
   let bytes = 0;
-  for (const pid of processTreePids(rootPid, processes)) {
-    const status = yield* read(`/proc/${pid}/status`);
-    if (status._tag === "Some") bytes += parseProcStatusBytes(status.value);
+  const pending = [rootPid];
+  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+    const cgroup = (yield* read(`/proc/${pid}/cgroup`)).trim();
+    // Skips the whole subtree: browsers that agents start move to a scope outside the slice.
+    if (cgroup.includes(`/${AGENT_SLICE}/`) && !cgroup.startsWith(ownCgroup)) continue;
+    bytes += parseProcStatusBytes(yield* read(`/proc/${pid}/status`));
+    pending.push(...(children.get(pid) ?? []));
   }
   return bytes;
 });
 
 /**
  * Samples this process and its descendants every 30 seconds and fails once
- * they hold more than `limitBytes` of RAM plus swap. Linux only; elsewhere it
- * never completes.
+ * they hold more than `limitBytes` of RAM plus swap. Agents the server starts
+ * do not count: their slice has its own limit. Linux only; elsewhere it never
+ * completes.
  */
 export const enforceDevMemoryLimit = Effect.fn("DevRunner.enforceDevMemoryLimit")(function* (
   limitBytes: number,

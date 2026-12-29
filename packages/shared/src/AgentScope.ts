@@ -4,6 +4,9 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 
+/** The systemd slice above every agent and terminal scope. */
+export const AGENT_SLICE = "app-t3code-agents.slice";
+
 export interface AgentProcess {
   readonly agent: string;
   readonly threadId?: string | undefined;
