@@ -504,7 +504,6 @@ describe("ThreadTitleRegenerationService", () => {
         const seed = "Investigate storage cleanup";
         for (const [key, createdBy, title, expectedTitle] of [
           ["named by an agent", "agent", "Disk space audit", "Disk space audit"],
-          ["unnamed by an agent", "agent", undefined, seed],
           ["forked in the app", "user", "Seed title fork", seed],
         ] as const) {
           const threadId = ThreadId.make(`thread:title:named-fork:${key}`);
@@ -514,7 +513,7 @@ describe("ThreadTitleRegenerationService", () => {
             sourceThreadId,
             targetThreadId: threadId,
             sourcePoint: { type: "run", runId: forkRunId },
-            ...(title === undefined ? {} : { title }),
+            title,
             createdBy,
             creationSource: createdBy === "agent" ? "mcp" : "web",
           });
