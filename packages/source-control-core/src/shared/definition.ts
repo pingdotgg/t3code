@@ -333,12 +333,12 @@ export interface SourceControlDefinition {
   /**
    * The repository URL when `url` is a page inside one of this host's repositories, which `known`
    * says the caller is sure of. Off a known host, return `url.href` when the path may already be a
-   * clone URL. `knownRepositoryUrl` is a repository's web address on the same server.
+   * clone URL. `knownRepositoryUrls` are web addresses of repositories the caller knows.
    */
   readonly repositoryUrlFromPage?: (
     url: URL,
     known: boolean,
-    knownRepositoryUrl?: string,
+    knownRepositoryUrls?: ReadonlyArray<string>,
   ) => string | null;
   /**
    * The change request URL a `reference` autolink might name, such as a GitHub `#123` written
@@ -785,12 +785,12 @@ export interface SourceControlDefinitionRegistry {
   /**
    * The repository a page URL copied from a browser is in, such as a branch or file view. `kind` is
    * the host known to serve the URL, for a server whose name does not say, and
-   * `knownRepositoryUrl` the web address of a repository already known on that server.
+   * `knownRepositoryUrls` the web addresses of repositories already known.
    */
   readonly repositoryUrlFromPage: (
     url: string,
     kind?: SourceControlProviderKind,
-    knownRepositoryUrl?: string,
+    knownRepositoryUrls?: ReadonlyArray<string>,
   ) => string | null;
   /**
    * The host a remote is on, from the first definition in recognition order that claims it, or an
@@ -998,7 +998,7 @@ export function makeSourceControlDefinitionRegistry(
       }
       return null;
     },
-    repositoryUrlFromPage: (value, kind, knownRepositoryUrl) => {
+    repositoryUrlFromPage: (value, kind, knownRepositoryUrls) => {
       const url = httpUrl(value);
       if (url === null) return null;
       // A recognized host's paths are its own, so another host's any-host route never rewrites them.
@@ -1006,7 +1006,7 @@ export function makeSourceControlDefinitionRegistry(
       const owner =
         (remote === null ? undefined : remoteOwner(remote)) ??
         (kind === undefined ? undefined : byKind.get(kind));
-      if (owner) return owner.repositoryUrlFromPage?.(url, true, knownRepositoryUrl) ?? null;
+      if (owner) return owner.repositoryUrlFromPage?.(url, true, knownRepositoryUrls) ?? null;
       // Elsewhere a path ending in `.git` is already a clone URL, whatever routes it contains.
       if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
       // On an unrecognized host, only rewrite when every route that matches agrees. A route that

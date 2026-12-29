@@ -222,24 +222,15 @@ function knownProviderKind(
 }
 
 /**
- * The web address of a project's repository on the server `url` is on. Only an address a browser
- * or an HTTP clone uses shows the path a self-hosted server is mounted below.
+ * The addresses a browser or an HTTP clone uses for the projects' repositories. Only those show
+ * the path a self-hosted server is mounted below.
  */
-function knownRepositoryUrl(
-  url: string,
-  projects: KnownSourceControlHosts["projects"],
-): string | undefined {
-  const host = parseUrl(url)?.host;
-  if (!host) return undefined;
-  for (const { repositoryIdentity: identity } of projects) {
-    for (const candidate of [identity?.webUrl, identity?.locator.remoteUrl]) {
-      const repository = candidate ? parseUrl(candidate) : null;
-      if (repository?.host === host && /^https?:$/u.test(repository.protocol)) {
-        return repository.href.replace(/\.git\/?$/u, "");
-      }
-    }
-  }
-  return undefined;
+function knownRepositoryUrls(projects: KnownSourceControlHosts["projects"]): ReadonlyArray<string> {
+  return projects.flatMap(({ repositoryIdentity: identity }) =>
+    [identity?.webUrl, identity?.locator.remoteUrl].flatMap((url) =>
+      url && /^https?:\/\//iu.test(url) ? [url.replace(/\.git\/?$/u, "")] : [],
+    ),
+  );
 }
 
 export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
@@ -253,7 +244,7 @@ export function normalizePastedCloneUrl(input: string, known?: KnownSourceContro
     sourceControlClients.repositoryUrlFromPage(
       trimmed,
       known && knownProviderKind(trimmed, known),
-      known && knownRepositoryUrl(trimmed, known.projects),
+      known && knownRepositoryUrls(known.projects),
     ) ?? trimmed
   );
 }

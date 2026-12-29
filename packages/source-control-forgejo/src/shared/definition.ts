@@ -54,25 +54,32 @@ function isForgejoHost(hostname: string): boolean {
 }
 
 /**
- * The path `url`'s server is mounted below, read from a repository known on that server: empty
- * at the root, null when no repository says or `url` is outside it.
+ * The path `url`'s server is mounted below, as the known repositories on its origin show: the
+ * longest that holds `url`, since a second server may be mounted below the first. Null when none
+ * does.
  */
-function mountPathOf(url: URL, knownRepositoryUrl: string | undefined): string | null {
-  if (ROOT_MOUNTED_HOSTS.has(url.hostname)) return "";
-  let repository: URL;
-  try {
-    repository = new URL(knownRepositoryUrl ?? "");
-  } catch {
-    return null;
+function mountPathOf(url: URL, knownRepositoryUrls: ReadonlyArray<string>): string | null {
+  let longest: string | null = null;
+  for (const known of knownRepositoryUrls) {
+    let repository: URL;
+    try {
+      repository = new URL(known);
+    } catch {
+      continue;
+    }
+    // A scheme-less SSH remote has the origin "null", which no page has.
+    if (repository.origin !== url.origin) continue;
+    const segments = repository.pathname.split("/").filter(Boolean);
+    if (segments.length < 2) continue;
+    const mount = segments
+      .slice(0, -2)
+      .map((segment) => `/${segment}`)
+      .join("");
+    if (url.pathname.startsWith(`${mount}/`) && mount.length >= (longest?.length ?? 0)) {
+      longest = mount;
+    }
   }
-  if (!/^https?:$/u.test(repository.protocol) || repository.host !== url.host) return null;
-  const segments = repository.pathname.split("/").filter(Boolean);
-  if (segments.length < 2) return null;
-  const mount = segments
-    .slice(0, -2)
-    .map((segment) => `/${segment}`)
-    .join("");
-  return url.pathname.startsWith(`${mount}/`) ? mount : null;
+  return longest;
 }
 
 /** Below a known mount path a repository is exactly the next two segments. */
@@ -156,15 +163,19 @@ export const definition = defineSourceControl({
   changeRequestUrlFromReferenceAutolink: () => null,
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
-  repositoryUrlFromPage: (url, known, knownRepositoryUrl) => {
+  repositoryUrlFromPage: (url, known, knownRepositoryUrls = []) => {
     // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const mount = mountPathOf(url, knownRepositoryUrl);
+    const rootMounted = ROOT_MOUNTED_HOSTS.has(url.hostname);
+    const mount = rootMounted ? "" : mountPathOf(url, knownRepositoryUrls);
+    // A known mount path that does not explain the page may be another server's, so the routes
+    // that need none still apply.
     const repositoryUrl =
-      mount === null
-        ? (repositoryUrlFromPagePath(url, known ? MOUNTED_PAGE_PATH : SOURCE_PAGE_PATH) ??
-          (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null))
-        : repositoryUrlBelowMount(url, mount, known);
+      (mount === null ? null : repositoryUrlBelowMount(url, mount, known)) ??
+      (rootMounted
+        ? null
+        : (repositoryUrlFromPagePath(url, known ? MOUNTED_PAGE_PATH : SOURCE_PAGE_PATH) ??
+          (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null)));
     // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },

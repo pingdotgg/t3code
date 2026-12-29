@@ -246,26 +246,23 @@ describe("add project shared logic", () => {
   });
 
   it("reads any Forgejo page once a project shows where the server's repositories start", () => {
-    const known = (repository: {
-      readonly remoteUrl: string;
-      readonly webUrl?: string;
-    }): KnownSourceControlHosts => ({
+    const known = (
+      ...repositories: ReadonlyArray<{ readonly remoteUrl: string; readonly webUrl?: string }>
+    ): KnownSourceControlHosts => ({
       discovery: null,
       settings: null,
-      projects: [
-        {
-          repositoryIdentity: {
-            canonicalKey: "forgejo.example.test/acme/api",
-            locator: {
-              source: "git-remote",
-              remoteName: "origin",
-              remoteUrl: repository.remoteUrl,
-            },
-            ...(repository.webUrl ? { webUrl: repository.webUrl } : {}),
-            provider: SourceControlProviderKind.make("forgejo"),
+      projects: repositories.map((repository) => ({
+        repositoryIdentity: {
+          canonicalKey: "forgejo.example.test/acme/api",
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: repository.remoteUrl,
           },
+          ...(repository.webUrl ? { webUrl: repository.webUrl } : {}),
+          provider: SourceControlProviderKind.make("forgejo"),
         },
-      ],
+      })),
     });
     const ssh = "git@forgejo.example.test:acme/api.git";
     const mounted = known({ remoteUrl: ssh, webUrl: "https://forgejo.example.test/git/acme/api" });
@@ -304,6 +301,28 @@ describe("add project shared logic", () => {
       mounted,
     ]) {
       expect.soft(normalizePastedCloneUrl(page, boundary)).toBe(page);
+    }
+    // A second server mounted below `/git` on a host whose root serves another.
+    const root = { remoteUrl: "https://forgejo.example.test/a/b.git" };
+    const below = { remoteUrl: "https://forgejo.example.test/git/old/api.git" };
+    const widget = "https://forgejo.example.test/git/team/widget";
+    for (const boundary of [
+      known(root, below),
+      known(below, root),
+      // Only the root server is known, which does not explain this page.
+      known(root),
+      // The root server answers on another port.
+      known({ remoteUrl: "http://forgejo.example.test/a/b.git" }),
+    ]) {
+      expect.soft(normalizePastedCloneUrl(`${widget}/src/branch/main/a.md`, boundary)).toBe(widget);
+    }
+    for (const boundary of [known(root, below), known(below, root)]) {
+      expect.soft(normalizePastedCloneUrl(`${widget}/raw/branch/main/a.md`, boundary)).toBe(widget);
+      expect
+        .soft(
+          normalizePastedCloneUrl("https://forgejo.example.test/a/c/commits/branch/main", boundary),
+        )
+        .toBe("https://forgejo.example.test/a/c");
     }
   });
 
