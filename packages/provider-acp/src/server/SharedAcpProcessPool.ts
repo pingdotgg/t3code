@@ -105,6 +105,26 @@ function stableJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
 }
 
+// Treat workspace-matching spawn.cwd === options.cwd as workspace-neutral so threads in different
+// worktrees share one process without pinning worktrees; isolate distinct explicit spawn.cwd values.
+function normalizeDirForComparison(dir: string): string {
+  const trimmed = dir.replace(/[\\/]+$/, "");
+  return trimmed.length > 0 ? trimmed : dir;
+}
+
+function resolveSharedSpawnCwd(
+  spawnCwd: string | undefined,
+  sessionCwd: string,
+): string | undefined {
+  if (
+    spawnCwd === undefined ||
+    normalizeDirForComparison(spawnCwd) === normalizeDirForComparison(sessionCwd)
+  ) {
+    return undefined;
+  }
+  return spawnCwd;
+}
+
 function computePoolKey(
   namespace: string,
   command: string,
@@ -648,10 +668,11 @@ const spawnSharedProcess = Effect.fn("SharedAcpProcessPool.spawnSharedProcess")(
     const stopper = createScopeStopper(agentScope, scopeUnit);
     yield* Scope.addFinalizer(processScope, stopper.stop());
 
+    const sharedSpawnCwd = resolveSharedSpawnCwd(effectiveSpawn.cwd, options.cwd);
     const child = yield* spawner
       .spawn(
         ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
-          ...(effectiveSpawn.cwd !== undefined ? { cwd: effectiveSpawn.cwd } : {}),
+          ...(sharedSpawnCwd !== undefined ? { cwd: sharedSpawnCwd } : {}),
           ...(sanitizedEnv || scopedLaunch.env
             ? { env: { ...sanitizedEnv, ...scopedLaunch.env } }
             : {}),
@@ -1219,7 +1240,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
       options.sharedProcessPoolKey,
       options.spawn.command,
       options.spawn.args,
-      options.spawn.cwd,
+      resolveSharedSpawnCwd(options.spawn.cwd, options.cwd),
       sanitizedEnv,
       extendEnv,
       options,

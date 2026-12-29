@@ -853,6 +853,8 @@ rl.on("line", (line) => {
       const scopeA = yield* Scope.make();
       const scopeB = yield* Scope.make();
       const scopeOtherCwd = yield* Scope.make();
+      const scopeWt1 = yield* Scope.make();
+      const scopeWt2 = yield* Scope.make();
       try {
         const makeOpts = (
           spawnCwd: string,
@@ -867,7 +869,7 @@ rl.on("line", (line) => {
           sharedProcessIdleMs: 50,
         });
 
-        const [rtA, rtB, rtOther] = yield* Effect.all(
+        const [rtA, rtB, rtOther, rtWt1, rtWt2] = yield* Effect.all(
           [
             AcpSessionRuntime.make(makeOpts("/tmp", "/tmp/a")).pipe(
               Effect.provideService(Scope.Scope, scopeA),
@@ -877,6 +879,12 @@ rl.on("line", (line) => {
             ),
             AcpSessionRuntime.make(makeOpts("/", "/tmp/c")).pipe(
               Effect.provideService(Scope.Scope, scopeOtherCwd),
+            ),
+            AcpSessionRuntime.make(makeOpts("/tmp/wt-1", "/tmp/wt-1")).pipe(
+              Effect.provideService(Scope.Scope, scopeWt1),
+            ),
+            AcpSessionRuntime.make(makeOpts("/tmp/wt-2", "/tmp/wt-2")).pipe(
+              Effect.provideService(Scope.Scope, scopeWt2),
             ),
           ],
           { concurrency: "unbounded" },
@@ -926,11 +934,14 @@ rl.on("line", (line) => {
           });
         });
 
-        const [stA, stB, stOther] = yield* Effect.all([rtA.start(), rtB.start(), rtOther.start()], {
-          concurrency: "unbounded",
-        });
+        const [stA, stB, stOther, stWt1, stWt2] = yield* Effect.all(
+          [rtA.start(), rtB.start(), rtOther.start(), rtWt1.start(), rtWt2.start()],
+          { concurrency: "unbounded" },
+        );
 
-        // 1) Same spawn.cwd shares process and runs in spawn.cwd; distinct spawn.cwd gets separate process.
+        // 1) Same explicit spawn.cwd shares process and runs in spawn.cwd; distinct explicit
+        // spawn.cwd gets separate process; workspace-matching spawn.cwd === options.cwd shares
+        // one workspace-neutral process across distinct worktrees.
         assert.equal(
           stA.initializeResult.agentInfo?.version,
           stB.initializeResult.agentInfo?.version,
@@ -941,6 +952,14 @@ rl.on("line", (line) => {
           stOther.initializeResult.agentInfo?.version,
         );
         assert.isTrue(stOther.initializeResult.agentInfo?.version?.endsWith("@/") ?? false);
+        assert.equal(
+          stWt1.initializeResult.agentInfo?.version,
+          stWt2.initializeResult.agentInfo?.version,
+        );
+        assert.notEqual(
+          stWt1.initializeResult.agentInfo?.version,
+          stA.initializeResult.agentInfo?.version,
+        );
 
         // 2) mcp/connect routes strictly to the originating lease and restores original serverId "t3-code".
         yield* rtA.prompt({ prompt: [{ type: "text", text: "TEST_MCP_CONNECT" }] });
@@ -983,6 +1002,8 @@ rl.on("line", (line) => {
         yield* Scope.close(scopeA, Exit.void);
         yield* Scope.close(scopeB, Exit.void);
         yield* Scope.close(scopeOtherCwd, Exit.void);
+        yield* Scope.close(scopeWt1, Exit.void);
+        yield* Scope.close(scopeWt2, Exit.void);
         yield* closeSharedAcpProcesses("pool-proto-fixes");
       }
     }).pipe(Effect.provide(NodeServices.layer)),
