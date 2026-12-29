@@ -231,7 +231,6 @@ const ensureSystemMediaAccess = async (
 };
 
 type OriginPermission = "clipboard-read" | "geolocation";
-type SessionPermission = OriginPermission | MediaDevice;
 
 /** The site permission answers given in one preview Session. */
 interface SessionPermissionConsent {
@@ -240,7 +239,7 @@ interface SessionPermissionConsent {
   resets: number;
 }
 
-const sessionPermissionKey = (permission: SessionPermission, origin: string): string =>
+const sessionPermissionKey = (permission: OriginPermission | MediaDevice, origin: string): string =>
   `${permission} ${origin}`;
 
 export class BrowserSessionPartitionDerivationError extends Schema.TaggedError<BrowserSessionPartitionDerivationError>()(
@@ -738,10 +737,7 @@ ${{ url: truncateForPrompt(url) }}`),
               browserSession.setSpellCheckerLanguages(spellCheckerLanguages);
           }
           // Location, clipboard, camera, and microphone decisions are remembered per origin.
-          const permissionConsent: SessionPermissionConsent = {
-            decisions: new Map(),
-            resets: 0,
-          };
+          const permissionConsent: SessionPermissionConsent = { decisions: new Map(), resets: 0 };
           sessionPermissionsBySession.set(browserSession, permissionConsent);
           const permissionDecisions = permissionConsent.decisions;
           const confirmOriginPermission = (
@@ -762,7 +758,7 @@ ${{ url: truncateForPrompt(url) }}`),
               callback(remembered);
               return;
             }
-            const resetBefore = permissionConsent.resets;
+            const resets = permissionConsent.resets;
             promptPermission(
               requester,
               {
@@ -779,12 +775,9 @@ ${{ url: truncateForPrompt(url) }}`),
                 dismissOnNavigate: true,
               },
               (answer) => {
-                if (permissionConsent.resets !== resetBefore) {
-                  callback(false);
-                  return;
-                }
-                if (answer !== undefined) permissionDecisions.set(key, answer);
-                callback(answer === true);
+                const stale = permissionConsent.resets !== resets;
+                if (!stale && answer !== undefined) permissionDecisions.set(key, answer);
+                callback(!stale && answer === true);
               },
             );
           };
