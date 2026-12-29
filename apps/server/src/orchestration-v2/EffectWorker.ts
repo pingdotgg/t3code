@@ -741,7 +741,11 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            // Until its session detached, the agent could still add files that the deletion's own
+            // cleanup never listed. The purge removes the rows that name them.
+            return projectionStore.getThreadAttachmentIds(effect.threadId).pipe(
+              Effect.flatMap(resourceCleanup.cleanupAttachments),
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

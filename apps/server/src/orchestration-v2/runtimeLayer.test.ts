@@ -1072,6 +1072,46 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect("deleting a thread removes files its agent added before it was disconnected", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const projectId = ProjectId.make("late-file-project");
+      const threadId = ThreadId.make("late-file-thread");
+      yield* projects.create({
+        commandId: CommandId.make("late-file-project"),
+        projectId,
+        title: "Late file",
+        workspaceRoot: "/work/late-file",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("late-file-create"),
+        threadId,
+        projectId,
+        title: "Late file",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("late-file-delete"),
+        threadId,
+      });
+      // The deletion is saved, and the effects that disconnect the agent have yet to run.
+      const late = yield* writeHtmlRenderRun({ threadId, key: "late-file", ordinal: 1 });
+      yield* worker.drain();
+      assert.isFalse(yield* fileSystem.exists(late.pagePath));
+    }),
+  );
+
   it.effect("deleted sources keep the html_render pages any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
