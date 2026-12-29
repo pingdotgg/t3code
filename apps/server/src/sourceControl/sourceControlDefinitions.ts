@@ -18,13 +18,13 @@ const SCRIPT_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/gu;
 const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
-const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
+const SHELL_WRAPPER = /^(\S+) -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
 const SHELL_BINARY = /^(?:.*[/\\])?(?:sh|bash|zsh|dash|ash|ksh|mksh|fish)(?:\.exe)?$/u;
 const ENV_BINARY = /^(?:.*[/\\])?env(?:\.exe)?$/u;
 const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/u;
 const SHELL_VALUE_OPTIONS = new Set(["-o", "+o", "--rcfile", "--init-file"]);
 
-/** True when `prefix` ends with a shell wrapper (`bash --norc -c`, `sh -c >log`, etc.) ready for its script word. */
+/** True when `prefix` ends with a shell wrapper (`bash --norc -c`, `command bash -c >log`, etc.) ready for its script word. */
 function isShellWrapperPrefix(prefix: string): boolean {
   let words: string[] = [];
   let word: string | undefined;
@@ -94,18 +94,54 @@ function isShellWrapperPrefix(prefix: string): boolean {
   flush();
   if (skipRedirectTarget) return false;
   let idx = 0;
-  while (idx < words.length && ENV_ASSIGNMENT.test(words[idx]!)) idx++;
-  if (idx < words.length && ENV_BINARY.test(words[idx]!)) {
-    idx++;
-    while (idx < words.length) {
-      const arg = words[idx]!;
-      if (arg === "-u" || arg === "--unset" || arg === "-C" || arg === "--chdir") {
-        idx += 2;
-      } else if (arg.startsWith("-") || ENV_ASSIGNMENT.test(arg)) {
-        idx++;
-      } else {
-        break;
+  while (idx < words.length) {
+    const w = words[idx]!;
+    if (ENV_ASSIGNMENT.test(w)) {
+      idx++;
+    } else if (ENV_BINARY.test(w)) {
+      idx++;
+      while (idx < words.length) {
+        const arg = words[idx]!;
+        if (arg === "-u" || arg === "--unset" || arg === "-C" || arg === "--chdir") {
+          idx += 2;
+        } else if (arg === "--") {
+          idx++;
+          break;
+        } else if (arg.startsWith("-") || ENV_ASSIGNMENT.test(arg)) {
+          idx++;
+        } else {
+          break;
+        }
       }
+    } else if (w === "command") {
+      idx++;
+      while (idx < words.length) {
+        const arg = words[idx]!;
+        if (arg === "-v" || arg === "-V") return false;
+        if (arg === "--") {
+          idx++;
+          break;
+        }
+        if (arg.startsWith("-")) idx++;
+        else break;
+      }
+    } else if (w === "exec") {
+      idx++;
+      while (idx < words.length) {
+        const arg = words[idx]!;
+        if (arg === "-a") {
+          idx += 2;
+        } else if (arg === "--") {
+          idx++;
+          break;
+        } else if (arg.startsWith("-")) {
+          idx++;
+        } else {
+          break;
+        }
+      }
+    } else {
+      break;
     }
   }
   if (idx >= words.length || !SHELL_BINARY.test(words[idx]!)) return false;
@@ -133,6 +169,7 @@ function isShellWrapperPrefix(prefix: string): boolean {
   }
   return hasCFlag;
 }
+
 // Long options whose next word is option text rather than the change request target (`--id` excluded).
 const COMMON_VALUE_OPTIONS = new Set([
   "--body",
@@ -242,51 +279,201 @@ function readScriptWord(command: string, wordStart: number, targetOffset: number
   return { before, after };
 }
 
+function readHeredocDelimiter(command: string, start: number) {
+  let pos = start;
+  while (pos < command.length && (command[pos] === " " || command[pos] === "\t")) pos++;
+  let delim = "";
+  while (pos < command.length) {
+    const ch = command[pos]!;
+    if (ch === '"' || ch === "'") {
+      const piece = readQuotedPiece(command, pos + 1, ch);
+      delim += piece.text;
+      pos = piece.next;
+    } else if (ch === "\\" && pos + 1 < command.length) {
+      delim += command[pos + 1]!;
+      pos += 2;
+    } else if (/[\s;&|#<>]/u.test(ch)) {
+      break;
+    } else {
+      delim += ch;
+      pos++;
+    }
+  }
+  return { delim, next: pos };
+}
+
+function sliceCommandSubstitution(command: string, start: number): string {
+  let depth = 1;
+  let quote: '"' | "'" | "$'" | null = null;
+  let pos = start;
+  while (pos < command.length) {
+    const ch = command[pos]!;
+    if (quote === null) {
+      if (ch === "\\") {
+        pos += 2;
+        continue;
+      }
+      if (ch === "$" && command[pos + 1] === "'") {
+        quote = "$'";
+        pos += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === "(") {
+        depth++;
+      } else if (ch === ")") {
+        depth--;
+        if (depth === 0) break;
+      }
+    } else if (quote === '"') {
+      if (ch === "\\") {
+        pos += 2;
+        continue;
+      }
+      if (ch === '"') quote = null;
+    } else if (quote === "$'") {
+      if (ch === "\\") {
+        pos += 2;
+        continue;
+      }
+      if (ch === "'") quote = null;
+    } else if (ch === "'") {
+      quote = null;
+    }
+    pos++;
+  }
+  return command.slice(start, pos);
+}
+
+function sliceBacktickSubstitution(
+  command: string,
+  start: number,
+  insideDoubleQuote: boolean,
+): string {
+  let pos = start;
+  while (pos < command.length) {
+    const ch = command[pos]!;
+    if (ch === "\\") {
+      pos += 2;
+      continue;
+    }
+    if (ch === "`") break;
+    pos++;
+  }
+  const raw = command.slice(start, pos);
+  return insideDoubleQuote ? raw.replace(/\\([\\$`"])/gu, "$1") : raw.replace(/\\([\\$`])/gu, "$1");
+}
+
 /**
- * Slices `command` from a matched close command. When the match sits inside an outer quoted word,
- * unwraps it only if preceded by a shell wrapper (such as `cd x && /bin/zsh -lc "..." > log`) and
- * returns `null` for ordinary quoted option arguments (such as `--body "gh pr merge 123"`).
+ * Slices `command` from a matched close command, rejecting matches inside comments, heredoc
+ * bodies, or ordinary quoted arguments, while unwrapping shell wrappers and `$()` / backtick
+ * command substitutions.
  */
 function sliceMatchedCommand(command: string, start: number): string | null {
-  let quote: '"' | "'" | "$'" | null = null;
+  type Frame =
+    | { readonly kind: '"' | "'" | "$'"; readonly wordStart: number; readonly commandStart: number }
+    | { readonly kind: "$("; readonly commandStart: number }
+    | { readonly kind: "`"; readonly insideDoubleQuote: boolean };
+  const stack: Frame[] = [];
+  const pendingHeredocs: Array<{ readonly delim: string; readonly stripTabs: boolean }> = [];
+  let commandStart = 0;
   let outerWordStart = -1;
   for (let i = 0; i < start; i++) {
     const ch = command[i]!;
-    if (quote === null) {
+    const top = stack.at(-1);
+    if (top === undefined || top.kind === "$(") {
       if (ch === "\\") {
         if (outerWordStart === -1) outerWordStart = i;
         i++;
-      } else if (ch === "#" && (i === 0 || /[\s;&|]/u.test(command[i - 1]!))) {
+      } else if (ch === "#" && (i === 0 || /[\s;&|(]/u.test(command[i - 1]!))) {
         outerWordStart = -1;
         const newline = command.indexOf("\n", i + 1);
-        if (newline === -1) break;
-        i = newline;
+        if (newline === -1 || newline >= start) return null;
+        i = newline - 1;
+      } else if (ch === "\n") {
+        outerWordStart = -1;
+        if (pendingHeredocs.length > 0) {
+          let bodyPos = i + 1;
+          while (pendingHeredocs.length > 0 && bodyPos <= command.length) {
+            const hd = pendingHeredocs.shift()!;
+            let closed = false;
+            while (bodyPos < command.length) {
+              const lineEnd = command.indexOf("\n", bodyPos);
+              const endIdx = lineEnd === -1 ? command.length : lineEnd;
+              const rawLine = command.slice(bodyPos, endIdx).replace(/\r$/u, "");
+              const line = hd.stripTabs ? rawLine.replace(/^\t+/u, "") : rawLine;
+              bodyPos = lineEnd === -1 ? command.length : lineEnd + 1;
+              if (line === hd.delim) {
+                closed = true;
+                break;
+              }
+            }
+            if (!closed) bodyPos = command.length;
+          }
+          if (start < bodyPos) return null;
+          i = bodyPos - 1;
+        }
+      } else if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<") {
+        outerWordStart = -1;
+        const stripTabs = command[i + 2] === "-";
+        const { delim, next } = readHeredocDelimiter(command, i + (stripTabs ? 3 : 2));
+        if (delim !== "") pendingHeredocs.push({ delim, stripTabs });
+        i = next - 1;
+      } else if (top?.kind === "$(" && ch === ")") {
+        stack.pop();
+        const enclosing = stack.findLast((frame) => frame.kind === "$(");
+        commandStart = enclosing?.commandStart ?? 0;
+        outerWordStart = -1;
+      } else if (ch === "$" && command[i + 1] === "(") {
+        stack.push({ kind: "$(", commandStart: i + 2 });
+        commandStart = i + 2;
+        outerWordStart = -1;
+        i++;
+      } else if (ch === "`") {
+        stack.push({ kind: "`", insideDoubleQuote: false });
       } else if (/[\s;&|<>]/u.test(ch)) {
         outerWordStart = -1;
       } else if (ch === "$" && command[i + 1] === "'") {
         if (outerWordStart === -1) outerWordStart = i;
-        quote = "$'";
+        stack.push({ kind: "$'", wordStart: outerWordStart, commandStart });
         i++;
       } else if (ch === '"' || ch === "'") {
         if (outerWordStart === -1) outerWordStart = i;
-        quote = ch;
+        stack.push({ kind: ch, wordStart: outerWordStart, commandStart });
       } else if (outerWordStart === -1) {
         outerWordStart = i;
       }
-    } else if (quote === '"') {
+    } else if (top.kind === '"') {
+      if (ch === "\\") {
+        i++;
+      } else if (ch === "$" && command[i + 1] === "(") {
+        stack.push({ kind: "$(", commandStart: i + 2 });
+        commandStart = i + 2;
+        outerWordStart = -1;
+        i++;
+      } else if (ch === "`") {
+        stack.push({ kind: "`", insideDoubleQuote: true });
+      } else if (ch === '"') {
+        stack.pop();
+      }
+    } else if (top.kind === "$'") {
       if (ch === "\\") i++;
-      else if (ch === '"') quote = null;
-    } else if (quote === "$'") {
+      else if (ch === "'") stack.pop();
+    } else if (top.kind === "'") {
+      if (ch === "'") stack.pop();
+    } else if (top.kind === "`") {
       if (ch === "\\") i++;
-      else if (ch === "'") quote = null;
-    } else if (ch === "'") {
-      quote = null;
+      else if (ch === "`") stack.pop();
     }
   }
-  if (quote === null) return command.slice(start);
-  const prefix = outerWordStart > 0 ? command.slice(0, outerWordStart) : "";
+  const top = stack.at(-1);
+  if (top === undefined) return command.slice(start);
+  if (top.kind === "$(") return sliceCommandSubstitution(command, start);
+  if (top.kind === "`") return sliceBacktickSubstitution(command, start, top.insideDoubleQuote);
+  const prefix = command.slice(top.commandStart, top.wordStart);
   if (!isShellWrapperPrefix(prefix)) return null;
-  const { before, after } = readScriptWord(command, outerWordStart, start);
+  const { before, after } = readScriptWord(command, top.wordStart, start);
   const unwrapped = before + after;
   if (unwrapped.length >= command.length) return after;
   return sliceMatchedCommand(unwrapped, before.length);
@@ -297,9 +484,9 @@ function sliceMatchedCommand(command: string, start: number): string | null {
  * bare `gh pr merge` on the checked-out branch or `gh stack merge` does.
  */
 export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" {
-  const [, script] = SHELL_WRAPPER.exec(input) ?? [];
+  const [, shell, script] = SHELL_WRAPPER.exec(input) ?? [];
   const command =
-    script === undefined
+    shell === undefined || script === undefined || !SHELL_BINARY.test(shell)
       ? input
       : Array.from(
           script.matchAll(SCRIPT_PIECE),

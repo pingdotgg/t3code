@@ -75,6 +75,14 @@ it.each([
   ["# don't touch\ngh pr merge 42", [42]],
   [`# don't touch\nbash -c "gh pr merge 42"`, [42]],
   ['echo "gh pr merge 42"', []],
+  ['echo -c "gh pr merge 42"', []],
+  ["# gh pr merge 42", []],
+  ["# gh pr merge 42\ngh pr merge 7", [7]],
+  ['result="$(gh pr merge 42)"', [42]],
+  ['result="`gh pr merge 42`"', [42]],
+  ["cat <<'EOF'\ngh pr merge 42\nEOF", []],
+  ["cat <<'EOF'\ndon't\nEOF\ngh pr merge 7", [7]],
+  [`cd . && command bash -c "gh pr merge 42"`, [42]],
   ['az repos pr update --description "Line 1\nLine 2" --id 19 --status completed', [19]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
