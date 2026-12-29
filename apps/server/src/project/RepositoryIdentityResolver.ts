@@ -257,14 +257,20 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
   },
 );
 
+function remoteWebPort(remote: string): string {
+  return /^https?:\/\//iu.test(remote) ? (URL.parse(remote)?.port ?? "") : "";
+}
+
 function buildRepositoryOrigin(
   originUrl: string | undefined,
   originKeyUrl: string | undefined,
   canonicalKey: string,
+  selectedUrl: string,
 ): RepositoryIdentity["origin"] {
   if (!originUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
-  if (originKey === canonicalKey) return undefined;
+  if (originKey === canonicalKey && remoteWebPort(originUrl) === remoteWebPort(selectedUrl))
+    return undefined;
   const displayName = repositoryPathOf(originKey, originUrl);
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
 }
@@ -283,7 +289,12 @@ function buildRepositoryIdentity(input: {
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
-  const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
+  const origin = buildRepositoryOrigin(
+    input.originUrl,
+    input.originKeyUrl,
+    canonicalKey,
+    input.remoteUrl,
+  );
 
   return {
     canonicalKey,

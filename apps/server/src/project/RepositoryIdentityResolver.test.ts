@@ -419,6 +419,24 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect("preserves a distinct origin web port even when the grouping keys match", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped();
+      const origin = "https://forgejo.example.com:3000/team/app.git";
+      const upstream = "https://forgejo.example.com:3001/team/app.git";
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", origin]);
+      yield* git(cwd, ["remote", "add", "upstream", upstream]);
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(cwd);
+      expect(identity?.locator.remoteUrl).toBe(upstream);
+      expect(identity?.origin?.remoteUrl).toBe(origin);
+      expect(identity?.origin?.canonicalKey).toBe(identity?.canonicalKey);
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
   it.effect("resolves the web address of a fork's SSH origin independently", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
