@@ -378,9 +378,7 @@ describe("GitHubGraphQlAuth", () => {
       yield* TestClock.setTime(NOW);
       const host = "github.com";
       const api = yield* GitHubRest.GitHubRest;
-      const rest = api
-        .rest({ host, operation: "user", path: "user" })
-        .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
+      const rest = api.rest({ host, operation: "user", path: "user" });
       for (const retryAt of [NOW + 60_000, NOW + 180_000]) {
         expect(yield* Effect.flip(readStats(host))).toMatchObject({
           _tag: "GitHubApiRateLimitError",
@@ -407,6 +405,7 @@ describe("GitHubGraphQlAuth", () => {
         { message: "You have exceeded a secondary rate limit." },
         { status: 403, headers: exhausted("graphql") },
       ),
+      json({ login: "octocat" }),
     ];
     const { layer, invalidations } = harness(() => answers.shift()!);
     return Effect.gen(function* () {
@@ -427,6 +426,9 @@ describe("GitHubGraphQlAuth", () => {
         _tag: "SourceControlRateLimitPausedError",
         retryAt: resetAt,
       });
+      // A user action on the other API still goes out during the shared pause.
+      yield* rest.pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
+      expect(answers).toHaveLength(0);
       expect(invalidations()).toBe(1);
     }).pipe(Effect.provide(layer));
   });

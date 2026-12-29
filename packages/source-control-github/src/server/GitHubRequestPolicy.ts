@@ -548,9 +548,8 @@ export const make = Effect.gen(function* () {
                 ...key,
                 lease,
                 retryAt: deadline,
-                ...(answer._tag === "SecondaryRateLimited"
-                  ? { secondaryBackoff: Duration.minutes(1) }
-                  : {}),
+                initialCooldown:
+                  answer._tag === "SecondaryRateLimited" ? Duration.minutes(1) : undefined,
               });
           yield* Effect.annotateCurrentSpan({
             "github.rate_limited": true,
