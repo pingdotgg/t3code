@@ -4286,10 +4286,54 @@
       }
     ]
   ],
-  "6b76175b7c5c7080": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie otwarty"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie otwarty"] }]],
-  "0e697d50e6e5b9ae": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie roboczy"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie roboczy"] }]],
-  "4cbc54dbe086dd0b": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie zamknięty"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie zamknięty"] }]],
-  "72d4dd9bec240b93": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie scalony"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie scalony"] }]],
+  "6b76175b7c5c7080": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie otwarty"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie otwarty"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie otwarty"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie otwarty"]
+      }
+    ]
+  ],
+  "0e697d50e6e5b9ae": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie roboczy"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie roboczy"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie roboczy"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie roboczy"]
+      }
+    ]
+  ],
+  "4cbc54dbe086dd0b": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie zamknięty"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie zamknięty"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie zamknięty"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie zamknięty"]
+      }
+    ]
+  ],
+  "72d4dd9bec240b93": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie scalony"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie scalony"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie scalony"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie scalony"]
+      }
+    ]
+  ],
   "7c626c1b827282e6": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " otwarty"],
   "67f48ea219837606": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " #", ["number"], " - Otwarty"],
   "439345325a9ae520": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " roboczy"],
@@ -7158,8 +7202,8 @@
   "5ff008032f77bf33": "Dołącz",
   "bbdf85f06b8cc315": "Właściciel widzi Twoje imię i zatwierdza każdą wiadomość, zanim dotrze ona do agenta.",
   "dc1543f009a27f50": "Właściciel zatwierdza każdą wiadomość",
-  "adbd941b0bcc0657": ["Pozostało ", ["hours"], " h"],
-  "ef237bd6b17dbad7": ["Pozostało ", ["minutes"], " min"],
+  "adbd941b0bcc0657": [["hours", "plural", { "few": "Pozostały", "many": "Pozostało", "one": "Pozostała", "other": "Pozostało" }], " ", ["hours"], " h"],
+  "ef237bd6b17dbad7": [["minutes", "plural", { "few": "Pozostały", "many": "Pozostało", "one": "Pozostała", "other": "Pozostało" }], " ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Możesz załączyć do wiadomości maksymalnie ", ["count"], " plików."],
   "c82c2e3732669c2f": "Załączone pliki mogą łącznie mieć do 10 MB na wiadomość.",
   "b8fa79bd3694a4d5": "Tego pliku nie można załączyć. Obrazy muszą być w formacie PNG, JPEG, GIF lub WebP.",
@@ -8216,13 +8260,7 @@
   "ee7d53813ea9aa39": "Otwórz komentarz na hoście",
   "bc8ccbc339c3b31e": [["count", "plural", { "few": [["count"], " odpowiedzi"], "many": [["count"], " odpowiedzi"], "one": [["count"], " odpowiedź"], "other": [["count"], " odpowiedzi"] }]],
   "801cd3f59a6edbbd": "Napraw",
-  "0887eae742bd79c9": [
-    [
-      "count",
-      "plural",
-      { "few": ["Pokaż ", ["shown"], " starsze rozmowy (", ["count"], " ukryte)"], "many": ["Pokaż ", ["shown"], " starszych rozmów (", ["count"], " ukrytych)"], "one": ["Pokaż ", ["shown"], " starszą rozmowę (", ["count"], " ukryta)"], "other": ["Pokaż ", ["shown"], " starszych rozmów (", ["count"], " ukrytych)"] }
-    ]
-  ],
+  "0887eae742bd79c9": ["Pokaż ", ["shown"], " ", ["shown", "plural", { "few": "starsze rozmowy", "many": "starszych rozmów", "one": "starszą rozmowę", "other": "starszych rozmów" }], " (", ["count"], " ", ["count", "plural", { "few": "ukryte", "many": "ukrytych", "one": "ukryta", "other": "ukrytych" }], ")"],
   "b834492b2dc4da77": "Odrzucono przegląd",
   "71bd2e95345758b0": "Recenzenci",
   "cc01216ec16e1229": ["Opis ", ["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }]],
@@ -13929,9 +13967,9 @@
   "bfd1e67fefb16ecf": "Może odczytywać i zmieniać pliki",
   "708b84cb718f782b": "Może wpuszczać inne urządzenia",
   "fa905b6d79cee6b4": "zostało <1 min",
-  "0e3706ce246e062c": ["zostało ", ["count"], " min"],
-  "0e6324cdcc5494c6": ["zostało ", ["count"], " godz."],
-  "51d1e328cda18a2f": ["zostało ", ["count"], " dn."],
+  "0e3706ce246e062c": [["count", "plural", { "few": "zostały", "many": "zostało", "one": "została", "other": "zostało" }], " ", ["count"], " min"],
+  "0e6324cdcc5494c6": [["count", "plural", { "few": "zostały", "many": "zostało", "one": "została", "other": "zostało" }], " ", ["count"], " godz."],
+  "51d1e328cda18a2f": [["count", "plural", { "few": "zostały", "many": "zostało", "one": "został", "other": "zostało" }], " ", ["count"], " dn."],
   "fad1f29684c130f6": ["Może nadal mieć dostęp do: ", ["environments"], "."],
   "b5d72a1a7d9e697e": "To może być urządzenie, którego używasz.",
   "ab7d5903575b6096": "Nie możesz unieważnić urządzenia, którego używasz.",
