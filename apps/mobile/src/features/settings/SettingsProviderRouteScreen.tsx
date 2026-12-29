@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
+import { codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import {
   canManageProviderAccount,
   classifyProviderEnvironmentAccess,
@@ -10,7 +11,6 @@ import {
   readCodexSetupMode,
   resolveRemoteOperateAccess,
   selectedProjectIds,
-  withCodexSetupMode,
   withProviderAccentColor,
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -300,6 +300,12 @@ function ProviderDetail(props: {
       : undefined;
   const closeSheet = () => setSheet(null);
   const managedCodex = row.driver === "codex" && readCodexSetupMode(instance.config) === "managed";
+  const cliSwitch = codexCliSwitch({
+    instanceId,
+    instance,
+    provider,
+    policy: environment.serverConfig.managedPolicy,
+  });
 
   const confirmRemoval = () => {
     const { question, consequence } = providerInstanceRemovalPrompt(row, m);
@@ -465,8 +471,11 @@ function ProviderDetail(props: {
           >
             <ListActionRow
               label={gt`Use existing CLI`}
-              disabled={disabled}
-              onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
+              disabled={disabled || cliSwitch?.kind !== "ready"}
+              onPress={() => {
+                if (cliSwitch?.kind !== "ready") return;
+                void saveNow(withProviderEnabled(cliSwitch.next, true));
+              }}
             />
           </ProviderProgramSection>
         ) : description.definition === undefined ? (

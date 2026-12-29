@@ -388,19 +388,6 @@ export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return readProviderConfigText(config, "setupMode") === "managed" ? "managed" : "existing";
 }
 
-export const withCodexSetupMode = (
-  instance: ProviderInstanceConfig,
-  setupMode: "managed" | "existing",
-): ProviderInstanceConfig => ({
-  ...instance,
-  enabled: true,
-  config: {
-    ...(instance.config !== null && typeof instance.config === "object" ? instance.config : {}),
-    enabled: true,
-    setupMode,
-  },
-});
-
 /** Older settings can also keep `enabled: false` inside `config`, which would still turn it off. */
 export function withProviderEnabled(
   instance: ProviderInstanceConfig,

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import {
   canManageProviderAccount,
   classifyProviderEnvironmentAccess,
@@ -9,7 +10,6 @@ import {
   readCodexSetupMode,
   resolveRemoteOperateAccess,
   selectedProjectIds,
-  withCodexSetupMode,
   withProviderAccentColor,
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -261,6 +261,12 @@ function ProviderDetail(props: {
   const openSecret = ({ id }: ProviderSecretSetting) =>
     navigation.push("ProviderSecret", { environmentId, instanceId, settingId: id });
   const managedCodex = row.driver === "codex" && readCodexSetupMode(instance.config) === "managed";
+  const cliSwitch = codexCliSwitch({
+    instanceId,
+    instance,
+    provider,
+    policy: environment.serverConfig.managedPolicy,
+  });
 
   const confirmRemoval = async () => {
     const { question, consequence } = providerInstanceRemovalPrompt(row, m);
@@ -425,8 +431,11 @@ function ProviderDetail(props: {
             <ActionRow
               icon="terminal"
               title={m(msg("Use existing CLI"))}
-              disabled={disabled}
-              onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
+              disabled={disabled || cliSwitch?.kind !== "ready"}
+              onPress={() => {
+                if (cliSwitch?.kind !== "ready") return;
+                void saveNow(withProviderEnabled(cliSwitch.next, true));
+              }}
             />
           </ProviderProgramSection>,
         ]
