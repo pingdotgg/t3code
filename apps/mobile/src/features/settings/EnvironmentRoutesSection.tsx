@@ -37,7 +37,8 @@ export function EnvironmentRoutesSection(props: {
   readonly active: ConnectionRoute | null;
   readonly failure: SupervisorConnectionState["lastFailure"];
   /** The page stands still while a row is dragged. */
-  readonly onDragging: (dragging: boolean) => void;
+  /** The route being dragged, or null once it was dropped. */
+  readonly onDragging: (routeId: string | null) => void;
   readonly onOpen: (routeId: string) => void;
   readonly onAdd: () => void;
 }) {
@@ -68,12 +69,14 @@ export function EnvironmentRoutesSection(props: {
   const [drag, setDrag] = useState<{ readonly place: Place; readonly translation: number } | null>(
     null,
   );
+  // A route found by itself can go away while it is held, and its row can't report the end then.
+  if (drag !== null && !order.includes(drag.place.row.id)) setDrag(null);
   const to = drag === null ? 0 : dropIndex(drag.place, drag.translation, rowHeight);
 
   const drop = (place: Place, translation: number, cancelled: boolean) => {
     if (drag?.place.row.id !== place.row.id) return;
     setDrag(null);
-    props.onDragging(false);
+    props.onDragging(null);
     const target = dropIndex(place, translation, rowHeight);
     if (cancelled || target === place.index) return;
     const next = order.filter((id) => id !== place.row.id);
@@ -119,7 +122,7 @@ export function EnvironmentRoutesSection(props: {
             onStart={(_view, translation) => {
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
               setDrag({ place, translation });
-              props.onDragging(true);
+              props.onDragging(id);
             }}
             onMove={(translation) => setDrag({ place, translation })}
             onEnd={(translation, cancelled) => drop(place, translation, cancelled)}

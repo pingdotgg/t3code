@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   connectionErrorText,
+  connectionRouteId,
+  connectionRoutes,
   type EnvironmentPresentation,
   hostFreezeNotice,
 } from "@t3tools/client-runtime/connection";
@@ -101,7 +103,10 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
   const renaming = useAtomValue(renamingAtom(environmentId)) && access.canRename;
   const saving = useAtomValue(savingNameAtom(environmentId));
   const pageRef = useRef<ViewInstance>(null);
-  const [dragging, setDragging] = useState(false);
+  const [draggedRoute, setDraggedRoute] = useState<string | null>(null);
+  const dragging = connectionRoutes(entry).some(
+    ({ target }) => connectionRouteId(target) === draggedRoute,
+  );
   const saveName = async () => {
     const draft = environmentDraftAtom(environmentId, "name");
     const name = appAtomRegistry.get(draft);
@@ -315,7 +320,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
           presentation={presentation}
           active={access.route}
           failure={state.lastFailure}
-          onDragging={setDragging}
+          onDragging={setDraggedRoute}
           onOpen={(routeId) =>
             navigation.navigate("SettingsEnvironmentRoute", { environmentId, routeId })
           }
