@@ -790,15 +790,36 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape in the empty composer dismisses usage limits before stopping the turn", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        usageLimits: {
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
+        },
+      },
+    ],
+  });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/usage-limits");
+  await userEvent.keyboard("{Enter}");
+  const dismissUsage = page.getByRole("button", { name: "Dismiss usage limits" });
+  await expect.element(dismissUsage).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dismissUsage).not.toBeInTheDocument();
+  expect(
+    dispatchedCommands().some(({ type }) => /^(thread\.stop|run\.interrupt)$/.test(type)),
+  ).toBe(false);
+
   await userEvent.keyboard("{Escape}");
 
   await vi.waitFor(() =>
@@ -1802,10 +1823,21 @@ vi.mock(import("~/components/ChatView.logic"), async (original) => {
 it("a tool call's start and finish reach the timeline without rendering the chat screen", async () => {
   const history = threadWithHistory("tools", 1);
   const run = { ...history.runs[0]!, status: "running" as const, completedAt: null };
-  const thread = { ...history, runs: [run] };
+  const thread = {
+    ...history,
+    runs: [run],
+    pendingBackgroundTasks: [
+      {
+        kind: "monitor" as const,
+        taskId: "pull-request-watch:github.com/example/repo#1",
+        description: "Watching pull request #1",
+      },
+    ],
+  };
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  await expect.element(page.getByText(/Watching pull request #1/)).toBeVisible();
   const command = (id: string, ordinal: number, status: "running" | "completed") =>
     pushThreadEvent({
       id: EventId.make(`event-${id}-${status}`),
@@ -1985,4 +2017,6 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   }
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
+  // regression: #67468
+  await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });

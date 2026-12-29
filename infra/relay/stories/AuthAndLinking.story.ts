@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { RelayEnvironmentLinkProofPayload } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
+import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { eq, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -10,6 +12,7 @@ import * as Schema from "effect/Schema";
 
 import * as DpopProofs from "../src/auth/DpopProofs.ts";
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
+import * as EnvironmentLinks from "../src/environments/EnvironmentLinks.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
@@ -168,6 +171,92 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
             expect(Option.isNone(auth)).toBe(true);
           }),
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "a removal ends the link the user saw, and only an explicit link brings it back",
+    () => {
+      const owner = Story.User.ref("user_removal");
+      const box = Story.Host.ref("env-removal");
+      let seen = "";
+      const seeLink = [
+        Story.User.listEnvironments(owner),
+        Story.response("the user sees the link", (res) => {
+          seen = (
+            res.body as { readonly environments: ReadonlyArray<{ readonly linkedAt: string }> }
+          ).environments[0]!.linkedAt;
+        }),
+      ];
+      const listed = (count: number) => [
+        Story.User.listEnvironments(owner),
+        Story.response(`the account lists ${count}`, (res) => {
+          expect(
+            (res.body as { readonly environments: ReadonlyArray<unknown> }).environments,
+          ).toHaveLength(count);
+        }),
+      ];
+      const renew = [
+        Story.User.startLink(owner),
+        Story.ok(),
+        Story.User.completeLink(owner, box, { renewOnly: true }),
+      ];
+      return story(
+        Story.User.link(owner, box),
+        ...seeLink,
+        // A restart renews the link, so what the user saw still names it.
+        Story.advance("1 minute"),
+        ...renew,
+        Story.ok(),
+        // An online host holds its tunnel open, which must not fail the removal.
+        Story.Cloudflare.setConnections(box, 1),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: true }),
+        Story.expect("no tunnel left", ({ ctx }) => {
+          expect([...ctx.cloudflare.tunnels.values()].filter((t) => t.deletedAt === null)).toEqual(
+            [],
+          );
+        }),
+
+        ...renew,
+        Story.status(400, { reason: "link_removed" }),
+        ...listed(0),
+
+        // Linked again while another device still shows the old link.
+        Story.User.link(owner, box),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: false }),
+        ...listed(1),
+        // A restart that read the old link before it was removed saves nothing over the new one.
+        Story.do("a late renewal of the old link is refused", ({ ctx, lastLinkProof }) =>
+          ctx
+            .run(
+              Effect.gen(function* () {
+                const links = yield* EnvironmentLinks.EnvironmentLinks;
+                const claims: unknown = yield* decodeRelayJwt(lastLinkProof!);
+                const proof = claims as RelayEnvironmentLinkProofPayload;
+                const saved = yield* links.upsert({
+                  userId: owner.userId,
+                  request: {
+                    proof: lastLinkProof!,
+                    notificationsEnabled: true,
+                    liveActivitiesEnabled: true,
+                    managedTunnelsEnabled: false,
+                  },
+                  proof,
+                  endpoint: proof.endpoint,
+                  renews: seen,
+                });
+                expect(saved).toBe(false);
+              }),
+            )
+            .pipe(Effect.orDie),
+        ),
+        // An older client names no link.
+        Story.User.unlink(owner, box),
+        Story.ok({ ok: true }),
+        ...listed(0),
       );
     },
   );
