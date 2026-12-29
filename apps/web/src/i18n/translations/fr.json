@@ -7779,7 +7779,7 @@
   "e9b143ff56fcc911": [["failed"], " en échec"],
   "65188586054eb059": [["failed"], " sur ", ["total"], " en échec"],
   "6ec90227c1607200": "Tous les checks sont passés",
-  "60da053abc3c4c8d": [["passed"], " sur ", ["total"], " réussis"],
+  "60da053abc3c4c8d": [["passed"], " sur ", ["total"], " ", ["passed", "plural", { "=1": "réussi", "other": "réussis" }]],
   "e8e00a75a64613fd": ["a ouvert cette ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
   "3979ff2f2d666a00": "Vérifiez que la branche existe toujours et qu’elle n’est pas utilisée ailleurs, puis réessayez.",
   "458fa3d4db5c5285": ["Limite de débit de ", ["providerName"], " atteinte"],
