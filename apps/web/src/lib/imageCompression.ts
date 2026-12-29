@@ -37,6 +37,8 @@ const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
+/** A dataless file (for example one iCloud has not downloaded) can leave a read pending forever. */
+export const IMAGE_PREPARATION_TIMEOUT_MS = 30_000;
 
 export interface CompressedStashImage {
   imageSize?: ImageSize;
@@ -255,8 +257,15 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
   const worker = startImageWorker();
   if (!worker) return null;
   const id = nextImageWorkerId++;
-  const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
-    pendingImageWorkerTasks.set(id, resolve);
+  const response = await new Promise<ImageWorkerResponse | null>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingImageWorkerTasks.delete(id);
+      reject(new Error("The image worker timed out."));
+    }, IMAGE_PREPARATION_TIMEOUT_MS);
+    pendingImageWorkerTasks.set(id, (response) => {
+      clearTimeout(timer);
+      resolve(response);
+    });
     worker.postMessage({ id, task }, transfer);
   });
   return response && "value" in response
@@ -592,14 +601,30 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
+  let preparation!: {
+    resize: boolean;
+    image: Promise<CompressImageFileResult>;
+    thumbnail: Promise<string | null>;
+  };
+  let expired = false;
   const image = heicPreparationQueue
-    .then(() => convertHeicImage(file, resolveThumbnail, resize))
+    .then(() =>
+      withPreparationTimeout(
+        convertHeicImage(file, resolveThumbnail, resize, () => expired),
+        () => {
+          // A stalled conversion must not hold the queue or its cached entry for a retry.
+          expired = true;
+          if (heicPreparations.get(file) === preparation) heicPreparations.delete(file);
+          return { ok: false, reason: "unreadable" } as const;
+        },
+      ),
+    )
     .finally(() => resolveThumbnail(null));
   heicPreparationQueue = image.then(
     () => undefined,
     () => undefined,
   );
-  const preparation = { resize, image, thumbnail };
+  preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;
 }
@@ -619,6 +644,7 @@ async function convertHeicImage(
   file: File,
   onThumbnail: (src: string | null) => void,
   resize = true,
+  isExpired: () => boolean = () => false,
 ): Promise<CompressImageFileResult> {
   if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
@@ -627,11 +653,12 @@ async function convertHeicImage(
   let bitmap: ImageBitmap | undefined;
   try {
     const metadata = await readHeicMetadata(file);
-    if (!metadata.ok) return metadata;
+    if (!metadata.ok || isExpired()) return { ok: false, reason: "unreadable" };
     bitmap =
       typeof createImageBitmap === "function"
         ? await createImageBitmap(file).catch(() => undefined)
         : undefined;
+    if (isExpired()) return { ok: false, reason: "unreadable" };
     const decodedNatively = bitmap !== undefined;
     if (!bitmap) {
       const { heicTo } = await loadHeicDecoder();
@@ -649,6 +676,7 @@ async function convertHeicImage(
       if (!bitmap) return { ok: false, reason: "unreadable" };
     }
     const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
+    if (isExpired()) return { ok: false, reason: "unreadable" };
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!surface) return { ok: false, reason: "unreadable" };
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
@@ -673,20 +701,52 @@ async function convertHeicImage(
   }
 }
 
-export async function prepareImageForAttachment(
+/** Bounds a read that a dataless file can leave pending forever. */
+async function withPreparationTimeout<T>(work: Promise<T>, onTimeout: () => T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(onTimeout()), IMAGE_PREPARATION_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function prepareImageFileForAttachment(
   file: File,
   maxBytes: number,
   options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
-  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
+  if (!isHeicImageFile(file)) {
+    return withPreparationTimeout(compressImageToByteLimit(file, maxBytes, { resize }), () => ({
+      ok: false,
+      reason: "unreadable",
+    }));
+  }
+  // The HEIC queue bounds each conversion itself, so waiting behind another file is not counted.
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
-  const result = await compressImageToByteLimit(prepared.file, maxBytes, {
-    preferredMimeType: "image/jpeg",
-    sourceSizeBytes: file.size,
-    resize,
-  });
+  const result = await withPreparationTimeout(
+    compressImageToByteLimit(prepared.file, maxBytes, {
+      preferredMimeType: "image/jpeg",
+      sourceSizeBytes: file.size,
+      resize,
+    }),
+    () => ({ ok: false, reason: "unreadable" }) as const,
+  );
 
   return result.ok ? { ...result, recompressed: true } : result;
+}
+
+export async function prepareImageForAttachment(
+  file: File,
+  maxBytes: number,
+  options?: { resize?: boolean },
+): Promise<CompressImageFileResult> {
+  return prepareImageFileForAttachment(file, maxBytes, options);
 }

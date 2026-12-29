@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   compressImageForStash,
   compressImageToByteLimit,
+  IMAGE_PREPARATION_TIMEOUT_MS,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   MAX_STASH_IMAGE_DATA_URL_CHARS,
   prepareImageForAttachment,
@@ -545,5 +546,108 @@ describe("readImageColorSpace", () => {
     ],
   ] as const)("resolves PNG %s as %s", async (_, expected, chunks) => {
     await expect(readImageColorSpace(pngFrom(...chunks))).resolves.toBe(expected);
+  });
+});
+
+describe("attachment preparation timeout", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("lets a readable HEIC convert after an earlier stalled HEIC times out", async () => {
+    vi.useFakeTimers();
+    const { close } = stubCanvasPipeline(() => 4);
+    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
+    mocks.heicTo.mockResolvedValue({ width: 4000, height: 3000, close });
+
+    const stalled = makeHeicFile({ name: "stalled.heic" });
+    Object.defineProperty(stalled, "slice", {
+      value: () => ({ arrayBuffer: () => new Promise(() => {}) }),
+    });
+    const readable = makeHeicFile({ name: "readable.heic" });
+
+    const first = prepareImageForAttachment(stalled, 1024);
+    const second = prepareImageForAttachment(readable, 1024);
+    await vi.advanceTimersByTimeAsync(IMAGE_PREPARATION_TIMEOUT_MS);
+
+    await expect(first).resolves.toEqual({ ok: false, reason: "unreadable" });
+    await vi.advanceTimersByTimeAsync(0);
+    const result = await second;
+    expect(result.ok && result.file.name).toBe("readable.jpg");
+  });
+
+  it("does not evict a newer cached HEIC preparation when an older one times out", async () => {
+    vi.useFakeTimers();
+    let sliceCalls = 0;
+    const file = makeHeicFile({ name: "shared.heic" });
+    Object.defineProperty(file, "slice", {
+      value: () => {
+        sliceCalls += 1;
+        return { arrayBuffer: () => new Promise(() => {}) };
+      },
+    });
+
+    const first = prepareImageForAttachment(file, 1024);
+    const second = prepareImageForAttachment(file, 1024, { resize: false });
+    await vi.advanceTimersByTimeAsync(IMAGE_PREPARATION_TIMEOUT_MS);
+    await expect(first).resolves.toEqual({ ok: false, reason: "unreadable" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sliceCalls).toBe(2);
+
+    const retry = prepareImageForAttachment(file, 1024, { resize: false });
+    await vi.advanceTimersByTimeAsync(IMAGE_PREPARATION_TIMEOUT_MS);
+    await expect(second).resolves.toEqual({ ok: false, reason: "unreadable" });
+    await expect(retry).resolves.toEqual({ ok: false, reason: "unreadable" });
+    expect(sliceCalls).toBe(2);
+  });
+
+  it("does not decode a HEIC whose conversion expired while its read was pending", async () => {
+    vi.useFakeTimers();
+    const readable = makeHeicFile({ name: "source.heic" });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stalled = makeHeicFile({ name: "late.heic" });
+    Object.defineProperty(stalled, "slice", {
+      value: (start: number, end: number) => ({
+        arrayBuffer: async () => {
+          await gate;
+          return readable.slice(start, end).arrayBuffer();
+        },
+      }),
+    });
+
+    mocks.heicTo.mockClear();
+    const pending = prepareImageForAttachment(stalled, 1024);
+    await vi.advanceTimersByTimeAsync(IMAGE_PREPARATION_TIMEOUT_MS);
+    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
+
+    release();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(mocks.heicTo).not.toHaveBeenCalled();
+  });
+
+  it("reports an unreadable image when the worker never answers a pending read", async () => {
+    vi.useFakeTimers();
+    // A dataless file leaves the worker's read pending forever, so no response is ever posted.
+    vi.stubGlobal(
+      "Worker",
+      class {
+        addEventListener() {}
+        postMessage() {}
+        terminate() {}
+      },
+    );
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 10, height: 10, close() {} })),
+    );
+    vi.stubGlobal("OffscreenCanvas", vi.fn());
+
+    const pending = prepareImageForAttachment(makeFile(64, "image/jpeg"), 10 * 1024 * 1024);
+    await vi.advanceTimersByTimeAsync(IMAGE_PREPARATION_TIMEOUT_MS);
+
+    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
   });
 });
