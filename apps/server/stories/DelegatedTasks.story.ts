@@ -198,6 +198,29 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect("[#68790] a user's queued message can be moved ahead of a queued task result", () => {
+    const parent = Thread.ref("reorder-parent");
+    const child = Thread.ref("reorder-child");
+    return story(
+      Story.runningTurn(parent, "spawn a worker"),
+      Story.when(Thread.delegate(parent, "worker job", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /worker job/),
+      Story.emit(Provider.assistantMessage(child, "WORKER_RESULT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.when(Thread.queue(parent, "human instructions")),
+      Story.runs(parent, ["running", "queued", "queued"]),
+
+      Story.when(Thread.reorderQueued(parent, 1, 0)),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, "human instructions"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /WORKER_RESULT/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect.each(["before", "after"] as const)(
     "wakes the parent for a result that arrives %s a failed steer's result is read",
     (arrives) => {
