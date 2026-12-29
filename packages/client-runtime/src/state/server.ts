@@ -2210,6 +2210,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:signal-process",
       tag: WS_METHODS.serverSignalProcess,
     }),
+    memoryStopRun: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:memory-stop-run",
+      tag: WS_METHODS.serverMemoryStopRun,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}:${input.runId}`,
+      },
+    }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",
       tag: WS_METHODS.scheduledTasksUpsert,

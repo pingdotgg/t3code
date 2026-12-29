@@ -294,6 +294,10 @@ const DEFAULT_SNAP_SHOT_SHORTCUT: SnapShotShortcut = {
   kind: "both-shift-keys",
 };
 
+/** `warn` messages the agent responsible; `limit` also stops its heaviest run in an emergency. */
+export const MemoryMonitorMode = Schema.Literals(["off", "warn", "limit"]);
+export type MemoryMonitorMode = typeof MemoryMonitorMode.Type;
+
 export const NotificationMode = Schema.Literals([
   "off",
   "notifications",
@@ -1738,6 +1742,8 @@ export const ServerSettings = Schema.Struct({
   heavyRunQueueEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Persistent Tandem task ledger, completion pings, and long-answer reader card. */
   tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** What The Hub does when an agent's processes use too much memory. */
+  memoryMonitorMode: MemoryMonitorMode.pipe(Schema.withDecodingDefault(Effect.succeed("off"))),
   /** Offers the `tandem_*` screen, window and tab tools (docs/internals/23_tandem-core-tools.md). */
   tandemExtendedToolsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Named desktop routines and screen captures to files, as agent tools. */
@@ -2642,6 +2648,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlStreamFps: Schema.optionalKey(Schema.Literals([0, 1, 2])),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemTaskLedgerEnabled: Schema.optionalKey(Schema.Boolean),
+  memoryMonitorMode: Schema.optionalKey(MemoryMonitorMode),
   tandemExtendedToolsEnabled: Schema.optionalKey(Schema.Boolean),
   tandemRoutinesEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),

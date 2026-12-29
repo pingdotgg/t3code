@@ -15,6 +15,46 @@ export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
 export const HostPressureLevel = Schema.Literals(["none", "elevated", "severe"]);
 export type HostPressureLevel = typeof HostPressureLevel.Type;
 
+/**
+ * What a run of processes an agent started is for. `helper` is what the agent starts for itself,
+ * such as an MCP server; The Hub never stops one on its own.
+ */
+export const MemoryRunKind = Schema.Literals([
+  "test",
+  "build",
+  "dev-server",
+  "command",
+  "helper",
+  "agent",
+]);
+export type MemoryRunKind = typeof MemoryRunKind.Type;
+
+/** One command an agent started, with every process under it. */
+export const MemoryRun = Schema.Struct({
+  /** Opaque; names this run until it ends. */
+  runId: TrimmedNonEmptyString,
+  kind: MemoryRunKind,
+  /** The program and its subcommand, such as `vitest run`; never its other arguments. */
+  label: TrimmedNonEmptyString,
+  memoryBytes: NonNegativeInt,
+  /** Null until it has been watched long enough to tell. Negative while it shrinks. */
+  growthBytesPerMinute: Schema.NullOr(Schema.Int),
+  startedAt: NonNegativeInt,
+});
+export type MemoryRun = typeof MemoryRun.Type;
+
+/** Why a thread shows the caution symbol. */
+export const HostPressureAgentMemory = Schema.Struct({
+  /** When the thread started standing out, in server epoch milliseconds. */
+  since: NonNegativeInt,
+  growthBytesPerMinute: Schema.NullOr(Schema.Int),
+  /** Its largest runs, largest first. */
+  runs: Schema.Array(MemoryRun),
+  /** The last thing The Hub did about it, in a sentence. */
+  lastAction: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type HostPressureAgentMemory = typeof HostPressureAgentMemory.Type;
+
 export const HostPressureAgent = Schema.Struct({
   /** Null for a process several threads share, such as a Codex app-server. */
   threadId: Schema.NullOr(ThreadId),
@@ -23,6 +63,10 @@ export const HostPressureAgent = Schema.Struct({
   memoryBytes: NonNegativeInt,
   /** CPU cores in use, coarsely rounded; null until two samples exist. */
   cpuCores: Schema.NullOr(Schema.Number),
+  /** Absent from older servers, and for an agent the memory monitor cannot see into. */
+  memory: Schema.optionalKey(HostPressureAgentMemory),
+  /** The memory monitor warned this thread, which can come before the machine is under pressure. */
+  memoryWarned: Schema.optionalKey(Schema.Boolean),
 });
 export type HostPressureAgent = typeof HostPressureAgent.Type;
 
@@ -106,19 +150,33 @@ export function hostPressureWarningKinds(pressure: HostPressure): ReadonlyArray<
   return pressure.macOSMemory && pressure.memory === "elevated" ? ["memory", ...severe] : severe;
 }
 
-/** The thread's agent when it is among the heaviest during a warning. */
+/** The thread's agent when it is among the heaviest during a warning, or was itself warned. */
 export function hostPressureCulprit(
   pressure: HostPressure | undefined,
   threadId: ThreadId,
 ): HostPressureAgent | null {
-  if (
-    pressure === undefined ||
-    (!pressure.macOSMemory && pressure.memory !== "severe" && pressure.cpu !== "severe")
-  ) {
-    return null;
-  }
-  return pressure.heaviestAgents.find((agent) => agent.threadId === threadId) ?? null;
+  const agent = pressure?.heaviestAgents.find((agent) => agent.threadId === threadId);
+  if (pressure === undefined || agent === undefined) return null;
+  return agent.memoryWarned === true ||
+    pressure.macOSMemory ||
+    pressure.memory === "severe" ||
+    pressure.cpu === "severe"
+    ? agent
+    : null;
 }
+
+export const MemoryStopRunInput = Schema.Struct({
+  threadId: ThreadId,
+  runId: TrimmedNonEmptyString,
+});
+export type MemoryStopRunInput = typeof MemoryStopRunInput.Type;
+
+export const MemoryStopRunResult = Schema.Struct({
+  stopped: Schema.Boolean,
+  /** What happened, or why nothing did and what to do next. */
+  message: TrimmedNonEmptyString,
+});
+export type MemoryStopRunResult = typeof MemoryStopRunResult.Type;
 
 export const HostDiskSnapshot = Schema.Struct({
   /** Mount point or drive root, such as `/`, `/work`, `/Volumes/External`, or `C:\`. */

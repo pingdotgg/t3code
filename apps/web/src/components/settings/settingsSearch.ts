@@ -1337,6 +1337,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("caffeinate sleep prevent stay awake power laptop lid inhibit")],
   },
   {
+    id: "memory-monitor",
+    title: msg("Memory monitor"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("ram out of memory oom warn limit stop agents test build dev server")],
+  },
+  {
     id: "heavy-run-queue",
     title: msg("Queue heavy runs"),
     to: "/settings/maintenance",
@@ -2270,6 +2277,7 @@ const SETTINGS_SUBSECTIONS = {
     rows: [
       "background-activity",
       "keep-awake-while-agents-work",
+      "memory-monitor",
       "heavy-run-queue",
       "git-fetch-interval",
     ],
