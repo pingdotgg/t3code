@@ -206,7 +206,20 @@ export function resolveAddressBarInput(
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
-        return normalizePreviewUrl(trimmed);
+        const url = normalizePreviewUrl(trimmed);
+        // URL parsing accepts parentheses in a host, but no site has such a name: it is code
+        // ("Promise.all()"). The parsed hostname decides, so an encoded "localhost%2e" still counts
+        // as loopback, which previews reach without DNS. Text before "@" may be a password.
+        const { hostname } = new URL(url);
+        if (
+          protocolRelative ||
+          hasPort ||
+          authority.includes("@") ||
+          !/[()]/.test(hostname) ||
+          isLoopbackHostname(hostname)
+        ) {
+          return url;
+        }
       } catch {}
     }
   }

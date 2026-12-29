@@ -106,6 +106,20 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
 
+  it("opens hosts with parentheses that are loopback, credentialed, ported or protocol-relative", () => {
+    expect(resolveAddressBarInput("example.com/docs(v2)")).toBe("https://example.com/docs(v2)");
+    expect(resolveAddressBarInput("foo(bar).localhost%2e:3000/reset?token=EXAMPLE")).toBe(
+      "http://foo(bar).localhost.:3000/reset?token=EXAMPLE",
+    );
+    expect(resolveAddressBarInput("1:secret@foo(bar).example.com")).toBe(
+      "https://1:secret@foo(bar).example.com/",
+    );
+    expect(resolveAddressBarInput("//foo(bar).example.com")).toBe("https://foo(bar).example.com/");
+    expect(resolveAddressBarInput("foo(bar).example.com:8080/reset?token=EXAMPLE")).toBe(
+      "https://foo(bar).example.com:8080/reset?token=EXAMPLE",
+    );
+  });
+
   it.each(["alice@example.com", "first.last+tag@mail.example.co.uk", "alice@127.1.example.com"])(
     "searches for a bare email address: %s",
     (input) => {
@@ -144,6 +158,10 @@ describe("resolveAddressBarInput", () => {
       "https://duckduckgo.com/?q=what%20is%2010%3A30",
     );
     expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
+    expect(resolveAddressBarInput("Promise.all()")).toBe("https://duckduckgo.com/?q=Promise.all()");
+    expect(resolveAddressBarInput('axios.get("/users")')).toBe(
+      "https://duckduckgo.com/?q=axios.get(%22%2Fusers%22)",
+    );
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
       expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
     );
