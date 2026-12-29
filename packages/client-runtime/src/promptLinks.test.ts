@@ -293,6 +293,31 @@ describe("findPromptLinkProjects", () => {
     }
   });
 
+  it("opens a mounted Forgejo link in an SSH checkout whose server path is unknown", () => {
+    const ssh = (host: string, webUrl?: string) => ({
+      repositoryIdentity: {
+        ...identity(`${host}/team/app`),
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: `git@${host}:team/app.git`,
+        },
+        ...(webUrl ? { webUrl } : {}),
+      },
+    });
+    const link = (host: string, path: string) => ({ host, path, url: `https://${host}/${path}` });
+    const forgejo = link("forgejo.example.com", "git/team/app");
+    const unknown = ssh(forgejo.host);
+    const known = ssh(forgejo.host, forgejo.url);
+    const elsewhere = ssh(forgejo.host, `https://${forgejo.host}/other/team/app`);
+    const https = { repositoryIdentity: identity("forgejo.example.com/team/app") };
+    expect(findPromptLinkProjects([elsewhere, https, unknown], forgejo)).toEqual([unknown]);
+    expect(findPromptLinkProjects([unknown, known], forgejo)).toEqual([known]);
+
+    const gitlab = link("gitlab.com", "group/team/app");
+    expect(findPromptLinkProjects([ssh(gitlab.host)], gitlab)).toEqual([]);
+  });
+
   it("matches a Bitbucket checkout cloned over its SSH host", () => {
     const projects = [
       { id: "ssh", repositoryIdentity: identity("altssh.bitbucket.org/acme/web") },

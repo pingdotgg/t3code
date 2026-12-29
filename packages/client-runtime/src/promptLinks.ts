@@ -21,6 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -209,7 +210,7 @@ export function findPromptLinkProjects<
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   const webHost = parseUrl(repository.url)?.host;
   const webPath = canonicalRepositoryPath(repository.path);
-  return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
+  const exact = projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
     if (archivedAt != null || identity == null) return false;
     if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return true;
     const mounted = mountedRepositoryOf(identity);
@@ -218,6 +219,21 @@ export function findPromptLinkProjects<
       mounted.host === webHost &&
       canonicalRepositoryPath(mounted.path) === webPath
     );
+  });
+  // Only a Forgejo login on the checkout's machine tells its server path, so without one an SSH
+  // checkout matches below any path. A longer GitLab path is another project, in a subgroup.
+  if (
+    exact.length > 0 ||
+    sourceControlClients.recognizeRemote(repository.url)?.kind !== "forgejo"
+  ) {
+    return exact;
+  }
+  return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
+    if (archivedAt != null || identity == null || identity.webUrl !== undefined) return false;
+    const remoteUrl = (identity.origin ?? identity.locator).remoteUrl;
+    if (remoteUrl === undefined || !isSshRemoteUrl(remoteUrl)) return false;
+    const [host, ...path] = repositoryGroupingKeyOf(identity).split("/");
+    return host === repository.host && `/${webPath}`.endsWith(`/${path.join("/")}`);
   });
 }
 
