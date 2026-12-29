@@ -172,7 +172,12 @@ internal class LiveVoiceRecorder(
   suspend fun transcribe(uri: String, run: suspend (LivePcmCapture) -> String): String {
     check(this.uri == uri && !inferenceStarted) { "The voice recording is no longer available." }
     inferenceStarted = true
-    return run(requireNotNull(capture))
+    val recording = requireNotNull(capture)
+    return try {
+      run(recording)
+    } finally {
+      recording.cancel()
+    }
   }
 
   override fun sharedObjectDidRelease() {

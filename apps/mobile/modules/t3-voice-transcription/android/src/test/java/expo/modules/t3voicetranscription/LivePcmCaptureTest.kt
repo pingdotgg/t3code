@@ -269,6 +269,7 @@ class LivePcmCaptureTest {
       }
       assertEquals(recognizerError, result.exceptionOrNull())
       assertEquals(emptyList<Throwable?>(), callbacks)
+      capture.stop()
     } finally {
       capture.cancel()
       file.delete()

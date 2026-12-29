@@ -87,11 +87,7 @@ class T3VoiceTranscriptionModule : Module() {
         val context = requireNotNull(appContext.reactContext)
         val locale = Locale.forLanguageTag(language)
         recorder.transcribe(uri) { capture ->
-          try {
-            transcribeWithBasicFallback(context, locale, mode) { it.transcribeLive(capture) }
-          } finally {
-            capture.cancel()
-          }
+          transcribeWithBasicFallback(context, locale, mode) { it.transcribeLive(capture) }
         }
       }
     }

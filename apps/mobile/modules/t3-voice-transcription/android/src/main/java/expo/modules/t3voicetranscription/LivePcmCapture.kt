@@ -148,7 +148,9 @@ internal class LivePcmCapture(
       return
     }
     try {
-      withTimeout(2000) { microphoneStopped.await().getOrThrow() }
+      val result = withTimeout(2000) { microphoneStopped.await() }
+      // Recognition already failed or was cancelled, and its error is the one to report.
+      if (!aborted) result.getOrThrow()
     } catch (error: TimeoutCancellationException) {
       cancel()
       throw VoiceTranscriptionException("incomplete-audio", "The microphone did not stop.", error)
