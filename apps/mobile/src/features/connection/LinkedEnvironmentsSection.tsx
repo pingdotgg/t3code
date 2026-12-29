@@ -87,18 +87,18 @@ export function LinkedEnvironmentsSection(props: {
     label: "unlink environment",
     reportFailure: false,
   });
-  const [forgetting, setForgetting] = useState<EnvironmentId | null>(null);
+  const [forgetting, setForgetting] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const known = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   if (!supported) return null;
   const now = DateTime.makeUnsafe(nowMs);
 
   const forget = async (link: PeerLinkSummary) => {
-    setForgetting(link.environmentId);
+    setForgetting((ids) => new Set(ids).add(link.environmentId));
     const result = await unlink({
       environmentId: props.environmentId,
       input: { environmentId: link.environmentId },
     });
-    setForgetting(null);
+    setForgetting((ids) => new Set([...ids].filter((id) => id !== link.environmentId)));
     if (result._tag === "Success") {
       if (result.value.removed && result.value.endedThere !== true) {
         Dialog.alert(
@@ -163,7 +163,7 @@ export function LinkedEnvironmentsSection(props: {
               icon={LINK_SYMBOL}
               label={link.label}
               oneLine
-              disabled={forgetting === link.environmentId}
+              disabled={forgetting.has(link.environmentId)}
               {...(healthy ? { description: status } : { problem: status })}
               onPress={() => open(link, status)}
             />

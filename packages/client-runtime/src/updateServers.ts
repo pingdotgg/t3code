@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
@@ -220,9 +221,10 @@ export async function updateServers(
   const issues = [...found.issues];
   if (plan.length === 0) return { updated: 0, issues };
   if (!(await steps.confirm(plan))) return null;
-  const due = plan.filter(
-    (server) => steps.runningVersion(server.environmentId) !== server.targetVersion,
-  );
+  const due = plan.filter(({ environmentId, targetVersion }) => {
+    const running = steps.runningVersion(environmentId);
+    return running === undefined || compareSemverVersions(running, targetVersion) < 0;
+  });
   const failures = await Promise.all(due.map((server) => steps.update(server)));
   failures.forEach((reason, index) => {
     if (reason !== null) issues.push({ label: due[index]!.label, reason });
