@@ -7,7 +7,7 @@ import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { hubOpenUiLibrary } from "./hubOpenUiLibrary";
 import { formatOpenUiDraft, type OpenUiActionStep } from "./openUiActions";
 import { openOpenUiLink, type OpenUiClickModifiers, type OpenUiLinkHost } from "./openUiLinks";
-import { judgeOpenUiProgram } from "./openUiProgram";
+import { checkOpenUiExpansion, judgeOpenUiProgram } from "./openUiProgram";
 import { checkOpenUiSourceLimits, hasOpenUiRootStatement } from "./openUiSource";
 import { OpenUiRuntimeProvider } from "./OpenUiRuntime";
 import type { OpenUiDraftReply } from "./OpenUiDraftReply";
@@ -44,7 +44,7 @@ export function OpenUiBlock({ code, streaming, onDraftReply, links, children }: 
     }
   });
 
-  const limit = checkOpenUiSourceLimits(code);
+  const limit = checkOpenUiSourceLimits(code) ?? checkOpenUiExpansion(code);
   if (streaming && (limit !== null || !hasOpenUiRootStatement(code))) return children;
 
   const plain = (
@@ -60,7 +60,9 @@ export function OpenUiBlock({ code, streaming, onDraftReply, links, children }: 
   return (
     <RenderErrorBoundary resetKeys={[code]} fallback={plain}>
       <div aria-busy={streaming} data-openui-block>
-        <OpenUiRuntimeProvider value={{ canDraft: onDraftReply !== undefined, perform }}>
+        <OpenUiRuntimeProvider
+          value={{ canDraft: onDraftReply !== undefined, canOpenLinks: true, perform }}
+        >
           <Renderer
             response={code}
             library={hubOpenUiLibrary}

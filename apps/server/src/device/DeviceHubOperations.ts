@@ -55,6 +55,7 @@ const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list a
 // expo-device-hub 0.26.1 starts its boot error with this when the emulator process already ended.
 const HUB_EMULATOR_PROCESS_ENDED = "The emulator process for ";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
+const ADB_ONLINE_LINE = /^(.+?)\s+device(?:\s+[a-z_]+:\S+)*$/;
 const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
 trap 'rm -f "$f"' 0
@@ -172,10 +173,11 @@ export const makeDeviceHubOperations = (options: {
   const listAdbDevices = Effect.gen(function* () {
     const listed = yield* run("adb", ["devices", "-l"]);
     if (listed.code !== 0) return undefined;
-    const serials = listed.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim().split(/\s+/))
-      .flatMap(([serial, state]) => (serial && state === "device" ? [serial] : []));
+    const serials = listed.stdout.split(/\r?\n/).flatMap((line) => {
+      // A wireless serial can hold a space: a duplicate mDNS name gets " (2)".
+      const serial = ADB_ONLINE_LINE.exec(line.trim())?.[1];
+      return serial ? [serial] : [];
+    });
     return yield* Effect.forEach(serials, (serial) =>
       Effect.gen(function* () {
         const getprop = yield* run("adb", ["-s", serial, "shell", "getprop"]);

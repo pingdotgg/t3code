@@ -25,6 +25,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { resolveEnvironmentUrl } from "../environment/endpoint.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
@@ -312,7 +313,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     const asset = yield* registry
       .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+    return {
+      ...asset,
+      relativeUrl: resolveEnvironmentUrl(local.httpBaseUrl, asset.relativeUrl).href,
+    };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

@@ -28,6 +28,7 @@ const setup = (options: {
 }) => {
   const acted: Array<string> = [];
   const desktop = Layer.succeed(DesktopControl.DesktopControl, {
+    snapshot: () => Effect.die("unused"),
     observe: () =>
       Effect.succeed({
         display: 0,
@@ -50,6 +51,14 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
+    pillThread: Effect.undefined,
+    setListening: () =>
+      Effect.fail(
+        new DesktopControlUnavailableError({ reason: "Steps never use the microphone." }),
+      ),
+    useThread: () =>
+      Effect.fail(new DesktopControlUnavailableError({ reason: "Steps never move the pill." })),
+    extended: () => Effect.succeed({}),
     speakReply: () =>
       Effect.fail(new DesktopControlUnavailableError({ reason: "desktop_step never replies" })),
     show: () =>

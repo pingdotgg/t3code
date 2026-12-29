@@ -8,9 +8,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -134,6 +136,8 @@ export class TeamRelay extends Context.Service<
       clientSessionId?: string,
     ) => Effect.Effect<void, TeamRelayError>;
     readonly rotateKey: Effect.Effect<TeamRelayStatus, TeamRelayError>;
+    /** Emits after this server's key is bound to a person or replaced. */
+    readonly accountChanges: Stream.Stream<void>;
     /** Starts binding this server's key through TruSphere's Google login; one use, 10 minutes. */
     readonly startTruSphereSignIn: (
       input: TeamRelayTruSphereSignInStart,
@@ -481,6 +485,7 @@ const make = Effect.gen(function* () {
   const signedHttp = yield* Effect.serviceOption(SignedHttpClient.SignedHttpClient);
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const accountChanges = yield* PubSub.unbounded<void>();
   /** NIP-11 pubkeys by relay URL; a relay's key doesn't change while it runs. */
   const relayPubkeys = new Map<string, string>();
   /** Started TruSphere sign-ins by state: the key and relay they bind, and when they lapse. */
@@ -870,6 +875,7 @@ const make = Effect.gen(function* () {
     const endpoint = googleSignInEndpoint(url);
     const { body, authorization } = signedBind(key, endpoint, idToken, now);
     yield* post(endpoint, authorization, body, "application/json");
+    yield* PubSub.publish(accountChanges, undefined);
     // The same token binds this key for Kev through TruSphere; that never fails the sign-in.
     if (Option.isSome(kevBinding)) yield* kevBinding.value.bind(idToken);
     // Signing in is a click, so relay trust tries now if that bind left no usable binding.
@@ -1315,6 +1321,7 @@ const make = Effect.gen(function* () {
         reason: "failed",
         detail: "The old key was not removed in time. Try again.",
       });
+    yield* PubSub.publish(accountChanges, undefined);
     return yield* status;
   }).pipe(Effect.withSpan("TeamRelay.rotateKey"));
 
@@ -1459,6 +1466,7 @@ const make = Effect.gen(function* () {
     bots,
     admin,
     rotateKey,
+    accountChanges: Stream.fromPubSub(accountChanges),
     startTruSphereSignIn,
     completeTruSphereSignIn,
     cancelTruSphereSignIn,
@@ -1509,8 +1517,8 @@ export const layerRelayTrustRenewal = Layer.effectDiscard(
 const truSphereBindingFailureDetail = (failure: TruSphereBindingFailure) => {
   if (failure.step === "relay")
     return failure.reason === "unreachable"
-      ? "Messaging couldn't be reached to vouch for this server. Try again."
-      : `Messaging wouldn't vouch for this server (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
+      ? "Ping couldn't be reached to vouch for this server. Try again."
+      : `Ping wouldn't vouch for this server (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
   switch (failure.reason) {
     case "refused":
       return `TruSphere refused the connection (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
@@ -1519,7 +1527,7 @@ const truSphereBindingFailureDetail = (failure: TruSphereBindingFailure) => {
     case "no-trusphere-url":
       return "Set the TruSphere URL first.";
     case "no-relay-key":
-      return "This server has no Messaging key yet. Set the relay URL first.";
+      return "This server has no Ping key yet. Set the relay URL first.";
     case "failed":
       return "Connecting to TruSphere failed. Try again.";
   }

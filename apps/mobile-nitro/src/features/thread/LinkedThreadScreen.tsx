@@ -11,6 +11,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -55,7 +56,11 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
     );
   }
   if (entry.type === "sent-message") {
-    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+    return (
+      <Markdown
+        text={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.text), m)}
+      />
+    );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
@@ -75,7 +80,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </Text>
     </View>
   ) : (
-    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
+    <Markdown
+      text={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.message.text), m)}
+    />
   );
 }
 

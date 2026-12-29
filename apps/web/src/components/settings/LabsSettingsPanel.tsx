@@ -72,6 +72,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
+        <DesignCatalogRow />
         <OpenUiRow />
         <BotsRow />
         <BotsProactiveGateRows />
@@ -440,13 +441,36 @@ function OpenUiRow() {
       serverScoped
       {...searchableSetting("openui")}
       settingKeys={["openUiEnabled"]}
-      description={gt`Agents answer with cards, tables, steps and forms instead of long text, and chat draws them. Short replies stay plain. Off by default. A reply that needs your input, such as a form or a button, is drafted into the composer for you to review and send.`}
+      description={gt`Agents answer with cards, tables, steps and forms instead of long text, and chat draws them. Short replies stay plain. A reply that needs your input, such as a form or a button, is drafted into the composer for you to review and send.`}
       control={
         <ScopedSwitch
           settingKeys={["openUiEnabled"]}
           checked={settings.openUiEnabled}
           onCheckedChange={(checked) => updateSettings({ openUiEnabled: Boolean(checked) })}
           aria-label={gt`Rich answers`}
+        />
+      }
+    />
+  );
+}
+
+function DesignCatalogRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("design-catalog")}
+      settingKeys={["designCatalogEnabled"]}
+      description={gt`Agents can look up 2,400+ recorded real-app interactions, with guides, when they design or build UI: gestures, transitions and motion. The server downloads the catalog from GitHub the first time an agent uses it, then keeps a local copy. Turn off to hide the tools.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["designCatalogEnabled"]}
+          checked={settings.designCatalogEnabled}
+          onCheckedChange={(checked) => updateSettings({ designCatalogEnabled: Boolean(checked) })}
+          aria-label={gt`Design pattern catalog`}
         />
       }
     />

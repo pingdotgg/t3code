@@ -1429,6 +1429,8 @@ final class InkEngine {
   private var boards: [CGDirectDisplayID: LocalAnnotationBoard] = [:]
   private let closePanel = InkClosePanel()
   private var nextID = 1
+  /// The card the last reply went into.
+  private var lastAnswered: Int?
 
   init() {
     pointerHover.addObserver { [weak self] globalPoint in
@@ -1513,19 +1515,29 @@ final class InkEngine {
     return removed
   }
 
-  func updateCallout(name: String, text: String) -> Bool {
-    boards.values.contains { $0.updateCallout(name: name, text: text) }
-  }
-
   /// The agent's reply in words: into the callout it opened with this name, else a white bubble
-  /// below the pill, grown in place as words arrive. Empty text takes it away.
-  func answer(_ text: String, name: String, below anchor: CGPoint) {
+  /// below the pill, grown in place as words arrive. Empty text takes it away. `working` is the
+  /// display the user is on; a card from an earlier reply elsewhere closes.
+  func answer(_ text: String, name: String, below anchor: CGPoint, on working: CGDirectDisplayID) {
     if text.isEmpty {
       _ = clear(id: nil, name: name)
       return
     }
-    if updateCallout(name: name, text: text) { return }
-    _ = add(["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
+    let card = marks.last { $0.name == name && ["bubble", "callout"].contains($0.shape) }
+    if let card,
+      reusesAnswerCard(
+        id: card.id, display: card.displayID, lastAnswered: lastAnswered, working: working),
+      boards[card.displayID]?.updateCallout(name: name, text: text) == true
+    {
+      for (display, board) in boards where display != card.displayID {
+        _ = board.clear(id: nil, name: name)
+      }
+      lastAnswered = card.id
+      return
+    }
+    if card != nil { _ = clear(id: nil, name: name) }
+    lastAnswered = add(
+      ["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
   }
 
   func setPointerPassthrough(_ on: Bool) {

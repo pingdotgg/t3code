@@ -176,6 +176,13 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
 const isLoopbackIpAddress = (address: string): boolean =>
   (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
 
+// Set by the Team Relay tunnel, whose requests always come from another machine.
+const isTunnelled = (request: HttpServerRequest.HttpServerRequest): boolean =>
+  request.headers["x-forwarded-prefix"] !== undefined;
+
+/** Recorded for a tunnelled client whose own address is unknown, so it never reads as local. */
+const UNKNOWN_REMOTE_ADDRESS = "0.0.0.0";
+
 // A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
 function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
   const peer = readRemoteAddressFromSource(request.source);
@@ -183,18 +190,23 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
     return peer;
   }
   const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1));
-  return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
+  const client = forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
+  return isTunnelled(request) && isLoopbackIpAddress(client) ? UNKNOWN_REMOTE_ADDRESS : client;
 }
 
 function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
   return (
-    request.headers["x-forwarded-for"] !== undefined || request.headers["forwarded"] !== undefined
+    request.headers["x-forwarded-for"] !== undefined ||
+    request.headers["forwarded"] !== undefined ||
+    isTunnelled(request)
   );
 }
 
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
   // Cloudflare tunnels can look like loopback even with no forwarded address.
   if (request.headers["cf-ray"] !== undefined) return false;
+  // The tunnel's client address may be a tailnet one, but the bytes still cross the relay.
+  if (isTunnelled(request)) return false;
   const address = resolveClientIpAddress(request);
   if (address === undefined || NodeNet.isIP(address) === 0) return false;
   // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.

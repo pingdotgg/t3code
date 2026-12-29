@@ -51,7 +51,7 @@ function Harness({ relay = true }: { readonly relay?: boolean }) {
   );
 }
 
-const prompt = () => page.getByRole("region", { name: "Messaging sign-in" });
+const prompt = () => page.getByRole("region", { name: "Ping sign-in" });
 
 describe("Messaging sign-in prompt", () => {
   it("shows while unbound, goes once connected, and returns when unbound again", async () => {
@@ -59,7 +59,7 @@ describe("Messaging sign-in prompt", () => {
     await using _screen = await render(<Harness />, { router: "/" });
 
     await expect.element(prompt()).toBeVisible();
-    await expect.element(page.getByText("Sign in to Messaging")).toBeVisible();
+    await expect.element(page.getByText("Sign in to Ping")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Start TruSphere sign-in" }))
       .toBeVisible();
@@ -87,9 +87,9 @@ describe("Messaging sign-in prompt", () => {
   it("says plainly when the server has no Messaging address, and links to Settings", async () => {
     await using _screen = await render(<Harness relay={false} />, { router: "/" });
 
-    await expect.element(page.getByText(/no Messaging address set up/)).toBeVisible();
+    await expect.element(page.getByText(/no Ping address set up/)).toBeVisible();
     await expect
-      .element(page.getByRole("link", { name: "Open Settings → Messaging" }))
-      .toHaveAttribute("href", "/settings/messaging");
+      .element(page.getByRole("link", { name: "Open Settings → Ping" }))
+      .toHaveAttribute("href", "/settings/ping");
   });
 });

@@ -1029,7 +1029,7 @@ export const layerSignedHttpCredential = Layer.effect(
       }),
       isDeadCredentialCode: (code) => DEAD_BINDING_CODES.has(code),
       missingCredentialMessage:
-        "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging.",
+        "The Hub isn't connected to TruSphere. Connect it in Settings → Ping.",
       forget: binding.forget,
     });
   }),

@@ -296,7 +296,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
-import { useDesktopLauncher } from "../state/desktopControl";
+import { useDesktopLauncher, useTandemThread } from "../state/desktopControl";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useExtensionCommandItems } from "../extensions/useExtensionCommandItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
@@ -996,6 +996,9 @@ function OpenCommandPaletteDialog(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
   const openDesktopLauncher = useDesktopLauncher();
+  const useThreadForTandem = useTandemThread(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  );
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1677,6 +1680,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (useThreadForTandem !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:tandem-use-thread",
+      searchTerms: ["tandem", "pill", "thread", "move", "switch", "reassign", "voice"],
+      title: gt`Use this thread for Tandem`,
+      description: gt`Sends what you type or say in the pill to this thread`,
+      icon: <MousePointerClickIcon className={ITEM_ICON_CLASS} />,
+      run: async () => useThreadForTandem(),
+    });
+  }
+
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
@@ -1981,8 +1996,18 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:share-thread-on-team-relay",
-      searchTerms: ["share", "team", "relay", "colleague", "collaborate", "teammate"],
-      title: gt`Share on Team Relay`,
+      searchTerms: [
+        "share",
+        "ping",
+        "messaging",
+        "messages",
+        "team",
+        "relay",
+        "colleague",
+        "collaborate",
+        "teammate",
+      ],
+      title: gt`Share in Ping`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openTeamRelayShareDialog(threadRef);
@@ -2229,8 +2254,17 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:open-code",
-    searchTerms: ["code", "threads", "projects", "workspace", "sidebar", "open code"],
-    title: gt`Sidebar: Show Code`,
+    searchTerms: [
+      "threads",
+      "open threads",
+      "code",
+      "chat",
+      "projects",
+      "workspace",
+      "sidebar",
+      "open code",
+    ],
+    title: gt`Sidebar: Show Threads`,
     icon: <Code2Icon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "code.open",
     run: async () => {
@@ -2242,6 +2276,8 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:team-relay",
     searchTerms: [
+      "ping",
+      "open ping",
       "messaging",
       "comms",
       "team",
@@ -2254,7 +2290,7 @@ function OpenCommandPaletteDialog(props: {
       "sidebar",
       "open messaging",
     ],
-    title: gt`Sidebar: Show Messaging`,
+    title: gt`Sidebar: Show Ping`,
     icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "teamRelay.open",
     run: async () => {
@@ -2315,7 +2351,9 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       searchTerms: [
+        "ping",
         "messaging",
+        "messages",
         "comms",
         "people",
         "roles",
@@ -2324,11 +2362,11 @@ function OpenCommandPaletteDialog(props: {
         "members",
         "relay",
       ],
-      title: gt`Open Messaging people`,
+      title: gt`Open Ping people`,
       icon: <UsersIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
-        await navigate({ to: "/messaging/people" });
+        await navigate({ to: "/ping/people" });
       },
     });
   }
@@ -2346,7 +2384,9 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       searchTerms: [
+        "ping",
         "messaging",
+        "messages",
         "comms",
         "org",
         "admin",
@@ -2355,11 +2395,11 @@ function OpenCommandPaletteDialog(props: {
         "full access",
         "retention",
       ],
-      title: gt`Open Messaging org admin`,
+      title: gt`Open Ping org admin`,
       icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
-        await navigate({ to: "/messaging/org" });
+        await navigate({ to: "/ping/org" });
       },
     });
   }
@@ -2377,7 +2417,9 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       searchTerms: [
+        "ping",
         "messaging",
+        "messages",
         "comms",
         "compliance",
         "legal hold",
@@ -2385,11 +2427,11 @@ function OpenCommandPaletteDialog(props: {
         "search",
         "export",
       ],
-      title: gt`Open Messaging compliance`,
+      title: gt`Open Ping compliance`,
       icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
-        await navigate({ to: "/messaging/compliance" });
+        await navigate({ to: "/ping/compliance" });
       },
     });
   }
@@ -2543,12 +2585,12 @@ function OpenCommandPaletteDialog(props: {
       .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 30)) {
       const projectTitle =
-        projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.title ?? gt`Code`;
+        projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.title ?? gt`Threads`;
       pushTarget(
         { kind: "thread", environmentId: thread.environmentId, threadId: thread.id },
         thread.title,
         projectTitle,
-        ["thread", "code"],
+        ["thread", "threads", "code"],
       );
     }
     if (teamRelayEnvId !== null) {
@@ -2557,7 +2599,7 @@ function OpenCommandPaletteDialog(props: {
           { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "people" },
           gt`People`,
           gt`Manage`,
-          ["messaging", "people"],
+          ["ping", "messaging", "messages", "people"],
         );
       }
       if (commsTabs.includes("org")) {
@@ -2565,7 +2607,7 @@ function OpenCommandPaletteDialog(props: {
           { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "org" },
           gt`Org & migration`,
           gt`Manage`,
-          ["messaging", "org"],
+          ["ping", "messaging", "messages", "org"],
         );
       }
       if (commsTabs.includes("compliance")) {
@@ -2573,7 +2615,7 @@ function OpenCommandPaletteDialog(props: {
           { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "compliance" },
           gt`Compliance`,
           gt`Manage`,
-          ["messaging", "compliance"],
+          ["ping", "messaging", "messages", "compliance"],
         );
       }
     }

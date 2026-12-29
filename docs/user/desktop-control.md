@@ -15,9 +15,11 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
-- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
-- **An agent is working:** your request goes to that agent straight away. What it is doing on screen finishes first, unless you say to stop ("stop", "cancel", "wait", "hold on", "never mind", "don't") or correct what you just said.
+- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. If The Hub restarts while the pill is open, your next request carries on in the same thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
+- **Tandem is still working:** your request goes to it straight away. What it is doing on screen finishes first, unless you say to stop ("stop", "cancel", "wait", "hold on", "never mind", "don't") or correct what you just said.
+- **Move Tandem to another thread:** open the thread in The Hub on the web or desktop and choose **Use this thread for Tandem** in the command palette, or ask any agent to "use this thread for Tandem". The pill says which thread it now talks to, and the thread it leaves keeps working. This lasts until you close the pill.
 - **Talk instead of typing:** press the microphone. Listening stays on until you press it again. While you talk with nothing typed, the pill shrinks to a small one; click it to type, and press Return or Escape to shrink it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
+- **Mute it by asking:** say "stop listening", or ask an agent in any thread to turn listening off or on. The pill chimes and shows the change, and the microphone never goes on while the pill is hidden.
 - **Half a sentence:** **Wait for finished sentences** is on by default (in Settings → Tandem; turn it off there and the pill sends what you've said once you stop talking). The pill sends a request only once you've finished the sentence and paused, and waits longer after "um", "and" or a comma. Press Return or the send button to send what you've said right away. If a request still goes out before you finish and you carry on within a few seconds, the whole thing is sent again as one request. The agent is told it replaces the cut-off one, and stops work on that one if it can. The cut-off message stays in the thread. Tandem starts on its best guess at what you mean while you're still talking, and adjusts or drops that work as the rest arrives. Openers on their own, such as "um" or "can you", are held until you say more (or press Return). If it can't guess yet, nothing shows under the pill; once you've been quiet for a few seconds, it asks you a short question.
 - **Ask it to tell another thread:** "tell the rollout thread to update the waypoint" goes to that thread as your own message, so its agent acts on it without asking you to confirm there. Messages that agents send each other on their own still say they came from an agent.
 - **It speaks up only when it needs to:** when Tandem just does what you asked, the pill says nothing: the work stopping is the sign it's done. When you ask a question, something fails, it needs something from you, or the result isn't visible on screen, a short reply is typed out under the pill, and it can read it aloud if you ask. Everything else it writes stays in the thread. If the answer is too long for the card, choose **Show full answer**.
@@ -27,6 +29,14 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 ## Click by description (optional)
 
 With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+
+### Stream your screen while you talk
+
+When a click finder is set up, **Settings → Tandem → Listening screen stream** is on by default at **2 fps**, so the click finder already has your screen when the agent wants to click. You can switch it between **Off**, **1 fps**, and **2 fps** there at any time. Without a click finder URL configured, nothing is captured or sent.
+
+- Your Mac sends the active display only while the pill's mic is on, and only the parts that changed. While frames are being sent, the pill shows a small display indicator.
+- The click finder keeps the last 10 pieces for your Mac in memory only. It erases them when the mic goes off, or after 30 seconds without a new one.
+- They are never saved to disk or logged, no person views them, and they are not used for training.
 
 ## Choose how the agent's cursor looks
 
@@ -55,15 +65,31 @@ Looking at screenshots is the slow, costly part of Tandem. With an **Actor model
 
 The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
+## Extended tools
+
+With **Settings → Tandem → Extended tools** on (the default), agents can read your screen as text, press buttons and fill fields by name, arrange windows across displays, and list, open and switch tabs in Brave, Chrome and Safari. They then need screenshots far less often. Turn it off there at any time.
+
+The first time an agent works with browser tabs, macOS asks whether The Hub may control that browser. Window titles, on-screen text and tab addresses the agent reads go to your model provider.
+
 ## Real-time voice (experimental)
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
-## Task ledger and reader card (experimental)
+## Task ledger and reader card
 
-Turn on **Settings → Tandem → Task ledger & reader card (experimental)** to have Tandem keep a to-do list across conversations. It's off by default. When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
+With **Settings → Tandem → Task ledger & reader card** on (the default), Tandem keeps a to-do list across conversations (turn it off there at any time). When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
 
-To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
+The thread the pill is talking to also lists the open tasks, with their threads and pull requests: in its thread details on the web and desktop, and above the composer on a phone.
+
+To see the list from anywhere, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
+
+## Routines and screen capture
+
+**Settings → Tandem → Routines and screen capture** is on by default (turn it off there at any time).
+
+- **Routines:** after an agent has done something on your Mac, ask it to "save that as a routine called datto components". Later, ask it to run that routine, list your routines, or change or remove one. Stopping the agent stops a running routine too.
+- **Capture:** ask for a screenshot or a short screen clip (up to 15 seconds, no sound) as a file, to attach or send somewhere. The Hub keeps the latest 50 captures, up to 100 MB.
+- **Android phones:** a phone connected to your Mac over wireless debugging shows up with the other devices, and agents use it the same way. One thread at a time can drive it.
 
 ## What to know
 

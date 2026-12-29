@@ -75,7 +75,7 @@ const denied = fail(
 );
 
 const unavailable = fail(
-  "Personal Slack is unavailable right now. Check Settings → Messaging and Settings → Integrations → Slack.",
+  "Personal Slack is unavailable right now. Check Settings → Ping and Settings → Integrations → Slack.",
   "orchestration_error",
 );
 
@@ -166,7 +166,7 @@ const mapRemoteFailure = (error: unknown): OrchestratorMcpFailure => {
     }
     if (error.reason === "sign-in-required" || error.reason === "not-configured") {
       return fail(
-        "TruSphere sign-in is required before accessing Slack. Ask the owner to reconnect TruSphere in Settings → Messaging.",
+        "TruSphere sign-in is required before accessing Slack. Ask the owner to reconnect TruSphere in Settings → Ping.",
         "capability_denied",
       );
     }

@@ -1,6 +1,6 @@
 # Tandem task ledger and reader card
 
-Experimental, behind the server setting `tandemTaskLedgerEnabled` (default off). With it off, the
+Controlled by the server setting `tandemTaskLedgerEnabled` (default on). With it off, the
 ledger tools, pings, reader card, reply cap and client task views are all inactive.
 
 ## Ledger

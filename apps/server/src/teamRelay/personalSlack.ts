@@ -51,7 +51,7 @@ export function makePersonalSlack(
     ) {
       return yield* new TeamRelayError({
         reason: "not-configured",
-        detail: "Sign in to Messaging and connect TruSphere in Settings → Messaging first.",
+        detail: "Sign in to Ping and connect TruSphere in Settings → Ping first.",
       });
     }
     return client;
@@ -69,7 +69,7 @@ export function makePersonalSlack(
         (error.status === 404
           ? "Personal Slack access is unavailable on this TruSphere server."
           : error.reason === "sign-in-required" || error.reason === "not-configured"
-            ? "Reconnect TruSphere in Settings → Messaging."
+            ? "Reconnect TruSphere in Settings → Ping."
             : "TruSphere couldn't complete the Slack request. Try again."),
       ...(error.status === undefined ? {} : { status: error.status }),
     });

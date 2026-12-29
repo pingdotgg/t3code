@@ -136,6 +136,8 @@ function WorkspaceRoot() {
                   <WorkspaceTabsContext value={paneContext}>
                     <AndroidHomeFabLayout
                       disabled={layout.usesSplitView}
+                      // New thread belongs to Threads; the other tabs own their actions.
+                      showFab={tab === "threads"}
                       reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
                       onStartNewTask={startNewTask}
                     >

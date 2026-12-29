@@ -97,7 +97,7 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
               ? {
                   code: adbFails ? 1 : 0,
                   stdout:
-                    "List of devices attached\nR52T10ABCDE            device usb:1-1 product:gts9wifi model:SM_X710 device:gts9wifi transport_id:1\n\n",
+                    "List of devices attached\nR52T10ABCDE            device usb:1-1 product:gts9wifi model:SM_X710 device:gts9wifi transport_id:1\n192.168.1.50:5555      device product:a model:SM_S938U1 device:a transport_id:2\nadb-R5CY0-abc (2)._adb-tls-connect._tcp device product:a model:SM_S938U1 device:a transport_id:3\n192.168.1.51:5555      offline transport_id:4\n\n",
                   stderr: "",
                 }
               : command === "adb" && args.includes("getprop")
@@ -128,6 +128,12 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
           physical: true,
         }),
       );
+      // Wireless phones list too; an offline one does not.
+      expect(listed.devices.map((device) => device.id)).toEqual([
+        "R52T10ABCDE",
+        "192.168.1.50:5555",
+        "adb-R5CY0-abc (2)._adb-tls-connect._tcp",
+      ]);
       // Without emulator tooling, the failed avdmanager probe is noise.
       if (!emulatorTooling) expect(listed.detail).toBeUndefined();
     }),

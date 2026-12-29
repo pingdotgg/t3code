@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -7,7 +7,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { capPillReply } from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const ledgerAt = (baseDir: string, enabled = true) =>
@@ -122,12 +121,4 @@ it.layer(NodeServices.layer)("TandemTaskLedger", (it) => {
       );
     }),
   );
-});
-
-describe("capPillReply", () => {
-  it("cuts on a word boundary within the limit", () => {
-    expect(capPillReply("Done.")).toBe("Done.");
-    expect(capPillReply("alpha beta gamma delta", 14)).toBe("alpha beta…");
-    expect(capPillReply("x".repeat(120))).toBe(`${"x".repeat(99)}…`);
-  });
 });

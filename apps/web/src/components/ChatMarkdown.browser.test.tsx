@@ -180,6 +180,8 @@ vi.mock(import("./chat/MermaidDiagram"), async (original) => {
 });
 
 const openUi = vi.hoisted(() => ({ enabled: false, blockLoads: 0 }));
+import { OpenUiFence } from "./openui/OpenUiFence";
+import { OpenUiFenceProvider } from "./openui/openUiFenceContext";
 vi.mock(import("./openui/useOpenUiEnabled"), () => ({ useOpenUiEnabled: () => openUi.enabled }));
 vi.mock(import("./openui/OpenUiBlock"), async (original) => {
   openUi.blockLoads += 1;
@@ -602,6 +604,14 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
 
+function renderTextInThread(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
+  return render(
+    <OpenUiFenceProvider value={OpenUiFence}>
+      <ChatMarkdown cwd="/tmp/project" text={text} {...props} />
+    </OpenUiFenceProvider>,
+  );
+}
+
 function buttonsLabelled(container: HTMLElement, label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
     (button) => button.getAttribute("aria-label") === label,
@@ -672,7 +682,7 @@ const OPENUI_FENCE = '```openui-lang\nroot = Card([a], "Status")\na = Text("All 
 // Runs before any test that turns the flag on: the mocked module loads once per file.
 it("leaves an openui fence as its code block, and never loads the block, while the flag is off", async () => {
   setup();
-  await using screen = await renderText(OPENUI_FENCE);
+  await using screen = await renderTextInThread(OPENUI_FENCE, { openUi: true });
   await vi.waitFor(() =>
     expect(screen.container.textContent).toContain('root = Card([a], "Status")'),
   );
@@ -680,10 +690,38 @@ it("leaves an openui fence as its code block, and never loads the block, while t
   expect(openUi.blockLoads).toBe(0);
 });
 
+it("leaves an openui fence as its code block unless the caller says the assistant wrote it", async () => {
+  setup();
+  openUi.enabled = true;
+  const wrote = `Approve deploy?\n\n${OPENUI_FENCE}`;
+  await using screen = await renderTextInThread(wrote);
+  await vi.waitFor(() =>
+    expect(screen.container.textContent).toContain('root = Card([a], "Status")'),
+  );
+  expect(screen.container.querySelector("[data-openui]")).toBeNull();
+  expect(openUi.blockLoads).toBe(0);
+  await screen.rerender(
+    <OpenUiFenceProvider value={OpenUiFence}>
+      <ChatMarkdown cwd="/tmp/project" text={wrote} openUi={false} />
+    </OpenUiFenceProvider>,
+  );
+  expect(screen.container.querySelector("[data-openui]")).toBeNull();
+});
+
+it("leaves an openui fence as its code block when no thread provides the renderer", async () => {
+  setup();
+  openUi.enabled = true;
+  await using screen = await renderText(OPENUI_FENCE, { openUi: true });
+  await vi.waitFor(() =>
+    expect(screen.container.textContent).toContain('root = Card([a], "Status")'),
+  );
+  expect(screen.container.querySelector("[data-openui]")).toBeNull();
+});
+
 it("draws an openui fence as a card when the flag is on", async () => {
   setup();
   openUi.enabled = true;
-  await using screen = await renderText(OPENUI_FENCE);
+  await using screen = await renderTextInThread(OPENUI_FENCE, { openUi: true });
   await expect.element(screen.getByRole("region", { name: "Status" })).toBeVisible();
   await expect.element(screen.getByText("All green")).toBeVisible();
 });

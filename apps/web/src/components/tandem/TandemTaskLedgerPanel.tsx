@@ -1,20 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { hasTandemTasks, sortTandemTasks } from "@t3tools/client-runtime/tandem-tasks";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemTask, TandemTaskStatus } from "@t3tools/contracts/desktopControl";
-import { Link } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ListTodoIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ComponentProps } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
-import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { desktopTandemTasksList, desktopTandemTasksUpdate } from "../../state/desktopControl";
-import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentConnected, usePrimaryEnvironmentId } from "../../state/environments";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { primaryServerConfigAtom } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -22,44 +18,13 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { Switch } from "../ui/switch";
-
-const STATUS_PILLS: Record<
-  TandemTaskStatus,
-  {
-    readonly label: string | Msg;
-    readonly variant: ComponentProps<typeof Badge>["variant"];
-  }
-> = {
-  "waiting-on-user": { label: msg("Waiting on you"), variant: "warning" },
-  "waiting-on-thread": { label: msg("Waiting on a thread"), variant: "info" },
-  open: { label: msg({ context: "task status" })`Open`, variant: "secondary" },
-  blocked: { label: msg("Blocked"), variant: "error" },
-  done: { label: msg("Done"), variant: "success" },
-};
-
-const statusRank = (status: TandemTaskStatus) =>
-  status === "done" ? 2 : status === "waiting-on-user" || status === "waiting-on-thread" ? 0 : 1;
-
-/** Waiting tasks first, then the rest, each longest-untouched first; done ones last. */
-const sortTasks = (tasks: ReadonlyArray<TandemTask>) =>
-  tasks.toSorted(
-    (left, right) =>
-      statusRank(left.status) - statusRank(right.status) ||
-      left.updatedAt.localeCompare(right.updatedAt),
-  );
+import { TandemTaskSummary } from "./TandemTaskSummary";
 
 /** The sidebar's view of this Mac's Tandem task ledger; nothing unless the experiment is on. */
 export function TandemTaskLedgerButton() {
   const environmentId = usePrimaryEnvironmentId();
   const config = useAtomValue(primaryServerConfigAtom);
-  if (
-    environmentId === null ||
-    config?.featureFlags?.desktopControl !== true ||
-    !config.settings.enableDesktopControl ||
-    !config.settings.tandemTaskLedgerEnabled
-  ) {
-    return null;
-  }
+  if (environmentId === null || !hasTandemTasks(config)) return null;
   return <TaskLedger key={environmentId} environmentId={environmentId} />;
 }
 
@@ -162,7 +127,7 @@ function TaskLedger({ environmentId }: { readonly environmentId: EnvironmentId }
             </p>
           ) : (
             <ul className="mt-1 divide-y divide-border/60">
-              {sortTasks(tasks ?? []).map((task) => (
+              {sortTandemTasks(tasks ?? []).map((task) => (
                 <TaskRow
                   key={task.id}
                   task={task}
@@ -201,45 +166,14 @@ function TaskRow({
   readonly onOpenThread: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
-  const openPrLink = useOpenPrLink();
-  const pill = STATUS_PILLS[task.status];
   return (
     <li className="flex flex-col gap-1 py-2">
-      <div className="flex items-start gap-2">
-        <Badge size="sm" variant={pill.variant}>
-          {m(pill.label)}
-        </Badge>
-        <span dir="auto" className="min-w-0 flex-1 text-sm break-words">
-          {task.title}
-        </span>
-      </div>
-      {task.note ? (
-        <p dir="auto" className="text-xs break-words text-muted-foreground">
-          {task.note}
-        </p>
-      ) : null}
-      {task.threadIds.map((threadId) => (
-        <TaskThreadLink
-          key={threadId}
-          environmentId={environmentId}
-          threadId={ThreadId.make(threadId)}
-          onOpen={onOpenThread}
-        />
-      ))}
-      {task.prLinks.map((url) => (
-        <a
-          key={url}
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          dir="ltr"
-          className="truncate text-xs text-primary hover:underline"
-          onClick={(event) => openPrLink(event, url)}
-        >
-          {url.replace(/^https?:\/\//, "")}
-        </a>
-      ))}
+      <TandemTaskSummary
+        task={task}
+        environmentId={environmentId}
+        showNote
+        onOpenThread={onOpenThread}
+      />
       <div className="flex items-center gap-1">
         <Button
           variant="ghost"
@@ -263,29 +197,5 @@ function TaskRow({
         </Button>
       </div>
     </li>
-  );
-}
-
-function TaskThreadLink({
-  environmentId,
-  threadId,
-  onOpen,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly onOpen: () => void;
-}) {
-  const ref = scopeThreadRef(environmentId, threadId);
-  const title = useQuietThreadShellSelector(ref, (shell) => shell?.title ?? null);
-  return (
-    <Link
-      to="/$environmentId/$threadId"
-      params={buildThreadRouteParams(ref)}
-      className="truncate text-xs text-primary hover:underline"
-      dir="auto"
-      onClick={onOpen}
-    >
-      {title ?? threadId}
-    </Link>
   );
 }

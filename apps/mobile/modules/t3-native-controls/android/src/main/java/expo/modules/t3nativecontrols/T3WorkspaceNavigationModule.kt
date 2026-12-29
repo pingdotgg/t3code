@@ -446,10 +446,10 @@ class T3WorkspaceNavigationView(
   }
 
   private fun tabTitle(tab: String) = tabTitles[tab] ?: when (tab) {
-    "threads" -> "Chats"
+    "threads" -> "Threads"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
-    "messaging" -> "Messaging"
+    "messaging" -> "Ping"
     "bots" -> "Bots"
     "workflows" -> "Workflows"
     "usage" -> "Usage"

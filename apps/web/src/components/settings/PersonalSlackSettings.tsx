@@ -154,8 +154,8 @@ function SlackConnection({ environmentId }: { readonly environmentId: Environmen
             ) : error ? (
               <>
                 {error}{" "}
-                <Link to="/settings/messaging" className="underline">
-                  <T>Messaging settings</T>
+                <Link to="/settings/ping" className="underline">
+                  <T>Ping settings</T>
                 </Link>
               </>
             ) : status?.connected ? (

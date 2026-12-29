@@ -1029,6 +1029,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly deviceToolsAvailable?: boolean;
     readonly homeWidgetsAvailable?: boolean;
     readonly studioAvailable?: boolean;
+    readonly designCatalogAvailable?: boolean;
     readonly openUiAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
@@ -1077,6 +1078,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               nativeSubagents: input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
               studio: input.studioAvailable === true,
+              designCatalog: input.designCatalogAvailable === true,
               openUi: input.openUiAvailable === true,
             },
           )
@@ -9633,6 +9635,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               studioAvailable: yield* serverSettings.getSettings.pipe(
                 Effect.map((settings) => settings.studioEnabled),
+                Effect.orElseSucceed(() => false),
+              ),
+              designCatalogAvailable: yield* serverSettings.getSettings.pipe(
+                Effect.map((settings) => settings.designCatalogEnabled),
                 Effect.orElseSucceed(() => false),
               ),
               openUiAvailable: turnInput.openUi === true,

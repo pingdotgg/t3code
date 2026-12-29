@@ -1705,10 +1705,26 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("")),
     secretSetting,
   ),
+  /**
+   * Frames a second of the active display that the Mac sends the click finder while the pill's mic
+   * is on; 0 sends none. Defaults to 2 fps when a click finder is configured.
+   */
+  desktopControlStreamFps: Schema.Literals([0, 1, 2]).pipe(
+    Schema.withDecodingDefault(Effect.succeed(2 as const)),
+  ),
   /** Shares what Tandem threads learn about this Mac with later ones. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Experimental: persistent Tandem task ledger, completion pings, and long-answer reader card. */
-  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Agents' tests, checks, builds and installs take turns across threads, as many at once as free
+   * memory allows; the rest pause until then. macOS only.
+   */
+  heavyRunQueueEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Persistent Tandem task ledger, completion pings, and long-answer reader card. */
+  tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Offers the `tandem_*` screen, window and tab tools (docs/internals/23_tandem-core-tools.md). */
+  tandemExtendedToolsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Named desktop routines and screen captures to files, as agent tools. */
+  tandemRoutinesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
@@ -1840,11 +1856,14 @@ export const ServerSettings = Schema.Struct({
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
   studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Labs: the design pattern catalog (recorded interaction and motion patterns) as agent tools. On by default; off hides them. */
+  designCatalogEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
-   * them as cards, tables, steps and forms. Off teaches agents nothing and shows blocks as code.
+   * them as cards, tables, steps and forms. On by default; off teaches agents nothing and shows
+   * blocks as code.
    */
-  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -1877,6 +1896,8 @@ export const ServerSettings = Schema.Struct({
   teamRelayTruSphereUrl: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_TRUSPHERE_URL)),
   ),
+  /** Keep a tunnel to the Team Relay open, so this person's phone can reach this server. */
+  teamRelayRemoteAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Send read receipts, and see others'; off is reciprocal (docs/operations/messaging-presence-and-receipts.md). */
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
@@ -2593,13 +2614,17 @@ export const ServerSettingsPatch = Schema.Struct({
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
+  heavyRunQueueEnabled: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
+  desktopControlStreamFps: Schema.optionalKey(Schema.Literals([0, 1, 2])),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemTaskLedgerEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemExtendedToolsEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemRoutinesEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),
   tandemCursorColor: Schema.optionalKey(TandemCursorColor),
@@ -2673,6 +2698,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   studioEnabled: Schema.optionalKey(Schema.Boolean),
+  designCatalogEnabled: Schema.optionalKey(Schema.Boolean),
   openUiEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2685,6 +2711,7 @@ export const ServerSettingsPatch = Schema.Struct({
   kevApiKey: Schema.optionalKey(SettingsSecretValue),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
+  teamRelayRemoteAccess: Schema.optionalKey(Schema.Boolean),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturbFromStatus: Schema.optionalKey(

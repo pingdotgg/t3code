@@ -83,7 +83,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("always lists Messaging, and finds it and Comms admin by search", () => {
+  it("always lists Ping, redirects /settings/messaging, and finds it by ping, messaging, messages, and admin terms", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -94,11 +94,16 @@ describe("searchSettings", () => {
     };
     for (const secrets of [false, true]) {
       const navPaths = settingsNavGroups(secrets).flatMap((group) => group.paths);
-      expect(navPaths.includes("/settings/messaging")).toBe(true);
+      expect(navPaths.includes("/settings/ping")).toBe(true);
     }
     const items = filterAvailableSettingsSearchItems(availability);
-    expect(searchSettings("nostr", items).map((item) => item.to)).toContain("/settings/messaging");
+    expect(searchSettings("ping", items).map((item) => item.to)).toContain("/settings/ping");
+    expect(searchSettings("messaging", items).map((item) => item.to)).toContain("/settings/ping");
+    expect(searchSettings("messages", items).map((item) => item.to)).toContain("/settings/ping");
+    expect(searchSettings("nostr", items).map((item) => item.to)).toContain("/settings/ping");
     expect(searchSettings("legal hold", items).map((item) => item.id)).toContain("messaging-comms");
+    expect(movedSettingsPath("/settings/messaging", "")).toBe("/settings/ping");
+    expect(movedSettingsPath("/settings/messaging", "trusphere-connection")).toBe("/settings/ping");
   });
 
   it("shows Tandem in the sidebar and search only while an environment has it on", () => {
@@ -154,6 +159,7 @@ describe("searchSettings", () => {
       expect(searchSettings(query, undefined, german).map((item) => item.id)).toEqual([
         "background-activity",
         "keep-awake-while-agents-work",
+        "heavy-run-queue",
         "git-fetch-interval",
       ]);
     }

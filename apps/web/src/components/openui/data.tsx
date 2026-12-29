@@ -1,43 +1,49 @@
 import type { ComponentRenderProps } from "@openuidev/react-lang";
+import { OPENUI_MAX_TABLE_COLUMNS, OPENUI_MAX_TABLE_ROWS } from "@t3tools/openui/expandedSize";
 import { useGT } from "gt-react";
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { buildChartModel, CHART_HEIGHT, CHART_WIDTH, formatChartNumber } from "./chartGeometry";
-import { asOneOf, asOptionalText, asText, asTexts, elementsOf } from "./openUiProps";
+import { OpenUiMore } from "./content";
+import { asOneOf, asOptionalText, asText, asTexts, capList, elementsOf } from "./openUiProps";
 
 function cellText(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? asText(value) : "";
 }
 
 export function TableRenderer({ props }: ComponentRenderProps) {
-  const columns = asTexts(props.columns);
-  const rows = Array.isArray(props.rows) ? props.rows : [];
+  const columns = capList(asTexts(props.columns), OPENUI_MAX_TABLE_COLUMNS);
+  const rows = capList(Array.isArray(props.rows) ? props.rows : [], OPENUI_MAX_TABLE_ROWS);
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {columns.map((column, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- columns are positional
-            <TableHead key={index} scope="col" dir="auto" className="whitespace-normal">
-              {column}
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((row, rowIndex) => (
-          // oxlint-disable-next-line react/no-array-index-key -- rows are positional
-          <TableRow key={rowIndex}>
-            {columns.map((_, columnIndex) => (
-              // oxlint-disable-next-line react/no-array-index-key -- cells are positional
-              <TableCell key={columnIndex} dir="auto" className="whitespace-normal wrap-anywhere">
-                {cellText(Array.isArray(row) ? row[columnIndex] : undefined)}
-              </TableCell>
+    <div className="flex min-w-0 flex-col gap-1">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {columns.shown.map((column, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- columns are positional
+              <TableHead key={index} scope="col" dir="auto" className="whitespace-normal">
+                {column}
+              </TableHead>
             ))}
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {rows.shown.map((row, rowIndex) => (
+            // oxlint-disable-next-line react/no-array-index-key -- rows are positional
+            <TableRow key={rowIndex}>
+              {columns.shown.map((_, columnIndex) => (
+                // oxlint-disable-next-line react/no-array-index-key -- cells are positional
+                <TableCell key={columnIndex} dir="auto" className="whitespace-normal wrap-anywhere">
+                  {cellText(Array.isArray(row) ? row[columnIndex] : undefined)}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <OpenUiMore count={rows.hidden} />
+      <OpenUiMore count={columns.hidden} />
+    </div>
   );
 }
 
@@ -86,8 +92,9 @@ export function ChartRenderer({ props }: ComponentRenderProps) {
         viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
         className="h-auto w-full max-w-xl text-muted-foreground"
       >
-        {model.yTicks.map((tick) => (
-          <g key={tick.y}>
+        {model.yTicks.map((tick, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- ticks are positional
+          <g key={index}>
             <line
               x1={model.plot.left}
               x2={model.plot.right}
@@ -109,9 +116,10 @@ export function ChartRenderer({ props }: ComponentRenderProps) {
             </text>
           </g>
         ))}
-        {model.xTicks.map((tick) => (
+        {model.xTicks.map((tick, index) => (
           <text
-            key={tick.x}
+            // oxlint-disable-next-line react/no-array-index-key -- ticks are positional
+            key={index}
             x={tick.x}
             y={model.plot.bottom + 13}
             textAnchor="middle"
@@ -134,9 +142,10 @@ export function ChartRenderer({ props }: ComponentRenderProps) {
         ))}
         {model.lines.map((line) => (
           <g key={line.series} className={seriesColor(line.series)}>
-            {line.runs.map((run) => (
+            {line.runs.map((run, index) => (
               <polyline
-                key={run}
+                // oxlint-disable-next-line react/no-array-index-key -- runs are positional
+                key={index}
                 points={run}
                 fill="none"
                 stroke="currentColor"
@@ -146,8 +155,9 @@ export function ChartRenderer({ props }: ComponentRenderProps) {
               />
             ))}
             {line.dots.length <= 40
-              ? line.dots.map((dot) => (
-                  <circle key={dot.x} cx={dot.x} cy={dot.y} r={2.25} fill="currentColor" />
+              ? line.dots.map((dot, index) => (
+                  // oxlint-disable-next-line react/no-array-index-key -- dots are positional
+                  <circle key={index} cx={dot.x} cy={dot.y} r={2.25} fill="currentColor" />
                 ))
               : null}
           </g>

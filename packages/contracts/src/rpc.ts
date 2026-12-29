@@ -1,9 +1,10 @@
 import {
   DesktopControlUnavailableError,
   TandemTaskListInput,
-  TandemTaskListResult,
+  TandemTasksSnapshot,
   TandemTaskUpdateInput,
   TandemTaskUpdateResult,
+  TandemUseThreadResult,
 } from "./desktopControl.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -797,6 +798,7 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopUseThread: "desktop.useThread",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
@@ -1247,9 +1249,16 @@ const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
+/** Makes a thread the one the Tandem pill talks to. */
+const WsDesktopUseThreadRpc = Rpc.make(WS_METHODS.desktopUseThread, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: TandemUseThreadResult,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
 const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, {
   payload: TandemTaskListInput,
-  success: TandemTaskListResult,
+  success: TandemTasksSnapshot,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -3553,6 +3562,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopUseThreadRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
   WsServerUpsertKeybindingRpc,

@@ -150,7 +150,7 @@ function InviteStatus({
         </>
       );
     case "joined":
-      return <T>You&apos;re in. It&apos;s under Messaging → Shared threads.</T>;
+      return <T>You&apos;re in. It&apos;s under Ping → Shared threads.</T>;
     case "pending":
       return gt`Asked to join. ${{ owner }}'s The Hub lets you in when it's online.`;
     case "open":

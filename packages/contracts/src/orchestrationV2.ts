@@ -807,7 +807,7 @@ const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
- * person typed it. Providers parse slash commands and skill mentions such as `$deploy` from the
+ * person typed it. A message's own `agentNote` always goes first. Providers parse slash commands and skill mentions such as `$deploy` from the
  * start of a prompt, so those stay as sent.
  */
 export function withMessageSenderNote(
@@ -817,9 +817,15 @@ export function withMessageSenderNote(
     readonly scheduledTaskId?: ScheduledTaskId | undefined;
     readonly senderThreadId?: ThreadId | undefined;
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+    readonly context?: { readonly agentNote?: string | undefined } | undefined;
   },
   text: string,
 ): string {
+  const agentNote = message.context?.agentNote;
+  if (agentNote !== undefined) {
+    const { context: _context, ...rest } = message;
+    return `${agentNote}\n\n${withMessageSenderNote(rest, text)}`;
+  }
   const agent = message.createdBy === "agent";
   // A user-authored tool send exists only when the server attested a Tandem request: see TANDEM_MESSAGE_ID_PREFIX.
   const note =

@@ -1257,7 +1257,7 @@ describe("DesktopWindow", () => {
   it.effect("delivers capture completion and late errors without taking focus back", () =>
     Effect.gen(function* () {
       const operations: Array<string> = [];
-      let foreground = "Discord";
+      let foreground = "Notes";
       const fakeWindow = makeFakeBrowserWindow();
       fakeWindow.send.mockImplementation(() => {
         operations.push("send");
@@ -1280,7 +1280,7 @@ describe("DesktopWindow", () => {
         fakeWindow.windowListeners.get("ready-to-show")?.();
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
         operations.length = 0;
-        foreground = "Discord";
+        foreground = "Notes";
         yield* desktopWindow.dispatchSnapShotEvent({ type: "started", id: captureOne });
         assert.equal(foreground, "T3 Code");
         foreground = "Explorer";

@@ -93,15 +93,15 @@ describe("chat file chip paths", () => {
     const hostPath = await resolveMarkdownFileHostPath({
       meta,
       cwd,
-      findWorkspaceMatch: async () => "src/discord/events/user.ts",
+      findWorkspaceMatch: async () => "src/chat/events/user.ts",
     });
 
     expect(markdownFileEditorTarget(meta, hostPath)).toBe(
-      String.raw`C:\Users\alice\project\src\discord\events\user.ts:261:7`,
+      String.raw`C:\Users\alice\project\src\chat\events\user.ts:261:7`,
     );
     expect(markdownFileCopyPaths(meta, hostPath, cwd)).toEqual({
-      fullPath: String.raw`C:\Users\alice\project\src\discord\events\user.ts:261:7`,
-      relativePath: "src/discord/events/user.ts:261:7",
+      fullPath: String.raw`C:\Users\alice\project\src\chat\events\user.ts:261:7`,
+      relativePath: "src/chat/events/user.ts:261:7",
     });
   });
 });

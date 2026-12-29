@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { formatOpenUiDraft, OPENUI_MAX_DRAFT_LENGTH, reduceOpenUiAction } from "./openUiActions";
+import { asText, stripInvisible } from "./openUiProps";
+
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => String.fromCodePoint(from + index));
+
+const INVISIBLE = [
+  ...range(0xe0000, 0xe007f),
+  ...range(0x202a, 0x202e),
+  ...range(0x2066, 0x2069),
+  ...range(0x200b, 0x200f),
+  "\u2060",
+  "\ufeff",
+  "\u0000",
+  "\u0007",
+  "\r",
+];
 
 describe("reduceOpenUiAction", () => {
   it("drafts the label when there is no action", () => {
@@ -155,5 +171,37 @@ describe("formatOpenUiDraft", () => {
     const whole = formatOpenUiDraft({ message: "m", fields });
     expect(whole.length).toBe(OPENUI_MAX_DRAFT_LENGTH);
     expect(whole.endsWith("…")).toBe(true);
+  });
+});
+
+describe("invisible characters", () => {
+  it.each(INVISIBLE.map((char) => [`U+${char.codePointAt(0)!.toString(16).toUpperCase()}`, char]))(
+    "removes %s from every part of a draft",
+    (_name, char) => {
+      const text = formatOpenUiDraft({
+        message: `Ap${char}prove`,
+        formName: `de${char}ploy`,
+        fields: [{ label: `La${char}bel`, value: `va${char}lue` }],
+        context: { [`ke${char}y`]: `ba${char}r` },
+      });
+      expect(text).toContain("Approve");
+      expect(text).toContain("Form: deploy");
+      expect(text).toContain("- Label: value");
+      // JSON writes a control character as a visible unicode escape; the rest would pass through raw.
+      if (char.codePointAt(0)! >= 0x20) expect(text).toContain('"key": "bar"');
+      expect(text).not.toContain(char);
+    },
+  );
+
+  it("keeps line breaks and tabs", () => {
+    expect(stripInvisible("a\nb\tc")).toBe("a\nb\tc");
+    expect(formatOpenUiDraft({ message: "m", fields: [{ label: "L", value: "a\nb\tc" }] })).toBe(
+      "m\n\nForm\n- L: a\n  b\tc",
+    );
+  });
+
+  it("removes them from the text a card draws, such as a button label", () => {
+    expect(asText("Appr\u202Eove\u{E0041}")).toBe("Approve");
+    expect(asText("\u200B")).toBe("");
   });
 });

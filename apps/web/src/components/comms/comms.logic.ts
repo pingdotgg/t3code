@@ -5,13 +5,13 @@ import { mSource, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";
 
-/** Org team bots live with the other bots; the rest is Messaging. */
+/** Org team bots live with the other bots; the rest is Ping. */
 export const COMMS_TAB_PATHS = {
-  chat: "/messaging/chat",
+  chat: "/ping/chat",
   bots: "/bots/org",
-  people: "/messaging/people",
-  org: "/messaging/org",
-  compliance: "/messaging/compliance",
+  people: "/ping/people",
+  org: "/ping/org",
+  compliance: "/ping/compliance",
 } as const satisfies Record<CommsTab, string>;
 
 /** Where an old `/comms…` bookmark lands now. Unknown sections fall back to Chat. */
@@ -19,6 +19,14 @@ export function messagingPathForLegacyCommsPath(
   pathname: string,
 ): (typeof COMMS_TAB_PATHS)[CommsTab] {
   const section = pathname.replace(/^\/comms\/?/, "").split("/", 1)[0] ?? "";
+  return isCommsTab(section) ? COMMS_TAB_PATHS[section] : COMMS_TAB_PATHS.chat;
+}
+
+/** Where an old `/messaging…` link lands now. Unknown sections fall back to Chat. */
+export function pingPathForLegacyMessagingPath(
+  pathname: string,
+): (typeof COMMS_TAB_PATHS)[CommsTab] {
+  const section = pathname.replace(/^\/messaging\/?/, "").split("/", 1)[0] ?? "";
   return isCommsTab(section) ? COMMS_TAB_PATHS[section] : COMMS_TAB_PATHS.chat;
 }
 

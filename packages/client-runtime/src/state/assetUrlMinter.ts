@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { resolveEnvironmentUrl } from "../environment/endpoint.ts";
 import { request } from "../rpc/client.ts";
 
 export const ASSET_URL_MAX_IN_FLIGHT = 6;
@@ -15,7 +16,7 @@ const requestAssetUrl = (input: AssetCreateUrlInput) => request(WS_METHODS.asset
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {
-    return new URL(relativeUrl, httpBaseUrl).toString();
+    return resolveEnvironmentUrl(httpBaseUrl, relativeUrl).toString();
   } catch {
     return null;
   }

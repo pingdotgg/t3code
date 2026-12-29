@@ -156,7 +156,7 @@ final class FlippedDragContainer: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
-    if hit is PillButton { return hit }
+    if hit is PillButton || hit is ScreenStreamBadge { return hit }
     // The first click can put the editor under the pointer; the second still resets the position.
     if hit != nil, let clickedAt, let event = NSApp.currentEvent, event.type == .leftMouseDown,
       event.clickCount == 2, event.timestamp - clickedAt < NSEvent.doubleClickInterval
@@ -206,6 +206,26 @@ final class FlippedDragContainer: NSView {
     }
     dragging = false
     onDragStateChanged?(false)
+  }
+}
+
+/// Static display glyph with a small teal dot shown on the pill while screen frames stream.
+final class ScreenStreamBadge: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    toolTip = "Sending screen frames to click finder"
+    setAccessibilityElement(true)
+    setAccessibilityRole(.image)
+    setAccessibilityLabel("Sending screen frames to click finder")
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let tint = srgb(0x30B0C7)
+    symbolImage("display", size: 12, weight: .medium, tint: tint)?
+      .drawCentered(in: NSRect(x: 0, y: 0, width: 14, height: bounds.height))
+    tint.setFill()
+    NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 4.5, y: bounds.maxY - 5.5, width: 4, height: 4)).fill()
   }
 }
 
@@ -712,6 +732,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let label = NSTextField(labelWithString: "")
   private let divider = NSView()
   private let meter = LevelMeter(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
+  private let streamBadge = ScreenStreamBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 14))
   private let editorScroll = NSScrollView()
   private let editor = ComposerTextView()
   private let mic = PillButton(symbol: "mic.fill")
@@ -737,7 +758,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var working = false
 
   private let listener = Listener()
-  private(set) var listening = false
+  private(set) var listening = false {
+    didSet { frameStreamer.setListening(listening) }
+  }
+  /// Frames a second configured for the click finder's listening stream (0 when off or unset).
+  var streamFps = 0 {
+    didSet {
+      if streamFps != oldValue, listening, panel.isVisible { layout() }
+    }
+  }
+  private var streamingFrames: Bool {
+    listening && streamFps > 0 && CGPreflightScreenCaptureAccess()
+  }
   private var endpointer = VoiceEndpointer(careful: false)
   private var realtimeActive = false
   private var realtimeEndpointer = RealtimeVoiceEndpointer()
@@ -793,7 +825,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     close.action = { [weak self] in self?.dismiss() }
     close.toolTip = "Hide Tandem (⌥Space)"
 
-    for view in [blossom, badge, label, divider, meter, editorScroll, mic, send, stop, close] as [NSView] {
+    for view in [blossom, badge, label, divider, meter, streamBadge, editorScroll, mic, send, stop, close] as [NSView] {
       background.addContentSubview(view)
     }
     let handleDragState: (Bool) -> Void = { [weak self] dragging in
@@ -1004,7 +1036,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     guard panel.isVisible else { return }
     layout()
     // An answer in the pill's line needs time to be read; a bare "Done" does not.
-    let answered = !["Done", "Stopped", "Failed", ""].contains(word)
+    let answered = !["Done", "Stopped", "Failed", "Mic off", ""].contains(word)
     if !composing && !listening && answer.isEmpty { fadeOut(after: answered ? 10 : 2.5) }
   }
 
@@ -1169,20 +1201,21 @@ final class Launcher: NSObject, NSTextViewDelegate {
       : stopped ? "stop.circle.fill" : nil
     let badgeWidth: CGFloat = badgeName == nil ? 0 : 14 + 5
     let meterWidth: CGFloat = listening ? 14 + 8 : 0
+    let streamWidth: CGFloat = streamingFrames ? 16 + 6 : 0
 
     let targetWidth: CGFloat =
       big
       ? Self.composerWidth
       : listening
-        ? min(Self.listeningMaxWidth, max(Self.listeningMinWidth, textLeft + meterWidth + badgeWidth
+        ? min(Self.listeningMaxWidth, max(Self.listeningMinWidth, textLeft + meterWidth + streamWidth + badgeWidth
           + width(shownStatus) + (shownStatus.isEmpty ? 0 : 10) + buttonsWidth + inset))
-        : min(320, max(120, textLeft + meterWidth + badgeWidth + width(shownStatus)
+        : min(320, max(120, textLeft + meterWidth + streamWidth + badgeWidth + width(shownStatus)
           + (right.isEmpty ? 12 : 10 + buttonsWidth + inset)))
 
     // Compute multiline height when composing
     let prefixWidth: CGFloat = big && !(typed || listening || shownStatus.isEmpty) ? min(width(shownStatus), 130) : 0
     var textRight = right.isEmpty ? targetWidth - 12 : (targetWidth - inset - buttonsWidth - 8)
-    let editorLeft = textLeft + meterWidth + (badgeName != nil && !typed ? badgeWidth : 0)
+    let editorLeft = textLeft + meterWidth + streamWidth + (badgeName != nil && !typed ? badgeWidth : 0)
       + (prefixWidth > 0 ? prefixWidth + 17 : 0)
     let editorW = max(80, textRight - editorLeft)
     let editorH = big ? measureEditorHeight(width: editorW) : 0
@@ -1216,6 +1249,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
       cursor += 14 + 8
     } else {
       meter.rest()
+    }
+    streamBadge.isHidden = !streamingFrames
+    if streamingFrames {
+      streamBadge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 16, height: 14)
+      cursor += 16 + 6
     }
     badge.isHidden = badgeName == nil || (big && typed)
     if let badgeName, !badge.isHidden {
@@ -1531,6 +1569,27 @@ final class Launcher: NSObject, NSTextViewDelegate {
           }
         })
     }
+  }
+
+  /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
+  /// whether it is listening now, or nil when the pill can't show it.
+  func setListening(_ on: Bool) -> Bool? {
+    switch ListeningChange.from(
+      listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
+    {
+    case .none: break
+    case .refuse: return nil
+    case .start:
+      toggleListening()
+      guard panel.isVisible else {
+        stopListening()
+        return nil
+      }
+    case .stop:
+      stopListening()
+      if !working { composing ? say("Mic off") : agentFinished("Mic off") }
+    }
+    return listening
   }
 
   private func stopListening() {

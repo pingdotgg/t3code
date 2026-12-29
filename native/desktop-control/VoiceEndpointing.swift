@@ -5,6 +5,18 @@ func isMeaningfulUtterance(_ text: String) -> Bool {
   text.contains { !$0.isWhitespace && !$0.isPunctuation }
 }
 
+/// What an agent's request to turn listening on or off does. The microphone never goes on while the
+/// pill can't be seen, so the user always sees that it is listening.
+enum ListeningChange: Equatable {
+  case none, start, stop, refuse
+
+  static func from(listening: Bool, to on: Bool, pillCanShow: Bool) -> ListeningChange {
+    if on == listening { return .none }
+    if !on { return .stop }
+    return pillCanShow ? .start : .refuse
+  }
+}
+
 /// What the words said into the pill are worth: whether to stop the running actions for them, and
 /// whether there is enough of them to send.
 enum VoiceIntent {

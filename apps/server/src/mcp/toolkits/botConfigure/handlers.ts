@@ -504,7 +504,7 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
           return {
             status: "needs-owner-click" as const,
             url: started.url,
-            detail: "Open it in a browser on this machine to sign in to Messaging and TruSphere.",
+            detail: "Open it in a browser on this machine to sign in to Ping and TruSphere.",
             ...(yield* record("connections: TruSphere sign-in started", {})),
           };
         }

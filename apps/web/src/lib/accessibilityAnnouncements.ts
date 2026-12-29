@@ -53,8 +53,8 @@ function announceMessage(resolve: (m: M) => string) {
 }
 
 const SIDEBAR_MODE_ANNOUNCEMENTS = {
-  code: msg("Sidebar showing Code"),
-  messaging: msg("Sidebar showing Messaging"),
+  code: msg("Sidebar showing Threads"),
+  messaging: msg("Sidebar showing Ping"),
   bots: msg("Sidebar showing Bots"),
   extension: msg("Sidebar showing the extension"),
 } as const satisfies Record<AppSection, string>;

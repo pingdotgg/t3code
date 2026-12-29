@@ -127,10 +127,10 @@ export function paneTargetToHref(target: PaneTarget): string {
       return `/draft/${encodeURIComponent(target.draftId)}`;
     case "messaging-chat":
       return target.conversationKey
-        ? `/messaging/chat?c=${encodeURIComponent(target.conversationKey)}`
-        : "/messaging/chat";
+        ? `/ping/chat?c=${encodeURIComponent(target.conversationKey)}`
+        : "/ping/chat";
     case "messaging-manage":
-      return `/messaging/${target.tab}`;
+      return `/ping/${target.tab}`;
     case "bot-hub":
       if (target.scope === "local") {
         const base = `/bots/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.botId)}`;
@@ -182,6 +182,7 @@ function safeDecode(segment: string): string {
 
 const RESERVED_TOP_LEVEL_SEGMENTS = new Set([
   "draft",
+  "ping",
   "messaging",
   "comms",
   "bots",
@@ -228,20 +229,20 @@ export function hrefToPaneTarget(
   const params = new URLSearchParams(rawQuery);
   const defaultEnv = options?.defaultEnvironmentId ?? EnvironmentId.make("");
 
-  if (pathname === "/messaging/chat") {
+  if (pathname === "/ping/chat" || pathname === "/messaging/chat") {
     return {
       kind: "messaging-chat",
       environmentId: defaultEnv,
       conversationKey: params.get("c") ?? "",
     };
   }
-  if (pathname === "/messaging/people") {
+  if (pathname === "/ping/people" || pathname === "/messaging/people") {
     return { kind: "messaging-manage", environmentId: defaultEnv, tab: "people" };
   }
-  if (pathname === "/messaging/org") {
+  if (pathname === "/ping/org" || pathname === "/messaging/org") {
     return { kind: "messaging-manage", environmentId: defaultEnv, tab: "org" };
   }
-  if (pathname === "/messaging/compliance") {
+  if (pathname === "/ping/compliance" || pathname === "/messaging/compliance") {
     return { kind: "messaging-manage", environmentId: defaultEnv, tab: "compliance" };
   }
   if (pathname === "/bots/new") {
@@ -456,7 +457,7 @@ export function paneTargetFallbackTitle(target: PaneTarget, m: M = mSource): str
         ? `#${target.conversationKey.slice(2)}`
         : target.conversationKey.startsWith("c:")
           ? m(msg("Confidential DM"))
-          : m(msg("Messaging"));
+          : m(msg("Ping"));
     case "messaging-manage":
       if (target.tab === "people") return m(msg("People"));
       if (target.tab === "org") return m(msg("Org & migration"));

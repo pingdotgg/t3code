@@ -46,6 +46,13 @@ describe("checkOpenUiSourceLimits", () => {
     expect(checkOpenUiSourceLimits(`a = Text("\\"${"(".repeat(500)}")`)).toBeNull();
   });
 
+  it("reads comments the way the parser does, so a hash comment hides nothing", () => {
+    const hidden = `# '\nroot = ${"[".repeat(6_000)}`;
+    expect(checkOpenUiSourceLimits(hidden)).toBe("too-deep");
+    expect(checkOpenUiSourceLimits(`# "\nroot = ${"(".repeat(50)}`)).toBe("too-deep");
+    expect(checkOpenUiSourceLimits(`# ${"(".repeat(500)}\na = Text("x")`)).toBeNull();
+  });
+
   it("stops counting an unterminated run of openers", () => {
     expect(checkOpenUiSourceLimits("(".repeat(10_000))).toBe("too-deep");
   });

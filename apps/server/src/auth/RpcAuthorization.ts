@@ -79,6 +79,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopOpenLauncher]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopUseThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemTasksList]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopTandemTasksUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverUpdateProvider]: AuthProvidersManageScope,

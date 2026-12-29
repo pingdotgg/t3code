@@ -479,7 +479,7 @@ Estimated cost, not measured: each case allows 4 model calls and stops at the fi
 
 ## Rich answer cases
 
-`cases/openui-answers.ndjson` checks the instructions behind the Rich answers Labs setting (`openUiEnabled`, off by default). With it on, an informational answer is one plain sentence and one fenced `openui-lang` block; a short answer stays plain; with it off, no answer has a block. Prompts are authored Acme data and carry their own facts, so no case needs a file or a tool.
+`cases/openui-answers.ndjson` checks the instructions behind the Rich answers Labs setting (`openUiEnabled`, on by default). With it on, an informational answer is one plain sentence and one fenced `openui-lang` block; a short answer stays plain; with it off, no answer has a block. Prompts are authored Acme data and carry their own facts, so no case needs a file or a tool.
 
 | Case                     | Kind    | What it checks                                                                     |
 | ------------------------ | ------- | ---------------------------------------------------------------------------------- |

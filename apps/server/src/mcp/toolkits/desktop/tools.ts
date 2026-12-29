@@ -10,6 +10,8 @@ import {
   DesktopStepResult,
   TandemShowInput,
   TandemShowResult,
+  TandemListeningInput,
+  TandemListeningResult,
   TandemSpeakReplyInput,
   TandemSpeakReplyResult,
   TandemTaskAddInput,
@@ -18,6 +20,8 @@ import {
   TandemTaskListResult,
   TandemTaskUpdateInput,
   TandemTaskUpdateResult,
+  TandemUseThreadInput,
+  TandemUseThreadResult,
 } from "@t3tools/contracts/desktopControl";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
@@ -73,7 +77,7 @@ const DesktopActTool = Tool.make("desktop_act", {
 
 const DesktopRememberTool = Tool.make("desktop_remember", {
   description:
-    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove entries that prove wrong; reuse a key over adding a near-duplicate. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
+    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove wrong entries; reuse keys, no near-duplicates. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
   parameters: DesktopRememberInput,
   success: DesktopRememberResult,
   failure,
@@ -88,13 +92,43 @@ const DesktopRememberTool = Tool.make("desktop_remember", {
 
 const TandemSpeakReplyTool = Tool.make("tandem_speak_reply", {
   description:
-    "Show one short reply in the Tandem pill on the user's Mac, and read it aloud with aloud: true; ordinary chat text stays in the thread and never appears in the pill. Use it only when the user asked a question, something failed, you need a decision, or the result is not visible on screen, such as a sent message or a started background thread. Do not call it after visible actions such as opening, clicking, scrolling or showing something: the action is the response.",
+    "Show one short reply in the Tandem pill; chat text never appears there. Use it only when the user asked a question, something failed, you need a decision, or the result is not visible on screen, such as a sent message or a started thread. Do not call it after visible actions such as opening, clicking or scrolling: the action is the response.",
   parameters: TandemSpeakReplyInput,
   success: TandemSpeakReplyResult,
   failure,
   dependencies,
 })
   .annotate(Tool.Title, "Speak or show a short Tandem reply")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
+const TandemListeningTool = Tool.make("tandem_listening", {
+  description:
+    "Turn the Tandem pill's microphone off, or back on. Only when the user asks. The pill always shows when it listens.",
+  parameters: TandemListeningInput,
+  success: TandemListeningResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Mute or unmute Tandem")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
+const TandemUseThreadTool = Tool.make("tandem_use_thread", {
+  description:
+    "Send the user's next Tandem pill requests to a thread, until the pill closes. Only when the user asks. The thread it leaves keeps working.",
+  parameters: TandemUseThreadInput,
+  success: TandemUseThreadResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Move the Tandem pill to a thread")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -122,6 +156,8 @@ export const DesktopActToolkit = Toolkit.make(
   DesktopActTool,
   DesktopRememberTool,
   TandemSpeakReplyTool,
+  TandemListeningTool,
+  TandemUseThreadTool,
 );
 
 const ledgerDependencies = [

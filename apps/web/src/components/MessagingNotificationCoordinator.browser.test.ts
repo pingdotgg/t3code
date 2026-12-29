@@ -152,7 +152,7 @@ it("notifies for a DM while another conversation is on screen, and opens it on c
 
   second!.dispatchEvent(new Event("click"));
   expect(app.navigate).toHaveBeenCalledWith({
-    to: "/messaging/chat",
+    to: "/ping/chat",
     search: { c: "g:ann", m: key("2") },
   });
   expect(useSidebarModeStore.getState().mode).toBe("messaging");

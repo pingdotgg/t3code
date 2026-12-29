@@ -127,6 +127,7 @@ export function AssistantTimelineRow({
               speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
               previewMarkdownFences
+              openUi
               cwd={ctx.markdownCwd}
               agentDirectories={() => {
                 const { threadRef, markdownCwd } = ctx;

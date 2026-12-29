@@ -75,6 +75,13 @@ describe("isDirectRouteRequest", () => {
       headers: { "cf-ray": "8f1-SJC" },
       direct: false,
     },
+    // The phone can be on the server's own tailnet and still come through the relay.
+    {
+      route: "a Team Relay tunnel",
+      peer: "127.0.0.1",
+      headers: { "x-forwarded-for": "100.101.102.103", "x-forwarded-prefix": "/tunnel/e/r" },
+      direct: false,
+    },
     {
       route: "a public reverse proxy",
       peer: "127.0.0.1",
@@ -100,6 +107,21 @@ describe("isDirectRouteRequest", () => {
     expect(isDirectRouteRequest(request)).toBe(direct);
     // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
     expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
+  });
+});
+
+describe("recorded client address", () => {
+  // A policy that ends remote clients keeps sessions recorded on this machine.
+  it.each([
+    { forwarded: "127.0.0.1", recorded: "0.0.0.0" },
+    { forwarded: "not an address", recorded: "0.0.0.0" },
+    { forwarded: "203.0.113.7", recorded: "203.0.113.7" },
+  ])("records a tunnelled client at $forwarded as $recorded", ({ forwarded, recorded }) => {
+    const request = {
+      headers: { "x-forwarded-for": forwarded, "x-forwarded-prefix": "/tunnel/e/r" },
+      source: { remoteAddress: "127.0.0.1" },
+    } as never;
+    expect(deriveAuthClientMetadata({ request }).ipAddress).toBe(recorded);
   });
 });
 

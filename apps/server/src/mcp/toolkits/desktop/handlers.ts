@@ -57,6 +57,20 @@ export const layerAct = McpToolAccess.toLayer(DesktopActToolkit, {
       return yield* (yield* DesktopControl.DesktopControl).speakReply(input, from);
     }),
   ),
+  tandem_listening: McpToolAccess.actsAsCaller(({ on }) =>
+    Effect.gen(function* () {
+      const from = yield* caller;
+      return yield* (yield* DesktopControl.DesktopControl).setListening(on, from);
+    }),
+  ),
+  tandem_use_thread: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const from = yield* caller;
+      return yield* (yield* DesktopControl.DesktopControl).useThread(
+        input.threadId ?? from.threadId,
+      );
+    }),
+  ),
   desktop_remember: McpToolAccess.actsAsCaller((input) =>
     Effect.flatMap(TandemMemory.TandemMemory, (memory) => memory.remember(input)),
   ),

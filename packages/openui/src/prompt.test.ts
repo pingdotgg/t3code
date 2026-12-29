@@ -4,12 +4,27 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { HUB_OPENUI_FENCE } from "./blocks.ts";
 import { HUB_OPENUI_COMPONENT_NAMES, hubOpenUiPromptLibrary } from "./library.ts";
 import { hubOpenUiProgramProblems } from "./check.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads a source file synchronously.
+import * as NodeFS from "node:fs";
+
 import { hubOpenUiInstructionSections } from "./prompt.ts";
+import { generateHubOpenUiInstructionSections } from "./promptGenerate.ts";
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 const parser = createParser(hubOpenUiPromptLibrary.toJSONSchema());
 
 describe("Hub OpenUI instructions", () => {
+  it("match what the library generates, so the checked-in text has not drifted", () => {
+    expect(hubOpenUiInstructionSections(), "Run `vp run generate` in packages/openui.").toEqual(
+      generateHubOpenUiInstructionSections(),
+    );
+  });
+
+  it("are plain text the server reads without loading zod or lang-core", () => {
+    const source = NodeFS.readFileSync(new URL("./prompt.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/^\s*import\s/m);
+  });
+
   const sections = hubOpenUiInstructionSections();
   const all = sections.join("\n\n");
 

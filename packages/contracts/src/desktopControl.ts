@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { ThreadId } from "./baseSchemas.ts";
+
 const DisplayIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
   description:
     "Display from `displays`; 0 is the main display. Defaults to the display under the pointer.",
@@ -182,17 +184,16 @@ export type DesktopStepResult = typeof DesktopStepResult.Type;
 
 export const TandemSpeakReplyInput = Schema.Struct({
   text: Schema.String.annotate({
-    description:
-      "A short reply of 1 to 240 characters, shown in the Tandem pill's bubble on the user's active display.",
+    description: "1 to 240 characters.",
   }),
   aloud: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Also read the text aloud on this Mac. Defaults to false.",
+      description: "Also read it aloud. Defaults to false.",
     }),
   ),
   idempotencyKey: Schema.optional(
     Schema.String.annotate({
-      description: "Your key for this reply, so a retry does not show or speak it again.",
+      description: "A key so a retry does not repeat this reply.",
     }),
   ),
 });
@@ -208,6 +209,23 @@ export const TandemSpeakReplyResult = Schema.Struct({
   ),
 });
 export type TandemSpeakReplyResult = typeof TandemSpeakReplyResult.Type;
+
+export const TandemListeningInput = Schema.Struct({ on: Schema.Boolean });
+export type TandemListeningInput = typeof TandemListeningInput.Type;
+
+export const TandemListeningResult = Schema.Struct({ listening: Schema.Boolean });
+export type TandemListeningResult = typeof TandemListeningResult.Type;
+
+export const TandemUseThreadInput = Schema.Struct({
+  threadId: Schema.optional(ThreadId.annotate({ description: "Defaults to this thread." })),
+});
+export type TandemUseThreadInput = typeof TandemUseThreadInput.Type;
+
+export const TandemUseThreadResult = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+});
+export type TandemUseThreadResult = typeof TandemUseThreadResult.Type;
 
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",
@@ -375,14 +393,13 @@ export const TandemTaskUpdateInput = Schema.Struct({
   }),
   expectedRevision: Schema.optional(Schema.Int).annotate({
     description:
-      "Optional optimistic concurrency check matching task.revision (e.g. 2). If the task changed concurrently, the call returns an isError conflict with the current revision.",
+      "The task.revision you last saw. If the task changed since, the call fails with the current revision.",
   }),
   title: Schema.optional(Schema.String).annotate({
     description: "Replacement short task title, e.g. 'Verify Tandem PR #155'.",
   }),
   status: Schema.optional(TandemTaskStatus).annotate({
-    description:
-      "New status: 'open', 'waiting-on-user', 'waiting-on-thread', 'done', or 'blocked'.",
+    description: "New status.",
   }),
   note: Schema.optional(Schema.NullOr(Schema.String)).annotate({
     description: "Updated status note (under 300 characters); pass null to clear the note.",
@@ -391,13 +408,13 @@ export const TandemTaskUpdateInput = Schema.Struct({
     description: "Replaces the task's linked T3 thread ids when provided.",
   }),
   addThreadIds: Schema.optional(Schema.Array(Schema.String)).annotate({
-    description: "Appends linked T3 thread ids without overwriting existing ones.",
+    description: "Adds linked T3 thread ids.",
   }),
   prLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
     description: "Replaces the task's linked pull request URLs when provided.",
   }),
   addPrLinks: Schema.optional(Schema.Array(Schema.String)).annotate({
-    description: "Appends linked pull request URLs without overwriting existing ones.",
+    description: "Adds linked pull request URLs.",
   }),
   remove: Schema.optional(Schema.Boolean).annotate({
     description: "Set true to permanently delete the task from the ledger.",
@@ -417,8 +434,7 @@ export type TandemTaskUpdateResult = typeof TandemTaskUpdateResult.Type;
 
 export const TandemTaskListInput = Schema.Struct({
   status: Schema.optional(TandemTaskStatus).annotate({
-    description:
-      "Filter by a single status ('open', 'waiting-on-user', 'waiting-on-thread', 'done', or 'blocked'). Omit to return all non-done tasks.",
+    description: "Only tasks with this status. Omit to return all non-done tasks.",
   }),
   includeDone: Schema.optional(Schema.Boolean).annotate({
     description:
@@ -443,6 +459,13 @@ export const TandemTaskListResult = Schema.Struct({
   }),
 });
 export type TandemTaskListResult = typeof TandemTaskListResult.Type;
+
+/** The task list as clients read it, with the thread the pill talks to, which shows them. */
+export const TandemTasksSnapshot = Schema.Struct({
+  ...TandemTaskListResult.fields,
+  pillThreadId: Schema.optional(ThreadId),
+});
+export type TandemTasksSnapshot = typeof TandemTasksSnapshot.Type;
 
 export const TandemShowInput = Schema.Struct({
   title: Schema.String.annotate({

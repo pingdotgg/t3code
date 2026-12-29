@@ -112,6 +112,7 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
       teamRelayUrl: useSyncExternalStore(subscribe, () => state.url),
       teamRelayGoogleClientId: state.googleClientId,
       teamRelayTruSphereUrl: state.truSphereUrl,
+      teamRelayRemoteAccess: true,
     }),
     useUpdateScopedSettings: () => state.update,
   };
@@ -405,7 +406,7 @@ describe("MessagingSettingsPanel", () => {
       await expect
         .element(
           page.getByText(
-            "The last try failed: Messaging wouldn't vouch for this server (ATTEST_GUEST).",
+            "The last try failed: Ping wouldn't vouch for this server (ATTEST_GUEST).",
           ),
         )
         .toBeVisible();
@@ -414,7 +415,7 @@ describe("MessagingSettingsPanel", () => {
     {
       await using _ = await render(<MessagingSettingsPanel />);
       await expect
-        .element(page.getByText("The last try failed: Messaging couldn't be reached."))
+        .element(page.getByText("The last try failed: Ping couldn't be reached."))
         .toBeVisible();
     }
     failing({ reason: "refused", status: 503, code: "RELAY_TRUST_DISABLED" });
@@ -456,7 +457,7 @@ describe("MessagingSettingsPanel", () => {
   it("links a connected person to Messaging for people and org admin", async () => {
     setup(connectedAs("admin"));
     await using _ = await render(<MessagingSettingsPanel />);
-    await expect.element(page.getByRole("link", { name: "Open Messaging" })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Open Ping" })).toBeVisible();
     expect(page.getByText("Org settings").elements()).toHaveLength(0);
   });
 });

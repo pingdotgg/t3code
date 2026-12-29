@@ -1,12 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2RunStatus,
+  withMessageSenderNote,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
@@ -16,7 +20,8 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
-import { capPillReply, classifyPillRequest } from "./PillAnswer.ts";
+import { classifyPillRequest } from "./PillAnswer.ts";
+import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const info: DesktopControl.HelperInfo = {
@@ -39,10 +44,15 @@ const called = (calls: Queue.Queue<string>, name: string): Effect.Effect<void> =
 
 const setup = (options: {
   readonly enabled?: boolean;
+  /** False while the pill can't be seen, as in Mission Control. */
+  readonly pillShows?: boolean;
+  /** The pill's saved thread; share it between two layers to stand for a server restart. */
+  readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
   readonly realtimeVoice?: boolean;
   readonly canSteer?: boolean;
   readonly platform?: NodeJS.Platform;
+  readonly info?: DesktopControl.HelperInfo;
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
@@ -55,17 +65,48 @@ const setup = (options: {
   readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
   readonly ledger?: boolean;
   readonly pings?: Queue.Queue<DesktopControl.TaskPingEvent>;
-  /** Hears the name of each status, reader and ping call. */
+  /** Hears the name of each status, reader, ping and interrupt call. */
   readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+  /** Frame payloads returned in turn; unset yields a distinct string per capture. */
+  readonly frames?: ReadonlyArray<string>;
+  /** Listening stream events from the helper. */
+  readonly streamEvents?: Queue.Queue<DesktopControl.StreamEvent>;
+  /** Cached tiles held by the fake click finder, and their locateCached answers in turn. */
+  readonly cachedTiles?: ReadonlyArray<ClickFinder.CachedTile>;
+  readonly cachedFound?: ReadonlyArray<{ readonly x: number; readonly y: number } | undefined>;
+  /** Use the real ClickFinder.layer instead of the fake finder. */
+  readonly realFinder?: boolean;
 }) => {
   const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
   const asked: Array<{ readonly width: number; readonly description: string }> = [];
+  const askedCached: Array<{
+    readonly tileId: string;
+    readonly frameId: string;
+    readonly description: string;
+  }> = [];
+  const uploaded: Array<ClickFinder.StreamFrame> = [];
+  const prefetched: Array<string> = [];
+  let streamEnds = 0;
   const answers = [...(options.found ?? [])];
+  const cachedAnswers = [...(options.cachedFound ?? [])];
   const finder = ClickFinder.ClickFinder.of({
-    configured: Effect.succeed(options.found !== undefined),
-    prefetch: () => Effect.void,
+    configured: Effect.succeed(options.found !== undefined || options.cachedTiles !== undefined),
+    prefetch: (source) =>
+      Effect.sync(() => void prefetched.push("data" in source ? source.data : source.frameId)),
+    upload: (frame) => Effect.sync(() => void uploaded.push(frame)),
+    endStream: Effect.sync(() => {
+      streamEnds += 1;
+    }),
+    tiles: (displayId) =>
+      Effect.succeed((options.cachedTiles ?? []).filter((tile) => tile.displayId === displayId)),
+    locateCached: (tile, description) =>
+      Effect.sync(() => {
+        askedCached.push({ tileId: tile.tileId, frameId: tile.frameId, description });
+        const answer = cachedAnswers.shift();
+        return answer === undefined ? Option.none() : Option.some(answer);
+      }),
     locate: (frame, description) =>
       Effect.suspend(() => {
         asked.push({ width: frame.width, description });
@@ -75,6 +116,7 @@ const setup = (options: {
           : Effect.succeed(answer);
       }),
   });
+  const streamedFps: Array<number> = [];
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
   const shell = { run: RunId.make("run-1"), running: true };
@@ -84,8 +126,9 @@ const setup = (options: {
     threadId: string;
     text: string;
     revises?: boolean;
-    utterance?: DesktopControl.UtteranceRevision;
+    utterance?: UtteranceRevision;
   }> = [];
+  const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
   const cursors: Array<{ style: string; color: string }> = [];
   const acks: Array<{ id: string; rev: number; outcome: DesktopControl.UtteranceAckOutcome }> = [];
@@ -97,8 +140,9 @@ const setup = (options: {
   const launched: Array<{
     text: string;
     like: string | undefined;
-    utterance?: DesktopControl.UtteranceRevision;
+    utterance?: UtteranceRevision;
   }> = [];
+  const saved = options.saved ?? { threadId: undefined };
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
   const answered: Array<string> = [];
@@ -106,20 +150,24 @@ const setup = (options: {
   /** The thread's context epoch, which a compaction or a new provider session changes. */
   const context = { epoch: "provider-thread:0" };
   const helper = DesktopControl.MacHelper.of({
-    info: Effect.succeed(info),
+    info: Effect.succeed(options.info ?? info),
     capture: (_display, _size, captureOptions) =>
       Effect.sync(() => {
         captures.push(captureOptions);
         return {
-          data: `frame${captures.length}`,
+          data: options.frames?.[captures.length - 1] ?? `frame${captures.length}`,
           ...(options.capturedAt === undefined ? {} : { capturedAt: options.capturedAt }),
         };
       }),
     stop: Effect.void,
+    extended: () => Effect.succeed({ result: {} }),
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
     openLauncher: Effect.void,
+    frames:
+      options.streamEvents === undefined ? Stream.never : Stream.fromQueue(options.streamEvents),
+    stream: (fps) => Effect.sync(() => void streamedFps.push(fps)),
     status: (working, text) =>
       Effect.sync(() => void statuses.push({ working, text })).pipe(Effect.andThen(call("status"))),
     reply: (text) => Effect.sync(() => void replies.push(text)),
@@ -128,6 +176,11 @@ const setup = (options: {
     reader: (input) =>
       Effect.sync(() => void readers.push(input)).pipe(Effect.andThen(call("reader"))),
     voice: (careful, realtime) => Effect.sync(() => void voices.push({ careful, realtime })),
+    listening: (on) =>
+      Effect.sync(() => {
+        if (on && options.pillShows === false) return undefined;
+        return (mic.on = on);
+      }),
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
@@ -144,7 +197,10 @@ const setup = (options: {
   }));
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
-    interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
+    interrupt: (threadId, reason) =>
+      Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
+        Effect.andThen(call("interrupt")),
+      ),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     ping: (threadId, text) =>
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
@@ -159,6 +215,9 @@ const setup = (options: {
         });
         return yield* delivery;
       }),
+    titleOf: (threadId) => Effect.succeed(threadId === "thread-gone" ? null : `Title ${threadId}`),
+    savedSession: Effect.sync(() => saved.threadId),
+    saveSession: (threadId) => Effect.sync(() => void (saved.threadId = threadId)),
     unread: (_threadId, messageId) =>
       Effect.sync(() => pill.unread && messageId === `message-${sentTo.length + launched.length}`),
     canSteer: () => Effect.succeed(options.canSteer ?? true),
@@ -181,11 +240,14 @@ const setup = (options: {
             Stream.map((event) => ({ ...event, runId: shell.run })),
           ),
   });
+  const finderLayer = options.realFinder
+    ? ClickFinder.layer
+    : Layer.succeed(ClickFinder.ClickFinder, finder);
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
-    Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
+    Layer.provideMerge(finderLayer),
     Layer.provideMerge(TandemTaskLedger.layer),
     Layer.provideMerge(
       ServerSettingsService.layerTest({
@@ -205,6 +267,11 @@ const setup = (options: {
     pill,
     captures,
     asked,
+    askedCached,
+    uploaded,
+    prefetched,
+    streamEnds: () => streamEnds,
+    streamedFps,
     sentTo,
     launched,
     statuses,
@@ -212,6 +279,7 @@ const setup = (options: {
     answered,
     spoken,
     context,
+    mic,
     voices,
     cursors,
     acks,
@@ -373,6 +441,7 @@ describe("DesktopControl", () => {
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
       const { acks, sentTo, layer } = setup({
+        saved: { threadId: thread.threadId },
         prompts,
         realtimeVoice: true,
         canSteer: false,
@@ -794,35 +863,74 @@ describe("DesktopControl", () => {
   });
 
   it.effect(
-    "finds a description on the screen the lines before it left, closer on an ultrawide",
+    "skips zoom pass on 3440x1440 first click, zooms 800x600 on an unchanged retry, and zooms 800x600 above 2.5x shrink",
     () => {
       const { sent, captures, asked, layer } = setup({
+        frames: ["same-frame", "same-frame", "zoomed-frame"],
         found: [
+          { x: 500, y: 500 },
           { x: 500, y: 500 },
           { x: 250, y: 100 },
         ],
       });
       return Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
-        const result = yield* desktop.act(
+        const first = yield* desktop.act(
           { display: 1, commands: 'press cmd+n\nclick "the Send button"\ntype "hi"' },
           thread,
         );
-        // The press runs alone, then the frame is taken, then the click and typing run together.
+        // The press runs alone, then one frame is taken, then click and typing run together.
         expect(sent.map((steps) => steps.map((step) => step.kind))).toEqual([
           ["press"],
           ["click", "type"],
         ]);
-        // The ultrawide frame is 1568 wide, so the finder looks again at the half around its guess.
-        expect(asked.map((question) => question.width)).toEqual([1568, 1568]);
-        expect(captures[1]).toEqual({ rect: { x: 860, y: 0, width: 1720, height: 1440 } });
-        const click = sent[1]![0]!;
-        expect(click.kind === "click" && click.at).toEqual({ x: -2150, y: -263 });
-        expect(result.results.map((line) => line.status)).toEqual(["done", "done", "done"]);
-        expect(result.results[1]!.found).toEqual({ x: 588, y: 65 });
+        // 3440 / 1568 = 2.19 < 2.5, so the first pass skips zoom.
+        expect(asked.map((question) => question.width)).toEqual([1568]);
+        expect(captures).toHaveLength(1);
+        const firstClick = sent[1]![0]!;
+        expect(firstClick.kind === "click" && firstClick.at).toEqual({ x: -1720, y: 313 });
+        expect(first.results.map((line) => line.status)).toEqual(["done", "done", "done"]);
+        expect(first.results[1]!.found).toEqual({ x: 784, y: 328 });
+
+        // Retrying the same target when the screen did not change runs an 800x600 zoom pass.
+        const retry = yield* desktop.act(
+          { display: 1, commands: 'click "the Send button"' },
+          thread,
+        );
+        expect(asked.map((question) => question.width)).toEqual([1568, 1568, 800]);
+        expect(captures[2]).toEqual({ rect: { x: 1320, y: 420, width: 800, height: 600 } });
+        const retryClick = sent[2]![0]!;
+        expect(retryClick.kind === "click" && retryClick.at).toEqual({ x: -1920, y: 73 });
+        expect(retry.results[0]!.status).toBe("done");
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("zooms to 800x600 immediately when display shrink is at least 2.5x", () => {
+    const superUltrawide: DesktopControl.HelperInfo = {
+      ...info,
+      displays: [info.displays[0]!, { id: 2, x: 0, y: 0, width: 5120, height: 1440, main: false }],
+    };
+    const { sent, captures, asked, layer } = setup({
+      info: superUltrawide,
+      found: [
+        { x: 500, y: 500 },
+        { x: 250, y: 100 },
+      ],
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act(
+        { display: 1, commands: 'click "the Send button"' },
+        thread,
+      );
+      expect(asked.map((question) => question.width)).toEqual([1568, 800]);
+      expect(captures[1]).toEqual({ rect: { x: 2160, y: 420, width: 800, height: 600 } });
+      const click = sent[0]![0]!;
+      expect(click.kind === "click" && click.at).toEqual({ x: 2360, y: 480 });
+      expect(result.results[0]!.status).toBe("done");
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("a description click without a click finder fails its line and skips the rest", () => {
     const { sent, layer } = setup({});
@@ -937,6 +1045,26 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.each([
+    [{}, "[From the Tandem pill.]"],
+    [{ revises: true }, "[This replaces my last message from the pill"],
+    [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
+    [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
+    [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
+  ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
+    const text = "tell Sam the build is green";
+    const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
+    expect(message.text).toBe(text);
+
+    const read = withMessageSenderNote(
+      { createdBy: "user", creationSource: "server", ...message },
+      message.text,
+    );
+    expect(read).toContain("[Open Tandem tasks:\nt-1 · open · Ship the release]");
+    expect(read).toContain(marker);
+    expect(read).toMatch(/\]\n\ntell Sam the build is green$/);
+  });
+
   it.effect("sends a pill thread the Tandem rules again only when they change or may be lost", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -1044,10 +1172,10 @@ describe("DesktopControl", () => {
         expect(answered).toEqual(["Sent to Bryant.", "Which calendar?"]);
         expect(spoken).toEqual(["Which calendar?"]);
 
-        for (const text of ["  ", "x".repeat(241)]) {
+        for (const text of ["  ", "x".repeat(601)]) {
           const error = yield* Effect.flip(desktop.speakReply({ text }, thread));
           expect(error._tag).toBe("DesktopControlUnavailableError");
-          expect(error.message).toContain("1 to 240 characters");
+          expect(error.message).toContain("1 to 600 characters");
         }
         expect(answered).toHaveLength(2);
       }).pipe(Effect.provide(layer));
@@ -1068,6 +1196,7 @@ describe("DesktopControl", () => {
           readonly text: string;
         }>();
         const { shell, sentTo, launched, statuses, replies, answered, layer } = setup({
+          saved: { threadId: thread.threadId },
           prompts,
           runs,
           answers,
@@ -1127,6 +1256,127 @@ describe("DesktopControl", () => {
           ]);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("a running thread that uses the desktop never takes over the pill's requests", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { launched, sentTo, interrupted, layer } = setup({ prompts, stops, calls });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        // Before the pill has a thread, its first request starts one.
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        expect(launched.map(({ text }) => text)).toEqual(["Open the rollout"]);
+
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Now scroll down" });
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          generation: 3,
+          id: "u-1",
+          rev: 1,
+          final: true,
+          continuation: false,
+          text: "and read it",
+        });
+        yield* called(calls, "status");
+        yield* called(calls, "status");
+        expect(sentTo.map(({ threadId, text }) => [threadId, text])).toEqual([
+          ["thread-new", "Now scroll down"],
+          ["thread-new", "and read it"],
+        ]);
+
+        // A stop still reaches whoever is on the desktop, as well as the pill's thread.
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "interrupt");
+        yield* called(calls, "interrupt");
+        expect(interrupted.map(({ threadId }) => threadId)).toEqual(["thread-new", "thread-a"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("the pill's thread survives a server restart, but not closing the pill", () =>
+    Effect.gen(function* () {
+      const saved = { threadId: undefined };
+      const serve = Effect.fnUntraced(function* (events: ReadonlyArray<DesktopControl.PillEvent>) {
+        const calls = yield* Queue.unbounded<string>();
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const { launched, sentTo, layer } = setup({ prompts, calls, saved });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Queue.offerAll(prompts, events);
+          yield* called(calls, "status");
+        }).pipe(Effect.provide(layer));
+        return { launched: launched.length, sentTo: sentTo.map(({ threadId }) => threadId) };
+      });
+      const request = { kind: "prompt", generation: 1, text: "Open the rollout" } as const;
+      expect(yield* serve([request])).toEqual({ launched: 1, sentTo: [] });
+      expect(yield* serve([request])).toEqual({ launched: 0, sentTo: ["thread-new"] });
+      expect(yield* serve([{ kind: "closed" }, request])).toEqual({ launched: 1, sentTo: [] });
+    }),
+  );
+
+  it.effect("an agent can mute the pill, and unmute it unless the user stopped its turn", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { mic, layer } = setup({ stops, calls });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* desktop.setListening(true, thread)).toEqual({ listening: true });
+        expect(yield* desktop.setListening(false, thread)).toEqual({ listening: false });
+
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "interrupt");
+        const refused = yield* Effect.flip(desktop.setListening(true, thread));
+        expect(refused.message).toContain("stopped Tandem");
+        expect(mic.on).toBe(false);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("the microphone never goes on while the pill can't be seen", () => {
+    const { mic, layer } = setup({ pillShows: false });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const refused = yield* Effect.flip(desktop.setListening(true, thread));
+      expect(refused.message).toContain("can't be shown");
+      expect(mic.on).toBe(false);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("the pill moves to a chosen thread, even away from a busy one, and says so", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { sentTo, launched, answered, layer } = setup({ prompts });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* Effect.yieldNow;
+        expect(launched).toHaveLength(1);
+
+        expect(yield* desktop.useThread(thread.threadId)).toEqual({
+          threadId: "thread-a",
+          title: "Title thread-a",
+        });
+        expect(answered).toEqual(['Now talking to "Title thread-a"']);
+        expect(yield* desktop.pillThread).toBe("thread-a");
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Scroll down" });
+        yield* Effect.yieldNow;
+        expect(sentTo).toEqual([{ threadId: "thread-a", text: "Scroll down" }]);
+
+        // A thread that is gone changes nothing.
+        const error = yield* Effect.flip(desktop.useThread(ThreadId.make("thread-gone")));
+        expect(error.message).toContain("no open thread");
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 3, text: "Stop there" });
+        yield* Effect.yieldNow;
+        expect(sentTo.at(-1)?.threadId).toBe("thread-a");
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect(
@@ -1264,11 +1514,10 @@ describe("DesktopControl", () => {
         expect(answered).toEqual([]);
         expect(readers).toEqual([]);
 
-        // A long tandem_speak_reply caps the bubble and opens the full text in the reader card.
+        // A long tandem_speak_reply shows in full on the callout or bubble, with no reader card.
         yield* desktop.speakReply({ text: long }, { threadId: session });
-        yield* called(calls, "reader");
-        expect(answered).toEqual([capPillReply(long)]);
-        expect(readers).toEqual([{ id: "reply", title: "Summarize this", text: long }]);
+        expect(answered).toEqual([long]);
+        expect(readers).toEqual([]);
 
         shell.run = RunId.make("run-2");
         const shown = yield* desktop.show(
@@ -1277,9 +1526,7 @@ describe("DesktopControl", () => {
         );
         expect(shown).toEqual({ shown: true, id: "answer-k1" });
         yield* called(calls, "reader");
-        // Once tandem_show_answer opened a card in this run, tandem_speak_reply leaves it alone.
-        yield* desktop.speakReply({ text: long }, { threadId: session });
-        expect(readers.map((card) => card.id)).toEqual(["reply", "answer-k1"]);
+        expect(readers.map((card) => card.id)).toEqual(["answer-k1"]);
 
         const tooLong = yield* desktop
           .show({ title: "Summary", text: "x".repeat(16_001) }, thread)
@@ -1287,5 +1534,142 @@ describe("DesktopControl", () => {
         expect(tooLong.message).toContain("shorten");
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect("default 2 fps sends and captures nothing when no click finder URL is configured", () =>
+    Effect.gen(function* () {
+      const streamEvents = yield* Queue.unbounded<DesktopControl.StreamEvent>();
+      const { streamedFps, layer } = setup({ realFinder: true, streamEvents });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        const settings = yield* ServerSettingsService;
+        const finder = yield* ClickFinder.ClickFinder;
+        yield* Effect.yieldNow;
+        const current = yield* settings.getSettings;
+        expect(current.desktopControlStreamFps).toBe(2);
+        expect(current.desktopControlClickFinderUrl).toBe("");
+        expect(yield* finder.configured).toBe(false);
+        // Even though streamFps defaults to 2, helper receives 0 until a click finder URL is set.
+        expect(streamedFps).toEqual([0]);
+
+        // Even if a frame event arrives without a click finder URL, nothing is held or uploaded.
+        yield* Queue.offer(streamEvents, {
+          kind: "frame",
+          frame: {
+            displayId: 1,
+            tileId: "full",
+            frameId: "f-none",
+            rect: { x: 0, y: 0, w: 1728, h: 1117 },
+            width: 1568,
+            height: 1014,
+            capturedAt: 1,
+            jpeg: "AAAA",
+          },
+        });
+        yield* Effect.yieldNow;
+        expect(yield* finder.tiles(1)).toEqual([]);
+
+        // Setting a click finder URL pushes the default 2 fps; clearing it returns to 0.
+        yield* settings.updateSettings({
+          desktopControlClickFinderUrl: "http://127.0.0.1:8091",
+        });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(streamedFps.at(-1)).toBe(2);
+
+        yield* settings.updateSettings({ desktopControlClickFinderUrl: "" });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(streamedFps.at(-1)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "prefers a fresh cached streamed tile in locate without re-capturing, and zooms 800x600 on unchanged retry",
+    () => {
+      const tile: ClickFinder.CachedTile = {
+        displayId: 1,
+        tileId: "full",
+        frameId: "tile-1",
+        rect: { x: 0, y: 0, w: 1728, h: 1117 },
+        width: 1568,
+        height: 1014,
+        capturedAt: 10,
+        takenAt: 500,
+      };
+      const { sent, captures, asked, askedCached, prefetched, layer } = setup({
+        cachedTiles: [tile],
+        cachedFound: [
+          { x: 500, y: 500 },
+          { x: 500, y: 500 },
+        ],
+        found: [{ x: 250, y: 500 }],
+      });
+      return Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const first = yield* desktop.act(
+          { display: 0, commands: 'click "the Send button"' },
+          thread,
+        );
+        // Used the cached streamed tile without capturing or uploading inline.
+        expect(captures).toHaveLength(0);
+        expect(asked).toHaveLength(0);
+        expect(askedCached).toEqual([
+          { tileId: "full", frameId: "tile-1", description: "the Send button" },
+        ]);
+        const firstClick = sent[0]![0]!;
+        expect(firstClick.kind === "click" && firstClick.at).toEqual({ x: 864, y: 558.5 });
+        expect(first.results[0]!.status).toBe("done");
+
+        // Retrying the same target on the unchanged cached tile triggers the 800x600 zoom crop.
+        const retry = yield* desktop.act(
+          { display: 0, commands: 'click "the Send button"' },
+          thread,
+        );
+        expect(captures).toEqual([{ rect: { x: 464, y: 258.5, width: 800, height: 600 } }]);
+        expect(asked).toEqual([{ width: 800, description: "the Send button" }]);
+        expect(retry.results[0]!.status).toBe("done");
+
+        // A look reads ahead the held tile a click would use, not its own screenshot.
+        yield* desktop.observe({ display: 0 }, thread);
+        yield* Effect.yieldNow;
+        expect(prefetched).toEqual(["tile-1"]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "forwards helper stream frames to click finder upload and wipes on stream-stopped",
+    () =>
+      Effect.gen(function* () {
+        const streamEvents = yield* Queue.unbounded<DesktopControl.StreamEvent>();
+        const { uploaded, streamEnds, layer } = setup({
+          found: [{ x: 500, y: 500 }],
+          streamEvents,
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Effect.yieldNow;
+          const frame: ClickFinder.StreamFrame = {
+            displayId: 1,
+            tileId: "full",
+            frameId: "f-1",
+            rect: { x: 0, y: 0, w: 1728, h: 1117 },
+            width: 1568,
+            height: 1014,
+            capturedAt: 42,
+            jpeg: "AAAA",
+          };
+          yield* Queue.offer(streamEvents, { kind: "frame", frame });
+          yield* Effect.yieldNow;
+          expect(uploaded).toEqual([frame]);
+
+          const endsBefore = streamEnds();
+          yield* Queue.offer(streamEvents, { kind: "stopped" });
+          yield* Effect.yieldNow;
+          expect(streamEnds()).toBe(endsBefore + 1);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 });

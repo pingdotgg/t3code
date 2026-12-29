@@ -238,7 +238,7 @@ it.effect("provides usable disconnected fallbacks for not-configured, unbound, a
     assert.strictEqual(notConfigured.trusphereState, "disconnected");
     assert.isTrue(notConfigured.ownerGatewayEligible);
     assert.include(notConfigured.instruction, "could not verify");
-    assert.include(notConfigured.instruction, "Settings → Messaging");
+    assert.include(notConfigured.instruction, "Settings → Ping");
 
     const unbound = yield* resolveBotTurnIdentity({
       botKind: "personal",

@@ -44,7 +44,7 @@ export function MessagingSettingsPanel() {
   if (environmentId === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="messaging" title={gt`Messaging`}>
+        <SettingsSection id="messaging" title={gt`Ping`}>
           <SettingsRow title={gt`Connect to an environment first`} />
         </SettingsSection>
       </SettingsPageContainer>
@@ -100,7 +100,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
   const showAddressFields = !TEAM_RELAY_BUILT_IN || settings.teamRelayUrl.trim() === "";
   return (
     <>
-      <SettingsSection id={searchableSetting("messaging").id} title={gt`Messaging`}>
+      <SettingsSection id={searchableSetting("messaging").id} title={gt`Ping`}>
         {showAddressFields ? (
           <>
             <SettingsRow
@@ -146,7 +146,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
           </div>
         ) : current === null ? (
           <LoadFailedRow
-            title={gt`Could not read the Messaging status`}
+            title={gt`Could not read the Ping status`}
             error={status.error}
             onRetry={status.refresh}
           />
@@ -175,11 +175,40 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
       </SettingsSection>
       {current?.state === "connected" ? (
         <>
+          <RemoteAccessSection />
           <PresenceSection />
           <CommsLinkSection />
         </>
       ) : null}
     </>
+  );
+}
+
+function RemoteAccessSection() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsSection title={gt`Phone access`}>
+      <SettingsRow
+        serverScoped
+        {...setting("team-relay-remote-access")}
+        title={gt`Reach this computer from your phone`}
+        settingKeys={["teamRelayRemoteAccess"]}
+        description={gt`Sign in to The Hub on your phone with your work account, and this computer appears there. Only your own phones can connect.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["teamRelayRemoteAccess"]}
+            checked={settings.teamRelayRemoteAccess}
+            onCheckedChange={(checked) =>
+              updateSettings({ teamRelayRemoteAccess: Boolean(checked) })
+            }
+            aria-label={gt`Reach this computer from your phone`}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -198,8 +227,8 @@ function PresenceSection() {
         settingKeys={["messagingDoNotDisturb"]}
         description={
           settings.messagingDoNotDisturbFromStatus === null
-            ? gt`Others see you as busy, and Messaging doesn't notify you.`
-            : gt`On until your status clears. Others see you as busy, and Messaging doesn't notify you.`
+            ? gt`Others see you as busy, and Ping doesn't notify you.`
+            : gt`On until your status clears. Others see you as busy, and Ping doesn't notify you.`
         }
         control={
           <ScopedSwitch
@@ -375,15 +404,15 @@ function TruSphereConnectionRow({
         ? gt`This server's key changed since it connected. Connect again.`
         : binding.state === "trusphere-changed"
           ? gt`The TruSphere URL changed since this server connected. Connect again.`
-          : gt`Features that use TruSphere need this server to be connected. You stay signed in to Messaging.`;
+          : gt`Features that use TruSphere need this server to be connected. You stay signed in to Ping.`;
   const failure = binding.lastFailure;
   const failureText =
     connected || failure === null
       ? null
       : failure.step === "relay"
         ? failure.reason === "unreachable"
-          ? gt`The last try failed: Messaging couldn't be reached.`
-          : gt`The last try failed: Messaging wouldn't vouch for this server (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
+          ? gt`The last try failed: Ping couldn't be reached.`
+          : gt`The last try failed: Ping wouldn't vouch for this server (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
         : failure.reason === "refused"
           ? gt`The last try failed: TruSphere refused it (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
           : failure.reason === "unreachable"
@@ -391,7 +420,7 @@ function TruSphereConnectionRow({
             : failure.reason === "no-trusphere-url"
               ? gt`The last try failed: no TruSphere URL was set.`
               : failure.reason === "no-relay-key"
-                ? gt`The last try failed: this server had no Messaging key yet.`
+                ? gt`The last try failed: this server had no Ping key yet.`
                 : gt`The last try failed.`;
   return (
     <SettingsRow
@@ -532,7 +561,7 @@ function StatusRows({
               <ConfirmActionButton
                 label={<T>Replace key</T>}
                 title={gt`Replace this server's key?`}
-                description={gt`This server gets a new key that the relay doesn't know yet, so Messaging stops working here until you sign in again or an Admin adds the new key to your account. The old key is deleted and can't be brought back.`}
+                description={gt`This server gets a new key that the relay doesn't know yet, so Ping stops working here until you sign in again or an Admin adds the new key to your account. The old key is deleted and can't be brought back.`}
                 disabled={!canEdit}
                 onConfirm={onRotate}
               />
@@ -573,13 +602,13 @@ function CommsLinkSection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   return (
-    <SettingsSection id={searchableSetting("messaging-comms").id} title={gt`Messaging workspace`}>
+    <SettingsSection id={searchableSetting("messaging-comms").id} title={gt`Ping workspace`}>
       <SettingsRow
         title={gt`People, bots and org admin`}
-        description={gt`Manage people, roles, groups, bots, org settings and compliance in Messaging.`}
+        description={gt`Manage people, roles, groups, bots, org settings and compliance in Ping.`}
         control={
-          <Button size="xs" variant="outline" render={<Link to="/messaging/chat" />}>
-            <T>Open Messaging</T>
+          <Button size="xs" variant="outline" render={<Link to="/ping/chat" />}>
+            <T>Open Ping</T>
           </Button>
         }
       />

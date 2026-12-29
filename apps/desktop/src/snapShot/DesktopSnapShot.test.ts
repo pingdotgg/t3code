@@ -537,7 +537,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     shouldRenderRichAnimation: true,
   });
   flashWindows.length = 0;
-  const captures = ["Discord", "File Explorer", "Terminal"].map((title, index) => ({
+  const captures = ["Notes", "File Explorer", "Terminal"].map((title, index) => ({
     title,
     id: index + 42,
     processId: index + 100,
@@ -844,7 +844,7 @@ it.effect.each([
         fixture.second.context.resolve({ accessibleText: "Explorer accessibility" });
         yield* Fiber.join(second);
         assert.lengthOf(fixture.readyIds, 1);
-        fixture.first.context.resolve({ accessibleText: "Discord accessibility" });
+        fixture.first.context.resolve({ accessibleText: "Notes accessibility" });
         yield* Fiber.join(first);
         assert.lengthOf(fixture.readyIds, 2);
         assert.equal(new Set(fixture.readyIds).size, 2);
@@ -858,7 +858,7 @@ it.effect.each([
           `data:image/png;base64,${fixture.second.png.toString("base64")}`,
         );
         assert.equal(older.source.windowTitle, fixture.first.title);
-        assert.equal(older.source.accessibleText, "Discord accessibility");
+        assert.equal(older.source.accessibleText, "Notes accessibility");
         assert.equal(
           older.dataUrl,
           `data:image/png;base64,${fixture.first.png.toString("base64")}`,

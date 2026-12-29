@@ -1,3 +1,4 @@
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import {
   StackActions,
   useIsFocused,
@@ -179,7 +180,7 @@ function LinkedThreadEntry(props: {
   if (entry.type === "sent-message") {
     return (
       <SelectableMarkdownText
-        markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+        markdown={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.text), m)}
         textStyle={styles.nativeTextStyle}
       />
     );
@@ -193,7 +194,10 @@ function LinkedThreadEntry(props: {
     </View>
   ) : (
     <SelectableMarkdownText
-      markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+      markdown={markdownWithCodexArtifactTemplateNames(
+        openUiFencesToMarkdown(entry.message.text),
+        m,
+      )}
       textStyle={styles.nativeTextStyle}
     />
   );

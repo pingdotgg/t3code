@@ -63,6 +63,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -986,7 +987,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
-  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
+  // This client has no OpenUI renderer, so a reply's `openui-lang` block is shown as ordinary markdown.
+  const shownText = useMemo(() => blankCodexQuestionFences(openUiFencesToMarkdown(text)), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
@@ -2186,7 +2188,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}
         onCite={onCite}
-        text={props.text}
+        text={openUiFencesToMarkdown(props.text)}
       />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>

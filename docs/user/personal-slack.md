@@ -6,7 +6,7 @@ The Hub never holds a Slack token or registers its own Slack app. Sign-in and ev
 
 ## Prerequisites
 
-- Sign in to Messaging and connect your environment to TruSphere in **Settings → Messaging**.
+- Sign in to Ping and connect your environment to TruSphere in **Settings → Ping**.
 - Your TruSphere user must have a linked Slack account and the personal Slack pilot flag enabled.
 
 ## Connecting and disconnecting
