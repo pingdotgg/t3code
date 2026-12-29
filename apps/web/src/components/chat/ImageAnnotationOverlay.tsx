@@ -14,6 +14,7 @@ import {
   STROKE_COLORS,
   labelColors,
   labelFont,
+  labelDirection,
   labelOutlineWidth,
   positionLabel,
   type ActiveStroke,
@@ -31,9 +32,11 @@ import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { useCloseOnBack } from "../ui/open-popups";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
 import { isPressMove } from "~/lib/pressPointer";
+import { textDirection } from "~/textDirection";
 
 function DrawingIcon({ name }: { readonly name: keyof typeof DRAWING_ICONS }) {
   return (
@@ -94,6 +97,7 @@ function annotatedFileName(name: string, mimeType: string): string {
 }
 
 function ImageTextLabel({ label }: { readonly label: TextLabel }) {
+  const direction = labelDirection(label.text);
   return (
     <text
       data-mark-id={label.id}
@@ -105,7 +109,8 @@ function ImageTextLabel({ label }: { readonly label: TextLabel }) {
       fontFamily={LABEL_FONT_FAMILY}
       fontWeight={LABEL_FONT_WEIGHT}
       fontSize={label.size}
-      direction="ltr"
+      direction={direction}
+      textAnchor={direction === "rtl" ? "end" : "start"}
       className="whitespace-pre [paint-order:stroke]"
     >
       {label.text}
@@ -135,7 +140,7 @@ async function flattenAnnotatedImage(
     for (const mark of marks) {
       if (mark.kind === "text") {
         context.font = labelFont(mark.size);
-        context.direction = "ltr";
+        context.direction = labelDirection(mark.text);
         context.textAlign = "left";
         context.lineWidth = labelOutlineWidth(mark.size);
         context.strokeStyle = mark.outline;
@@ -222,6 +227,12 @@ export function ImageAnnotationOverlay({
     onStatusChange({ dirty: marks.length > 0, saving });
   };
 
+  const dismissLabel = () => {
+    cancelLabel();
+    doneButtonRef.current?.focus({ preventScroll: true });
+  };
+  useCloseOnBack(labelDraft !== null, dismissLabel);
+
   const selectTool = (next: DrawingTool) => {
     finishLabel();
     setTool(next);
@@ -261,8 +272,7 @@ export function ImageAnnotationOverlay({
     if (event.key === "Escape" && labelDraft && !isContextMenuOpen()) {
       event.preventDefault();
       event.stopPropagation();
-      cancelLabel();
-      doneButtonRef.current?.focus({ preventScroll: true });
+      dismissLabel();
       return;
     }
     const targetTag = isElementOfAnyWindow(event.target) ? event.target.tagName : null;
@@ -429,6 +439,7 @@ export function ImageAnnotationOverlay({
             size="compact"
             aria-label={gt`Text label`}
             placeholder={gt`Text label`}
+            dir={textDirection(labelDraft.input)}
             value={labelDraft.input}
             onChange={(event) => {
               const input = event.target.value;

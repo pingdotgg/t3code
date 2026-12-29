@@ -41,6 +41,7 @@ export function isPressMove(press: Pointer, move: Move): boolean {
   if (pressedPens.has(move.pointerId)) return false;
   const target = move.currentTarget;
   if (
+    typeof Element !== "undefined" &&
     target instanceof Element &&
     target.hasPointerCapture(press.pointerId) &&
     !target.hasPointerCapture(move.pointerId)

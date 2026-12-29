@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPoint, PreviewAnnotationStrokeTarget } from "@t3tools/contracts";
+import type { PreviewAnnotationPoint, PreviewAnnotationStrokeTarget } from "@t3tools/contracts/ipc";
 import {
   beginStroke,
   moveStroke,
@@ -14,6 +14,7 @@ import {
   PRIMARY_COLOR,
   STROKE_COLORS,
   labelColors,
+  labelDirection,
   labelOutlineWidth,
   positionLabel,
   type ActiveStroke,
@@ -65,6 +66,7 @@ export function createAnnotationDrawing(options: {
   let draft: LabelDraft | null = null;
   const input = document.createElement("input");
   input.type = "text";
+  input.dir = "auto";
   input.hidden = true;
   input.placeholder = "Text label";
   input.setAttribute("aria-label", "Text label");
@@ -132,6 +134,9 @@ export function createAnnotationDrawing(options: {
       labelPreview.remove();
       return;
     }
+    const direction = labelDirection(mark.text);
+    labelPreview.setAttribute("direction", direction);
+    labelPreview.setAttribute("text-anchor", direction === "rtl" ? "end" : "start");
     labelPreview.textContent = mark.text;
     labelPreview.setAttribute("x", String(mark.x));
     labelPreview.setAttribute("y", String(mark.y));

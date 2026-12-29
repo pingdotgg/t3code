@@ -21,6 +21,7 @@ import {
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useCloseOnBack } from "../ui/open-popups";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -44,13 +45,14 @@ import {
 } from "./ImageAnnotationOverlay";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
 import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 export const ImageCopyContext = createContext<AttachPreviewFile | undefined>(undefined);
 
@@ -64,9 +66,11 @@ function AttachPreviewFileButton(props: {
   readonly readFile: () => Promise<File>;
   readonly disabled: boolean;
   readonly onAttach: AttachPreviewFile;
+  readonly itemKey: number;
 }) {
   const gt = useGT();
-  const [attaching, setAttaching] = useState(false);
+  const [attachingKeys, setAttachingKeys] = useState<ReadonlySet<number>>(() => new Set());
+  const attaching = attachingKeys.has(props.itemKey);
   const disabled = props.disabled || attaching;
   const label = gt`Add to chat`;
   return (
@@ -78,8 +82,14 @@ function AttachPreviewFileButton(props: {
           aria-disabled={disabled}
           onClick={() => {
             if (disabled) return;
-            setAttaching(true);
-            void props.onAttach(props.readFile).finally(() => setAttaching(false));
+            setAttachingKeys((current) => new Set(current).add(props.itemKey));
+            void props.onAttach(props.readFile).finally(() => {
+              setAttachingKeys((current) => {
+                const next = new Set(current);
+                next.delete(props.itemKey);
+                return next;
+              });
+            });
           }}
           size="icon"
           variant="media-action"
@@ -162,8 +172,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const preparationRef = useRef(0);
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const ownerWindow = useOwnerWindow();
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = ownerWindow.document.activeElement as HTMLElement | null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
@@ -257,6 +268,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const cancelEdit = () => {
     if (!editStatus.saving) exitEdit();
   };
+  // Drawing is a layer of its own: Back leaves it first, then closes the preview.
+  useCloseOnBack(editing && !editStatus.saving, exitEdit);
+  // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
+  useCloseOnBack(editStatus.saving, () => {});
 
   const navigationDisabled = preparing || (editing && editStatus.dirty);
   const navigateImage = (direction: -1 | 1) => {
@@ -383,7 +398,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               )}
             >
               <span
-                className="me-auto truncate text-sm font-medium text-white/90"
+                dir="auto"
+                className="mr-auto truncate text-sm font-medium text-white/90"
                 aria-live="polite"
                 aria-atomic="true"
               >
@@ -419,6 +435,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               {fromTimeline && attachCopy && !editing ? (
                 <AttachPreviewFileButton
                   readFile={readAttachmentFile}
+                  itemKey={index}
                   disabled={
                     !canReadMedia ||
                     preparing ||
@@ -583,7 +600,9 @@ export function ExpandedImageDialogHost({ threadKey }: { readonly threadKey: str
     <ExpandedImageDialog
       key={expandedImageKey(preview)}
       preview={preview}
-      onClose={closeExpandedImagePreview}
+      onClose={() => {
+        if (appAtomRegistry.get(expandedImagePreviewAtom) === state) closeExpandedImagePreview();
+      }}
       fromTimeline={fromTimeline}
     />
   );

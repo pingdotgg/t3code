@@ -14,7 +14,7 @@ import type {
   PreviewAnnotationRegionTarget,
   PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
@@ -371,27 +371,36 @@ function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
   node.style.height = `${rect.height}px`;
 }
 
+// Top-layer boxes are laid out against the viewport, so their ancestors never clip them. A merely
+// fixed ancestor is not enough: a transformed container above it still clips it.
+const isTopLayer = (element: Element): boolean =>
+  element.matches(":popover-open, :modal, :fullscreen");
+
 function visibleElementRect(element: Element): PreviewAnnotationRect {
   const rect = element.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
-  if (getComputedStyle(element).position !== "fixed") {
+  if (getComputedStyle(element).position !== "fixed" && !isTopLayer(element)) {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
-      const bounds = ancestor.getBoundingClientRect();
-      const clipLeft = bounds.left + ancestor.clientLeft;
-      const clipTop = bounds.top + ancestor.clientTop;
-      if (style.overflowX !== "visible") {
-        left = Math.max(left, clipLeft);
-        right = Math.min(right, clipLeft + ancestor.clientWidth);
+      // A display:contents ancestor has no box, so it clips nothing, though its overflow still reads.
+      if (style.display !== "contents") {
+        const bounds = ancestor.getBoundingClientRect();
+        const clipLeft = bounds.left + ancestor.clientLeft;
+        const clipTop = bounds.top + ancestor.clientTop;
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, clipLeft + ancestor.clientWidth);
+        }
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+        }
       }
-      if (style.overflowY !== "visible") {
-        top = Math.max(top, clipTop);
-        bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
-      }
+      if (isTopLayer(ancestor)) break;
     }
   }
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
@@ -993,7 +1002,7 @@ function startAnnotation(
     inputLayer.tabIndex = -1;
     inputLayer.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair;outline:none`;
   }
-  let dragStart: PreviewAnnotationPoint | null = null;
+  let dragStart: PointerEvent | null = null;
   let pendingCapture = false;
   let editorExpanded = false;
   let editorWasShown = false;
@@ -1618,6 +1627,7 @@ function startAnnotation(
     }
     clearHoverOutline();
     if (drawing.tool === "marquee" && dragStart) {
+      if (event.pointerId !== dragStart.pointerId) return;
       positionBox(
         marqueeBox,
         normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY),
@@ -1630,6 +1640,7 @@ function startAnnotation(
   const onPointerDown = (event: PointerEvent): void => {
     if (
       pendingCapture ||
+      pendingVoiceSubmission !== null ||
       drawing.active ||
       dragStart ||
       (event.pointerType && !event.isPrimary) ||
@@ -1648,13 +1659,12 @@ function startAnnotation(
       removeTargetAtPoint(event.clientX, event.clientY);
       return;
     }
-    const point = { x: event.clientX, y: event.clientY };
-    if (drawing.tool === "marquee") dragStart = point;
-    else drawing.begin(event, point);
+    if (drawing.tool === "marquee") dragStart = event;
+    else drawing.begin(event, { x: event.clientX, y: event.clientY });
   };
 
   const onPointerUp = (event: PointerEvent): void => {
-    if (!dragStart && !drawing.active) return;
+    if (dragStart ? event.pointerId !== dragStart.pointerId : !drawing.active) return;
     event.preventDefault();
     event.stopPropagation();
     drawing.end(event);
@@ -1795,8 +1805,17 @@ function startAnnotation(
     event.stopImmediatePropagation();
     sendVoice("key", event);
   };
+  let composingIn: EventTarget | null = null;
+  shadowRoot.addEventListener("compositionstart", (event) => {
+    composingIn = event.target;
+  });
+  shadowRoot.addEventListener("compositionend", () => {
+    composingIn = null;
+  });
   const onKeyDown = (event: KeyboardEvent): void => {
     if (pendingCapture) return;
+    // Some browsers drop isComposing on an Escape the input method still owns.
+    if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
       if (event.key === "Escape" && voiceBusy) {

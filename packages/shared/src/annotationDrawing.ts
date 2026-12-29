@@ -1,4 +1,5 @@
-import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t3tools/contracts";
+import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t3tools/contracts/ipc";
+import { textDirection } from "./textDirection.ts";
 import { resolveEventKeys } from "./keybindingMatching.ts";
 import {
   addStrokePoint,
@@ -31,7 +32,13 @@ const shortcuts = new Map<string, DrawingTool | "select" | "marquee">([
   ["e", "erase"],
 ]);
 export function drawingShortcut(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || event.altKey) return;
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.getModifierState?.("AltGraph")
+  )
+    return;
   if (!/^\p{L}$/u.test(event.key)) return;
   const keys = resolveEventKeys(event);
   if (event.metaKey || event.ctrlKey) {
@@ -169,6 +176,10 @@ function rectanglePath(
   };
 }
 
+export function labelDirection(text: string) {
+  return textDirection(text) ?? "ltr";
+}
+
 export function labelFont(size: number) {
   return `${LABEL_FONT_WEIGHT} ${size}px ${LABEL_FONT_FAMILY}`;
 }
@@ -188,7 +199,7 @@ export function positionLabel(
   const context = document.createElement("canvas").getContext("2d");
   if (!context) return null;
   context.font = labelFont(draft.size);
-  context.direction = "ltr";
+  context.direction = labelDirection(text);
   context.textAlign = "left";
   const unscaled = context.measureText(text);
   const width = unscaled.actualBoundingBoxLeft + unscaled.actualBoundingBoxRight;

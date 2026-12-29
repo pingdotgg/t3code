@@ -1,8 +1,8 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
-import { resolveStorage } from "./lib/storage";
+import { createTabMergedStorage } from "./lib/storage";
 
 interface WorktreeRepositoryChoiceStore {
   /** Per project, the repositories last chosen for a new worktree thread. */
@@ -22,25 +22,33 @@ interface WorktreeRepositoryChoiceStore {
 const projectKey = (project: { readonly environmentId: EnvironmentId; readonly id: ProjectId }) =>
   `${project.environmentId}\u0000${project.id}`;
 
+const choiceStorage = createTabMergedStorage();
+
 const useWorktreeRepositoryChoiceStore = create<WorktreeRepositoryChoiceStore>()(
   persist(
     (set) => ({
       chosenByProject: {},
       baseBranchByProject: {},
-      setBaseBranch: (project, baseBranch) =>
+      setBaseBranch: (project, baseBranch) => {
+        choiceStorage.claim(projectKey(project), "baseBranchByProject");
         set((state) => ({
           baseBranchByProject: { ...state.baseBranchByProject, [projectKey(project)]: baseBranch },
-        })),
-      remember: (project, repositoryPaths) =>
+        }));
+      },
+      remember: (project, repositoryPaths) => {
+        choiceStorage.claim(projectKey(project), "chosenByProject");
         set((state) => ({
           chosenByProject: { ...state.chosenByProject, [projectKey(project)]: repositoryPaths },
-        })),
+        }));
+      },
     }),
     {
       name: "t3code:worktree-repository-choices:v1",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: choiceStorage,
+      partialize: ({ chosenByProject, baseBranchByProject }) => ({
+        chosenByProject,
+        baseBranchByProject,
+      }),
     },
   ),
 );
