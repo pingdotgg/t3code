@@ -14,10 +14,10 @@ import {
   PRIMARY_COLOR,
   STROKE_COLORS,
   labelColors,
-  labelDirection,
   labelOutlineWidth,
   positionLabel,
   type ActiveStroke,
+  type DrawingAction,
   type DrawingTool,
   type LabelDraft,
 } from "@t3tools/shared/annotationDrawing";
@@ -114,14 +114,15 @@ export function createAnnotationDrawing(options: {
       control.setAttribute("aria-checked", String(value === color));
       control.classList.toggle("bg-accent", value === color);
     }
-    undo.disabled = !draft && !history.past.length;
-    redo.disabled = !!draft || !history.future.length;
+    undo.disabled = !draft && !history.undo;
+    redo.disabled = !!draft || !history.redo;
   };
-  const commit = (action: readonly DrawingMark[] | "undo" | "redo") => {
-    const next = changeDrawing(history, action);
-    if (next === history) return;
-    history = next;
-    svg.replaceChildren(...history.present.map((mark) => mark.node));
+  const commit = (action: DrawingAction<DrawingMark>) => {
+    const edit = changeDrawing(history, action);
+    if (!edit) return;
+    history = edit.history;
+    if (edit.remove) edit.mark.node.remove();
+    else svg.insertBefore(edit.mark.node, svg.children.item(edit.index));
     refresh();
     options.onChange();
   };
@@ -134,7 +135,7 @@ export function createAnnotationDrawing(options: {
       labelPreview.remove();
       return;
     }
-    const direction = labelDirection(mark.text);
+    const { direction } = mark;
     labelPreview.setAttribute("direction", direction);
     labelPreview.setAttribute("text-anchor", direction === "rtl" ? "end" : "start");
     labelPreview.textContent = mark.text;
@@ -165,7 +166,7 @@ export function createAnnotationDrawing(options: {
         points: [anchor],
         bounds: mark.bounds,
       };
-      commit([...history.present, { target, node: labelPreview.cloneNode(true) as SVGElement }]);
+      commit({ add: { target, node: labelPreview.cloneNode(true) as SVGElement } });
     } else refresh();
   };
   const choose = (next: AnnotationTool) => {
@@ -267,7 +268,7 @@ export function createAnnotationDrawing(options: {
         return point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
       });
       if (index < 0) return false;
-      commit(history.present.filter((_, candidate) => candidate !== index));
+      commit({ erase: index });
       return true;
     },
     begin(event: PointerEvent, point: PreviewAnnotationPoint) {
@@ -311,7 +312,7 @@ export function createAnnotationDrawing(options: {
         "path",
         { d: path, stroke: stroke.color, "stroke-width": String(stroke.width) },
       ]);
-      commit([...history.present, { target, node }]);
+      commit({ add: { target, node } });
     },
   };
 }

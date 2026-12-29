@@ -54,32 +54,48 @@ export function drawingShortcut(event: KeyboardEvent) {
   }
 }
 
-export function drawingHistory<Mark>() {
-  return {
-    past: [] as (readonly Mark[])[],
-    present: [] as readonly Mark[],
-    future: [] as (readonly Mark[])[],
-  };
+export type DrawingAction<Mark> = "undo" | "redo" | { add: Mark } | { erase: number };
+
+interface DrawingStep<Mark> {
+  readonly mark: Mark;
+  readonly index: number;
+  readonly remove: boolean;
+  readonly next: DrawingStep<Mark> | null;
 }
 
-export function changeDrawing<Mark>(
-  history: ReturnType<typeof drawingHistory<Mark>>,
-  action: "undo" | "redo" | readonly Mark[],
-) {
-  const { past, present, future } = history;
+interface DrawingHistory<Mark> {
+  readonly present: readonly Mark[];
+  readonly undo: DrawingStep<Mark> | null;
+  readonly redo: DrawingStep<Mark> | null;
+}
+
+export function drawingHistory<Mark>(): DrawingHistory<Mark> {
+  return { present: [], undo: null, redo: null };
+}
+
+export function changeDrawing<Mark>(history: DrawingHistory<Mark>, action: DrawingAction<Mark>) {
+  const { present } = history;
+  let { undo, redo } = history;
+  const edit =
+    typeof action === "string"
+      ? history[action]
+      : "add" in action
+        ? { mark: action.add, index: present.length, remove: false }
+        : { mark: present[action.erase], index: action.erase, remove: true };
+  if (!edit || edit.mark === undefined) return null;
+  const { mark, index, remove } = edit;
+  const marks = present.slice();
+  if (remove) marks.splice(index, 1);
+  else marks.splice(index, 0, mark);
+  const inverse = { mark, index, remove: !remove };
   if (action === "undo") {
-    const previous = past.at(-1);
-    return previous
-      ? { past: past.slice(0, -1), present: previous, future: [...future, present] }
-      : history;
+    undo = undo?.next ?? null;
+    redo = { ...inverse, next: redo };
+  } else {
+    undo = { ...inverse, next: undo };
+    redo = action === "redo" ? (redo?.next ?? null) : null;
   }
-  if (action === "redo") {
-    const next = future.at(-1);
-    return next
-      ? { past: [...past, present], present: next, future: future.slice(0, -1) }
-      : history;
-  }
-  return { past: [...past, present], present: action, future: [] };
+  return { mark, index, remove, history: { present: marks, undo, redo } };
 }
 
 export interface TextLabel extends PreviewAnnotationPoint {
@@ -89,6 +105,7 @@ export interface TextLabel extends PreviewAnnotationPoint {
   readonly outline: string;
   readonly size: number;
   readonly text: string;
+  readonly direction: "ltr" | "rtl";
   readonly bounds: PreviewAnnotationRect;
 }
 
@@ -176,9 +193,7 @@ function rectanglePath(
   };
 }
 
-export function labelDirection(text: string) {
-  return textDirection(text) ?? "ltr";
-}
+let labelContext: CanvasRenderingContext2D | null;
 
 export function labelFont(size: number) {
   return `${LABEL_FONT_WEIGHT} ${size}px ${LABEL_FONT_FAMILY}`;
@@ -196,10 +211,11 @@ export function positionLabel(
 ): TextLabel | null {
   const text = input.trim();
   if (!text) return null;
-  const context = document.createElement("canvas").getContext("2d");
+  const context = (labelContext ??= document.createElement("canvas").getContext("2d"));
   if (!context) return null;
   context.font = labelFont(draft.size);
-  context.direction = labelDirection(text);
+  const direction = textDirection(text) ?? "ltr";
+  context.direction = direction;
   context.textAlign = "left";
   const unscaled = context.measureText(text);
   const width = unscaled.actualBoundingBoxLeft + unscaled.actualBoundingBoxRight;
@@ -207,8 +223,11 @@ export function positionLabel(
   const padding = labelOutlineWidth(draft.size) + 2;
   const scale = Math.min(1, image.width / (width + padding), image.height / (height + padding));
   const size = draft.size * scale;
-  context.font = labelFont(size);
-  const metrics = context.measureText(text);
+  let metrics = unscaled;
+  if (scale < 1) {
+    context.font = labelFont(size);
+    metrics = context.measureText(text);
+  }
   const pad = labelOutlineWidth(size) / 2;
   const left = metrics.actualBoundingBoxLeft + pad;
   const right = metrics.actualBoundingBoxRight + pad;
@@ -222,6 +241,7 @@ export function positionLabel(
     x,
     y,
     text,
+    direction,
     size,
     color: draft.color,
     outline: draft.outline,

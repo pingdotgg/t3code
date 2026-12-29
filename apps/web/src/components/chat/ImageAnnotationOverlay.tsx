@@ -14,10 +14,10 @@ import {
   STROKE_COLORS,
   labelColors,
   labelFont,
-  labelDirection,
   labelOutlineWidth,
   positionLabel,
   type ActiveStroke,
+  type DrawingAction,
   type DrawingTool,
   type LabelDraft,
   type TextLabel,
@@ -97,7 +97,7 @@ function annotatedFileName(name: string, mimeType: string): string {
 }
 
 function ImageTextLabel({ label }: { readonly label: TextLabel }) {
-  const direction = labelDirection(label.text);
+  const { direction } = label;
   return (
     <text
       data-mark-id={label.id}
@@ -140,7 +140,7 @@ async function flattenAnnotatedImage(
     for (const mark of marks) {
       if (mark.kind === "text") {
         context.font = labelFont(mark.size);
-        context.direction = labelDirection(mark.text);
+        context.direction = mark.direction;
         context.textAlign = "left";
         context.lineWidth = labelOutlineWidth(mark.size);
         context.strokeStyle = mark.outline;
@@ -205,11 +205,13 @@ export function ImageAnnotationOverlay({
     input?.focus({ preventScroll: true });
   };
 
-  const commit = (action: readonly Mark[] | "undo" | "redo") => {
-    if (saving || activeStrokeRef.current) return;
-    const next = changeDrawing(history, action);
-    setHistory(next);
-    onStatusChange({ dirty: next.present.length > 0, saving });
+  const commit = (action: DrawingAction<Mark>) => {
+    if (saving || activeStrokeRef.current) return marks;
+    const edit = changeDrawing(history, action);
+    if (!edit) return marks;
+    setHistory(edit.history);
+    onStatusChange({ dirty: edit.history.present.length > 0, saving });
+    return edit.history.present;
   };
 
   const finishLabel = () => {
@@ -217,9 +219,7 @@ export function ImageAnnotationOverlay({
     setLabelDraft(null);
     if (!labelDraft.mark) return marks;
     nextMarkIdRef.current += 1;
-    const next = [...marks, labelDraft.mark];
-    commit(next);
-    return next;
+    return commit({ add: labelDraft.mark });
   };
 
   const cancelLabel = () => {
@@ -322,8 +322,10 @@ export function ImageAnnotationOverlay({
     doneButtonRef.current?.focus({ preventScroll: true });
     event.preventDefault();
     if (tool === "erase") {
-      const id = event.target instanceof SVGElement ? event.target.dataset.markId : undefined;
-      if (id !== undefined) commit(marks.filter((mark) => mark.id !== Number(id)));
+      if (isElementOfAnyWindow(event.target)) {
+        const id = Number(event.target.getAttribute("data-mark-id"));
+        if (id) commit({ erase: marks.findIndex((mark) => mark.id === id) });
+      }
       return;
     }
     const { x, y, scale } = toViewPoint(event);
@@ -362,7 +364,7 @@ export function ImageAnnotationOverlay({
     }
     nextMarkIdRef.current += 1;
     const { color, width, path } = stroke;
-    commit([...marks, { kind: active.kind, id: nextMarkIdRef.current, color, width, path }]);
+    commit({ add: { kind: active.kind, id: nextMarkIdRef.current, color, width, path } });
   };
 
   const tools = {
@@ -531,8 +533,8 @@ export function ImageAnnotationOverlay({
                   disabled={
                     saving ||
                     (action === "undo"
-                      ? !labelDraft && history.past.length === 0
-                      : !!labelDraft || history.future.length === 0)
+                      ? !labelDraft && !history.undo
+                      : !!labelDraft || !history.redo)
                   }
                   aria-label={label}
                   title={label}
