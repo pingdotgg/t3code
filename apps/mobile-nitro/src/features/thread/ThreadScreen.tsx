@@ -367,7 +367,7 @@ function TimelineRunActionRow(props: Rows["runAction"]) {
     <View
       layout={{
         flexDirection: "row",
-        justifyContent: "flex-end",
+        justifyContent: "center",
         paddingTop: 8,
         paddingBottom: 4,
       }}

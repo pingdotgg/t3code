@@ -642,7 +642,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const showInlineStop = inlineStopRowId === row.id && onInterrupt !== null;
   if (!showInlineStop) return content;
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2">
+    <div className="flex min-w-0 items-center justify-between gap-2 pb-9">
       <div className="min-w-0 flex-1">{content}</div>
       <TimelineStopGenerationButton
         disabled={!ctx.canOperateThread}
@@ -900,7 +900,7 @@ export function LiveWorkEntryTimelineRow({
 
   if (!showInlineStop) return button;
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2">
+    <div className="flex min-w-0 items-center justify-between gap-2 pb-9">
       <div className="min-w-0 flex-1">{button}</div>
       <TimelineStopGenerationButton
         disabled={!ctx.canOperateThread}

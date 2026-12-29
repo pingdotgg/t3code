@@ -1631,7 +1631,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     showStop && requestInterrupt && inlineStopRowId === null ? (
       <div className="messages-timeline-row-frame">
         <div
-          className="chat-content-lane flex justify-end overflow-x-clip pb-2"
+          className="chat-content-lane -mt-3 flex justify-end overflow-x-clip pb-9"
           data-timeline-root="true"
         >
           <TimelineStopGenerationButton
@@ -1645,7 +1645,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ) : !showStop && canResume && onResume ? (
       <div className="messages-timeline-row-frame">
         <div
-          className="chat-content-lane flex justify-end overflow-x-clip pb-2"
+          className="chat-content-lane -mt-7 flex justify-end overflow-x-clip pb-9"
           data-timeline-root="true"
         >
           <TimelineResumeThreadButton

@@ -1846,7 +1846,7 @@ function ThreadDetailBody(
   const showTimelineActions =
     !props.draftMode && !composerSlotHidden && contentPresentationKind === "ready";
   const timelineActionFooter = !showTimelineActions ? null : props.canStopThread ? (
-    <View className="mt-2 flex-row justify-end pb-1">
+    <View className="mt-2 flex-row justify-center pb-1">
       <Button
         size="compact"
         tone="danger"
@@ -1858,7 +1858,7 @@ function ThreadDetailBody(
       />
     </View>
   ) : (props.canResumeThread || props.canContinueThread) && props.onResumeQueue !== null ? (
-    <View className="mt-2 flex-row justify-end pb-1">
+    <View className="mt-2 flex-row justify-center pb-1">
       <Button
         size="compact"
         tone="primary"
