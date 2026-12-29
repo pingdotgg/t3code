@@ -22,39 +22,50 @@ const SHELL_TOKEN = new RegExp(
     String.raw`(?<=\s)\$'(?:\\[\s\S]|[^'\\])*'`,
     String.raw`"((?:\\[\s\S]|[^"\\;&|\n])*)"?`,
     String.raw`'([^';&|\n]*)'?`,
-    String.raw`((?:\\(?!\r?\n)[\s\S]|[^\s"'\\;&|])+(?:(?<==)(?:"${DOUBLE_TEXT}"|'[^']*'))?)`,
+    String.raw`((?:\\(?!\r?\n)[\s\S]|[^\s"'\\;&|])+(?:(?<==)(?:"${DOUBLE_TEXT}"|'[^']*')|(?<==\$)'(?:\\[\s\S]|[^'\\])*')?)`,
   ].join("|"),
   "gu",
 );
 const SCRIPT_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/gu;
 const QUOTED_OR_ESCAPED = /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/gu;
 const UNCLOSED_QUOTE = /["']/u;
+// Options of the hosts' merge and close commands whose next word is text, so `--body 19` and
+// `--body "<pull request URL>"` name none. GitHub's `-m` takes no value.
+const TEXT_OPTION =
+  /^(?:-[bct]|--(?:body|subject|title|comment|description|message|squash-message|merge-commit-message))$/u;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
 const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
-const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
+// It may follow `cd x &&` and precede a redirect, and nothing after it belongs to the script.
+const SHELL_WRAPPER = /(?<!\S)\S*sh -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)/gu;
+const unwrapScript = (_: string, script: string) =>
+  `\n${Array.from(
+    script.matchAll(SCRIPT_PIECE),
+    ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
+  ).join("")}\n`;
 
 /**
  * The change request numbers a merge or close command names, or "any" when one names none, as a
  * bare `gh pr merge` on the checked-out branch or `gh stack merge` does.
  */
 export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" {
-  const [, script] = SHELL_WRAPPER.exec(input) ?? [];
-  const command =
-    script === undefined
-      ? input
-      : Array.from(
-          script.matchAll(SCRIPT_PIECE),
-          ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
-        ).join("");
+  const command = input.replace(SHELL_WRAPPER, unwrapScript);
   const named = new Set<number>();
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     let outsideQuotes = 0;
+    // The furthest read and the quoted pieces in it. A later mention in its bare words reads the
+    // same words to the same target, so only one inside a quote, as `"$(gh pr close 19)"`, is read.
+    let readTo = 0;
+    let quoted: Array<readonly [number, number]> = [];
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
+      const at = match.index;
+      if (at < readTo && !quoted.some(([from, to]) => from <= at && at < to)) continue;
+      const pieces: Array<readonly [number, number]> = [];
+      let isText = false;
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
@@ -73,7 +84,11 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = token.index === end;
         end = token.index + fragment.length;
-        if (continues) continue;
+        if (bare === undefined || /["']/u.test(bare)) pieces.push([at + token.index, at + end]);
+        if (continues || isText) {
+          isText = false;
+          continue;
+        }
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word =
@@ -81,9 +96,14 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
         target = number ?? url;
         if (target !== undefined) break;
+        isText = TEXT_OPTION.test(word);
       }
       if (target === undefined) return "any";
       named.add(Number(target));
+      if (at + end > readTo) {
+        readTo = at + end;
+        quoted = pieces;
+      }
     }
   }
   return named.size === 0 ? "any" : named;
