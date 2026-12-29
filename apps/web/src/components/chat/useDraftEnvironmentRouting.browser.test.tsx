@@ -461,6 +461,15 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
+it("refreshes an automatic choice before sending a draft with an attachment", async () => {
+  const { a, b, draftId, input, store } = setup();
+  await using screen = await render(<Harness input={{ ...input, composerHasAttachments: true }} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
+  expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
+});
+
 it.each(["manual", "attachments", "promoted"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
