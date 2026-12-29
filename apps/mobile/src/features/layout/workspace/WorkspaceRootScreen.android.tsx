@@ -55,12 +55,8 @@ function WorkspaceRoot() {
       <HomeRouteScreen />
     ) : isPageTab(tab) ? (
       <WorkspacePageFrame width={workspacePageWidth ?? null}>
-        {!layout.usesSplitView && (tab === "messaging" || tab === "bots") ? (
-          <AppBar
-            embedded
-            leading={leading}
-            title={tab === "messaging" ? gt`Ping` : gt`Bots`}
-          />
+        {!layout.usesSplitView && tab === "bots" ? (
+          <AppBar embedded leading={leading} title={gt`Bots`} />
         ) : null}
         <WorkspaceExtraTab tab={tab} />
       </WorkspacePageFrame>

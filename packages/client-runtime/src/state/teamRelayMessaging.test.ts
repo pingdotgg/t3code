@@ -18,6 +18,7 @@ import {
   messagingPushPath,
   messagingSections,
   parseConversationKey,
+  pingInbox,
   pushDeviceRegistration,
   reactionToggleAction,
   readCursorAction,
@@ -80,6 +81,40 @@ describe("messagingSections", () => {
     expect(sections[0]?.rows[0]).toMatchObject({ unreadCount: 2, mentionCount: 1 });
     expect(sections[1]?.rows[0]?.title).toBe("Ann Lee");
   });
+});
+
+it("keeps pinned messages unique, excludes muted unread from totals and searches local previews", () => {
+  const data = {
+    ...overview,
+    channels: [
+      ...overview.channels,
+      channel({
+        groupId: "work",
+        lastActivityAt: 40,
+        lastMessage: { author: ME, text: "Ann sent the file" },
+      }),
+    ],
+  };
+  const inbox = (query: string) =>
+    pingInbox(
+      data,
+      null,
+      0,
+      { pinnedConversations: ["g:general"], notifyOverrides: { "g:general": "nothing" } },
+      query,
+      "You",
+      "Attachment",
+    );
+  expect(inbox("").map((s) => [s.id, s.unread, s.rows.map((r) => r.key)])).toEqual([
+    ["pinned", 0, ["g:general"]],
+    ["dms", 0, ["g:dm1"]],
+    ["channels", 0, ["g:work", "g:random"]],
+  ]);
+  expect(inbox("GENERAL")[0]?.rows[0]).toMatchObject({ badge: "@1", muted: true });
+  expect(inbox(" ann ").flatMap((s) => s.rows.map((r) => r.preview))).toEqual([
+    "",
+    "You: Ann sent the file",
+  ]);
 });
 
 describe("conversation timeline", () => {

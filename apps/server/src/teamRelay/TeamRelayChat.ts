@@ -724,10 +724,20 @@ const make = Effect.gen(function* () {
         const h = tagValue(created, "h");
         if (ref && h) refs.set(h, ref);
       }
+    const latest = new Map<string, NostrEvent>();
     const lastActivity = new Map<string, number>();
     for (const event of recent) {
       if (isHostBeat(event)) continue;
       const h = tagValue(event, "h");
+      if (h && event.kind === KIND.chat) {
+        const previous = latest.get(h);
+        if (
+          !previous ||
+          event.created_at > previous.created_at ||
+          (event.created_at === previous.created_at && event.id > previous.id)
+        )
+          latest.set(h, event);
+      }
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
     const membersByGroup = newestByD(members);
@@ -742,6 +752,13 @@ const make = Effect.gen(function* () {
     }
     const channels: Array<TeamRelayChatChannel> = [];
     const byGroup = newestByD(metadata);
+    const preview = (message: TeamRelayChatMessage) => ({
+      author: mainKey(s, message.author),
+      text: message.content.trim().replace(/\s+/gu, " ").slice(0, 180),
+    });
+    // Resolve edits in one batch without fetching reactions or replies for the inbox.
+    const projected = yield* s.messages.project([...latest.values()], false, true);
+    const previews = new Map(projected.map((message) => [message.id, preview(message)]));
     const totals = yield* countUnread(s, byGroup.keys(), recent);
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
@@ -764,7 +781,9 @@ const make = Effect.gen(function* () {
             ? "public"
             : "private";
       if (grant && level === undefined) continue;
+      const lastMessage = previews.get(latest.get(groupId)?.id ?? "");
       channels.push({
+        ...(lastMessage ? { lastMessage } : {}),
         groupId,
         name: tagValue(meta, "name") ?? groupId,
         ...(about === undefined ? {} : { about }),
@@ -787,10 +806,16 @@ const make = Effect.gen(function* () {
         lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
       });
     }
-    const peers = new Map<string, number>();
+    const peers = new Map<string, TeamRelayChatMessage>();
     for (const entry of s.confidential.values()) {
       const { peer, message } = confidentialView(s, entry);
-      peers.set(peer, Math.max(peers.get(peer) ?? 0, message.createdAt));
+      const previous = peers.get(peer);
+      if (
+        !previous ||
+        message.createdAt > previous.createdAt ||
+        (message.createdAt === previous.createdAt && message.id > previous.id)
+      )
+        peers.set(peer, message);
     }
     const people = new Map<string, string>();
     const pictures = new Map<string, string>();
@@ -822,7 +847,11 @@ const make = Effect.gen(function* () {
       confidentialMode: permissions.confidentialMode,
       channels: channels.sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       confidentialPeers: [...peers]
-        .map(([peer, lastActivityAt]) => ({ peer, lastActivityAt }))
+        .map(([peer, message]) => ({
+          peer,
+          lastActivityAt: message.createdAt,
+          lastMessage: preview(message),
+        }))
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       people: [...people].map(([pubkey, displayName]) => {
         const main = sameAs.get(pubkey);

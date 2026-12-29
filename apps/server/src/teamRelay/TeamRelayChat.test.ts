@@ -1022,6 +1022,9 @@ describe("TeamRelayChat", () => {
           }),
         ]);
         expect(page.hasMore).toBe(false);
+        expect(
+          (yield* chat.overview).channels.find((room) => room.groupId === groupId)?.lastMessage,
+        ).toEqual({ author: ALICE, text: "hello, all" });
 
         yield* chat.act({ _tag: "delete", groupId: groupId!, eventId: posted.eventId! });
         expect(yield* Queue.take(live)).toMatchObject({ _tag: "deleted", ids: [posted.eventId] });
@@ -1796,7 +1799,9 @@ describe("TeamRelayChat", () => {
 
         const page = yield* chat.history({ conversation: { _tag: "confidential", peer: BOB } });
         expect(page.messages.map((m) => m.content)).toEqual(["secret"]);
-        expect((yield* chat.overview).confidentialPeers.map((p) => p.peer)).toEqual([BOB]);
+        expect((yield* chat.overview).confidentialPeers).toMatchObject([
+          { peer: BOB, lastMessage: { author: ALICE, text: "secret" } },
+        ]);
       }),
     );
   });

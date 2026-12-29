@@ -21,6 +21,7 @@ import type {
 } from "@t3tools/contracts/settings";
 
 import type { TeamRelayLiveState } from "./teamRelay.ts";
+import { presenceByPerson } from "./teamRelayPresence.ts";
 import { isTimelineActivity } from "./teamRelayThreadInvites.ts";
 
 /**
@@ -79,6 +80,8 @@ export interface MessagingConversationRow {
   /** Readable without joining: a public channel this person hasn't joined. */
   readonly joined: boolean;
   readonly archived: boolean;
+  readonly person?: TeamRelayChatPerson | undefined;
+  readonly lastMessage?: TeamRelayChatChannel["lastMessage"];
 }
 
 export interface MessagingSection {
@@ -98,11 +101,14 @@ export function messagingSections(
   const row = (channel: TeamRelayChatChannel): MessagingConversationRow => {
     const conversation: TeamRelayConversation = { _tag: "group", groupId: channel.groupId };
     const key = teamRelayConversationKey(conversation);
+    const peers = channel.kind === "dm" ? channel.members.filter((key) => key !== overview.me) : [];
     return {
       key,
       conversation,
       title: channel.kind === "dm" ? dmTitle(channel, overview) : channel.name,
       kind: channel.kind,
+      person: peers.length === 1 ? overview.people.find((p) => p.pubkey === peers[0]) : undefined,
+      lastMessage: channel.lastMessage,
       lastActivityAt: Math.max(channel.lastActivityAt, pings[key] ?? 0),
       unreadCount: channel.unreadCount ?? 0,
       mentionCount: channel.mentionCount ?? 0,
@@ -125,6 +131,8 @@ export function messagingSections(
         key,
         conversation,
         title: displayName(entry.peer, overview.people),
+        person: overview.people.find((p) => p.pubkey === entry.peer),
+        lastMessage: entry.lastMessage,
         kind: "confidential",
         lastActivityAt: Math.max(entry.lastActivityAt, pings[key] ?? 0),
         unreadCount: 0,
@@ -142,6 +150,93 @@ export function messagingSections(
   ];
   return sections.filter((section) => section.rows.length > 0);
 }
+
+function pingAvatar(
+  title: string,
+  person: TeamRelayChatPerson | undefined,
+  statuses: ReturnType<typeof presenceByPerson>,
+) {
+  const words = title.trim().split(/\s+/u);
+  const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
+    .map((word) => Array.from(word ?? "")[0] ?? "")
+    .join("")
+    .toUpperCase();
+  let color = 0;
+  for (const char of person?.pubkey ?? title) color = (color * 31 + char.charCodeAt(0)) >>> 0;
+  return {
+    initials,
+    color,
+    picture: person?.picture,
+    bot: person?.bot === true,
+    online: !!person && !person.bot && statuses.get(person.pubkey) === "online",
+  };
+}
+
+export function pingInbox(
+  overview: TeamRelayChatOverview,
+  live: TeamRelayLiveState | null,
+  now: number,
+  prefs: {
+    readonly pinnedConversations: readonly string[];
+    readonly notifyOverrides: Readonly<Record<string, MessagingConversationNotify>>;
+  },
+  query: string,
+  you: string,
+  attachment: string,
+) {
+  const needle = query.trim().toLowerCase();
+  const sections = messagingSections(overview, live?.pings);
+  const statuses = presenceByPerson(overview.people, live?.presence, now);
+  const pinned = new Set(prefs.pinnedConversations);
+  const rows = sections
+    .flatMap((section) =>
+      section.rows.map((row) => {
+        const message = row.lastMessage;
+        const prefix = !message
+          ? ""
+          : message.author === overview.me
+            ? you
+            : row.person
+              ? ""
+              : displayName(message.author, overview.people);
+        const preview = message ? (prefix ? prefix + ": " : "") + (message.text || attachment) : "";
+        const muted = prefs.notifyOverrides[row.key] === "nothing";
+        return {
+          ...row,
+          section: section.id,
+          muted,
+          preview,
+          avatar: pingAvatar(row.title, row.person, statuses),
+          badge: row.mentionCount
+            ? "@" + row.mentionCount
+            : row.unreadCount
+              ? String(row.unreadCount)
+              : "",
+          nameMatch: row.title.toLowerCase().includes(needle),
+        };
+      }),
+    )
+    .filter((row) => row.nameMatch || row.preview.toLowerCase().includes(needle));
+  const order = ["pinned", "dms", "channels", "threads", "confidential"] as const;
+  return order.flatMap((id) => {
+    const matches = rows
+      .filter((row) => (pinned.has(row.key) ? "pinned" : row.section) === id)
+      .sort(
+        (a, b) => Number(b.nameMatch) - Number(a.nameMatch) || b.lastActivityAt - a.lastActivityAt,
+      );
+    return matches.length
+      ? [
+          {
+            id,
+            rows: matches,
+            unread: matches.reduce((sum, row) => sum + (row.muted ? 0 : row.unreadCount), 0),
+          },
+        ]
+      : [];
+  });
+}
+
+export type PingRow = ReturnType<typeof pingInbox>[number]["rows"][number];
 
 /**
  * History pages (any order) plus what arrived live, as one timeline. The live copy of a message

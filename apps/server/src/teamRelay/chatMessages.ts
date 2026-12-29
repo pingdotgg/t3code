@@ -315,6 +315,7 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
   const project = Effect.fn("TeamRelayChat.project")(function* (
     events: ReadonlyArray<NostrEvent>,
     cache: boolean,
+    editsOnly = false,
   ) {
     const entries = new Map(events.map((e) => [e.id, entryOf(e)]));
     if (!entries.size) return [];
@@ -322,8 +323,12 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
     const groups = [...new Set([...entries.values()].map((e) => e.groupId))];
     const related = yield* connection.query([
       { kinds: [KIND.messageEdit], "#h": groups, "#d": ids, limit: ids.length },
-      { kinds: [KIND.reaction], "#h": groups, "#e": ids, limit: WINDOW * 2 },
-      { kinds: [KIND.chat], "#h": groups, "#e": ids, limit: WINDOW },
+      ...(editsOnly
+        ? []
+        : [
+            { kinds: [KIND.reaction], "#h": groups, "#e": ids, limit: WINDOW * 2 },
+            { kinds: [KIND.chat], "#h": groups, "#e": ids, limit: WINDOW },
+          ]),
     ]);
     for (const event of [...related].reverse()) applyRelated(entries, event);
     return [...entries.values()].map((entry) => {
