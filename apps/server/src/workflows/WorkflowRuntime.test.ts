@@ -465,6 +465,27 @@ it.live("a file loads again with the current version of the helpers it imports",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("[#67997] runs an external edit even when the file watcher stays silent", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, made } = yield* setup({
+      wrap: (fs) => ({ ...fs, watch: () => Stream.never }),
+    });
+    const context = yield* made;
+    const definitions = Context.get(context, WorkflowRuntime.WorkflowDefinitions);
+    const workflows = Context.get(context, Workflows.Workflows);
+    const initial = yield* definitions.read;
+    yield* fileSystem.writeFileString(at("hold.ts"), greet("edited"));
+    yield* TestClock.adjust("16 seconds");
+    yield* Workflows.wholeLists(workflows.watch).pipe(
+      Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > initial.revision),
+      Stream.runHead,
+    );
+    const started = yield* workflows.start("greet", {}, { idempotencyKey: "edited" });
+    const done = yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
+    assert.equal(done.result, "edited");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a change held back by a run goes in once that run ends, with no further edit", () =>
   Effect.gen(function* () {
     // The folder's changes are told by hand, so the test does not hang on a watcher starting.
