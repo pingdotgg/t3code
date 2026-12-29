@@ -22,6 +22,10 @@ const step = <A>(run: () => Promise<A>) => Effect.promise(run);
 
 const panel = () => document.querySelector<HTMLElement>("[data-layout-panel]");
 const panelWidth = () => Math.round(panel()?.getBoundingClientRect().width ?? 0);
+const handle = () =>
+  document.querySelector<HTMLElement>('[role="separator"][aria-label="Resize workspace panel"]');
+/** The width the app last rendered, as opposed to one the browser's CSS caps alone. */
+const shownByApp = () => Number(handle()?.getAttribute("aria-valuenow"));
 /** The thread row the panel shares with the chat. */
 const rowWidth = () => {
   let row = panel()?.parentElement ?? null;
@@ -40,6 +44,9 @@ it.live(
       );
       yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
       yield* step(async () => {
+        // The panel is keyed by the thread's workspace: opened before the project loads, it would
+        // mount again under the drag once the workspace is known.
+        await poll(() => document.title).toContain("codething-mvp");
         await poll(() =>
           document.querySelector('button[aria-label^="Toggle right panel"]'),
         ).not.toBeNull();
@@ -52,10 +59,7 @@ it.live(
       // A drag far into the chat stops where the chat keeps 360px, saved past the soft cap.
       const softCap = panelWidth();
       yield* step(async () => {
-        const handle = document.querySelector<HTMLElement>(
-          '[role="separator"][aria-label="Resize workspace panel"]',
-        )!;
-        const box = handle.getBoundingClientRect();
+        const box = handle()!.getBoundingClientRect();
         const y = box.top + box.height / 2;
         await commands.dragPointer({ x: box.left + box.width / 2, y }, { x: 10, y }, 10);
         await poll(() => rowWidth() - panelWidth()).toBe(360);
@@ -69,7 +73,8 @@ it.live(
       // Narrower, the width is capped again; wider, that width stays instead of the dragged one.
       yield* step(async () => {
         await page.viewport(1400, 900);
-        await poll(() => panelWidth()).toBeLessThan(dragged);
+        // The window's 70vw cap narrows the panel before the app has measured the smaller row.
+        await poll(() => shownByApp() === panelWidth() && panelWidth() < dragged).toBe(true);
       });
       const narrowed = panelWidth();
       const narrowRow = rowWidth();
