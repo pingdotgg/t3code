@@ -455,6 +455,7 @@ export const make = Effect.gen(function* () {
       Effect.map((held) => ({
         token: held.token,
         fingerprint: held.fingerprint,
+        ...(held.namedLogin ? { namedLogin: true as const } : {}),
         ...originOf(held),
       })),
     );

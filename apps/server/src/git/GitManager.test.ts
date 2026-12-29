@@ -5563,42 +5563,102 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  const authenticatedRemote = Effect.fnUntraced(function* (accepted: string) {
+    const cwd = yield* makeTempDir("t3code-git-manager-");
+    yield* initRepo(cwd);
+    const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
+    const server = NodeHttp.createServer((request, response) => {
+      const push = request.url?.startsWith("/fork/web.git/");
+      const login = push ? "publisher" : accepted;
+      if (request.headers.authorization !== "Basic " + btoa(login + ":secret")) {
+        response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
+        return;
+      }
+      if (push) {
+        // Advertise the existing commit so a real push authenticates without uploading a pack.
+        const packet = (line: string) => (line.length + 4).toString(16).padStart(4, "0") + line;
+        response.setHeader("Content-Type", "application/x-git-receive-pack-advertisement");
+        response.end(
+          packet("# service=git-receive-pack\n") +
+            "0000" +
+            packet(`${head} refs/heads/main\0report-status\n`) +
+            "0000",
+        );
+        return;
+      }
+      response.end(
+        request.url?.endsWith("/HEAD")
+          ? "ref: refs/heads/feature\n"
+          : `${head}\trefs/heads/feature\n${head}\trefs/pull/81/head\n`,
+      );
+    });
+    yield* Effect.addFinalizer(() => Effect.promise(() => server[Symbol.asyncDispose]()));
+    yield* Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", resolve);
+        }),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+    const url = `http://127.0.0.1:${address.port}/acme/web.git`;
+    yield* runGit(cwd, ["remote", "add", "origin", url]);
+    const helper = (login: string) => `!f() { echo username=${login}; echo password=secret; }; f`;
+    yield* runGit(cwd, ["config", "credential.helper", ""]);
+    yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal")]);
+    return { cwd, url, helper, head };
+  });
+
+  it.effect(
+    "uses the remote login for worktrees, fetch and pull, and the push URL's login for push",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, url, helper, head } = yield* authenticatedRemote("work");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const pushUrl = url.replace("/acme/", "/fork/");
+        yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
+        yield* git.registerCredentialHelper(
+          Effect.succeed((target) =>
+            Effect.succeed(
+              target === url ? helper("work") : target === pushUrl ? helper("publisher") : null,
+            ),
+          ),
+        );
+        const base = yield* git.fetchWorktreeBaseCommit({ cwd, refName: "origin/feature" });
+        expect(base?.commitSha).toBe(head);
+        const worktree = yield* git.createWorktree({
+          cwd,
+          refName: "origin/feature",
+          newRefName: "local",
+          path: null,
+        });
+        expect((yield* runGit(worktree.worktree.path, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+          head,
+        );
+        yield* git.fetchRemote({ cwd, remoteName: "origin" });
+        yield* runGit(cwd, ["branch", "--set-upstream-to=origin/feature", "main"]);
+        yield* git.pullCurrentBranch(cwd);
+        yield* runGit(cwd, ["update-ref", "-d", "refs/remotes/origin/feature"]);
+        yield* git
+          .statusDetails(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        expect((yield* runGit(cwd, ["rev-parse", "origin/feature"])).stdout.trim()).toBe(head);
+        yield* git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+        expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
+          helper("personal"),
+        );
+      }),
+  );
+
   it.effect.each(["selected", "missing", "refused"] as const)(
     "prefers the PR login and falls back only if its lookup fails (%s)",
     (login) =>
       Effect.gen(function* () {
-        const cwd = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(cwd);
-        const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
-        // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
-        const accepted = login === "selected" ? "work" : "personal";
-        const server = NodeHttp.createServer((request, response) => {
-          if (request.headers.authorization !== "Basic " + btoa(accepted + ":secret")) {
-            response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
-            return;
-          }
-          response.end(
-            request.url?.endsWith("/HEAD")
-              ? "ref: refs/heads/feature\n"
-              : `${head}\trefs/heads/feature\n${head}\trefs/pull/81/head\n`,
-          );
-        });
-        yield* Effect.addFinalizer(() => Effect.promise(() => server[Symbol.asyncDispose]()));
-        yield* Effect.promise(
-          () =>
-            new Promise<void>((resolve, reject) => {
-              server.once("error", reject);
-              server.listen(0, "127.0.0.1", resolve);
-            }),
+        const { cwd, url, helper } = yield* authenticatedRemote(
+          login === "selected" ? "work" : "personal",
         );
-        const address = server.address();
-        if (!address || typeof address === "string") throw new Error("Missing HTTP address");
-        const url = `http://127.0.0.1:${address.port}/acme/web.git`;
-        yield* runGit(cwd, ["remote", "add", "origin", url]);
-        const helper = (login: string) =>
-          `!f() { echo username=${login}; echo password=secret; }; f`;
-        yield* runGit(cwd, ["config", "credential.helper", ""]);
-        yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal")]);
         const { service } = createFakeSourceControlProvider({
           pullRequest: {
             number: 81,
@@ -5613,11 +5673,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           sourceControlProvider: {
             ...service,
             withChangeRequestCheckout: (_request, checkout) =>
-              Effect.provideService(checkout, FetchCredentialHelper, (_cwd, remote) =>
+              Effect.provideService(checkout, FetchCredentialHelper, (target) =>
                 Effect.succeed(
-                  remote === "origin"
-                    ? { url, helper: login === "missing" ? "!exit 1" : helper("work") }
-                    : null,
+                  target === url ? (login === "missing" ? "!exit 1" : helper("work")) : null,
                 ),
               ),
           },

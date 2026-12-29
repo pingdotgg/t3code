@@ -782,6 +782,7 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
           Effect.provide(
             Layer.mock(GitHubRest.GitHubRest)({
               withRepositoryAccount: policy.withRepositoryAccount,
+              credential: policy.credential,
             }),
           ),
         );
@@ -791,16 +792,24 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
         });
         const fetch = Effect.gen(function* () {
           const helper = yield* FetchCredentialHelper;
-          return yield* helper!("/repo", "fork");
+          return yield* helper!(fork);
         });
         const selected = yield* gh.withChangeRequestCheckout!(pr, fetch);
-        assert.strictEqual(selected?.url, fork);
-        assert.include(selected?.helper, "--user work");
+        assert.include(selected, "--user work");
+        assert.include(yield* gh.gitCredentialHelper!(fork), "--user personal");
+        assert.include(
+          yield* gh.gitCredentialHelper!("https://github.com/ACME/Web.git"),
+          "--user work",
+        );
+        assert.isNull(yield* gh.gitCredentialHelper!("git@github.com:acme/web.git"));
+        assert.isNull(
+          yield* gh.gitCredentialHelper!("https://github.com@elsewhere.example/acme/web.git"),
+        );
         assert.strictEqual(
-          selected?.helper.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"),
+          selected?.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"),
           address === "",
         );
-        assert.notInclude(selected?.helper, "private-token");
+        assert.notInclude(selected, "private-token");
         assert.isNull(
           yield* gh.withChangeRequestCheckout!(
             { ...pr, headRepositoryNameWithOwner: "different/web" },

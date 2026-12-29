@@ -4,7 +4,10 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
-import { FetchCredentialHelper } from "@t3tools/source-control-core/server/SourceControlProvider";
+import {
+  FetchCredentialHelper,
+  type GitCredentialHelper,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -359,6 +362,7 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+  implicitRemote?: string | null | undefined;
   raisesOomScore?: boolean | undefined;
   // Runs once more when it failed and printed only this. For a failure that changed nothing.
   runsAgainAfter?: RegExp | undefined;
@@ -1981,12 +1985,61 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
-  const fetchCredential = Effect.fnUntraced(function* (cwd: string, args: readonly string[]) {
-    const helper = yield* FetchCredentialHelper;
-    if (!helper) return null;
-    const separator = args.indexOf("--");
-    const remote = separator < 0 ? undefined : args[separator + 1];
-    return remote ? yield* helper(cwd, remote) : null;
+  // The source control drivers themselves depend on Git, so the registry connects them
+  // after both services have been built. The registration lives only as long as the registry.
+  const credentialHelper = yield* Ref.make<Effect.Effect<GitCredentialHelper | undefined>>(
+    Effect.undefined,
+  );
+  const registerCredentialHelper: GitVcsDriver.GitVcsDriver["Service"]["registerCredentialHelper"] =
+    (resolve) =>
+      Effect.acquireRelease(Ref.getAndSet(credentialHelper, resolve), (previous) =>
+        Ref.set(credentialHelper, previous),
+      ).pipe(Effect.asVoid);
+
+  const remoteCredentials = Effect.fnUntraced(function* (input: GitVcsDriver.ExecuteGitInput) {
+    const { args, cwd } = input;
+    let offset = 0;
+    while (args[offset] === "-c" || args[offset] === "--git-dir") offset += 2;
+    const command = args[offset];
+    const push = command === "push";
+    if (
+      !push &&
+      command !== "fetch" &&
+      command !== "pull" &&
+      command !== "ls-remote" &&
+      !(command === "remote" && args[offset + 1] === "set-head" && args[offset + 2] === "--auto")
+    )
+      return [];
+    const separator = args.indexOf("--", offset);
+    const remote = separator < 0 ? input.implicitRemote : args[separator + 1];
+    if (!remote || remote === ".") return [];
+    const scoped = push ? undefined : yield* FetchCredentialHelper;
+    const helper = scoped ?? (yield* Effect.flatten(Ref.get(credentialHelper)));
+    if (!helper) return [];
+
+    // Already inside the Git process permit. Ask Git to expand insteadOf and pushInsteadOf
+    // in this same checkout without queuing for another permit.
+    const result = yield* executeRaw({
+      operation: "GitVcsDriver.remoteCredentials",
+      cwd,
+      args: [
+        ...args.slice(0, offset),
+        "remote",
+        "get-url",
+        ...(push ? ["--push", "--all"] : []),
+        "--",
+        remote,
+      ],
+      allowNonZeroExit: true,
+      ...(input.env ? { env: input.env } : {}),
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (!result || result.exitCode !== 0 || result.stdoutTruncated) return [];
+    const credentials = [];
+    for (const url of new Set(result.stdout.trimEnd().split(/\r?\n/))) {
+      const command = yield* helper(url);
+      if (command) credentials.push({ url, helper: command, push });
+    }
+    return credentials;
   });
 
   const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
@@ -2032,17 +2085,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         };
         const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
         let missingCredential: string | undefined;
-        if (useOverride && commandInput.args[0] === "fetch") {
-          const credential = yield* fetchCredential(input.cwd, commandInput.args);
-          if (credential) {
+        if (useOverride) {
+          for (const credential of yield* remoteCredentials(input)) {
             const key = `credential.${credential.url}.helper`;
             // Clear inherited helpers first so the active login cannot answer ahead of the override.
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, credential.helper, hostPlatform));
             // Git asks the next helper only when the first returned no credential. Stop before
             // prompting and retry with Git's own helpers only in that case, never on a refusal.
-            missingCredential = yield* random.uuidV4();
-            const fallback = `!f() { test "$1" = get || return 0; echo ${missingCredential} >&2; echo quit=true; }; f`;
+            // Never replay a push, which may already have published to another push URL.
+            if (!credential.push) missingCredential = yield* random.uuidV4();
+            const marker = missingCredential ? `echo ${missingCredential} >&2; ` : "";
+            const fallback = `!f() { test "$1" = get || return 0; ${marker}echo quit=true; }; f`;
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, fallback, hostPlatform));
           }
         }
@@ -2320,6 +2374,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
+      ...(options.implicitRemote ? { implicitRemote: options.implicitRemote } : {}),
       ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
     });
     return run.pipe(
@@ -7346,6 +7401,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     yield* executeGitWithStableDiagnostics("GitVcsDriver.pushCurrentBranch.push", cwd, ["push"], {
+      implicitRemote:
+        (yield* resolveConfiguredPushRemoteName(cwd, branch)) ??
+        (yield* readConfigValue(cwd, `branch.${branch}.remote`)),
       timeoutMs: null,
       pushes: true,
     });
@@ -7447,7 +7505,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
       args,
-      options,
+      { ...options, implicitRemote: remote },
     );
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
@@ -13035,6 +13093,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // Forwarders retain the underlying Git operation spans.
   return GitVcsDriver.GitVcsDriver.of({
+    registerCredentialHelper,
     execute,
     status,
     readCurrentBranch: Effect.fnUntraced(function* (cwd) {

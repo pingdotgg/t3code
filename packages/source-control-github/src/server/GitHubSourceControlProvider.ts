@@ -1147,29 +1147,35 @@ export const make = Effect.gen(function* () {
     return { title: subject.title, body: subject.body ?? null };
   });
 
-  const fetchHelper = (account: string, base: string, head: string | undefined) =>
-    Effect.fn("GitHubSourceControlProvider.fetchCredentialHelper")(function* (
-      cwd: string,
-      remote: string,
-    ) {
-      const result = yield* gitRead(cwd, ["remote", "get-url", "--", remote]).pipe(Effect.option);
-      if (Option.isNone(result) || result.value.exitCode !== 0 || result.value.stdoutTruncated)
-        return null;
-      const url = result.value.stdout.trim();
-      const repository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i
-        .exec(url)?.[1]
-        ?.toLowerCase();
-      if (!repository || (repository !== base && repository !== head)) return null;
-      const bus = (yield* shouldDisableBus()) ? "DBUS_SESSION_BUS_ADDRESS=disabled: " : "";
-      // Git invokes helpers through a shell. Only the validated login enters the command.
-      return {
-        url,
-        helper: `!f() { test "$1" = get || return 0; token=$(${bus}gh auth token --hostname github.com --user ${account}) && test -n "$token" || return 1; printf "username=x-access-token\\npassword=%s\\n" "$token"; }; f`,
-      };
-    });
+  const httpsRepository = (url: string) => {
+    const repository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i
+      .exec(url)?.[1]
+      ?.toLowerCase();
+    return repository && !/\/\.{1,2}$/.test(repository) ? repository : null;
+  };
+
+  const loginHelper = Effect.fnUntraced(function* (
+    held: GitHubRequestPolicy.GitHubHeldCredential | undefined,
+  ) {
+    const account = held?.account;
+    if (!held?.namedLogin || !account || !GitHubCredentials.LOGIN.test(account)) return null;
+    const bus = (yield* shouldDisableBus()) ? "DBUS_SESSION_BUS_ADDRESS=disabled: " : "";
+    // Git invokes helpers through a shell. Only the validated login enters the command.
+    return `!f() { test "$1" = get || return 0; token=$(${bus}gh auth token --hostname github.com --user ${account}) && test -n "$token" || return 1; printf "username=x-access-token\\npassword=%s\\n" "$token"; }; f`;
+  });
 
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
+    gitCredentialHelper: Effect.fn("GitHubSourceControlProvider.gitCredentialHelper")(
+      function* (url) {
+        const repository = httpsRepository(url);
+        if (!repository) return null;
+        const held = yield* api
+          .credential("github.com", { repository })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return yield* loginHelper(held);
+      },
+    ),
     withChangeRequestCheckout: Effect.fn("GitHubSourceControlProvider.withChangeRequestCheckout")(
       function <A, E, R>(request: ChangeRequest, checkout: Effect.Effect<A, E, R>) {
         const parsed = parsePullRequestReference(request.url);
@@ -1181,13 +1187,14 @@ export const make = Effect.gen(function* () {
           parsed.locator,
           Effect.gen(function* () {
             const held = (yield* GitHubRequestPolicy.GitHubCredentialRepository)?.held;
-            const account = held?.account;
-            if (!held?.namedLogin || !account || !GitHubCredentials.LOGIN.test(account))
-              return yield* checkout;
+            const helper = yield* loginHelper(held);
             return yield* Effect.provideService(
               checkout,
               SourceControlProvider.FetchCredentialHelper,
-              fetchHelper(account, base, head),
+              (url) => {
+                const repository = httpsRepository(url);
+                return Effect.succeed(repository === base || repository === head ? helper : null);
+              },
             );
           }),
         );

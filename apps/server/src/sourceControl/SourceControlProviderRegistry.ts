@@ -23,6 +23,12 @@ import {
   type SourceControlProviderDiscoverySpec,
   type UnknownRemoteVerdict,
 } from "@t3tools/source-control-core/server/discovery";
+import {
+  HostCredentialSettings,
+  hostAccountsFor,
+  readSourceControlHostSettings,
+} from "@t3tools/source-control-core/shared/definition";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 
 import * as ServerConfig from "../config.ts";
@@ -432,6 +438,38 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const hosts = sourceControlDefinitions.definitions.filter(
+    (definition) => definition.credentials?.accountRules,
+  );
+  yield* git.registerCredentialHelper(
+    settings.getSettings.pipe(
+      Effect.map(({ sourceControlHosts }) => {
+        for (const { kind, publicHost } of hosts) {
+          if (!publicHost || !sourceControlHosts[kind]) continue;
+          const choice = readSourceControlHostSettings(
+            HostCredentialSettings,
+            sourceControlHosts[kind],
+          ).hosts[publicHost];
+          if (!choice?.enabled || !(choice.account || choice.owners || choice.repositories))
+            continue;
+          return Effect.fnUntraced(function* (url: string) {
+            if (
+              !url.toLowerCase().startsWith(`https://${publicHost}/`) ||
+              !hostAccountsFor(choice, SourceControlProvider.repositoryPathFromRemoteUrl(url))
+                .length
+            )
+              return null;
+            const provider = (yield* drivers.get(kind))?.sourceControl;
+            return provider?.gitCredentialHelper ? yield* provider.gitCredentialHelper(url) : null;
+          });
+        }
+        return undefined;
+      }),
+      Effect.orElseSucceed(() => undefined),
+    ),
+  );
   return yield* makeRegistry({
     get: (kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.sourceControl ?? null)),

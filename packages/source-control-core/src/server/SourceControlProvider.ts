@@ -137,16 +137,19 @@ export interface CreatedChangeRequest extends ChangeRequest {
   readonly intoDefaultBranch?: boolean;
 }
 
-/** A per-fetch helper scoped to the remote's HTTPS URL. Never contains a token. */
-export const FetchCredentialHelper = Context.Reference<
-  | ((cwd: string, remote: string) => Effect.Effect<{ url: string; helper: string } | null>)
-  | undefined
->("t3/sourceControl/FetchCredentialHelper", { defaultValue: () => undefined });
+/** A command-scoped credential helper for an effective Git URL. Never contains a token. */
+export type GitCredentialHelper = (url: string) => Effect.Effect<string | null>;
+
+export const FetchCredentialHelper = Context.Reference<GitCredentialHelper | undefined>(
+  "t3/sourceControl/FetchCredentialHelper",
+  { defaultValue: () => undefined },
+);
 
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {
     readonly kind: SourceControlProviderKind;
+    readonly gitCredentialHelper?: GitCredentialHelper;
     /** Keep fork reads and fetches under the account that can see the change request. */
     readonly withChangeRequestCheckout?: <A, E, R>(
       request: ChangeRequest,
