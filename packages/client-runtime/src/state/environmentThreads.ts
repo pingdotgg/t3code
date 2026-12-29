@@ -1736,7 +1736,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (nextBudget !== null) continuationBudget = nextBudget;
         requestCursor = activeCursor = fetchCursor = page.nextCursor;
       }
-    });
+    }).pipe(Effect.ensuring(Effect.sync(releaseAhead)));
     return yield* Effect.acquireUseRelease(
       markLoading,
       () => runLoad,
