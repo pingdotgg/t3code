@@ -649,9 +649,12 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         metaKey: command.modifiers.includes("Meta"),
         shiftKey: command.modifiers.includes("Shift"),
       };
-      // As a browser does it: through the form's first submit button, or without one only from
-      // a form with a single field.
-      const submitFrom = (form: HTMLFormElement) => {
+      const isTextField = (field: Element) =>
+        field instanceof HTMLInputElement &&
+        /^(text|search|tel|url|email|password|number)$/.test(field.type);
+      // As browsers do it: through the form's first submit button, or without one only from the
+      // form's single text field.
+      const submitFrom = (form: HTMLFormElement, field: Element) => {
         const submits = Array.from(
           (form.getRootNode() as ParentNode).querySelectorAll<HTMLButtonElement | HTMLInputElement>(
             "button,input[type=submit],input[type=image]",
@@ -663,12 +666,9 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
           );
         });
         if (button !== undefined) return button.click();
-        const fields = Array.from(form.elements).filter(
-          (field) =>
-            field instanceof HTMLInputElement &&
-            !/^(hidden|checkbox|radio|range|color|file|button|reset)$/.test(field.type),
-        );
-        if (fields.length <= 1) form.requestSubmit();
+        if (isTextField(field) && Array.from(form.elements).filter(isTextField).length === 1) {
+          form.requestSubmit();
+        }
       };
       const proceed = element.dispatchEvent(new KeyboardEvent("keydown", init));
       const plain = !init.altKey && !init.ctrlKey && !init.metaKey;
@@ -680,7 +680,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
           element.form &&
           roleOf(element) !== "button"
         ) {
-          submitFrom(element.form);
+          submitFrom(element.form, element);
         } else if (
           (command.key === "Enter" || command.key === " ") &&
           element instanceof HTMLElement &&
