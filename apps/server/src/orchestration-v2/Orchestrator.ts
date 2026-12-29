@@ -7052,11 +7052,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const current = thread.artifacts ?? [];
           const removals = new Map(Object.entries(thread.artifactRemovals ?? {}));
           const record = command.type === "thread.artifacts.record" ? command : undefined;
+          const removedAt = DateTime.formatIso(now);
           const removed =
             command.type === "thread.artifact.remove"
               ? current
                   .filter((row) => row.artifactId === command.artifactId)
-                  .map((row) => [row.artifactId, row.updatedAt] as const)
+                  .map(
+                    (row) =>
+                      [
+                        row.artifactId,
+                        row.updatedAt > removedAt ? row.updatedAt : removedAt,
+                      ] as const,
+                  )
               : Object.entries(command.deletedThrough ?? {});
           let changed = false;
           for (const [id, through] of removed) {

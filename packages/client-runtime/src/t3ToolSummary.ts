@@ -77,6 +77,11 @@ export function t3ToolOutcomeLabel(
   resolve: M = mSource,
   changeRequest?: { readonly label: string; readonly number: number },
 ): string | undefined {
+  if (action === "remove-artifact") {
+    return readResult(call.output).data?.wasListed === true
+      ? undefined
+      : summarizeT3ToolCalls(action, [call], resolve).label;
+  }
   if (
     action !== "watch-pr" &&
     action !== "create-pr" &&
@@ -1098,8 +1103,11 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "remove-artifact": {
-      const count = selected.length;
-      label = done
+      const known = done && completed.every((call) => typeof call.output?.wasListed === "boolean");
+      const count = known
+        ? completed.filter((call) => call.output?.wasListed === true).length
+        : selected.length;
+      label = known
         ? resolve(
             msg`${plural(
               { count },

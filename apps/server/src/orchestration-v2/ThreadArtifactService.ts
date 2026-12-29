@@ -54,16 +54,13 @@ const artifactOf = (
 };
 
 function replayArtifacts(
-  inherited: ReadonlyArray<ThreadArtifact>,
   items: ReadonlyArray<DynamicToolItem>,
-  through?: string,
   removed = new Map<string, string>(),
 ) {
   const deleted = new Map<string, string>();
-  const byUrl = new Map(inherited.map((artifact) => [artifact.url, artifact]));
+  const byUrl = new Map<string, ThreadArtifact>();
   for (const item of items) {
     const at = DateTime.formatIso(item.completedAt ?? item.updatedAt);
-    if (through !== undefined && at > through) continue;
     const change = claudeArtifactChange(item);
     if (change === null || (removed.get(change.artifactId) ?? "") >= at) continue;
     if (change.kind === "deleted") {
@@ -115,11 +112,11 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // A fork without a snapshot predates artifact tracking. Its parent's current list can
-  // include later renames and removals, so replay only the history visible at each fork.
-  const sourceArtifacts = Effect.fn("ThreadArtifactService.sourceArtifacts")(function* (
+  // A fork can copy its parent's scan marker before the last publish has been recorded.
+  // Replay only tool calls completed by each fork boundary, never the parent's current list.
+  const sourceItems = Effect.fn("ThreadArtifactService.sourceItems")(function* (
     thread: OrchestrationV2AppThread,
-  ): Effect.fn.Return<ReadonlyArray<ThreadArtifact>, ThreadArtifactError> {
+  ): Effect.fn.Return<ReadonlyArray<DynamicToolItem>, ThreadArtifactError> {
     const { parentThreadId, relationshipToParent } = thread.lineage;
     if (
       relationshipToParent !== "fork" ||
@@ -129,10 +126,13 @@ const make = Effect.gen(function* () {
       return [];
     const parent = yield* projections.findThread(parentThreadId);
     if (parent === null) return [];
-    const inherited = yield* sourceArtifacts(parent);
+    const inherited = yield* sourceItems(parent);
     const items = yield* historyReads.withPermit(projections.getArtifactToolItems(parentThreadId));
     if (!items.length && !inherited.length) emptyHistory.add(parentThreadId);
-    return replayArtifacts(inherited, items, DateTime.formatIso(thread.createdAt)).artifacts;
+    const forkedAt = DateTime.toEpochMillis(thread.createdAt);
+    return [...inherited, ...items].filter(
+      (item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) <= forkedAt,
+    );
   });
 
   const scannedArtifacts = Effect.fn("ThreadArtifactService.scannedArtifacts")(function* (
@@ -142,11 +142,14 @@ const make = Effect.gen(function* () {
     const marker = thread.artifactsScannedAt;
     if (marker !== undefined && reconciled.has(thread.id)) return thread.artifacts ?? [];
     if (marker === undefined && trustMemory && emptyHistory.has(thread.id)) return [];
-    const inherited = marker === undefined ? yield* sourceArtifacts(thread) : [];
+    const inherited = yield* sourceItems(thread);
     const items = yield* historyReads.withPermit(projections.getArtifactToolItems(thread.id));
     if (!items.length && !inherited.length) emptyHistory.add(thread.id);
     const removals = new Map(Object.entries(thread.artifactRemovals ?? {}));
-    const { artifacts, deletedThrough } = replayArtifacts(inherited, items, undefined, removals);
+    const { artifacts, deletedThrough } = replayArtifacts(
+      inherited.length ? [...inherited, ...items] : items,
+      removals,
+    );
     if (thread.deletedAt !== null) return artifacts;
     const current = new Map(thread.artifacts?.map((row) => [row.url, row]));
     const missing = artifacts.filter((row) => {
@@ -271,8 +274,7 @@ const make = Effect.gen(function* () {
     yield* forkParked(
       Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) => {
         if (event.type === "thread.created") {
-          return event.payload.lineage.relationshipToParent === "fork" &&
-            event.payload.artifactsScannedAt === undefined
+          return event.payload.lineage.relationshipToParent === "fork"
             ? threadChanges.run(event.threadId, scan(event.threadId))
             : Effect.void;
         }

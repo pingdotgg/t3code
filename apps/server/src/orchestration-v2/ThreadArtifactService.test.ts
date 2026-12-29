@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   makeDynamicToolItem,
@@ -372,18 +373,19 @@ describe("ThreadArtifactService", () => {
         const harness = yield* makeHarness();
         const threadId = ThreadId.make("top");
         yield* harness.thread("top");
+        yield* TestClock.setTime(Date.parse(iso(3)));
         const first = publish("top", "first", 1, "A1");
         yield* harness.items(first);
         yield* harness.artifacts.scan(threadId);
         yield* harness.artifacts.remove({ threadId, artifactId: "A1" });
         yield* harness.commandIds(2);
         yield* harness.listen;
-        yield* harness.items(first);
-        yield* harness.commandIds(1);
+        yield* harness.items(first, publish("top", "delayed", 2, "A1"));
+        yield* harness.commandIds(2);
         assert.deepEqual((yield* harness.read("top")).artifacts, []);
-        yield* harness.items(publish("top", "republish", 2, "A1"));
+        yield* harness.items(publish("top", "republish", 4, "A1"));
         yield* harness.commandIds(1);
-        assert.deepEqual((yield* harness.read("top")).artifacts, [row("A1", 2)]);
+        assert.deepEqual((yield* harness.read("top")).artifacts, [row("A1", 4)]);
       }),
     ),
   );
@@ -396,7 +398,19 @@ describe("ThreadArtifactService", () => {
         yield* harness.items(publish("top", "before", 1, "A1"), publish("top", "after", 45, "A2"));
         yield* harness.items(publish("top", "rename", 42, "A1", { title: "Changed" }));
         yield* harness.child("fork", "top", "fork");
+        yield* harness.thread("stale", {
+          createdAt: at(30),
+          artifactsScannedAt: iso(0),
+          artifacts: [],
+          lineage: {
+            parentThreadId: ThreadId.make("top"),
+            relationshipToParent: "fork",
+            rootThreadId: ThreadId.make("top"),
+          },
+        });
         yield* harness.artifacts.remove({ threadId: ThreadId.make("top"), artifactId: "A1" });
+        yield* harness.artifacts.scan(ThreadId.make("stale"));
+        assert.deepEqual((yield* harness.read("stale")).artifacts, [row("A1", 1)]);
         yield* harness.artifacts.scan(ThreadId.make("fork"));
 
         assert.deepEqual((yield* harness.read("top")).artifacts, [row("A2", 45)]);
