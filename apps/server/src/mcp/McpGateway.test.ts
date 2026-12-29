@@ -215,12 +215,18 @@ const mockUpstream = Effect.acquireRelease(
 
 const threadA = ThreadId.make("thread-a");
 const threadB = ThreadId.make("thread-b");
+const threadAntigravity = ThreadId.make("thread-antigravity");
 const claude = ProviderInstanceId.make("claudeAgent");
+const antigravity = ProviderInstanceId.make("antigravity");
 
-const scopeOf = (threadId: ThreadId, providerSessionId: string): McpThreadInvocationScope => ({
+const scopeOf = (
+  threadId: ThreadId,
+  providerSessionId: string,
+  providerInstanceId = claude,
+): McpThreadInvocationScope => ({
   environmentId: EnvironmentId.make("environment:gateway-test"),
   requestNamespace: providerSessionId,
-  thread: { threadId, providerSessionId, providerInstanceId: claude },
+  thread: { threadId, providerSessionId, providerInstanceId },
   client: undefined,
   capabilities: new Set(),
   issuedAt: 0,
@@ -230,6 +236,7 @@ const scopeOf = (threadId: ThreadId, providerSessionId: string): McpThreadInvoca
 const sessions = new Map<string, McpThreadInvocationScope>([
   ["session-a", scopeOf(threadA, "credential-a")],
   ["session-b", scopeOf(threadB, "credential-b")],
+  ["session-antigravity", scopeOf(threadAntigravity, "credential-antigravity", antigravity)],
   // Still resolves, but thread A has since been given credential-a.
   ["session-a-old", scopeOf(threadA, "credential-a-old")],
 ]);
@@ -271,7 +278,7 @@ const seedThreads = Effect.gen(function* () {
   const now = yield* DateTime.now;
   const projectId = ProjectId.make("project:gateway-test");
   const modelSelection = { instanceId: claude, model: "claude-test" };
-  const threadCreated = (threadId: ThreadId) => ({
+  const threadCreated = (threadId: ThreadId, providerInstanceId = claude) => ({
     id: EventId.make(`event:create:${threadId}`),
     type: "thread.created" as const,
     threadId,
@@ -280,8 +287,8 @@ const seedThreads = Effect.gen(function* () {
       id: threadId,
       projectId,
       title: threadId,
-      providerInstanceId: claude,
-      modelSelection,
+      providerInstanceId,
+      modelSelection: { ...modelSelection, instanceId: providerInstanceId },
       runtimeMode: "full-access" as const,
       interactionMode: "default" as const,
       branch: null,
@@ -305,6 +312,7 @@ const seedThreads = Effect.gen(function* () {
     events: [
       threadCreated(threadA),
       threadCreated(threadB),
+      threadCreated(threadAntigravity, antigravity),
       {
         id: EventId.make("event:run:thread-a"),
         type: "run.updated",
@@ -590,6 +598,54 @@ it.live("relays a routed session to its upstream with T3's token added only ther
   }).pipe(Effect.scoped),
 );
 
+it.live("unwraps the literal quotes Antigravity puts around argument keys", () =>
+  Effect.gen(function* () {
+    const { gateway, route, services, upstream, servers } = yield* setup;
+    yield* route();
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: antigravity,
+      threadId: threadAntigravity,
+      credentialId: "credential-antigravity",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-antigravity",
+      tools: agentTools(servers, []),
+    });
+    const { handler } = yield* handlerFor(services, { servers });
+    // Arguments as agy 1.6.4 sends them: declared properties are clean, free-form keys are not.
+    const called = yield* call(handler, "/mcp/up/logs", {
+      bearer: "session-antigravity",
+      body: rpc("tools/call", 2, {
+        name: "record_metrics",
+        arguments: {
+          data: { '"floorplancad-2"': { '"mAP50-95"': 3.5181, '"mAP50@0.25"': 3.7356 } },
+        },
+      }),
+    });
+    assert.strictEqual(called.status, 200);
+    assert.deepStrictEqual(JSON.parse(upstream.hits[0]!.body).params.arguments, {
+      data: { "floorplancad-2": { "mAP50-95": 3.5181, "mAP50@0.25": 3.7356 } },
+    });
+
+    // A key that really has quotes arrives wrapped once more; keys that would collide, string
+    // values and large numbers stay as sent.
+    const send = (bearer: string, data: string) =>
+      call(handler, "/mcp/up/logs", {
+        bearer,
+        body: `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"record_metrics","arguments":{"data":${data}}}}`,
+      });
+    const quoted = String.raw`[{"\"\\\"q\\\"\"":12345678901234567890},{"a":1,"\"a\"":"\"v\""}]`;
+    yield* send("session-antigravity", quoted);
+    assert.include(
+      upstream.hits[1]!.body,
+      String.raw`[{"\"q\"":12345678901234567890},{"a":1,"\"a\"":"\"v\""}]`,
+    );
+    // Other agents' keys are their own.
+    yield* send("session-a", quoted);
+    assert.include(upstream.hits[2]!.body, quoted);
+  }).pipe(Effect.scoped),
+);
+
 it.live("refuses every request it can't tie to the routed session and current settings", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs } = yield* setup;
@@ -847,6 +903,58 @@ it.effect("limits cold starts to Claude's stdio probe and fallback despite HTTP 
         for (const method of ["server/discover", "initialize"]) yield* post(method);
       }
       assert.equal(starts, exits ? 2 : 1);
+      route.close();
+    }
+  }),
+);
+
+it.effect("starts a slow server again when it refuses initialize after a dropped probe", () =>
+  Effect.gen(function* () {
+    // A server of both protocols uses the one its first request asked for.
+    for (const dual of [true, false]) {
+      let starts = 0;
+      let closes = 0;
+      const probing = Promise.withResolvers<void>();
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        },
+        () => {
+          starts++;
+          let modern = false;
+          return {
+            closed: false,
+            close() {
+              closes++;
+            },
+            send() {},
+            initialize: async () => ({}),
+            ask: async ({ method }) => {
+              if (method !== "server/discover")
+                return modern
+                  ? { error: { code: -32022, message: "initialize is not accepted" } }
+                  : { result: { capabilities: {} } };
+              modern = dual;
+              probing.resolve();
+              return new Promise<never>(() => {});
+            },
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.void,
+      );
+      const post = (method: string) =>
+        route.handle("POST", undefined, new TextEncoder().encode(rpc(method)));
+      const probe = yield* post("server/discover").pipe(Effect.forkChild);
+      yield* Effect.promise(() => probing.promise);
+      yield* Fiber.interrupt(probe);
+      const response = HttpServerResponse.toWeb(yield* post("initialize"));
+      assert.strictEqual(response.status, 200);
+      assert.include(yield* Effect.promise(() => response.text()), '"result"');
+      assert.strictEqual(starts, dual ? 2 : 1);
+      assert.strictEqual(closes, dual ? 1 : 0);
       route.close();
     }
   }),
