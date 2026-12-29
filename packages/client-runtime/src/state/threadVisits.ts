@@ -22,6 +22,7 @@ import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 import { type createEnvironmentThreadShellAtoms, selectThreadShell } from "./threadShell.ts";
 import { threadWokeAt } from "./threadSettled.ts";
@@ -404,6 +405,13 @@ const schedule: ThreadVisitTrackerHooks["schedule"] = (delayMs, run) => {
   return () => clearTimeout(timer);
 };
 
+function latestRequestAt(shell: EnvironmentThreadShell) {
+  const request = shell.hasPendingApprovals && shell.source.pendingRuntimeRequest;
+  const approvalAt = request ? DateTime.formatIso(request.createdAt) : null;
+  const inputAt = shell.pendingUserInputAt;
+  return approvalAt && (!inputAt || approvalAt > inputAt) ? approvalAt : inputAt;
+}
+
 export function createThreadVisitShellAtom(
   shells: Pick<
     ReturnType<typeof createEnvironmentThreadShellAtoms>,
@@ -423,21 +431,23 @@ export function createThreadVisitShellAtom(
           schedule(Math.min(wakeAtMs - nowMs + 50, 2_147_483_647), () => get.refreshSelf()),
         );
       }
-      const approval = shell.hasPendingApprovals && shell.source.pendingRuntimeRequest;
-      const approvalAt = approval ? DateTime.formatIso(approval.createdAt) : null;
-      let requestAt = shell.pendingUserInputAt;
-      if (approvalAt && (!requestAt || approvalAt > requestAt)) requestAt = approvalAt;
+      let requestAt = latestRequestAt(shell);
+      let updatedAt = shell.updatedAt;
       if (shell.pendingSubagentRequest != null) {
         for (const child of get(shells.childThreadInputsAtom(ref))) {
           if (child.environmentId !== ref.environmentId) continue;
           const current = get(
             shells.threadShellAtom({ environmentId: ref.environmentId, threadId: child.id }),
           );
-          if (current && (!requestAt || current.updatedAt > requestAt))
-            requestAt = current.updatedAt;
+          if (!current) continue;
+          // Cover the child's alert timestamp, but only a new request bypasses the throttle.
+          if (current.updatedAt > updatedAt) updatedAt = current.updatedAt;
+          const childRequestAt = latestRequestAt(current);
+          if (childRequestAt && (!requestAt || childRequestAt > requestAt))
+            requestAt = childRequestAt;
         }
       }
-      return { ...shell, wokeAt, requestAt };
+      return { ...shell, updatedAt, wokeAt, requestAt };
     }).pipe(Atom.withLabel(`thread-visit-shell:${key}`));
   });
   return (ref: ScopedThreadRef) => family(threadKey(ref));

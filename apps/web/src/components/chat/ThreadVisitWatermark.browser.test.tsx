@@ -9,6 +9,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 
 const mocks = vi.hoisted(() => ({
   visitRun: vi.fn(),
+  childThreadInputsAtom: vi.fn(),
 }));
 
 const shellKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -19,6 +20,7 @@ vi.mock(import("../../state/threads"), async (original) => {
     ...actual,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
+      childThreadInputsAtom: mocks.childThreadInputsAtom,
       threadShellAtom: ((ref: ScopedThreadRef) => shellAtom(shellKey(ref))) as never,
     },
     threadEnvironment: {
@@ -103,4 +105,26 @@ it("does not mark a run that finishes in a background window as seen", async () 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
   window.dispatchEvent(new Event("pointermove"));
   expect(visitedThreadIds()).toEqual(["c", "c", "c"]);
+
+  const child = { environmentId: ENVIRONMENT, threadId: ThreadId.make("child") };
+  mocks.childThreadInputsAtom.mockReturnValue(
+    Atom.make([{ environmentId: ENVIRONMENT, id: child.threadId }]),
+  );
+  const stream = (updatedAt: string) =>
+    appAtomRegistry.set(shellAtom(shellKey(child)), {
+      updatedAt,
+      pendingUserInputAt: "2026-01-04T00:00:01.000Z",
+    });
+  stream("2026-01-04T00:00:02.000Z");
+  appAtomRegistry.set(shellAtom(shellKey(threadC)), {
+    updatedAt: "2026-01-04T00:00:00.000Z",
+    pendingSubagentRequest: "user_input",
+    lastVisitedAt: "2026-01-04T00:00:00.000Z",
+  });
+  expect(mocks.visitRun.mock.calls.at(-1)?.[1].input.visitedAt).toBe("2026-01-04T00:00:02.000Z");
+  stream("2026-01-04T00:00:03.000Z");
+  stream("2026-01-04T00:00:04.000Z");
+  expect(mocks.visitRun).toHaveBeenCalledTimes(4);
+  vi.advanceTimersByTime(60_000);
+  expect(mocks.visitRun.mock.calls.at(-1)?.[1].input.visitedAt).toBe("2026-01-04T00:00:04.000Z");
 });
