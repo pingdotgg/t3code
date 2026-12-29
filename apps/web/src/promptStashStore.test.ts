@@ -433,7 +433,7 @@ describe("promptStashStore", () => {
     }
   });
 
-  it("drops fenced pending image links across reload while keeping unbound examples", async () => {
+  it("drops only recorded pending image links across reload while keeping unbound examples", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("window", new EventTarget());
     vi.stubGlobal("navigator", {});
@@ -447,14 +447,15 @@ describe("promptStashStore", () => {
         ...makeEntry({
           id: "pending-fenced-image",
           prompt: [
+            "Drop ![shot.png](t3-context://v1/image/image_real) and keep `![example.png](t3-context://v1/image/image_example)`",
             "```md",
-            "drop ![shot.png](t3-context://v1/image/image_img-1) here",
+            "drop ![shot.png](t3-context://v1/image/image_real) here",
             "keep ![example.png](t3-context://v1/image/image_example)",
             "```",
           ].join("\n"),
         }),
         pendingImageCount: 1,
-        pendingImageIds: [ComposerContextId.make("image_img-1")],
+        pendingImageIds: [ComposerContextId.make("image_real")],
       });
       TabChannel.open.clear();
       vi.resetModules();
@@ -467,6 +468,7 @@ describe("promptStashStore", () => {
       expect(entry?.pendingImageIds).toBeUndefined();
       expect(entry?.prompt).toBe(
         [
+          "Drop and keep `![example.png](t3-context://v1/image/image_example)`",
           "```md",
           "drop here",
           "keep ![example.png](t3-context://v1/image/image_example)",

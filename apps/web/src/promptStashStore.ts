@@ -48,12 +48,13 @@ const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPrompt
 // Encoders cannot survive their tab; clear orphaned counts so entries remain restorable.
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
-  const boundIds = entry.pendingImageIds?.length ? new Set(entry.pendingImageIds) : undefined;
-  const imageIds = new Set(
-    collectComposerContextReferences(entry.prompt, boundIds)
-      .filter((reference) => reference.kind === "image")
-      .map((reference) => reference.contextId),
-  );
+  const imageIds = entry.pendingImageIds?.length
+    ? new Set(entry.pendingImageIds)
+    : new Set(
+        collectComposerContextReferences(entry.prompt)
+          .filter((reference) => reference.kind === "image")
+          .map((reference) => reference.contextId),
+      );
   const prompt =
     imageIds.size > 0 ? removeInlineContextReference(entry.prompt, imageIds).prompt : entry.prompt;
   const { pendingImageIds: _pendingImageIds, ...rest } = entry;
