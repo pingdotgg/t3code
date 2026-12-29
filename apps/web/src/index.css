@@ -2944,6 +2944,8 @@ code {
   flex: none;
   height: 1lh;
   cursor: pointer;
+  /* Otherwise extending a selection up to the first line's checkbox stops without selecting. */
+  user-select: none;
 }
 
 .composer-tiptap li[data-checked] > label input[type="checkbox"] {
