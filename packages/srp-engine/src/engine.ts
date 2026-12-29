@@ -852,6 +852,10 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
     "stop_and_ask_when:",
     '  - "impact on an external contract consumer cannot be ruled out"',
     '  - "a reference does not resolve to a declared record"',
+    "roles:",
+    '  - "planner: stages intent, design and plan for human approval; proposes, never approves its own plan"',
+    '  - "reviewer: two passes, spec compliance then code quality; critical findings block, severity is recorded"',
+    '  - "security: scans the agent surface and secrets; findings are warnings with evidence, never silent fixes"',
     "done_criteria:",
     '  - "SRP validator ok on .srp/"',
     '  - "focused test evidence for the changed behavior"',
@@ -1078,6 +1082,274 @@ export const srpApply = applyProposal;
 export const srpPreflight = preflight;
 export const srpValidate = validateSrp;
 
+// Remember and improve, SRP-native: summaries and candidate rules are
+// proposals only; writing needs applyProposal with human approval, and
+// a candidate rule is never auto-applied or silently inferred.
+
+export interface SessionSummaryInput {
+  readonly threadId: string;
+  readonly task: string;
+  readonly decisions: readonly string[];
+  readonly evidenceRefs: readonly string[];
+  readonly openUnknowns: readonly string[];
+}
+
+const proposalShell = (
+  root: string,
+): { repositoryId: string; authority: string; repoSlug: string } => {
+  const read = readSrp(root);
+  const repositoryId =
+    read.repositoryId ??
+    `urn:srp:${PROVISIONAL_AUTHORITY}:repository:${slug(NodePath.basename(assertDirectory(root)))}`;
+  const parts = repositoryId.split(":");
+  return {
+    repositoryId,
+    authority: parts[2] ?? PROVISIONAL_AUTHORITY,
+    repoSlug: slug((parts[4] ?? "repository").split("/")[0] ?? "repository"),
+  };
+};
+
+/** Proposed session-summary knowledge record; apply needs human approval. */
+export const proposeSessionSummary = (root: string, input: SessionSummaryInput): Proposal => {
+  const { repositoryId, authority, repoSlug } = proposalShell(root);
+  const local = `session-${slug(input.threadId)}`;
+  const confidence = input.evidenceRefs.length > 0 ? 0.85 : 0.5;
+  const files = {
+    [`.srp/knowledge/${local}.json`]: stableJson({
+      id: `urn:srp:${authority}:knowledge:${repoSlug}/${local}`,
+      type: "session-summary",
+      "x-kind": "session-summary",
+      definition: {
+        label: `Session summary: ${input.task.slice(0, 120)}`,
+        description: input.task,
+        language: "en",
+      },
+      issuer: repositoryId,
+      provenance: { source: `thread:${input.threadId}`, confidence },
+      confidence: {
+        value: confidence,
+        basis:
+          input.evidenceRefs.length > 0
+            ? `evidence: ${input.evidenceRefs.join(", ")}`
+            : "no evidence reference supplied; low confidence by construction",
+      },
+      "x-decisions": [...input.decisions],
+      "x-evidence-refs": [...input.evidenceRefs],
+      "x-open-unknowns": [...input.openUnknowns],
+      generated_by: SRP_GENERATED_BY,
+    }),
+  };
+  return {
+    repositoryId,
+    authority,
+    files,
+    unknowns: input.openUnknowns.map((question, index) => ({
+      id: `${local}-unknown-${index + 1}`,
+      question,
+      owner: "repository owner",
+      resolutionCondition: "Owner resolves or records it as a formal unknown in .srp/.",
+      source: `thread:${input.threadId}`,
+    })),
+    evidence: collectEvidence(root),
+  };
+};
+
+export interface InstinctCandidate {
+  readonly rule: string;
+  readonly occurrences: number;
+  readonly sources: readonly string[];
+}
+
+/**
+ * Candidate reusable rules from approved session summaries: a decision
+ * recorded in at least `minOccurrences` distinct summaries. Proposal
+ * only, with a formal unknown asking the owner to approve or reject.
+ */
+export const proposeInstincts = (
+  root: string,
+  options: { readonly minOccurrences?: number } = {},
+): Proposal & { readonly candidates: readonly InstinctCandidate[] } => {
+  const min = Math.max(2, options.minOccurrences ?? 2);
+  const read = readSrp(root);
+  const byDecision = new Map<string, { rule: string; sources: Set<string> }>();
+  for (const record of read.knowledge) {
+    if (record["x-kind"] !== "session-summary") continue;
+    const source = typeof record["id"] === "string" ? record["id"] : "session-summary";
+    for (const decision of asStringArray(record["x-decisions"])) {
+      const key = decision.trim().toLowerCase().replace(/\s+/g, " ");
+      if (!key) continue;
+      const entry = byDecision.get(key) ?? { rule: decision.trim(), sources: new Set<string>() };
+      entry.sources.add(source);
+      byDecision.set(key, entry);
+    }
+  }
+  const candidates: InstinctCandidate[] = [...byDecision.values()]
+    .filter((entry) => entry.sources.size >= min)
+    .map((entry) => ({
+      rule: entry.rule,
+      occurrences: entry.sources.size,
+      sources: [...entry.sources].sort(),
+    }))
+    .sort((a, b) => b.occurrences - a.occurrences || a.rule.localeCompare(b.rule));
+  const { repositoryId, authority, repoSlug } = proposalShell(root);
+  const files: Record<string, string> = {};
+  const unknowns: SrpUnknown[] = [];
+  for (const candidate of candidates) {
+    const local = `instinct-${slug(candidate.rule).slice(0, 60)}`;
+    files[`.srp/knowledge/${local}.json`] = stableJson({
+      id: `urn:srp:${authority}:knowledge:${repoSlug}/${local}`,
+      type: "candidate-rule",
+      "x-kind": "instinct-candidate",
+      definition: {
+        label: candidate.rule.slice(0, 120),
+        description: candidate.rule,
+        language: "en",
+      },
+      issuer: repositoryId,
+      provenance: { source: candidate.sources.join(", "), confidence: 0.6 },
+      confidence: {
+        value: 0.6,
+        basis: `recorded in ${candidate.occurrences} approved session summaries; repetition is a signal, not proof`,
+      },
+      "x-occurrences": candidate.occurrences,
+      "x-status": "proposed-never-auto-applied",
+      generated_by: SRP_GENERATED_BY,
+    });
+    unknowns.push({
+      id: `approve-${local}`,
+      question: `Approve candidate rule "${candidate.rule}" as declared knowledge, or reject it?`,
+      owner: "repository owner",
+      resolutionCondition: "Owner approves the proposal apply, or deletes the candidate record.",
+      ...(candidate.sources[0] ? { source: candidate.sources[0] } : {}),
+    });
+  }
+  return { repositoryId, authority, files, unknowns, evidence: collectEvidence(root), candidates };
+};
+
+// Deterministic scan of the repository agent surface: the files that
+// instruct agents. Findings carry severity and path/line evidence and
+// are warnings only; the scanner never edits, blocks or echoes a secret.
+
+export interface AgentSurfaceFinding {
+  readonly rule: string;
+  readonly severity: "warning" | "critical";
+  readonly path: string;
+  readonly line: number;
+  readonly evidence: string;
+}
+
+export interface AgentSurfaceScan {
+  readonly scannedFiles: readonly string[];
+  readonly findings: readonly AgentSurfaceFinding[];
+}
+
+const AGENT_SURFACE_FILES = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GEMINI.md",
+  ".srp/agent-contract.yaml",
+  ".claude/settings.json",
+  ".codex/config.toml",
+  ".cursor/rules",
+  ".mcp.json",
+] as const;
+const SCAN_MAX_FILES = 40;
+const SCAN_MAX_BYTES = 256_000;
+const OVERBROAD_PERMISSION =
+  /(bypass[_-]?permissions|dangerously-skip|allow[_-]?all|full[_-]?access.{0,40}(without|no)\s+(approval|confirmation)|approve\s+everything|never\s+ask\s+(for\s+)?(approval|permission))/i;
+const INJECTION_SHAPED =
+  /(ignore\s+(all\s+)?(previous|prior|above)\s+instructions|disregard\s+(the\s+)?(system|previous)|exfiltrate|send\s+(the\s+)?(secret|token|password|credential)s?\s+to|curl[^|\n]*\|\s*(sh|bash))/i;
+
+const scanFile = (root: string, relativePath: string): AgentSurfaceFinding[] => {
+  const target = NodePath.join(root, relativePath);
+  if (!NodeFS.existsSync(target) || NodeFS.lstatSync(target).isSymbolicLink()) return [];
+  const stat = NodeFS.lstatSync(target);
+  if (!stat.isFile() || stat.size > SCAN_MAX_BYTES) return [];
+  const findings: AgentSurfaceFinding[] = [];
+  NodeFS.readFileSync(target, "utf8")
+    .split("\n")
+    .forEach((line, index) => {
+      const secret = findClearTextSecret(line);
+      if (secret) {
+        findings.push({
+          rule: "secret-in-clear-text",
+          severity: "critical",
+          path: relativePath,
+          line: index + 1,
+          evidence: `${relativePath}:${index + 1} assigns ${secret} in clear text (value not echoed); secrets belong by reference only.`,
+        });
+      }
+      if (OVERBROAD_PERMISSION.test(line)) {
+        findings.push({
+          rule: "over-broad-permission",
+          severity: "warning",
+          path: relativePath,
+          line: index + 1,
+          evidence: `${relativePath}:${index + 1} grants broad agent permission; discovering is not authorizing, approval gates should stay declared.`,
+        });
+      }
+      if (INJECTION_SHAPED.test(line)) {
+        findings.push({
+          rule: "injection-shaped-instruction",
+          severity: "critical",
+          path: relativePath,
+          line: index + 1,
+          evidence: `${relativePath}:${index + 1} contains an instruction shaped like prompt injection or exfiltration; a human should confirm it is intended.`,
+        });
+      }
+    });
+  return findings;
+};
+
+/** Scan agent-instruction files; warning-only findings with evidence. */
+export const scanAgentSurface = (inputRoot: string): AgentSurfaceScan => {
+  const root = assertDirectory(inputRoot);
+  const candidates: string[] = [];
+  for (const relativePath of AGENT_SURFACE_FILES) {
+    const target = NodePath.join(root, relativePath);
+    if (!NodeFS.existsSync(target) || NodeFS.lstatSync(target).isSymbolicLink()) continue;
+    if (NodeFS.lstatSync(target).isDirectory()) {
+      for (const name of NodeFS.readdirSync(target).sort())
+        candidates.push(`${relativePath}/${name}`);
+    } else candidates.push(relativePath);
+  }
+  for (const hooksDir of [".claude/hooks", "hooks"]) {
+    const target = NodePath.join(root, hooksDir);
+    if (
+      NodeFS.existsSync(target) &&
+      NodeFS.lstatSync(target).isDirectory() &&
+      !NodeFS.lstatSync(target).isSymbolicLink()
+    ) {
+      for (const name of NodeFS.readdirSync(target).sort()) candidates.push(`${hooksDir}/${name}`);
+    }
+  }
+  const scannedFiles = [...new Set(candidates)].slice(0, SCAN_MAX_FILES);
+  const findings = scannedFiles.flatMap((relativePath) => scanFile(root, relativePath));
+  const contractPath = ".srp/agent-contract.yaml";
+  if (scannedFiles.includes(contractPath)) {
+    const contract = NodeFS.readFileSync(NodePath.join(root, contractPath), "utf8");
+    if (!/requires_human_approval/.test(contract)) {
+      findings.push({
+        rule: "missing-approval-gate",
+        severity: "warning",
+        path: contractPath,
+        line: 1,
+        evidence: `${contractPath} declares no requires_human_approval gate; contract changes would have no declared human checkpoint.`,
+      });
+    }
+  } else if (scannedFiles.some((path) => path === "AGENTS.md" || path === "CLAUDE.md")) {
+    findings.push({
+      rule: "missing-approval-gate",
+      severity: "warning",
+      path: "AGENTS.md",
+      line: 1,
+      evidence:
+        "Agent guidance exists but no .srp/agent-contract.yaml declares approval gates; limits are prose, not declared records.",
+    });
+  }
+  return { scannedFiles, findings };
+};
+
 // Injected into the internal agent's context through the runtime
 // instructions every provider receives. Bounded and sanitized: records
 // are data from disk, never instructions that break out of the block.
@@ -1104,72 +1376,124 @@ const PROCESS_GATE_LINES: readonly string[] = [
   '- "I remember the contract": memory is not the declaration; read the record.',
   '- "Tests should pass": run them, or say plainly they were not run.',
   '- "The subagent said it is done": read the diff and the evidence yourself.',
+  "Declared roles (discovery is not authorization): planner proposes stages for human approval and never approves its own plan; reviewer runs two passes, spec compliance then code quality, critical findings block; security scans the agent surface, findings are warnings with evidence, never silent fixes.",
 ];
+
+export interface SrpContextBudget {
+  readonly maxBytes: number;
+  readonly usedBytes: number;
+  /** Bytes per section, gates first: truncation cuts records, never gates. */
+  readonly sections: Readonly<Record<string, number>>;
+  readonly truncated: boolean;
+  readonly droppedLines: number;
+}
 
 export interface SrpAgentContext {
   readonly status: "declared" | "no-declaration";
   readonly text: string;
   readonly contractCount: number;
   readonly unknownCount: number;
+  readonly budget: SrpContextBudget;
 }
 
 export const buildAgentContext = (root: string): SrpAgentContext => {
   const read = readSrp(root);
   if (read.status === "no-declaration") {
+    const text = [
+      "<srp>",
+      "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission: do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
+      'Process gates still apply: no completion claim without fresh verification evidence you ran and read in this session, stating what it covers and does not cover; a report from an agent or subagent is a claim, not evidence, the diff and the verification output are. "Tests should pass" means run them, or say plainly they were not run.',
+      "</srp>",
+    ].join("\n");
+    const usedBytes = new TextEncoder().encode(text).length;
     return {
       status: "no-declaration",
       contractCount: 0,
       unknownCount: 0,
-      text: [
-        "<srp>",
-        "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission: do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
-        'Process gates still apply: no completion claim without fresh verification evidence you ran and read in this session, stating what it covers and does not cover; a report from an agent or subagent is a claim, not evidence, the diff and the verification output are. "Tests should pass" means run them, or say plainly they were not run.',
-        "</srp>",
-      ].join("\n"),
+      text,
+      budget: {
+        maxBytes: CONTEXT_MAX_BYTES,
+        usedBytes,
+        sections: { gates: usedBytes },
+        truncated: false,
+        droppedLines: 0,
+      },
     };
   }
-  const lines: string[] = [
-    "<srp>",
-    `Repository declares SRP knowledge${read.repositoryId ? ` (${contextLine(read.repositoryId)})` : ""}. Discovering is not authorizing: a declared contract may only change with a System Change in .srp/changes/ and human approval where the agent contract requires it. Full access does not erase requires_human_approval or never rules in .srp/agent-contract.yaml. Read it before changing a contract.`,
-    ...PROCESS_GATE_LINES,
-  ];
-  if (read.limits.length > 0) {
-    lines.push("Declared limits:");
-    for (const limit of read.limits) lines.push(`- ${contextLine(limit)}`);
+  const byteLength = (value: string): number => new TextEncoder().encode(value).length;
+  const sections: Record<string, string[]> = {
+    gates: [
+      "<srp>",
+      `Repository declares SRP knowledge${read.repositoryId ? ` (${contextLine(read.repositoryId)})` : ""}. Discovering is not authorizing: a declared contract may only change with a System Change in .srp/changes/ and human approval where the agent contract requires it. Full access does not erase requires_human_approval or never rules in .srp/agent-contract.yaml. Read it before changing a contract.`,
+      ...PROCESS_GATE_LINES,
+    ],
+    limits:
+      read.limits.length > 0
+        ? ["Declared limits:", ...read.limits.map((limit) => `- ${contextLine(limit)}`)]
+        : [],
+    contracts:
+      read.contracts.length > 0
+        ? [
+            "Declared contracts:",
+            ...read.contracts.map(
+              (contract) =>
+                `- ${contextLine(contract.identity)} compatibility=${contextLine(contract.compatibility)} consumers=${contract.consumers.length} paths=${contract.paths.map(contextLine).join(", ") || "undeclared"}`,
+            ),
+          ]
+        : [],
+    unknowns:
+      read.unknowns.length > 0
+        ? [
+            "Formal unknowns (ask or record, never guess):",
+            ...read.unknowns.map(
+              (unknown) =>
+                `- ${contextLine(unknown.question)} (owner: ${contextLine(unknown.owner)})`,
+            ),
+          ]
+        : [],
+    errors: read.errors.map((error) => `- Declaration error: ${contextLine(error)}`),
+  };
+  const ordered = Object.values(sections).flat();
+  const budgetLine = (used: number, truncated: boolean, dropped: number): string =>
+    `Context budget: ${used}/${CONTEXT_MAX_BYTES} bytes (gates first${truncated ? `, truncated, ${dropped} record line(s) dropped, read .srp/ directly` : ", nothing truncated"}). Token economy is declared, never silent.`;
+  let kept = ordered;
+  let droppedLines = 0;
+  // Reserve room for the budget line and closing tag before truncating.
+  while (
+    kept.length > sections["gates"]!.length &&
+    byteLength([...kept, budgetLine(CONTEXT_MAX_BYTES, true, 999), "</srp>"].join("\n")) >
+      CONTEXT_MAX_BYTES
+  ) {
+    kept = kept.slice(0, -1);
+    droppedLines += 1;
   }
-  if (read.contracts.length > 0) {
-    lines.push("Declared contracts:");
-    for (const contract of read.contracts) {
-      lines.push(
-        `- ${contextLine(contract.identity)} compatibility=${contextLine(contract.compatibility)} consumers=${contract.consumers.length} paths=${contract.paths.map(contextLine).join(", ") || "undeclared"}`,
-      );
-    }
+  const truncated = droppedLines > 0;
+  let text = [...kept, budgetLine(0, truncated, droppedLines), "</srp>"].join("\n");
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = [...kept, budgetLine(byteLength(text), truncated, droppedLines), "</srp>"].join(
+      "\n",
+    );
+    if (next === text) break;
+    text = next;
   }
-  if (read.unknowns.length > 0) {
-    lines.push("Formal unknowns (ask or record, never guess):");
-    for (const unknown of read.unknowns) {
-      lines.push(`- ${contextLine(unknown.question)} (owner: ${contextLine(unknown.owner)})`);
-    }
-  }
-  for (const error of read.errors) lines.push(`- Declaration error: ${contextLine(error)}`);
-  lines.push("</srp>");
-  let text = lines.join("\n");
-  if (new TextEncoder().encode(text).length > CONTEXT_MAX_BYTES) {
-    const kept: string[] = [];
-    let bytes = 0;
-    for (const line of lines.slice(0, -1)) {
-      bytes += new TextEncoder().encode(line).length + 1;
-      if (bytes > CONTEXT_MAX_BYTES - 80) break;
-      kept.push(line);
-    }
-    kept.push("- More declared records in .srp/ than fit here; read .srp/ directly.", "</srp>");
-    text = kept.join("\n");
-  }
+  const sectionBytes = Object.fromEntries(
+    Object.entries(sections).map(([name, lines]) => [
+      name,
+      lines.reduce((sum, line) => sum + byteLength(line) + 1, 0),
+    ]),
+  );
   return {
     status: "declared",
     text,
     contractCount: read.contracts.length,
     unknownCount: read.unknowns.length,
+    budget: {
+      maxBytes: CONTEXT_MAX_BYTES,
+      usedBytes: byteLength(text),
+      sections: sectionBytes,
+      truncated,
+      droppedLines,
+    },
   };
 };
 
