@@ -12948,5 +12948,8 @@
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
+  "2b2a670d42a82cb0": "Avstängd",
+  "10b816c8da726f85": "Visar Citera, Fråga i sidochatt och Läs upp härifrån när du markerar text i ett agentsvar. När det är av förblir de dolda: kortkommandot för Citera fungerar fortfarande, och Tab visar dem för en markering i ett svar.",
+  "b2fda02e0dbdd3a9": "Återställ åtgärder för markering till standard",
+  "6c7f99e5fe49029c": "citera citat sidochatt läs upp markera text dubbelklick popup verktygsfält"
 }

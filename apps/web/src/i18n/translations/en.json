@@ -12674,5 +12674,8 @@
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "10b816c8da726f85": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. When off, they stay hidden: the Cite shortcut still works, and Tab shows them for a selection in a reply.",
+  "b2fda02e0dbdd3a9": "Reset selection actions to default",
+  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
 }

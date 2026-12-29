@@ -13267,5 +13267,8 @@
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "10b816c8da726f85": "Affiche Citer, Demander en discussion annexe et Lire à partir d'ici lorsque vous sélectionnez du texte dans la réponse d'un agent. Désactivées, ces actions restent masquées : le raccourci Citer fonctionne toujours, et Tab les affiche pour une sélection dans une réponse.",
+  "b2fda02e0dbdd3a9": "Réinitialiser les actions sur la sélection",
+  "6c7f99e5fe49029c": "citer citation discussion annexe lire à voix haute sélectionner texte double clic fenêtre contextuelle barre"
 }
