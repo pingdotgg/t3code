@@ -23,14 +23,18 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as NetAddress from "effect/net/NetAddress";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as NodeHttp from "node:http";
@@ -41,6 +45,7 @@ import * as AuthHttp from "../auth/http.ts";
 import { makeDpopKey } from "../auth/dpop.testkit.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -120,7 +125,7 @@ const serve = (relayUrl: string) =>
     const layerRoutes = Layer.merge(
       HttpApiBuilder.layer(TunnelTestApi).pipe(
         Layer.provide(AuthHttp.layer),
-        Layer.provide(TeamRelayHttp.layer.pipe(Layer.provide(TeamRelayConnect.layer))),
+        Layer.provide(TeamRelayHttp.layer),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
       route,
@@ -130,6 +135,7 @@ const serve = (relayUrl: string) =>
         Layer.provideMerge(
           HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }),
         ),
+        Layer.provideMerge(TeamRelayConnect.layer),
         Layer.provideMerge(TeamRelay.layer),
         Layer.provideMerge(
           NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
@@ -142,6 +148,9 @@ const serve = (relayUrl: string) =>
       auth: Context.get(context, EnvironmentAuth.EnvironmentAuth),
       settings: Context.get(context, ServerSettings.ServerSettingsService),
       teamRelay: Context.get(context, TeamRelay.TeamRelay),
+      connect: Context.get(context, TeamRelayConnect.TeamRelayConnect),
+      sessions: Context.get(context, SessionStore.SessionStore),
+      address: Context.get(context, HttpServer.HttpServer).address,
     };
   });
 
@@ -150,9 +159,10 @@ const connectRequest = (
   relay: { readonly signedUrl: string },
   thumbprint: string,
   now: number,
+  environmentId: string,
   overrides: { readonly u?: string; readonly signedBody?: string } = {},
 ) => {
-  const body = JSON.stringify({ clientProofKeyThumbprint: thumbprint });
+  const body = JSON.stringify({ clientProofKeyThumbprint: thumbprint, environmentId });
   const secretKey = schnorr.utils.randomPrivateKey();
   const event = signHttpRequest(
     secretKey,
@@ -176,6 +186,8 @@ const connectRequest = (
 // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- a phone's own requests, status and all.
 const send = (url: string, init: RequestInit) => Effect.promise(() => fetch(url, init));
 
+const MY_PHONE = { mine: true, phone: true };
+
 describe("Team Relay tunnel", () => {
   it.live("lets this person's phone in through the relay, as a remote client", () =>
     Effect.gen(function* () {
@@ -186,7 +198,7 @@ describe("Team Relay tunnel", () => {
         answer: (method, params) => {
           if (method !== "teamrelay.ismykey") return {};
           asked.push(...params);
-          return { mine: true };
+          return { mine: true, phone: true };
         },
       });
       const { auth, connections, teamRelay } = yield* serve(relay.relayUrl);
@@ -205,7 +217,12 @@ describe("Team Relay tunnel", () => {
 
       const now = yield* nowSeconds;
       const key = makeDpopKey();
-      const phone = connectRequest(relay, key.thumbprint, now);
+      const phone = connectRequest(
+        relay,
+        key.thumbprint,
+        now,
+        String(headers["x-hub-environment"]),
+      );
       const response = yield* send(`${relay.phoneUrl}${TEAM_RELAY_CONNECT_PATH}`, phone.init);
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
@@ -294,39 +311,157 @@ describe("Team Relay tunnel", () => {
     readonly answer?: unknown;
     readonly sign?: (signedUrl: string) => { readonly u?: string; readonly signedBody?: string };
     readonly alreadySent?: boolean;
+    readonly environmentId?: string;
   }>([
-    { name: "another person's phone", status: 403, answer: { mine: false } },
+    { name: "another person's phone", status: 403, answer: { mine: false, phone: false } },
+    {
+      name: "this person's other computer",
+      status: 403,
+      answer: { mine: true, phone: false },
+    },
+    {
+      name: "a request signed for another computer",
+      status: 403,
+      answer: MY_PHONE,
+      environmentId: "another-environment",
+    },
     { name: "a relay that doesn't answer", status: 403, answer: undefined },
     { name: "an answer that isn't the contract's", status: 403, answer: "true" },
-    { name: "a replayed signature", status: 401, answer: { mine: true }, alreadySent: true },
+    { name: "a replayed signature", status: 401, answer: MY_PHONE, alreadySent: true },
     {
       name: "a signature for the listener's own URL",
       status: 401,
-      answer: { mine: true },
+      answer: MY_PHONE,
       sign: (signedUrl) => ({ u: new URL(TEAM_RELAY_CONNECT_PATH, signedUrl).href }),
     },
     {
       name: "a signature over another body",
       status: 401,
-      answer: { mine: true },
+      answer: MY_PHONE,
       sign: () => ({ signedBody: JSON.stringify({ clientProofKeyThumbprint: "other" }) }),
     },
-  ])("refuses $name", ({ answer, sign, status, alreadySent }) =>
+  ])("refuses $name", ({ answer, sign, status, alreadySent, environmentId }) =>
     Effect.gen(function* () {
       const relay = yield* makeFakeRelay({ answer: () => answer });
       const { auth } = yield* serve(relay.relayUrl);
-      yield* Queue.take(relay.hosts);
+      const { headers } = yield* Queue.take(relay.hosts);
       const url = `${relay.phoneUrl}${TEAM_RELAY_CONNECT_PATH}`;
       const { init } = connectRequest(
         relay,
         makeDpopKey().thumbprint,
         yield* nowSeconds,
+        environmentId ?? String(headers["x-hub-environment"]),
         sign?.(relay.signedUrl),
       );
       if (alreadySent) expect((yield* send(url, init)).status).toBe(200);
       const issued = (yield* auth.listPairingLinks()).length;
       expect((yield* send(url, init)).status).toBe(status);
       expect((yield* auth.listPairingLinks()).length).toBe(issued);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refuses a phone that comes straight to the server while phone access is off", () =>
+    Effect.gen(function* () {
+      const relay = yield* makeFakeRelay({ answer: () => MY_PHONE });
+      const { address, settings } = yield* serve(relay.relayUrl);
+      const { headers } = yield* Queue.take(relay.hosts);
+      if (!NetAddress.isInetAddress(address)) return expect.fail("not listening on a port");
+      const origin = `127.0.0.1:${address.port}`;
+      const connect = Effect.gen(function* () {
+        const { init } = connectRequest(
+          relay,
+          makeDpopKey().thumbprint,
+          yield* nowSeconds,
+          String(headers["x-hub-environment"]),
+          { u: `https://${origin}${TEAM_RELAY_CONNECT_PATH}` },
+        );
+        const forwarded = { ...init.headers, "x-forwarded-proto": "https" };
+        return yield* send(`http://${origin}${TEAM_RELAY_CONNECT_PATH}`, {
+          ...init,
+          headers: forwarded,
+        });
+      });
+      expect((yield* connect).status).toBe(200);
+      yield* settings.updateSettings({ teamRelayRemoteAccess: false });
+      expect((yield* connect).status).toBe(403);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live.each<{
+    readonly name: string;
+    readonly end: (server: {
+      readonly settings: ServerSettings.ServerSettingsService["Service"];
+      readonly teamRelay: TeamRelay.TeamRelay["Service"];
+      readonly connect: TeamRelayConnect.TeamRelayConnect["Service"];
+      readonly disown: () => void;
+    }) => Effect.Effect<unknown>;
+  }>([
+    {
+      name: "phone access is turned off",
+      end: ({ settings }) =>
+        settings.updateSettings({ teamRelayRemoteAccess: false }).pipe(Effect.orDie),
+    },
+    {
+      name: "the server changes accounts",
+      end: ({ teamRelay }) => teamRelay.rotateKey.pipe(Effect.ignore),
+    },
+    {
+      name: "the relay disowns the phone",
+      end: ({ connect, disown }) =>
+        Effect.sync(disown).pipe(Effect.andThen(connect.recheckPhones), Effect.orDie),
+    },
+  ])("ends a phone's sessions when $name, but not one it got from a pairing link", ({ end }) =>
+    Effect.gen(function* () {
+      let answer: unknown = MY_PHONE;
+      const relay = yield* makeFakeRelay({ answer: () => answer });
+      const { auth, connect, sessions, settings, teamRelay } = yield* serve(relay.relayUrl);
+      const { headers } = yield* Queue.take(relay.hosts);
+      const { thumbprint } = makeDpopKey();
+      const { init } = connectRequest(
+        relay,
+        thumbprint,
+        yield* nowSeconds,
+        String(headers["x-hub-environment"]),
+      );
+      const response = yield* send(`${relay.phoneUrl}${TEAM_RELAY_CONNECT_PATH}`, init);
+      const { credential } = decodeConnected(yield* Effect.promise(() => response.json()));
+      const paired = yield* auth.issuePairingCredential();
+      for (const code of [credential, paired.credential])
+        yield* auth.exchangeBootstrapCredentialForAccessToken(
+          code,
+          undefined,
+          { deviceType: "mobile" },
+          { proofKeyThumbprint: thumbprint },
+        );
+      const subjects = Effect.map(auth.listSessions(), (active) =>
+        active.map((session) => session.subject).toSorted(),
+      );
+      const both = yield* subjects;
+      expect(both).toHaveLength(2);
+      expect(both).toContain(EnvironmentAuth.CLOUD_CONNECT_SUBJECT);
+
+      // An unanswered question is not a no.
+      answer = undefined;
+      yield* connect.recheckPhones;
+      expect(yield* subjects).toEqual(both);
+
+      answer = MY_PHONE;
+      const removed = yield* sessions.streamChanges.pipe(
+        Stream.filter((change) => change.type === "clientRemoved"),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* end({
+        settings,
+        teamRelay,
+        connect,
+        disown: () => (answer = { mine: false, phone: false }),
+      });
+      yield* Fiber.join(removed);
+      expect(yield* subjects).toEqual(
+        both.filter((subject) => subject !== EnvironmentAuth.CLOUD_CONNECT_SUBJECT),
+      );
     }).pipe(Effect.scoped),
   );
 
