@@ -69,14 +69,79 @@ const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
 const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
 // GFM autolinks drop these after a URL, so a `?` followed only by them ends a sentence.
 const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
+// A redirect target belongs to the surrounding URL. Do not shorten an unrecognized URL
+// to a thread ID just because its first characters match one.
+const bareLink = (href: string) =>
+  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?:${href})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$(-]|&(?![A-Za-z]+;)))`;
+// Custom IDs can contain colons and thread IDs can span path segments. Keep sentence punctuation out.
+const CUSTOM_SEGMENT = "[A-Za-z0-9_%-]+(?:[.:]+[A-Za-z0-9_%-]+)*";
+const CUSTOM_LINK = String.raw`(?<!<|\]\()${THREAD_LINK_PROTOCOL}://(?:v1/|v2/${CUSTOM_SEGMENT}/)${CUSTOM_SEGMENT}(?:/${CUSTOM_SEGMENT})*`;
+const BARE_CUSTOM_LINK = new RegExp(bareLink(CUSTOM_LINK), "g");
+const MAY_HAVE_BARE_CUSTOM_LINK = new RegExp(CUSTOM_LINK);
+const WHOLE_CUSTOM_LINK = new RegExp(`^${CUSTOM_LINK}$`);
+
+/** Plain text nodes only. Markdown source goes through replaceThreadLinks to skip code and links. */
+export function bareThreadLinkMatches(text: string) {
+  return text.matchAll(BARE_CUSTOM_LINK);
+}
+
+// Markdown can split thread:_review_:0 into text, emphasis, then text. Only
+// rejoin underscores inside the ID, preserving emphasis around the whole URI.
+function joinThreadLinkEmphasis(children: Nodes[], source: string) {
+  let write = 0;
+  for (let read = 0; read < children.length; read++) {
+    const child = children[read]!;
+    const previous = children[write - 1];
+    const start = child.position?.start.offset;
+    if (
+      previous?.type === "text" &&
+      (child.type === "emphasis" || child.type === "strong") &&
+      start !== undefined &&
+      source[start] === "_"
+    ) {
+      const prefix = previous.value.lastIndexOf(`${THREAD_LINK_PROTOCOL}://`);
+      const raw = source.slice(start, child.position?.end.offset);
+      if (prefix >= 0 && WHOLE_CUSTOM_LINK.test(previous.value.slice(prefix) + raw)) {
+        previous.value += raw;
+        const next = children[read + 1];
+        if (next?.type === "text") {
+          previous.value += next.value;
+          read++;
+        }
+        const end = children[read]!.position?.end;
+        if (previous.position && end) previous.position.end = end;
+        continue;
+      }
+    }
+    if (write !== read) children[write] = child;
+    write++;
+  }
+  if (write < children.length) children.length = write;
+}
+
+/** Words omits positions on emphasis. Escape only underscores in parsed bare destinations. */
+export function bareThreadLinkUnderscores(markdown: string) {
+  if (
+    !markdown.includes(`${THREAD_LINK_PROTOCOL}://`) ||
+    !markdown.includes("_") ||
+    !MAY_HAVE_BARE_CUSTOM_LINK.test(markdown)
+  ) {
+    return;
+  }
+  const offsets = new Set<number>();
+  for (const [start, { label, href }] of parsedLinkSource(markdown).links) {
+    if (label !== undefined || !href) continue;
+    for (let i = href.indexOf("_"); i !== -1; i = href.indexOf("_", i + 1)) offsets.add(start + i);
+  }
+  return offsets.size ? offsets : undefined;
+}
+
 const LINK_PATTERNS = [
   String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
   // A bare destination is read by readDestination, which balances nested parentheses and escapes.
   String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
-  // After a URL character the hosted link is part of a longer URL, such as a redirect target. Before
-  // one, even past trailing punctuation or an entity GFM drops, the URL runs on past the thread ID.
-  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`,
+  `(?<bare>${bareLink(HOSTED_LINK)})`,
 ].join("|");
 const THREAD_LINK = new RegExp(`${ESCAPED_CHARACTER}|${LINK_PATTERNS}`, "gm");
 const THREAD_LINK_OUTSIDE_CODE = new RegExp(
@@ -321,6 +386,13 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
+/** A bare link has no Markdown delimiters to disambiguate punctuation in an ID. */
+export function bareThreadLinkHref(ref: ScopedThreadRef, hostedAppUrl?: string): string {
+  if (hostedAppUrl !== undefined) return hostedThreadLink(ref, hostedAppUrl);
+  const href = threadLinkHref(ref);
+  return href.startsWith(V2_PREFIX) && !WHOLE_CUSTOM_LINK.test(href) ? hostedThreadLink(ref) : href;
+}
+
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
 // markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
 // Renderers keep escapes inside a drive path literally (`remarkKeepWindowsPaths`), so there
@@ -519,17 +591,19 @@ function listMayAffectCode(markdown: string) {
 
 function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
-  // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
+  // Parse code when an indented line could be code, when a list could end an unclosed fence,
+  // or when a footnote or link reference definition may appear.
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
     (FENCE_LIKE_LINE.test(markdown) &&
       (text !== markdown || (LIST_ITEM_LINE.test(markdown) && listMayAffectCode(markdown))));
   const scanLabels = mayHaveComplexLabel(markdown);
+  const scanBare = MAY_HAVE_BARE_CUSTOM_LINK.test(text);
   const source = threadLinkSource(text);
-  const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
+  const links = new Map<number, { end: number; href: string | undefined; label?: string }>();
+  if (!scanCode && !scanLabels && !scanBare)
+    return { text, source, links, skippedRanges: undefined };
 
   const root = parseMarkdown(markdown);
   if (!root) return { text, source, links, skippedRanges: undefined };
@@ -570,7 +644,15 @@ function parsedLinkSource(markdown: string) {
       }
       continue;
     }
-    if (scanLabels && (node.type === "link" || node.type === "image")) {
+    // Text node boundaries exclude emphasis delimiters and destinations inside GFM autolinks.
+    if (scanBare && node.type === "text" && start !== undefined && end !== undefined) {
+      for (const match of bareThreadLinkMatches(markdown.slice(start, end))) {
+        const offset = start + match.index;
+        links.set(offset, { end: offset + match[0].length, href: match[0] });
+      }
+    }
+    if (node.type === "link" || node.type === "image") {
+      if (!scanLabels) continue;
       const resource = resourceStarts.get(node);
       if (start !== undefined && end !== undefined && resource !== undefined) {
         const opening = node.type === "image" ? start + 1 : start;
@@ -583,11 +665,12 @@ function parsedLinkSource(markdown: string) {
               ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
               : undefined;
           links.set(opening, { end, href, label });
-          continue;
         }
       }
+      continue;
     }
     if ("children" in node) {
+      if (scanBare) joinThreadLinkEmphasis(node.children, markdown);
       for (let index = node.children.length - 1; index >= 0; index--) {
         pending.push(node.children[index]!);
       }
@@ -640,7 +723,7 @@ export function replaceThreadLinks(
   const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
-    links.size ? String.raw`${basePattern.source}|\[` : basePattern.source,
+    links.size ? String.raw`${basePattern.source}|\[|${THREAD_HREF}` : basePattern.source,
     "gm",
   );
   let result = "";

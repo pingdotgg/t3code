@@ -115,9 +115,9 @@ export function sourceControlRefFromInput(input: {
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   const remote = url?.trim() ?? "";
-  const trimmed = /^ssh:\/\//iu.test(remote)
+  const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
     ? remote.split("?", 1)[0]!
-    : /^(?:https?|git):\/\//iu.test(remote)
+    : /^https?:\/\//iu.test(remote)
       ? remote.split(/[?#]/u, 1)[0]!
       : remote;
   if (trimmed.length === 0) {
