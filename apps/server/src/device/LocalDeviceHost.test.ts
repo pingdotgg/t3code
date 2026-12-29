@@ -10,6 +10,7 @@ import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -54,6 +55,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const daemonStopRequested = yield* Deferred.make<ReadonlyArray<string>>();
   const stateDir = agentDeviceStateDir(path, path.join(baseDir, "userdata"));
   const daemonHealthy = yield* Ref.make(true);
+  const xcode = { status: 0 };
   const runs: Array<ProcessRunner.ProcessRunInput> = [];
   for (const [name, version, entry] of [
     ["expo-device-hub", DEVICE_HUB_VERSION, "dist/server/cli.mjs"],
@@ -109,6 +111,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     Effect.provideService(ProcessRunner.ProcessRunner, {
       run: (input) => {
         runs.push(input);
+        if (input.command === "xcodebuild") return Effect.succeed(processOutput(xcode.status));
         return input.args.includes("devices")
           ? startup(stateDir)
           : input.args.includes("daemon")
@@ -133,7 +136,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     ),
   );
   yield* host.ensureReady(() => Effect.void);
-  return { host, fs, baseDir, stateDir, hub, daemonHealthy, daemonStopRequested, runs };
+  return { host, fs, baseDir, stateDir, hub, daemonHealthy, daemonStopRequested, runs, xcode };
 });
 
 describe("AgentDevice startup", () => {
@@ -244,6 +247,42 @@ describe("AgentDevice startup", () => {
         path.join(baseDir, "userdata", "device", "hub"),
       );
       expect((yield* host.current)?.hub.token).toBe("hub-token");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // regression: #62940 each Apple tool call on such a Mac left another admin prompt behind
+  it.effect("limits the hub and agent tools to Android while Xcode setup is unfinished", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { host, hub, baseDir, runs, xcode } = yield* agentFixture((stateDir) =>
+        fs
+          .writeFileString(
+            `${stateDir}/daemon.json`,
+            JSON.stringify({ httpPort: 12345, token: "test-token" }),
+          )
+          .pipe(Effect.orDie, Effect.as(processOutput(0))),
+      );
+      yield* fs.makeDirectory(`${baseDir}/bin`);
+      yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "", { mode: 0o755 });
+      const recheck = TestClock.adjust("10 seconds").pipe(
+        Effect.andThen(host.platformAvailability("ios")),
+        Effect.andThen(host.ensureAgentReady(() => Effect.void)),
+        Effect.provideService(HostProcess.Environment, { HOME: baseDir, PATH: `${baseDir}/bin` }),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      );
+      xcode.status = 69;
+      yield* recheck;
+      expect(hub.spawnedArgs.at(-1)).toEqual(expect.arrayContaining(["--platform", "android"]));
+      expect(runs.find((run) => run.args.includes("devices"))?.args.slice(1)).toEqual([
+        "devices",
+        "--platform",
+        "android",
+        "--json",
+      ]);
+
+      xcode.status = 0;
+      yield* recheck;
+      expect(hub.spawnedArgs.at(-1)).not.toContain("--platform");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -434,8 +473,11 @@ it.effect.each([
   }),
 );
 
-it.effect("keeps local Android and iOS available without ffmpeg", () =>
+it.effect("reports local Android and iOS availability without ffmpeg", () =>
   Effect.gen(function* () {
+    let xcodeStatus = 0;
+    let checks = 0;
+    let pendingCheck: Deferred.Deferred<void> | undefined;
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-ffmpeg-" });
     yield* fs.makeDirectory(`${baseDir}/bin`);
@@ -466,21 +508,48 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         HttpClient.make(() => Effect.die(new Error("Readiness must not make network requests"))),
       ),
       Effect.provideService(ProcessRunner.ProcessRunner, {
-        run: () => Effect.die("Platform availability must not probe emulator video"),
+        run: (input) => {
+          expect([input.command, ...input.args]).toEqual(["xcodebuild", "-checkFirstLaunchStatus"]);
+          checks++;
+          return (pendingCheck ? Deferred.await(pendingCheck) : Effect.void).pipe(
+            Effect.andThen(Effect.sync(() => processOutput(xcodeStatus))),
+          );
+        },
       }),
     );
+    // Server startup waits for the summary, so it must not run the Xcode check.
     expect((yield* onTestHost(host.summary)).platforms).toEqual([
       { platform: "ios", available: true },
       { platform: "android", available: true },
     ]);
+    expect(checks).toBe(0);
     expect(yield* onTestHost(host.platformAvailability("android"))).toEqual({
       platform: "android",
       available: true,
     });
-    expect(yield* onTestHost(host.platformAvailability("ios"))).toEqual({
+    const ios = onTestHost(host.platformAvailability("ios"));
+    expect(yield* Effect.all([ios, ios], { concurrency: 2 })).toEqual([
+      { platform: "ios", available: true },
+      { platform: "ios", available: true },
+    ]);
+    expect(checks).toBe(1);
+
+    xcodeStatus = 69;
+    yield* TestClock.adjust("10 seconds");
+    // A listing after a passed check does not wait for the next one.
+    pendingCheck = yield* Deferred.make<void>();
+    yield* onTestHost(host.recheckPlatforms!);
+    yield* Deferred.succeed(pendingCheck, undefined);
+    const unfinished = {
       platform: "ios",
-      available: true,
-    });
+      available: false,
+      reason: expect.stringContaining("Xcode setup is unfinished"),
+    };
+    expect(yield* ios).toEqual(unfinished);
+    expect((yield* onTestHost(host.summary)).platforms).toEqual([
+      unfinished,
+      { platform: "android", available: true },
+    ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

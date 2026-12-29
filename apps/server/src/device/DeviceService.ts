@@ -278,6 +278,7 @@ export class DeviceService extends Context.Service<
     ) => Effect.Effect<DeviceReadiness | null, DeviceError>;
     readonly agentReadinessIfSupported: (
       hostId?: DeviceHostId,
+      platform?: DevicePlatform,
     ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError>;
     readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness | null>;
     readonly sessionsForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<DeviceSession>>;
@@ -609,25 +610,52 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     lifecycleLock.withPermit,
   );
 
+  const hasPlatform = Effect.fn("DeviceService.hasPlatform")(function* (
+    host: DeviceHost.DeviceHost["Service"],
+  ) {
+    if (host.recheckPlatforms) yield* host.recheckPlatforms;
+    const summary = yield* host.summary;
+    if (summary.kind !== "local" || summary.platforms.some((platform) => platform.available))
+      return true;
+    // Nothing is listed on such a host, so this is where a changed reason reaches clients.
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    const published = state.hosts.find((candidate) => candidate.id === host.id);
+    if (published?.platforms.some((platform) => platform.available)) {
+      yield* publish((current) => ({
+        ...current,
+        hosts: current.hosts.map((candidate) => (candidate.id === host.id ? summary : candidate)),
+      }));
+    }
+    return false;
+  });
+
   const readinessIfSupported: DeviceService["Service"]["readinessIfSupported"] = Effect.fn(
     "DeviceService.readinessIfSupported",
   )(function* (hostId) {
     if (!(yield* readDeviceSettings).enabled) return null;
     const host = yield* resolveHost(hostId);
-    const summary = yield* host.summary;
-    if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
-      return null;
+    if (!(yield* hasPlatform(host))) return null;
     return yield* readiness(host.id);
   });
 
   const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
-    Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
+    Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId, platform) {
       const deviceSettings = yield* applySettings;
       if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
       const host = yield* resolveHost(hostId);
-      const summary = yield* host.summary;
-      if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
-        return null;
+      if (platform === undefined) {
+        if (!(yield* hasPlatform(host))) return null;
+      } else {
+        // The caller picked the device from a listing, which refreshed the summary.
+        const known = (yield* host.summary).platforms.find((entry) => entry.platform === platform);
+        if (known && !known.available) {
+          return yield* new DevicePlatformUnavailableError({
+            hostId: host.id,
+            platform,
+            reason: known.reason ?? "Platform toolchain missing.",
+          });
+        }
+      }
       const ready = yield* host
         .ensureAgentReady((phase, detail) =>
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
@@ -1833,6 +1861,7 @@ export const make = Effect.gen(function* () {
     (host) =>
       Effect.gen(function* () {
         if (yield* isLocalSshDeviceHost(host).pipe(Effect.provide(localTargetContext))) {
+          yield* localHost.platformAvailability("ios");
           return yield* localHost.summary;
         }
         return yield* SshDeviceHost.probe(host).pipe(Effect.provide(probeContext));

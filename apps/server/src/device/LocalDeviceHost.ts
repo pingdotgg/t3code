@@ -61,6 +61,7 @@ const DAEMON_READY_TIMEOUT_MS = 30_000;
 const DAEMON_POLL_MS = 100;
 const HUB_RESTART_STABLE_UPTIME_MS = 60_000;
 const HUB_RESTART_MAX_DELAY_MS = 30_000;
+const XCODE_CHECK_TTL_MS = 10_000;
 
 // Persist hub state so restarts without finalizers can clean up orphaned loopback listeners.
 const HubStateFile = Schema.Struct({
@@ -100,6 +101,7 @@ interface HubProcess {
   readonly origin: string;
   readonly token: string;
   readonly startedAtMillis: number;
+  readonly iosAvailable: boolean;
   readonly emulatorExtraArgs: string | undefined;
   readonly emulatorStamp: string | undefined;
 }
@@ -265,9 +267,50 @@ const hubEnvironment = Effect.fn("LocalDeviceHost.hubEnvironment")(function* (
   return env;
 });
 
-/** Only a Mac can list Apple simulators; elsewhere the hub's attempt surfaces as an error. */
-const hubPlatformArguments = (hostPlatform: NodeJS.Platform) =>
-  hostPlatform === "darwin" ? [] : ["--platform", "android"];
+/** Null when iOS is usable. An inconclusive check says nothing about whether setup is finished. */
+interface IosCheck {
+  readonly reason: string | null;
+  readonly inconclusive: boolean;
+}
+
+// With setup unfinished, Apple's device tools start `xcodebuild -runFirstLaunch` on every call, and
+// each one leaves an admin prompt behind. This status check never prompts.
+const checkIos = Effect.fn("LocalDeviceHost.checkIos")(function* (): Effect.fn.Return<
+  IosCheck,
+  never,
+  FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
+> {
+  const missing = yield* platformReason("ios");
+  if (missing !== null) return { reason: missing, inconclusive: false };
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const result = yield* runner
+    .run({
+      command: "xcodebuild",
+      args: ["-checkFirstLaunchStatus"],
+      env: yield* HostProcess.Environment,
+      timeout: Duration.seconds(10),
+      timeoutBehavior: "timedOutResult",
+    })
+    .pipe(Effect.option);
+  if (Option.isNone(result) || result.value.timedOut) {
+    return {
+      reason:
+        "Could not check whether Xcode setup is finished. Open Xcode or run `sudo xcodebuild -runFirstLaunch`, then retry.",
+      inconclusive: true,
+    };
+  }
+  if (result.value.code === 0) return { reason: null, inconclusive: false };
+  return {
+    reason: result.value.stderr.includes("requires Xcode")
+      ? "Xcode is required for iOS Simulators. Install it and select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`."
+      : "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.",
+    inconclusive: false,
+  };
+});
+
+/** Without usable Apple tools, listing simulators fails or prompts for Xcode setup. */
+const platformArguments = (iosAvailable: boolean) =>
+  iosAvailable ? [] : ["--platform", "android"];
 
 export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -293,21 +336,62 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const startLock = yield* Semaphore.make(1);
   const runningRef = yield* Ref.make<RunningHost | null>(null);
   const restartDelayRef = yield* Ref.make(0);
+  const iosCheckLock = yield* Semaphore.make(1);
+  const lastIosCheckRef = yield* Ref.make<(IosCheck & { readonly atMillis: number }) | null>(null);
   const hostId = LOCAL_DEVICE_HOST_ID;
+
+  const currentIosCheck = Effect.gen(function* () {
+    const last = yield* Ref.get(lastIosCheckRef);
+    if (last && (yield* Clock.currentTimeMillis) - last.atMillis < XCODE_CHECK_TTL_MS) return last;
+    const check = yield* checkIos().pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+    );
+    const next = { ...check, atMillis: yield* Clock.currentTimeMillis };
+    yield* Ref.set(lastIosCheckRef, next);
+    return next;
+  }).pipe(iosCheckLock.withPermits(1));
+
+  // Listings and hub restarts do not wait on a Mac that passed its last check: a new check runs
+  // beside them, and the next listing follows its result.
+  const recentIosCheck = Effect.gen(function* () {
+    const last = yield* Ref.get(lastIosCheckRef);
+    if (last?.reason !== null) return yield* currentIosCheck;
+    yield* Effect.forkDetach(currentIosCheck);
+    return last;
+  });
 
   const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
     platform: DevicePlatform,
   ): Effect.fn.Return<DevicePlatformAvailability> {
-    const reason = yield* platformReason(platform).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-    );
+    const reason =
+      platform === "ios"
+        ? (yield* currentIosCheck).reason
+        : yield* platformReason(platform).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          );
     return reason === null ? { platform, available: true } : { platform, available: false, reason };
+  });
+
+  // Server startup waits for the summary, so it reports the last Xcode check and never runs one.
+  const summarizedIosAvailability = Effect.gen(function* () {
+    const last = yield* Ref.get(lastIosCheckRef);
+    const reason = last
+      ? last.reason
+      : yield* platformReason("ios").pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+    return reason === null
+      ? { platform: "ios" as const, available: true }
+      : { platform: "ios" as const, available: false, reason };
   });
 
   const summary: Effect.Effect<DeviceHostSummary> = Effect.gen(function* () {
     const [platforms, hubInstalled, agentDeviceInstalled] = yield* Effect.all([
-      Effect.all([platformAvailability("ios"), platformAvailability("android")]),
+      Effect.all([summarizedIosAvailability, platformAvailability("android")]),
       isDeviceHubInstalled(config.baseDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
@@ -450,6 +534,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     hubTool: DeviceToolPaths,
     nodePath: string,
     env: NodeJS.ProcessEnv,
+    iosAvailable: boolean,
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
     const stamp = yield* emulatorStamp;
@@ -485,7 +570,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
               "--require-token",
               "--hide-sidebar",
               "--hide-boot-device",
-              ...hubPlatformArguments(hostPlatform),
+              ...platformArguments(iosAvailable),
             ],
             {
               cwd: workingDirectory,
@@ -542,6 +627,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         token,
         startedAtMillis,
         nodePath,
+        iosAvailable,
         emulatorExtraArgs: env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
         emulatorStamp: stamp,
       };
@@ -601,6 +687,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
               hubTool,
               hub.nodePath,
               yield* currentHubEnvironment,
+              (yield* recentIosCheck).reason === null,
             );
             yield* Ref.set(runningRef, { ...current, hub: replacement });
             yield* Effect.forkDetach(superviseHub(replacement, hubTool));
@@ -620,6 +707,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const startAgentDeviceDaemon = Effect.fn("LocalDeviceHost.startAgentDeviceDaemon")(function* (
     agentTool: Pick<DeviceToolPaths, "entryPath">,
     nodePath: string,
+    iosAvailable: boolean,
   ): Effect.fn.Return<
     DeviceHost.AgentDeviceEndpoint,
     | DeviceHost.DeviceHostError
@@ -670,7 +758,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     const runResult = yield* runner
       .run({
         command: nodePath,
-        args: [agentTool.entryPath, "devices", "--json"],
+        args: [agentTool.entryPath, "devices", ...platformArguments(iosAvailable), "--json"],
         env: daemonEnvironment,
         timeout: Duration.millis(DAEMON_READY_TIMEOUT_MS),
         timeoutBehavior: "timedOutResult",
@@ -795,10 +883,16 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       const alive = yield* running.hub.child.isRunning.pipe(Effect.orElseSucceed(() => false));
       if (alive) {
         const stamp = yield* emulatorStamp;
-        if (stamp === running.hub.emulatorStamp) return running;
+        // Device actions come through here, so a live hub follows the last check without a new one.
+        const lastIosCheck = yield* Ref.get(lastIosCheckRef);
+        const sameIos =
+          !lastIosCheck ||
+          lastIosCheck.inconclusive ||
+          (lastIosCheck.reason === null) === running.hub.iosAvailable;
+        if (sameIos && stamp === running.hub.emulatorStamp) return running;
         // An updated emulator can change the camera overrides; replace the hub only if they did.
         env = yield* currentHubEnvironment;
-        if (env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS === running.hub.emulatorExtraArgs) {
+        if (sameIos && env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS === running.hub.emulatorExtraArgs) {
           const next = { ...running, hub: { ...running.hub, emulatorStamp: stamp } };
           yield* Ref.set(runningRef, next);
           return next;
@@ -836,7 +930,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       ),
     );
     yield* onPhase("starting");
-    const hub = yield* spawnHub(hubTool, nodePath, env ?? (yield* currentHubEnvironment));
+    const hub = yield* spawnHub(
+      hubTool,
+      nodePath,
+      env ?? (yield* currentHubEnvironment),
+      (yield* recentIosCheck).reason === null,
+    );
     const next = yield* Effect.gen(function* () {
       yield* pruneLocalDeviceTools(config.baseDir, nodePath, "hub").pipe(
         Effect.provideService(Path.Path, path),
@@ -884,6 +983,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           const agentDevice = yield* startAgentDeviceDaemon(
             running.agentDevice,
             running.hub.nodePath,
+            running.hub.iosAvailable,
           );
           yield* Ref.set(runningRef, { ...running, agentDevice });
           return { ...toReady(running), agentDevice };
@@ -913,7 +1013,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           ),
         );
         yield* onPhase("starting");
-        const agentDevice = yield* startAgentDeviceDaemon(agentTool, running.hub.nodePath);
+        const agentDevice = yield* startAgentDeviceDaemon(
+          agentTool,
+          running.hub.nodePath,
+          running.hub.iosAvailable,
+        );
         yield* pruneLocalDeviceTools(config.baseDir, running.hub.nodePath, "agent").pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -1034,6 +1138,13 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     label: LOCAL_DEVICE_HOST_LABEL,
     summary,
     platformAvailability,
+    recheckPlatforms: Effect.gen(function* () {
+      const first = (yield* Ref.get(lastIosCheckRef)) === null;
+      // Starting the hub needs the first check, so run it beside the preparations for that.
+      if (first && (yield* platformAvailability("android")).available)
+        yield* Effect.forkDetach(currentIosCheck);
+      else yield* recentIosCheck;
+    }),
     ensureReady,
     ensureAgentReady,
     current,
