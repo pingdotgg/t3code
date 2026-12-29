@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -18,8 +19,6 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { copyText, showAlert } from "../../ui/uikit.ts";
-
-const CLI_COMMAND = "npx t3 triage";
 
 function nitroClientMetadata(): AuthClientPresentationMetadata {
   const build = t3Platform().getAppBuild();
@@ -49,14 +48,14 @@ function showTriageFailure(message: string): void {
   void showAlert(
     mNow(msg("Could not start triage")),
     mNow(
-      msg`${{ message }} Run ${{ command: CLI_COMMAND }} in a terminal on that machine instead.`,
+      msg`${{ message }} Run ${{ command: TRIAGE_CLI_COMMAND }} in a terminal on that machine instead.`,
     ),
     [
       { title: mNow(msg("Copy command")), style: "default" },
       { title: mNow(msg("OK")), style: "cancel" },
     ],
   ).then((index) => {
-    if (index === 0) copyText(CLI_COMMAND);
+    if (index === 0) copyText(TRIAGE_CLI_COMMAND);
   });
 }
 
@@ -65,7 +64,11 @@ function showTriageFailure(message: string): void {
  * asks the server to prepare the triage session files and source checkout, opens the scratch
  * project, pre-fills a NewChat draft with the triage playbook prompt, and opens NewChat.
  */
-export async function startTriage(environmentId: EnvironmentId): Promise<void> {
+export async function startTriage(environmentId: EnvironmentId | null): Promise<void> {
+  if (environmentId === null) {
+    showTriageFailure(mNow(msg("T3 Code is not connected to a machine that supports this.")));
+    return;
+  }
   const scratch = await runAtomCommand(
     appAtomRegistry,
     projectEnvironment.openScratch,

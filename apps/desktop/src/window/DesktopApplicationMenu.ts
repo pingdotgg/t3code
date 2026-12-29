@@ -6,6 +6,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { START_TRIAGE_MENU_ACTION, T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
@@ -495,6 +496,22 @@ export const make = Effect.gen(function* () {
         role: "help",
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
+          {
+            label: m(msg("Read the docs")),
+            click: () =>
+              runMenuEffect(
+                "open-docs",
+                ElectronShell.ElectronShell.pipe(
+                  Effect.flatMap((shell) => shell.openExternal(T3_CODE_DOCS_URL)),
+                ),
+              ),
+          },
+          {
+            label: m(msg("Debug with your agent")),
+            click: () =>
+              runMenuEffect(START_TRIAGE_MENU_ACTION, dispatchMenuAction(START_TRIAGE_MENU_ACTION)),
+          },
+          { type: "separator" },
           {
             label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,

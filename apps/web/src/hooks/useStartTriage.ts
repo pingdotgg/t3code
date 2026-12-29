@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -11,14 +12,13 @@ import { type M, useMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { currentClientMetadata } from "~/connection/platform";
+import { isHomeDraftOpen } from "~/homeDraft";
+import { readEnvironment } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { useScratchProject } from "./useScratchProject";
-
-export const TRIAGE_CLI_COMMAND = "npx t3 triage";
 
 const copyTriageCliCommand = (m: M) =>
   writeTextToClipboard(TRIAGE_CLI_COMMAND, {
@@ -41,7 +41,6 @@ const copyTriageCliCommand = (m: M) =>
 export function useStartTriage() {
   const m = useMessages();
   const router = useRouter();
-  const { scratchWorkspaceRootFor } = useScratchProject();
   const handleNewThread = useNewThreadHandler();
   const prepare = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -89,12 +88,26 @@ export function useStartTriage() {
     }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
   };
 
-  return async (environmentId: EnvironmentId) => {
-    if (scratchWorkspaceRootFor(environmentId) === null) {
+  return async (environmentId: EnvironmentId | null) => {
+    if (environmentId === null) {
+      fail(m(msg("T3 Code is not connected to a machine that supports this.")));
+      return;
+    }
+    const environment = readEnvironment(environmentId);
+    if (environment?.connection.phase !== "connected") {
+      fail(m(msg("This machine is not connected.")));
+      return;
+    }
+    if (!environment.serverConfig?.scratchWorkspaceRoot) {
       fail(m(msg("This machine cannot start threads without a project.")));
       return;
     }
-    const requestingRouteHref = router.state.location.href;
+    const requestingRoute = router.state.location;
+    // On an install without projects, the scratch project this adds makes the home page open its
+    // own empty draft. The user did not go anywhere.
+    const routeChanged = () =>
+      router.state.location.href !== requestingRoute.href &&
+      !(requestingRoute.pathname === "/" && isHomeDraftOpen(router));
     // The palette is already closed, and a slow network can hold up the source
     // lookup, so say something when the draft does not open at once.
     let pendingToastId: ReturnType<typeof toastManager.add> | undefined;
@@ -105,10 +118,7 @@ export function useStartTriage() {
         timeout: 0,
       });
     }, 400);
-    await openTriageDraft(
-      environmentId,
-      () => router.state.location.href !== requestingRouteHref,
-    ).finally(() => {
+    await openTriageDraft(environmentId, routeChanged).finally(() => {
       clearTimeout(pendingTimer);
       if (pendingToastId !== undefined) toastManager.close(pendingToastId);
     });

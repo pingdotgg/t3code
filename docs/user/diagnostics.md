@@ -33,11 +33,11 @@ t3 trace summary --since 2h --limit 50
 
 Pass `--base-dir <path>` (or set `T3CODE_HOME`) for a non-default data directory.
 
-## Triage an issue
+## Debug with your agent
 
-Open the command palette (`Cmd/Ctrl+K`) → **Triage an issue**. Describe the problem in the new thread. The agent can inspect local logs and draft a bug report. Check for private details before sharing.
+Click **Help** (the question mark at the bottom of the sidebar) → **Debug with your agent**. On mobile, it is under **Settings → Help**. Describe the problem in the new thread. The agent can inspect local logs and draft a bug report. Check for private details before sharing.
 
-If the app won't start or in-app triage fails, run:
+If the app won't start, the machine is offline or in-app triage fails, run this on that machine:
 
 ```sh
 npx t3 triage

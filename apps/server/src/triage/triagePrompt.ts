@@ -166,7 +166,7 @@ user's environment and evidence instead of filing a new issue. A confirmed
 duplicate with fresh evidence is more useful than a second thread.
 `;
 
-/** Where the session started: the `t3 triage` CLI, or "Triage an issue" in a client. */
+/** Where the session started: the `t3 triage` CLI, or "Debug with your agent" in a client. */
 export type TriageEntry =
   | { readonly kind: "cli"; readonly cliVersion: string; readonly launchedAs: string }
   | { readonly kind: "app"; readonly client: string };
@@ -247,7 +247,7 @@ const entryLines = (entry: TriageEntry) =>
       }
     : {
         generatedBy: "the T3 Code app",
-        before: `- Started from: ${entry.client} (the client the user pressed "Triage an issue" in; the bug may have happened on another device)`,
+        before: `- Started from: ${entry.client} (the client the user pressed "Debug with your agent" in; the bug may have happened on another device)`,
         after: undefined,
       };
 

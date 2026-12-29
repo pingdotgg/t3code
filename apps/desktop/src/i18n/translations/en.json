@@ -172,6 +172,8 @@
   "e70c04e71faf3b55": "Zoom",
   "212f81a832f97856": "Bring All to Front",
   "b6cdad5a66a21f36": "Help",
+  "cc32f9e898d4d6e8": "Read the docs",
+  "841176a14cbd6815": "Debug with your agent",
   "cfbdf75fdb0c8102": "Custom frontend",
   "a2177e063575e325": "T3 Code will load this frontend at startup. Switch back anytime from View.",
   "8186594f19285dea": "Development server URL or build folder",

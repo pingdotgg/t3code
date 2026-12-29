@@ -13,6 +13,7 @@ import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
+import IconBook from "@tabler/icons-react-native/IconBook";
 import IconCalendarClock from "@tabler/icons-react-native/IconCalendarClock";
 import IconArrowBackUp from "@tabler/icons-react-native/IconArrowBackUp";
 import IconArrowDown from "@tabler/icons-react-native/IconArrowDown";
@@ -224,6 +225,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   cloud: IconCloud,
   cube: IconBox,
   "chevron.down": IconChevronDown,
+  book: IconBook,
   "character.cursor.ibeam": IconCursorText,
   "chevron.left": IconChevronLeft,
   "chevron.left.forwardslash.chevron.right": IconCode,

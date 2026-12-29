@@ -1,6 +1,6 @@
+import { TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import { msg, T, useGT, Var } from "gt-react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { TRIAGE_CLI_COMMAND } from "~/hooks/useStartTriage";
 
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
