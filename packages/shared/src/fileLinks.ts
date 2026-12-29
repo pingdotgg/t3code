@@ -214,6 +214,9 @@ function pathParentSegments(pathKey: string): string[] {
   return segments.slice(0, -1);
 }
 
+// `<branch>-<16 hex digits>`, as the server names worktrees, plus `-2`, `-3` when that is taken.
+const GENERATED_WORKTREE_FOLDER_PATTERN = /.-[0-9a-f]{16}(?:-\d+)?$/;
+
 export function buildFileLinkParentSuffixByPath(
   filePaths: ReadonlyArray<string>,
 ): Map<string, string> {
@@ -246,7 +249,7 @@ export function buildFileLinkParentSuffixByPath(
       }
     }
 
-    for (const filePath of uniquePaths) {
+    const labels = uniquePaths.map((filePath) => {
       const segments = parentSegmentsByPath.get(filePath) ?? [];
       let resolvedDepth = segments.length;
       for (let depth = 1; depth <= segments.length; depth += 1) {
@@ -256,9 +259,25 @@ export function buildFileLinkParentSuffixByPath(
           break;
         }
       }
-      if (segments.length === 0) continue;
       const suffixDepth = Math.min(segments.length, Math.max(resolvedDepth, 2));
-      suffixByPath.set(filePath, segments.slice(-suffixDepth).join("/"));
+      const suffixSegments = segments.slice(segments.length - suffixDepth);
+      const worktreeIndex = suffixSegments.findLastIndex((segment) =>
+        GENERATED_WORKTREE_FOLDER_PATTERN.test(segment),
+      );
+      return {
+        filePath,
+        suffix: suffixSegments.join("/"),
+        shortSuffix: suffixSegments.slice(worktreeIndex + 1).join("/"),
+      };
+    });
+    const shortSuffixCounts = new Map<string, number>();
+    for (const { shortSuffix } of labels) {
+      shortSuffixCounts.set(shortSuffix, (shortSuffixCounts.get(shortSuffix) ?? 0) + 1);
+    }
+    for (const { filePath, suffix, shortSuffix } of labels) {
+      // The same file in two worktrees differs only by the worktree folder, so it stays.
+      const shown = shortSuffixCounts.get(shortSuffix) === 1 ? shortSuffix : suffix;
+      if (shown) suffixByPath.set(filePath, shown);
     }
   }
 

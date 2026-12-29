@@ -9,6 +9,9 @@ import {
   resolvePathLinkTarget,
 } from "./fileLinks.ts";
 
+const WORKTREE = "/home/me/.t3/worktrees/repo/t3-64a534db-944e7316ff81eb9d";
+const OTHER_WORKTREE = `${WORKTREE}-2`;
+
 describe("buildFileLinkParentSuffixByPath", () => {
   it.each([
     {
@@ -23,6 +26,20 @@ describe("buildFileLinkParentSuffixByPath", () => {
       suffixes: [
         ["/repo/a/src/index.ts", "a/src"],
         ["/repo/b/src/index.ts", "b/src"],
+      ],
+    },
+    {
+      paths: [`${WORKTREE}/src/index.ts`, `${WORKTREE}/test/index.ts`],
+      suffixes: [
+        [`${WORKTREE}/src/index.ts`, "src"],
+        [`${WORKTREE}/test/index.ts`, "test"],
+      ],
+    },
+    {
+      paths: [`${WORKTREE}/src/index.ts`, `${OTHER_WORKTREE}/src/index.ts`],
+      suffixes: [
+        [`${WORKTREE}/src/index.ts`, "t3-64a534db-944e7316ff81eb9d/src"],
+        [`${OTHER_WORKTREE}/src/index.ts`, "t3-64a534db-944e7316ff81eb9d-2/src"],
       ],
     },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
