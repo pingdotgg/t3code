@@ -86,6 +86,7 @@ export function createScratchProjectActions(input: {
   const startScratchThread = async (
     environmentId: EnvironmentId,
     options?: Parameters<NewThreadHandler>[1],
+    onOpened?: () => void,
   ) => {
     const start = ++latestStart;
     const page = input.currentPage?.();
@@ -94,7 +95,7 @@ export function createScratchProjectActions(input: {
     if (project && start === latestStart && page === input.currentPage?.()) {
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id), options)
-        .catch((error: unknown) => reportScratchFailure(error));
+        .then(onOpened, (error: unknown) => reportScratchFailure(error));
     }
   };
 

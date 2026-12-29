@@ -720,7 +720,11 @@ export function ServerSettingsScreen() {
             {projectSelected ? null : (
               <SecondaryThreadSection
                 targets={displayTargets}
-                disabled={disabledFor("secondaryModelSelection")}
+                disabledFor={(target) =>
+                  pending ||
+                  !readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope) ||
+                  managedSettingReason([target], ["secondaryModelSelection"], m) !== undefined
+                }
                 managedReason={managed("secondaryModelSelection")}
                 onChange={(environmentId, secondaryModelSelection) =>
                   executeWrites([{ environmentId, patch: { secondaryModelSelection } }])

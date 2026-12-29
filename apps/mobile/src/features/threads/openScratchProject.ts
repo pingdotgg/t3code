@@ -14,11 +14,11 @@ import { projectEnvironment } from "../../state/projects";
 
 /**
  * The project that holds an environment's threads without a project. Returns null after telling the
- * user why it could not open, and silently once `signal` aborts.
+ * user why it could not open, and silently once `isCurrent` says they left.
  */
 export async function openScratchProject(
   environmentId: EnvironmentId,
-  signal?: AbortSignal,
+  isCurrent: () => boolean = () => true,
 ): Promise<EnvironmentProject | null> {
   const result = await runAtomCommand(
     appAtomRegistry,
@@ -26,10 +26,11 @@ export async function openScratchProject(
     { environmentId, input: {} },
     { reportFailure: false },
   );
-  if (signal?.aborted) return null;
+  if (!isCurrent()) return null;
   if (result._tag === "Success") return result.value;
   if (!isAtomCommandInterrupted(result)) {
     const m = await getMessages();
+    if (!isCurrent()) return null;
     Dialog.alert(
       m(msg("Could not start without a project")),
       errorDisplayMessage(squashAtomCommandFailure(result), m) ??

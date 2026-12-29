@@ -71,12 +71,12 @@ export async function startNewChatWithoutProject(options: {
   const result = await openScratchProject(environmentId, request.signal);
   if (opening !== request) return;
   opening = null;
+  // The user went elsewhere, or started another new chat, while the folder was opening.
+  if (openDraftId() !== draftId || appAtomRegistry.get(activeNavigationRouteAtom) !== route) return;
   if (result._tag === "Failure") {
     reportScratchFailure(result);
     return;
   }
-  // The user went elsewhere, or started another new chat, while the folder was opening.
-  if (openDraftId() !== draftId || appAtomRegistry.get(activeNavigationRouteAtom) !== route) return;
   beginNewChatWithoutProject(
     { environmentId: result.value.environmentId, projectId: result.value.id },
     options.secondaryModel,

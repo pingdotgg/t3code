@@ -310,7 +310,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const environmentId = scratchOption.environmentId;
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const project = await openScratchProject(environmentId, request.signal);
+    const project = await openScratchProject(environmentId, () => !request.signal.aborted);
     if (project) await selectProject(project, request.signal);
     if (pendingScratchRef.current === request) pendingScratchRef.current = null;
   }

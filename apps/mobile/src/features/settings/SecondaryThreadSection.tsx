@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -45,6 +46,7 @@ export function SecondaryThreadSection(props: {
         const provider = serverConfigs
           .get(environmentId)
           ?.providers.find((candidate) => candidate.instanceId === saved?.instanceId);
+        const model = saved ? findSelectedModel(provider, saved.model) : null;
         const editable =
           props.writable.has(environmentId) &&
           !isManagedSettingPath(serverConfig.managedPolicy, "secondaryModelSelection");
@@ -58,7 +60,8 @@ export function SecondaryThreadSection(props: {
               saved === null
                 ? defaultModel
                 : [
-                    findSelectedModel(provider, saved.model)?.name ?? saved.model,
+                    (model && provider && resolveModelShortName(model, provider.driver)) ||
+                      (model?.name ?? saved.model),
                     formatModelSelectionEffort(saved, provider?.models),
                   ]
                     .filter(Boolean)

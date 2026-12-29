@@ -114,7 +114,7 @@ function SecondaryMachineRow() {
 /** The model, and on this device the machine, of threads the secondary-model shortcut starts. */
 export function SecondaryThreadSection(props: {
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
-  readonly disabled: boolean;
+  readonly disabledFor: (target: ScopedMobileSettingsTarget<SettingsTarget>) => boolean;
   readonly managedReason: string | undefined;
   readonly onChange: (environmentId: EnvironmentId, selection: ModelSelection | null) => void;
 }) {
@@ -142,7 +142,7 @@ export function SecondaryThreadSection(props: {
               ? m(msg("Secondary model"))
               : m(msg`Secondary model · ${{ label: target.environment.label }}`)
           }
-          disabled={props.disabled}
+          disabled={props.disabledFor(target)}
           onChange={props.onChange}
         />
       ))}

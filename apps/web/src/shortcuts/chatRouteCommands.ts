@@ -177,18 +177,24 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         });
         if (environmentId === null && missed === null) return;
         claim(event);
-        const opened = environments.find((entry) => entry.environmentId === environmentId);
-        if (missed) {
+        const notifyMissed = (description?: string) => {
+          if (!missed) return;
           toastManager.add({
             type: "info",
             title: m(msg`${{ machine: missed.entry.target.label }} is not available`),
-            description:
-              opened &&
-              m(msg`Your thread opened on ${{ machine: opened.entry.target.label }} instead.`),
+            description,
           });
+        };
+        const target = environments.find((entry) => entry.environmentId === environmentId);
+        if (!target) {
+          notifyMissed();
+          return;
         }
-        if (environmentId === null) return;
-        void scratch.startScratchThread(environmentId, { secondaryModel: true });
+        void scratch.startScratchThread(target.environmentId, { secondaryModel: true }, () =>
+          notifyMissed(
+            m(msg`Your thread opened on ${{ machine: target.entry.target.label }} instead.`),
+          ),
+        );
       },
       "chat.new": (event) => {
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =

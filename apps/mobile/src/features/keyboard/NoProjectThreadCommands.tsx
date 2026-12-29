@@ -99,10 +99,17 @@ export function NoProjectThreadCommands(props: {
       return;
     }
     const startRoute = activeRoute();
-    const project = await openScratchProject(environmentId, request.signal);
-    const route = activeRoute();
-    // The user went elsewhere meanwhile. Split view changes params, not the route.
-    if (!project || route?.key !== startRoute?.key || route?.params !== startRoute?.params) return;
+    // False once the user went elsewhere. Split view changes params, not the route.
+    const isCurrent = () => {
+      const route = activeRoute();
+      return (
+        !request.signal.aborted &&
+        route?.key === startRoute?.key &&
+        route?.params === startRoute?.params
+      );
+    };
+    const project = await openScratchProject(environmentId, isCurrent);
+    if (!project) return;
     selectDetail({
       name: "Thread",
       params: {
