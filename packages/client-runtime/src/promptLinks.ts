@@ -21,8 +21,14 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
+import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import type { EnvironmentProject } from "./state/models.ts";
+import {
+  selectGroupProjectPerEnvironment,
+  type ProjectGroupingSettings,
+} from "./state/projectGrouping.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestsOf,
@@ -108,7 +114,7 @@ function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl = {
+const promptLinkSourceControl: PromptLinkSourceControl = {
   repository: (value) => {
     const repository = readRepository(value);
     return repository && withCloneUrl(repository);
@@ -146,9 +152,40 @@ const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<stri
 const repositoryKey = (key: string) =>
   sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
+// Repository keys drop ports, yet one hostname can serve a separate forge on each. Only an HTTP
+// remote or the web URL the server resolved names that port; an SSH remote's is its SSH server's.
+// Null when neither does. Spelled over https as a link's repository is, so `:443` is no port.
+function webPortOf(identity: RepositoryIdentity): string | null {
+  // The grouping key is the origin's when there is one, and the web URL is never the origin's.
+  const addresses = identity.origin
+    ? [identity.origin.remoteUrl]
+    : [identity.locator.remoteUrl, identity.webUrl];
+  for (const address of addresses) {
+    const url = address === undefined ? null : parseUrl(address);
+    if (url?.protocol === "http:" || url?.protocol === "https:") {
+      return parseUrl(`https://${url.host}`)?.port ?? null;
+    }
+  }
+  return null;
+}
+
+const isOnAnotherPort = (identity: RepositoryIdentity, port: string) =>
+  (webPortOf(identity) ?? port) !== port;
+
+/** The repository a link from one of its checkouts names, with the web port the checkout uses. */
+export function promptLinkRepositoryOf(identity: RepositoryIdentity): PromptLinkRepository | null {
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  const [host = "", ...path] = key.split("/");
+  const port = webPortOf(identity);
+  return promptLinkSourceControl.repository(
+    `https://${host}${port ? `:${port}` : ""}/${path.join("/")}`,
+  );
+}
+
 /**
  * The repository's projects in the order given. Callers pass projects most recently active
- * first and open the first, so the user lands where they last worked.
+ * first and open the first, so the user lands where they last worked. A checkout whose web port
+ * is known and is not the link's belongs to another server on that hostname.
  */
 export function findPromptLinkProjects<
   P extends {
@@ -158,11 +195,30 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  return projects.filter(
-    (project) =>
-      project.archivedAt == null &&
-      project.repositoryIdentity != null &&
-      keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
+  const port = parseUrl(repository.url)?.port ?? "";
+  return projects.filter((project) => {
+    const identity = project.repositoryIdentity;
+    if (project.archivedAt != null || identity == null) return false;
+    if (!keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return false;
+    return !isOnAnotherPort(identity, port);
+  });
+}
+
+/**
+ * Whether automatic machine routing could move a new thread on `project`, one of the link's
+ * projects, to another server's checkout: it reaches the group's checkout on every machine, and
+ * the group's key has no port.
+ */
+export function promptLinkProjectMustStay<TProject extends EnvironmentProject>(
+  project: TProject,
+  projects: ReadonlyArray<TProject>,
+  repository: PromptLinkRepository,
+  settings: ProjectGroupingSettings,
+): boolean {
+  const port = parseUrl(repository.url)?.port ?? "";
+  return selectGroupProjectPerEnvironment(project, projects, settings, { sameFolder: true }).some(
+    (member) =>
+      member.repositoryIdentity != null && isOnAnotherPort(member.repositoryIdentity, port),
   );
 }
 

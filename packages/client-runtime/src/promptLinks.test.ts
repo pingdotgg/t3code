@@ -1,12 +1,17 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { EnvironmentProject } from "./state/models.ts";
+
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
+  promptLinkProjectMustStay,
+  promptLinkRepositoryOf,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
 
@@ -264,6 +269,106 @@ describe("findPromptLinkProjects", () => {
     expect(findPromptLinkProjects(projects, repository).map((project) => project.id)).toEqual([
       "ssh",
     ]);
+  });
+});
+
+describe("a repository on one of several web ports of a hostname", () => {
+  const key = "forgejo.example.com/team/app";
+  const checkout = (
+    id: string,
+    remoteUrl: string,
+    rest: Partial<RepositoryIdentity> = {},
+  ): { readonly id: string; readonly repositoryIdentity: RepositoryIdentity } => ({
+    id,
+    repositoryIdentity: {
+      canonicalKey: key,
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+      ...rest,
+    },
+  });
+  const ssh = "ssh://git@forgejo.example.com:2222/team/app.git";
+  const on3001 = checkout("3001", "https://forgejo.example.com:3001/team/app.git");
+  const on3000 = checkout("3000", "http://forgejo.example.com:3000/team/app.git");
+  const onDefault = checkout("default", "https://forgejo.example.com/team/app.git");
+  const overSsh = checkout("ssh", ssh);
+  const sshOn3001 = checkout("ssh-3001", ssh, {
+    webUrl: "https://forgejo.example.com:3001/team/app",
+  });
+  // The link names the fork's origin, whatever port the upstream it reads pull requests from has.
+  const forkOn3000 = checkout("fork-3000", "https://forgejo.example.com:3001/upstream/app.git", {
+    canonicalKey: "forgejo.example.com/upstream/app",
+    webUrl: "https://forgejo.example.com:3001/upstream/app",
+    origin: { canonicalKey: key, remoteUrl: "https://forgejo.example.com:3000/team/app.git" },
+  });
+  const all = [on3001, on3000, onDefault, overSsh, sshOn3001, forkOn3000];
+  const link = (host: string) => ({
+    host: "forgejo.example.com",
+    path: "team/app",
+    url: `https://${host}/team/app`,
+  });
+  const ids = (projects: typeof all, host: string) =>
+    findPromptLinkProjects(projects, link(host)).map((project) => project.id);
+
+  it("opens only a checkout on the link's port, or one whose web port is unknown", () => {
+    expect(ids(all, "forgejo.example.com:3000")).toEqual(["3000", "ssh", "fork-3000"]);
+    expect(ids(all, "forgejo.example.com:3001")).toEqual(["3001", "ssh", "ssh-3001"]);
+    expect(ids(all, "forgejo.example.com")).toEqual(["default", "ssh"]);
+    expect(ids(all, "forgejo.example.com:8443")).toEqual(["ssh"]);
+  });
+
+  it("never falls back to a checkout on another port", () => {
+    expect(ids([on3001], "forgejo.example.com:3000")).toEqual([]);
+    expect(ids([on3001, on3000], "forgejo.example.com:443")).toEqual([]);
+    expect(ids([on3001, on3000], "forgejo.example.com")).toEqual([]);
+  });
+
+  it("keeps the thread on its machine only when routing could reach another port's checkout", () => {
+    const at = (machine: string, source: typeof on3000, folder = ""): EnvironmentProject => ({
+      environmentId: EnvironmentId.make(machine),
+      id: ProjectId.make(`${machine}${folder}`),
+      title: machine,
+      workspaceRoot: `/work/app${folder}`,
+      repositoryIdentity: { ...source.repositoryIdentity, rootPath: "/work/app" },
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-07-01T00:00:00.000Z",
+      updatedAt: "2026-07-01T00:00:00.000Z",
+    });
+    const a = at("a", on3000);
+    const b = at("b", on3000);
+    const mustStay = (
+      others: ReadonlyArray<EnvironmentProject>,
+      mode: "repository" | "repository_path" = "repository",
+    ) =>
+      promptLinkProjectMustStay(a, [a, b, ...others], link("forgejo.example.com:3000"), {
+        sidebarProjectGroupingMode: mode,
+        sidebarProjectGroupingOverrides: {},
+      });
+
+    expect(mustStay([])).toBe(false);
+    expect(mustStay([at("c", overSsh)])).toBe(false);
+    expect(mustStay([at("c", on3001)])).toBe(true);
+    expect(mustStay([at("c", on3001, "/web")])).toBe(true);
+    // Grouped by path, the other port's folder is another project, so the machines keep balancing.
+    expect(mustStay([at("c", on3001, "/web")], "repository_path")).toBe(false);
+    expect(mustStay([at("c", on3001)], "repository_path")).toBe(true);
+  });
+
+  it("copies a link that names the checkout's own port", () => {
+    expect(promptLinkRepositoryOf(on3000.repositoryIdentity)?.url).toBe(
+      "https://forgejo.example.com:3000/team/app",
+    );
+    expect(promptLinkRepositoryOf(forkOn3000.repositoryIdentity)?.url).toBe(
+      "https://forgejo.example.com:3000/team/app",
+    );
+    expect(promptLinkRepositoryOf(sshOn3001.repositoryIdentity)?.url).toBe(
+      "https://forgejo.example.com:3001/team/app",
+    );
+    for (const { repositoryIdentity } of [onDefault, overSsh]) {
+      expect(promptLinkRepositoryOf(repositoryIdentity)?.url).toBe(
+        "https://forgejo.example.com/team/app",
+      );
+    }
   });
 });
 
