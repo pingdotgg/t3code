@@ -4088,3 +4088,181 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
     );
   }),
 );
+
+it.effect.each([
+  {
+    name: "deduplicates roster command and matching command_execution item",
+    taskKind: "command" as const,
+    taskAwaited: true as const,
+    itemType: "command_execution" as const,
+    expectedKind: "shell" as const,
+    expectedAwaited: true as const,
+  },
+  {
+    name: "preserves awaited status when non-persistent dynamic_tool matches unawaited roster monitor",
+    taskKind: "monitor" as const,
+    taskAwaited: undefined,
+    itemType: "dynamic_tool" as const,
+    expectedKind: "monitor" as const,
+    expectedAwaited: true as const,
+  },
+] as const)(
+  "ProviderSessionManagerV2 writeReleasedWorkNote on runtime_error $name",
+  ({ name, taskKind, taskAwaited, itemType, expectedKind, expectedAwaited }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const slug = name.replaceAll(/[^a-z0-9]+/gi, "-");
+        const threadId = ThreadId.make(`thread-release-work-note-${slug}`);
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = {
+          ...makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId: `native-release-work-note-${slug}`,
+          }),
+          pendingBackgroundTasks: [
+            {
+              taskId: `bg-task-${slug}`,
+              nativeItemId: `call-${slug}`,
+              description: "Background work",
+              kind: taskKind,
+              ...(taskAwaited === true ? { awaited: true as const } : {}),
+            },
+          ],
+        };
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const itemId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: `call-${slug}`,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: providerThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload:
+                itemType === "command_execution"
+                  ? {
+                      id: itemId,
+                      threadId,
+                      runId,
+                      nodeId: null,
+                      providerThreadId: providerThread.id,
+                      providerTurnId: null,
+                      nativeItemRef: {
+                        driver: CODEX_DRIVER,
+                        nativeId: `call-${slug}`,
+                        strength: "strong",
+                      },
+                      parentItemId: null,
+                      ordinal: 1,
+                      type: "command_execution",
+                      status: "running",
+                      title: "Background work",
+                      input: "node verify.mjs",
+                      startedAt: now,
+                      completedAt: null,
+                      updatedAt: now,
+                    }
+                  : {
+                      id: itemId,
+                      threadId,
+                      runId,
+                      nodeId: null,
+                      providerThreadId: providerThread.id,
+                      providerTurnId: null,
+                      nativeItemRef: {
+                        driver: CODEX_DRIVER,
+                        nativeId: `call-${slug}`,
+                        strength: "strong",
+                      },
+                      parentItemId: null,
+                      ordinal: 1,
+                      type: "dynamic_tool",
+                      status: "running",
+                      title: "Background work",
+                      toolName: "Monitor",
+                      input: {},
+                      output: null,
+                      startedAt: now,
+                      completedAt: null,
+                      updatedAt: now,
+                    },
+            },
+          ],
+        });
+
+        const workCancelled = yield* eventSink
+          .stream({ threadId, eventType: "run.background-work-cancelled" })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        // Ending the event stream without provider_session.updated(stopped) triggers runtime_error release.
+        yield* Queue.end(adapterQueue!);
+
+        const event = yield* Fiber.join(workCancelled);
+        assert.isTrue(Option.isSome(event));
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+          {
+            kind: expectedKind,
+            label: `Background work (id bg-task-${slug})`,
+            id: `bg-task-${slug}`,
+            awaited: expectedAwaited,
+          },
+        ]);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
+    }),
+);

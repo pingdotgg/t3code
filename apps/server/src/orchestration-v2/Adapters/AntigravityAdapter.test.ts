@@ -4182,6 +4182,73 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "emits background_work.lost and idles the thread before clearing pendingBackgroundTasks when the runtime exits",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-exit-bg-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        const eventsBeforeExit = agy.harness.events().length;
+        const updatesBeforeExit = new Set(agy.harness.eventsOf("provider_thread.updated"));
+
+        yield* agy.controller().terminate(acpTransportError("agent exited"));
+        const clearedThread = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) =>
+            !updatesBeforeExit.has(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        const afterExit = agy.harness.events().slice(eventsBeforeExit);
+        const lostIndex = afterExit.findIndex((event) => event.type === "background_work.lost");
+        const clearIndex = afterExit.findIndex(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        assert.isAtLeast(lostIndex, 0);
+        assert.isBelow(lostIndex, clearIndex);
+        const lost = afterExit[lostIndex];
+        assert.equal(lost?.type, "background_work.lost");
+        if (lost?.type === "background_work.lost") {
+          assert.deepEqual(lost.tasks, [
+            {
+              taskId: agy.command.toolCallId,
+              kind: "command",
+              description: agy.command.title,
+              awaited: true,
+            },
+          ]);
+        }
+        assert.equal(clearedThread.providerThread.status, "idle");
+        assert.deepEqual(clearedThread.providerThread.pendingBackgroundTasks, []);
+        assert.isTrue(
+          afterExit.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+              event.turnItem.status === "failed",
+          ),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-toolcall-");

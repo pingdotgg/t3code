@@ -90,6 +90,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  isAwaitedWork,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
@@ -1830,19 +1831,41 @@ export const layerWithOptions = (
           );
           // Either this release or the run's consumer ended it; a late completion means it finished.
           const lostItemIds = new Set(lostItems.map((item) => item.id));
-          const lost = [
-            ...lostTasks.map((task) => ({
+          const coveredRosterEntries = new Map<
+            string,
+            { readonly providerThreadId: ProviderThreadId; work: Work }
+          >();
+          const lost: Array<{
+            readonly providerThreadId: ProviderThreadId;
+            work: Work;
+          }> = [];
+          for (const task of lostTasks) {
+            const entry = {
               providerThreadId: released.providerThreadId,
               work: cancelledRosterTaskWork(task),
-            })),
-            ...turnItems.flatMap((item) => {
-              const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
-              const providerThreadId = awaitingProviderThreadId(item, runs);
-              return work === undefined || providerThreadId == null
-                ? []
-                : [{ providerThreadId, work }];
-            }),
-          ];
+            };
+            coveredRosterEntries.set(task.taskId, entry);
+            if (task.nativeItemId !== undefined) coveredRosterEntries.set(task.nativeItemId, entry);
+            lost.push(entry);
+          }
+          for (const item of turnItems) {
+            if (!lostItemIds.has(item.id)) continue;
+            const work = cancelledTurnItemWork(item);
+            const nativeId = item.nativeItemRef?.nativeId;
+            const coveredEntry =
+              coveredRosterEntries.get(String(item.id)) ??
+              (nativeId != null ? coveredRosterEntries.get(nativeId) : undefined);
+            if (coveredEntry !== undefined) {
+              if (work !== undefined && isAwaitedWork(work) && !isAwaitedWork(coveredEntry.work)) {
+                coveredEntry.work = { ...coveredEntry.work, awaited: true as const };
+              }
+              continue;
+            }
+            const providerThreadId = awaitingProviderThreadId(item, runs);
+            if (work !== undefined && providerThreadId != null) {
+              lost.push({ providerThreadId, work });
+            }
+          }
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {
             const run = latestStartedRun(runs, providerThreadId);

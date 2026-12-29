@@ -446,13 +446,18 @@ export const make = Effect.gen(function* () {
         );
         if (work === undefined) return;
         const nativeId = item.nativeItemRef?.nativeId;
-        // The roster lists this shell too, by its own id or the item's: record it once, keeping its wait.
+        const itemId = String(item.id);
+        // The roster lists this command or monitor too, by its own id or the item's: record it once, keeping its wait.
         const rosterTask =
-          item.type === "command_execution" && nativeId != null
+          item.type === "command_execution" || item.type === "dynamic_tool"
             ? projection.providerThreads
                 ?.find((candidate) => candidate.id === awaitingId)
                 ?.pendingBackgroundTasks?.find(
-                  (task) => task.taskId === nativeId || task.nativeItemId === nativeId,
+                  (task) =>
+                    (nativeId != null &&
+                      (task.taskId === nativeId || task.nativeItemId === nativeId)) ||
+                    task.taskId === itemId ||
+                    task.nativeItemId === itemId,
                 )
             : undefined;
         recordCancelledBackgroundWork(
@@ -462,6 +467,7 @@ export const make = Effect.gen(function* () {
         if (nativeId != null) {
           cancelledBackgroundNativeIds.add(nativeId);
         }
+        cancelledBackgroundNativeIds.add(itemId);
         if (rosterTask !== undefined) {
           cancelledBackgroundNativeIds.add(rosterTask.taskId);
         }
