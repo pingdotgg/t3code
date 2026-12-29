@@ -17,6 +17,7 @@ import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { shortcutLabelForCommand } from "~/keybindings";
+import { traceRenderError } from "~/observability/renderErrorTrace";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -119,6 +120,7 @@ function PopoutPortalFrame(props: {
           />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <RenderErrorBoundary
+              onError={(error, info) => traceRenderError("web.popoutWindow.render", error, info)}
               fallback={
                 <p className="p-4 text-sm text-muted-foreground">
                   {gt("This window could not be displayed. Dock back or close and reopen it.")}

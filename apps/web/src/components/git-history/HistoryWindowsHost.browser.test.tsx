@@ -1,9 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import * as Tracer from "effect/Tracer";
 import { expect, it, vi } from "vite-plus/test";
 
-import * as ClientTracer from "~/observability/clientTracer";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { captureClientSpans } from "../../../test/clientSpans";
 import { act, render } from "../../../test/render";
 import { HistoryWindowsHost } from "./HistoryWindowsHost";
 import { historyWindowsAtom } from "./windows";
@@ -15,26 +14,11 @@ vi.mock("./HistoryWorkspace", () => ({
 }));
 
 it("traces the error that replaced a Git window", async () => {
-  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-  const spans: Tracer.Span[] = [];
+  using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  using captured = captureClientSpans();
   const container = document.createElement("div");
   document.body.append(container);
-  using _cleanup = {
-    [Symbol.dispose]: () => {
-      ClientTracer.setDelegate(null);
-      container.remove();
-      consoleError.mockRestore();
-    },
-  };
-  ClientTracer.setDelegate(
-    Tracer.make({
-      span: (options) => {
-        const span = new Tracer.NativeSpan(options);
-        spans.push(span);
-        return span;
-      },
-    }),
-  );
+  using _container = { [Symbol.dispose]: () => container.remove() };
   await using _screen = await render(
     <AppAtomRegistryProvider>
       <HistoryWindowsHost />
@@ -57,8 +41,8 @@ it("traces the error that replaced a Git window", async () => {
   await vi.waitFor(() =>
     expect(container.textContent).toContain("Git window could not be displayed"),
   );
-  expect(spans).toHaveLength(1);
-  expect(spans[0]).toMatchObject({
+  expect(captured.spans).toHaveLength(1);
+  expect(captured.spans[0]).toMatchObject({
     name: "web.gitWindow.render",
     status: {
       _tag: "Ended",
@@ -70,6 +54,6 @@ it("traces the error that replaced a Git window", async () => {
       },
     },
   });
-  expect(spans[0]?.attributes.get("react.component_stack")).toContain("HistoryWorkspace");
+  expect(captured.spans[0]?.attributes.get("react.component_stack")).toContain("HistoryWorkspace");
   await act(() => appAtomRegistry.set(historyWindowsAtom, []));
 });

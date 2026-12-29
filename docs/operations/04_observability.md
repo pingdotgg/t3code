@@ -19,7 +19,7 @@ agentvela trace summary --since 30m --limit 40
 
 Logs emitted inside an active span (`Effect.log*`) attach as span events unless `T3CODE_OTLP_LOGS_URL` is configured (which exports all log records directly to avoid duplicates).
 
-When a Git tool window fails to render, the UI records a `web.gitWindow.render` span whose `exception` event holds the error message and stack. Browser spans go to the trace file of the server that hosts the UI: for the desktop app that is the desktop machine's own server, not the remote environment the window was showing. The hosted app, and a desktop app with its local environment turned off, have no such server, so there the error is only in the browser console.
+When a Git tool window or a pop-out window fails to render, the UI records a `web.gitWindow.render` or `web.popoutWindow.render` span whose `exception` event holds the error message and stack. Browser spans go to the trace file of the server that hosts the UI: for the desktop app that is the desktop machine's own server, not the remote environment the window was showing. The hosted app, and a desktop app with its local environment turned off, have no such server, so there the error is only in the browser console.
 
 Event-loop stalls (>2 s) write `server.eventLoop.stall` spans and append to `event-loop-stalls.ndjson` beside the trace file. SQLite spans carry `db.connection` (`writer`/`reader`) and `db.lock_wait_ms` (queue wait off the event loop—subtract it before blaming query speed). Metrics live only in-process unless OTLP export is enabled.
 

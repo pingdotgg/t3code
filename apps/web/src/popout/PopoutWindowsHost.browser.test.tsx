@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { captureClientSpans } from "../../test/clientSpans";
 import { act, render } from "../../test/render";
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +22,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock(import("~/env"), () => ({ isElectron: true }));
+vi.mock("./SharedListRightPanelPopout", () => ({
+  SharedListRightPanelPopout: () => {
+    throw new Error("Panel render failed");
+  },
+}));
 
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
@@ -31,7 +37,11 @@ import { PortalContainerProvider } from "~/components/ui/portal-container";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
-import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import {
+  PULL_REQUESTS_PANEL_REF,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
@@ -312,5 +322,37 @@ describe("Desktop pop-out child windows", () => {
     expect(draft?.terminalContexts.some((ctx) => ctx.text === "npm test")).toBe(true);
     expect(mocks.focus).toHaveBeenCalledWith("main");
     expect(scopedThreadKey(THREAD_A)).toContain("thread-a");
+  });
+
+  it("traces the error that replaced a pop-out's content", async () => {
+    using _env = setup();
+    using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    using captured = captureClientSpans();
+    using host = createChildWindowHost("right-panel-root");
+    using _open = vi.spyOn(window, "open").mockReturnValue(host.childWin);
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <PopoutWindowsHost />
+      </AppAtomRegistryProvider>,
+    );
+
+    await act(() => {
+      openPopoutWindow("right-panel", PULL_REQUESTS_PANEL_REF);
+    });
+
+    await vi.waitFor(() =>
+      expect(host.childDoc.body.textContent).toContain("This window could not be displayed"),
+    );
+    expect(captured.spans).toHaveLength(1);
+    expect(captured.spans[0]).toMatchObject({
+      name: "web.popoutWindow.render",
+      status: {
+        exit: {
+          cause: {
+            reasons: [{ defect: expect.objectContaining({ message: "Panel render failed" }) }],
+          },
+        },
+      },
+    });
   });
 });
