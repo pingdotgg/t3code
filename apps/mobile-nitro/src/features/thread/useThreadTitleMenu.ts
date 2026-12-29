@@ -10,8 +10,8 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -31,39 +31,52 @@ export function useThreadTitleMenu(
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
   if (!thread || denied || !config) return undefined;
+  const title = m(msg("Run on another machine"));
   const runElsewhere =
     canMoveThreads && threadOffersMachineSwitch(thread, config)
-      ? [{ id: "run-on-another-machine", title: m(msg("Run on another machine")) }]
+      ? [{ id: "runOnAnotherMachine", title, group: "thread", on: false }]
       : [];
   const menu = threadTitleActions(thread, now);
-  const pin = menu && {
+  if (!menu) {
+    if (runElsewhere.length === 0) return undefined;
+    return { items: runElsewhere, onSelect: async () => onRunOnAnotherMachine() };
+  }
+  const pin = {
     id: menu.pin,
     title:
       menu.pin === "pinThread"
         ? m(msg({ context: "verb, thread action" })`Pin`)
         : m(msg({ context: "verb, thread action" })`Unpin`),
   };
-  const primary = menu && {
+  const settle = {
+    id: "settleThread",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+  };
+  const primary = {
     id: menu.primary,
     title:
       menu.primary === "unsnoozeThread"
         ? m(msg("Wake thread"))
         : menu.primary === "unsettleThread"
           ? m(msg({ context: "verb, thread action" })`Un-settle`)
-          : m(msg({ context: "verb, thread action" })`Settle`),
+          : settle.title,
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = [pin, menu?.snooze ? snooze : null, primary, ...runElsewhere].filter(
-    (item) => item !== null,
-  );
-  if (items.length === 0) return undefined;
+  const items = [
+    pin,
+    ...(menu.snooze ? [snooze] : []),
+    primary,
+    ...(menu.settleSnoozed ? [settle] : []),
+    ...runElsewhere,
+  ];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
-      if (id === pin?.id) return void Actions[pin.id](thread);
-      if (id === primary?.id) return void Actions[primary.id](thread);
+      if (id === pin.id) return void Actions[pin.id](thread);
+      if (id === primary.id) return void Actions[primary.id](thread);
+      if (id === settle.id) return void Actions.settleThread(thread);
       if (id === runElsewhere[0]?.id) return onRunOnAnotherMachine();
-      if (id !== snooze.id || !menu?.snooze) return;
+      if (id !== snooze.id || !menu.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [
         ...choices.map(({ title, subtitle }) => ({

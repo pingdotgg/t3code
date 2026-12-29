@@ -1,3 +1,4 @@
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import {
   addProjectRemoteSourceLabel,
@@ -53,7 +54,6 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
@@ -539,7 +539,6 @@ function LocalFolderScreen(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
-  const focused = useIsFocused();
   const environment = useEnvironmentFromParam(workspace?.environmentId ?? props.environmentId);
   const canCreate = useEnvironmentScope(
     environment?.environmentId ?? null,
@@ -596,7 +595,7 @@ function LocalFolderScreen(props: {
       setSubmitting(false);
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else if (focused) {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
       }
       return;
@@ -993,7 +992,7 @@ export function AddProjectNewScreen() {
         if (published._tag === "Failure") {
           alert(
             mNow(
-              msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`,
+              msg`Could not create the ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }} repository`,
             ),
             failureMessage(published) ?? mNow(msg("An error occurred.")),
           );
@@ -1063,19 +1062,20 @@ export function AddProjectNewScreen() {
                 key="toggle"
                 icon={`sourcecontrol.${publishTarget.definition.kind}`}
                 title={m(
-                  msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
+                  msg`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`,
                 )}
                 subtitle={
                   trimmed.length > 0 && pathPreview !== null
                     ? getNewProjectRepository(publishTarget, pathPreview)
-                    : (publishTarget.owner ?? publishTarget.definition.label)
+                    : (publishTarget.owner ??
+                      sourceControlProviderName(publishTarget.definition.kind))
                 }
                 accessory={
                   <Switch
                     inRow
                     value={publishes}
                     accessibilityTitle={m(
-                      msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
+                      msg`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`,
                     )}
                     onChange={setPublishes}
                   />
@@ -1087,7 +1087,7 @@ export function AddProjectNewScreen() {
                     <GroupedRow
                       key={target.definition.kind}
                       icon={`sourcecontrol.${target.definition.kind}`}
-                      title={target.definition.label}
+                      title={sourceControlProviderName(target.definition.kind)}
                       disabled={submitting}
                       accessory={
                         target.definition.kind === publishTarget.definition.kind ? (

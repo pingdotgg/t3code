@@ -18,6 +18,7 @@ import {
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonLinks,
   secretRequestReasonParts,
   configuredSecretSources,
 } from "./secretRequest.ts";
@@ -101,6 +102,17 @@ describe("secretRequestLink", () => {
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
+  });
+});
+
+describe("secretRequestReasonLinks", () => {
+  it("lists each distinct link once, without the sentence around it", () => {
+    expect(
+      secretRequestReasonLinks(
+        "Open https://a.dev/x?s=1, or [help](https://b.dev/y). Then reload https://a.dev/x?s=1.",
+      ),
+    ).toEqual(["https://a.dev/x?s=1", "https://b.dev/y"]);
+    expect(secretRequestReasonLinks("Paste the code.")).toEqual([]);
   });
 });
 

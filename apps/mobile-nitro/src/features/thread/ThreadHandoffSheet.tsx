@@ -94,7 +94,6 @@ export function ThreadHandoffSheet() {
     );
     setStarting(null);
     if (result._tag === "Success") {
-      // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
       if (navigation.isFocused()) navigation.goBack();
       return;
     }
