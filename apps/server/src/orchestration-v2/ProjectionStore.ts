@@ -114,6 +114,7 @@ import {
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -3204,6 +3205,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+    const padReplies = yield* Config.Boolean("T3CODE_PAD_REPLY_PROJECTIONS").pipe(
+      Config.withDefault(false),
+      Effect.orElseSucceed(() => false),
+    );
+    // SQLite can overwrite only changed overflow pages while a record stays the same size.
+    // Reserve up to 8 KiB outside the JSON, so reads and byte budgets see the exact payload.
+    const replyPadding = (streaming: boolean, json: string) => {
+      if (!padReplies || !streaming) return sql`NULL`;
+      const bytes = Buffer.byteLength(json);
+      if (bytes < 16 * 1024) return sql`NULL`;
+      return sql`zeroblob(${(8192 - (bytes % 8192)) % 8192})`;
+    };
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -4227,6 +4240,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const searchText = event.payload.streaming
                 ? null
                 : readableSearchText(event.payload.text);
+              const padding = replyPadding(
+                event.payload.role === "assistant" && event.payload.streaming,
+                payloadJson,
+              );
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,
@@ -4239,7 +4256,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at,
                 payload_json,
                 search_text,
-                cjk_bigrams
+                cjk_bigrams,
+                reply_padding
               )
             `;
               const row = sql`
@@ -4253,7 +4271,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${updatedAt},
                 ${payload},
                 ${searchText},
-                ${event.payload.streaming ? null : cjkSearchPairs(searchText ?? event.payload.text)}
+                ${event.payload.streaming ? null : cjkSearchPairs(searchText ?? event.payload.text)},
+                ${padding}
             `;
               const full = sql`
               ON CONFLICT(message_id)
@@ -4265,6 +4284,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 streaming = excluded.streaming,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
+                reply_padding = excluded.reply_padding,
                 payload_json = excluded.payload_json,
                 search_text = excluded.search_text,
                 cjk_bigrams = excluded.cjk_bigrams
@@ -4276,6 +4296,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   sql`${insert} VALUES (${row})
                   ON CONFLICT(message_id) DO UPDATE SET
                     updated_at = excluded.updated_at,
+                    reply_padding = excluded.reply_padding,
                     payload_json = excluded.payload_json
                   WHERE thread_id IS excluded.thread_id
                     AND run_id IS excluded.run_id
@@ -4329,6 +4350,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;
+              const padding = replyPadding(
+                event.payload.type === "assistant_message" && event.payload.streaming,
+                payloadJson,
+              );
               const insert = sql`
               INSERT INTO orchestration_v2_projection_turn_items (
                 turn_item_id,
@@ -4343,7 +4368,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status,
                 updated_at,
                 payload_json,
-                inline_work_output
+                inline_work_output,
+                reply_padding
               )
             `;
               const row = sql`
@@ -4366,7 +4392,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     homeWidgetIdFromToolItem(event.payload) !== undefined)
                     ? 1
                     : 0
-                }
+                },
+                ${padding}
             `;
               const full = sql`
               ON CONFLICT(turn_item_id)
@@ -4381,6 +4408,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 type = excluded.type,
                 status = excluded.status,
                 updated_at = excluded.updated_at,
+                reply_padding = excluded.reply_padding,
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
             `;
@@ -4403,6 +4431,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     inline_work_output = excluded.inline_work_output,`
                     }
                     updated_at = excluded.updated_at,
+                    reply_padding = excluded.reply_padding,
                     payload_json = excluded.payload_json
                   WHERE thread_id IS excluded.thread_id
                     AND run_id IS excluded.run_id
