@@ -3222,7 +3222,7 @@
   "e6ba20b59a594ac7": "Filtrar por host",
   "90affb45e8855742": ["Abrir en ", ["host"]],
   "536afa69113b3cdc": "PR que solicitan mi revisión",
-  "7d63b633f9abbc41": [["total", "plural", { "one": ["Se cerraron ", ["closed"], " de ", ["total"], " pull request"], "other": ["Se cerraron ", ["closed"], " de ", ["total"], " pull requests"] }]],
+  "7d63b633f9abbc41": [["total", "plural", { "one": ["Se cerraron ", ["closed"], " de ", ["total"], " pull request"], "other": [["closed", "plural", { "one": "Se cerró ", "other": "Se cerraron " }], ["closed"], " de ", ["total"], " pull requests"] }]],
   "57ea90f3b2eb4784": [["closed", "plural", { "one": ["Se cerró ", ["closed"], " pull request"], "other": ["Se cerraron ", ["closed"], " pull requests"] }]],
   "657a770e2786ada1": "Todos",
   "904ba7dd648e09c0": "Todas",

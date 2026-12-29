@@ -3244,7 +3244,7 @@
   "e6ba20b59a594ac7": "Filtrer par hôte",
   "90affb45e8855742": ["Ouvrir sur ", ["host"]],
   "536afa69113b3cdc": "PR qui demandent ma revue",
-  "7d63b633f9abbc41": [["total", "plural", { "one": [["closed"], " pull request fermée sur ", ["total"]], "other": [["closed"], " pull requests fermées sur ", ["total"]] }]],
+  "7d63b633f9abbc41": [["closed", "plural", { "one": [["closed"], " pull request fermée sur ", ["total"]], "other": [["closed"], " pull requests fermées sur ", ["total"]] }]],
   "57ea90f3b2eb4784": [["closed", "plural", { "one": [["closed"], " pull request fermée"], "other": [["closed"], " pull requests fermées"] }]],
   "657a770e2786ada1": "Tous",
   "904ba7dd648e09c0": "Toutes",
