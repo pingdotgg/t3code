@@ -1489,29 +1489,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // The details row that paused live follow, until follow resumes.
   const pausedFollowRef = useRef<{ readonly thread: string; readonly rowId: string } | null>(null);
-  const holdDetailsRow = useStableCallback((rowId: string) => {
-    // An anchored new turn is not following the end yet.
-    const paused = pausedFollowRef.current?.thread === listIdentityKey;
-    if (paused || (liveFollowEnabled && !anchoredEndSpace)) {
-      pausedFollowRef.current = { thread: listIdentityKey, rowId };
-      viewportRef.current?.navigate({ releasesFollow: true });
-    }
-    preserveDisclosurePosition(rowId, true);
-  });
+  const pausedRowSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const resumePausedFollow = useStableCallback(() => {
     if (pausedFollowRef.current?.thread !== listIdentityKey) return;
     if (!listRef.current?.getState().isAtEnd) return;
     pausedFollowRef.current = null;
     onResumeFollow?.();
   });
-  const pausedRowSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The panel animates, and following mid-animation would pull the title away.
+  const resumeFollowOnceSettled = () => {
+    clearTimeout(pausedRowSettleRef.current);
+    pausedRowSettleRef.current = setTimeout(resumePausedFollow, DETAILS_SETTLE_MS);
+  };
+  const holdDetailsRow = useStableCallback((rowId: string) => {
+    // An anchored new turn is not following the end yet.
+    const paused = pausedFollowRef.current?.thread === listIdentityKey;
+    if (paused || (liveFollowEnabled && !anchoredEndSpace)) {
+      pausedFollowRef.current = { thread: listIdentityKey, rowId };
+      viewportRef.current?.navigate({ releasesFollow: true });
+      // A block inside a capped scroller never resizes its row. By the second frame, a row that
+      // does resize has been measured.
+      requestAnimationFrame(() => requestAnimationFrame(resumeFollowOnceSettled));
+    }
+    preserveDisclosurePosition(rowId, true);
+  });
   const handleItemSizeChanged = useStableCallback((info: { readonly itemKey: string }) => {
     scheduleMinimapRefresh();
     if (layoutResizedRef.current) pinEndOnResize();
-    if (info.itemKey !== pausedFollowRef.current?.rowId) return;
-    // The panel animates, and following mid-animation would pull the title away.
-    clearTimeout(pausedRowSettleRef.current);
-    pausedRowSettleRef.current = setTimeout(resumePausedFollow, DETAILS_SETTLE_MS);
+    if (info.itemKey === pausedFollowRef.current?.rowId) resumeFollowOnceSettled();
   });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
