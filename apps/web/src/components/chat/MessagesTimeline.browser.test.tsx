@@ -550,6 +550,23 @@ describe("MessagesTimeline work rows", () => {
       expect(viewport.scrollHeight - closedHeight).toBeGreaterThan(200);
       expect(Math.abs(top() - before)).toBeLessThan(2);
     });
+    if (row.scrolledUp) return;
+
+    await summary.click();
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBe(closedHeight);
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+    });
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[...entries, message("Next\n\n".repeat(20), {}, "next")]}
+      />,
+    );
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(closedHeight + 100);
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+    });
   });
 
   it("keeps a turn the reader expanded open when the next run starts", async () => {

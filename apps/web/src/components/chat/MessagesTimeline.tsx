@@ -61,7 +61,10 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
-import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import {
+  followChatListEndAfterCollapse,
+  resolveChatListAnchoredEndSpace,
+} from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -606,9 +609,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
   });
-  const onToggleDisclosure = useStableCallback((trigger: HTMLElement) => {
+  const cancelCollapseFollowRef = useRef<(() => void) | null>(null);
+  const onToggleDisclosure = useStableCallback((trigger: HTMLElement, opening: boolean) => {
+    const list = listRef.current;
     const rowId = trigger.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-    if (rowId) preserveDisclosurePosition(rowId, true);
+    if (!list || !rowId) return;
+    cancelCollapseFollowRef.current?.();
+    cancelCollapseFollowRef.current = null;
+    preserveDisclosurePosition(rowId, true);
+    if (opening) return;
+    // The press released follow; without this, collapsing back to the end would not re-arm it.
+    if (!list.getState().isAtEnd) onIsAtEndChange(false);
+    cancelCollapseFollowRef.current = followChatListEndAfterCollapse(list, rowId);
   });
 
   // Turn and attempt folds reveal later rows rather than growing their own row.

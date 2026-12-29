@@ -157,7 +157,11 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "@t3tools/shared/codexMarkdownDirectives";
-import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import {
+  CHAT_LIST_ANCHOR_OFFSET,
+  followChatListEndAfterCollapse,
+  resolveChatListAnchoredEndSpace,
+} from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -1726,7 +1730,7 @@ function AssistantMarkdownBlocks(props: {
 }
 
 /** Holds the fold's feed row in place; a fold calls it before it toggles. */
-const MarkdownFoldToggleContext = createContext<(() => void) | null>(null);
+const MarkdownFoldToggleContext = createContext<((opening: boolean) => void) | null>(null);
 
 function MarkdownDetailsFold(props: {
   readonly summary: string;
@@ -1746,8 +1750,8 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
-          holdPosition?.();
-          setExpanded((value) => !value);
+          holdPosition?.(!expanded);
+          setExpanded(!expanded);
         }}
       >
         <ThreadDisclosureChevron
@@ -3645,12 +3649,15 @@ function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
-  onHoldPosition: (itemKey: string) => void;
+  onHoldPosition: (itemKey: string, opening: boolean) => void;
   dimmed: boolean;
   children: ReactNode;
 }) {
   const { itemKey, layout, onHoldPosition } = props;
-  const holdPosition = useCallback(() => onHoldPosition(itemKey), [itemKey, onHoldPosition]);
+  const holdPosition = useCallback(
+    (opening: boolean) => onHoldPosition(itemKey, opening),
+    [itemKey, onHoldPosition],
+  );
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -5188,9 +5195,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
-  const holdRowPosition = useStableCallback((anchorKey: string) => {
-    listRef.current?.cancelScroll();
-    listRef.current?.anchorVisibleContent({ key: anchorKey });
+  const cancelCollapseFollowRef = useRef<(() => void) | null>(null);
+  const holdRowPosition = useStableCallback((anchorKey: string, opening: boolean) => {
+    const list = listRef.current;
+    if (!list) return;
+    cancelCollapseFollowRef.current?.();
+    cancelCollapseFollowRef.current = null;
+    list.cancelScroll();
+    list.anchorVisibleContent({ key: anchorKey });
+    if (!opening) cancelCollapseFollowRef.current = followChatListEndAfterCollapse(list, anchorKey);
   });
 
   // A cached row needs the current feed and motion preference when toggled.

@@ -67,7 +67,7 @@ export function MarkdownDetails({
               flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
-              holdPosition?.(event.currentTarget);
+              holdPosition?.(event.currentTarget, true);
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -99,7 +99,7 @@ export function MarkdownDetails({
           data-markdown-details-summary=""
           // The swap replaced a focused placeholder button.
           ref={armed === "focus" ? focusOnMount : undefined}
-          onClick={(event) => holdPosition?.(event.currentTarget)}
+          onClick={(event) => holdPosition?.(event.currentTarget, !expanded)}
         >
           <ChevronRightIcon
             className="size-4 shrink-0 text-muted-foreground transition-transform [&:dir(rtl)]:group-not-data-panel-open/details-summary:rotate-180 group-data-panel-open/details-summary:rotate-90"
