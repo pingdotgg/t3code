@@ -91,6 +91,8 @@ export interface ApplyResult {
 export interface PreflightWarning {
   readonly contract: string;
   readonly changedPath: string;
+  /** Critical only for a declared-breaking contract; never a block. */
+  readonly severity: "warning" | "critical";
   readonly evidence: string;
 }
 
@@ -1046,10 +1048,15 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
           );
         }
       } else {
+        // A contract declared breaking, touched without an approved
+        // covering System Change, is critical. Severity is loudness
+        // only: the diff is still shown, never blocked.
+        const severity = contract.compatibility === "incompatible" ? "critical" : "warning";
         warnings.push({
           contract: contract.identity,
           changedPath: normalized,
-          evidence: `${normalized} is under a path declared by ${contract.file}; no System Change in .srp/changes/ covers ${contract.identity}. Warning only, not a block: declare the change or record why it is compatible.`,
+          severity,
+          evidence: `${normalized} is under a path declared by ${contract.file} (compatibility=${contract.compatibility}); no approved System Change in .srp/changes/ covers ${contract.identity}. ${severity === "critical" ? "Critical severity: the contract is declared breaking. Still warning only, not a block" : "Warning only, not a block"}: declare the change or record why it is compatible.`,
         });
       }
     }

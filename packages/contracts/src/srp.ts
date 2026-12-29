@@ -38,9 +38,20 @@ export const SrpProjectState = Schema.Struct({
 });
 export type SrpProjectState = typeof SrpProjectState.Type;
 
+/**
+ * How loudly an uncovered contract touch is surfaced. "critical" is
+ * reserved for a contract declared breaking (compatibility
+ * "incompatible") touched without an approved covering System Change.
+ * Severity never blocks: both values render as a warning banner.
+ */
+export const SrpPreflightSeverity = Schema.Literals(["warning", "critical"]);
+export type SrpPreflightSeverity = typeof SrpPreflightSeverity.Type;
+
 export const SrpPreflightWarning = Schema.Struct({
   contract: TrimmedNonEmptyString,
   changedPath: Schema.String,
+  severity: SrpPreflightSeverity,
+  /** Why this severity, with the declaring record as the reference. */
   evidence: Schema.String,
 });
 export type SrpPreflightWarning = typeof SrpPreflightWarning.Type;

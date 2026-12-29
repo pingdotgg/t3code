@@ -97,6 +97,7 @@ describe("srpPreflightWarningLines", () => {
             {
               contract: "urn:srp:example:contract:orders-api",
               changedPath: "src/orders/api.ts",
+              severity: "warning",
               evidence: "path is declared under the contract",
             },
           ],
@@ -104,7 +105,29 @@ describe("srpPreflightWarningLines", () => {
         }),
       ),
     ).toEqual([
-      "SRP warning: src/orders/api.ts touches declared contract urn:srp:example:contract:orders-api without a covering System Change. path is declared under the contract",
+      "SRP warning (warning): src/orders/api.ts touches declared contract urn:srp:example:contract:orders-api without an approved covering System Change. path is declared under the contract",
+    ]);
+  });
+
+  it("surfaces critical severity in the same warning line, never as a block", () => {
+    expect(
+      lines(
+        srpPreflightWarningLines({
+          status: "declared",
+          touchedContracts: ["urn:srp:example:contract:orders-api"],
+          warnings: [
+            {
+              contract: "urn:srp:example:contract:orders-api",
+              changedPath: "src/orders/api.ts",
+              severity: "critical",
+              evidence: "compatibility=incompatible; still warning only, not a block",
+            },
+          ],
+          coveredBy: [],
+        }),
+      ),
+    ).toEqual([
+      "SRP warning (critical): src/orders/api.ts touches declared contract urn:srp:example:contract:orders-api without an approved covering System Change. compatibility=incompatible; still warning only, not a block",
     ]);
   });
 

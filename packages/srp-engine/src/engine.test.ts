@@ -103,6 +103,9 @@ describe("srp-engine", () => {
     const warned = preflight(root, ["packages/contracts/src/index.ts"]);
     expect(warned.touchedContracts.length).toBe(1);
     expect(warned.warnings.length).toBe(1);
+    expect(warned.warnings[0]?.severity).toBe("warning");
+    expect(warned.warnings[0]?.evidence).toContain("compatibility=unknown");
+    expect(warned.warnings[0]?.evidence).toContain("Warning only, not a block");
     NodeFS.mkdirSync(NodePath.join(root, ".srp", "changes"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(root, ".srp", "changes", "add-field.json"),
@@ -117,6 +120,38 @@ describe("srp-engine", () => {
     const quiet = preflight(root, ["packages/contracts/src/index.ts"]);
     expect(quiet.warnings).toEqual([]);
     expect(quiet.coveredBy.length).toBe(1);
+  });
+
+  it("preflight severity is critical only for a declared-breaking contract, still not a block", () => {
+    const root = fixtureRepo();
+    applyProposal(root, generateProposal(root), { approved: true });
+    const contractPath = NodePath.join(root, ".srp", "contracts", "contracts.json");
+    const record = JSON.parse(NodeFS.readFileSync(contractPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    NodeFS.writeFileSync(
+      contractPath,
+      JSON.stringify({ ...record, compatibility: "incompatible" }),
+    );
+    const warned = preflight(root, ["packages/contracts/src/index.ts"]);
+    expect(warned.warnings.length).toBe(1);
+    expect(warned.warnings[0]?.severity).toBe("critical");
+    expect(warned.warnings[0]?.evidence).toContain("compatibility=incompatible");
+    expect(warned.warnings[0]?.evidence).toContain("Still warning only, not a block");
+    NodeFS.mkdirSync(NodePath.join(root, ".srp", "changes"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "changes", "break.json"),
+      JSON.stringify({
+        identity: "urn:srp:srp.example.org:system-change:fixture-monorepo/break",
+        title: "Breaking change, approved",
+        approval: "approved",
+        affects: warned.touchedContracts,
+        compatibility: "incompatible",
+        rollback: "Restore the previous contract.",
+      }),
+    );
+    expect(preflight(root, ["packages/contracts/src/index.ts"]).warnings).toEqual([]);
   });
 
   it("reports no declaration for a repo without .srp/", () => {
