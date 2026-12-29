@@ -394,7 +394,10 @@ export interface SourceControlDefinition {
    * resolves against the page's own URL.
    */
   readonly pageRelativeLinks?: boolean;
-  /** True when activity alone cannot reliably tell whether the viewer has approved. */
+  /**
+   * True when review comments alone cannot reliably tell whether the viewer has approved; the
+   * header requires confirmed `currentApprovers` instead.
+   */
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;

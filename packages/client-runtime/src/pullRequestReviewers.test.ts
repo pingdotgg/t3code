@@ -1,8 +1,10 @@
+import type { PullRequestComment } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   hostReviewerQuery,
   mergeReviewerCandidates,
+  pullRequestReviewerEntries,
   reviewerCandidateView,
 } from "./pullRequestReviewers.ts";
 
@@ -106,5 +108,32 @@ describe("reviewerCandidateView", () => {
       searchPending: view.searchPending,
       truncation: view.truncation,
     }).toEqual(expected);
+  });
+});
+
+describe("pullRequestReviewerEntries", () => {
+  it("keeps a confirmed approval note id while still adding approvers missing from notes", () => {
+    const alice = { login: "alice", name: "Alice", avatarUrl: null };
+    const bob = { login: "bob", name: "Bob", avatarUrl: null };
+    const note: PullRequestComment = {
+      id: "note-1",
+      kind: "review",
+      author: alice,
+      body: "approved this merge request",
+      createdAt: "2026-10-10T09:00:00Z",
+      url: null,
+      path: null,
+      reviewState: "APPROVED",
+      approvalConfirmed: true,
+    };
+    const entries = pullRequestReviewerEntries({
+      comments: [note],
+      commits: [],
+      currentApprovers: [alice, bob],
+    });
+    expect(entries).toEqual([
+      { id: "note-1", author: alice, reviewState: "APPROVED", outdated: false },
+      { id: "approver:bob", author: bob, reviewState: "APPROVED", outdated: false },
+    ]);
   });
 });

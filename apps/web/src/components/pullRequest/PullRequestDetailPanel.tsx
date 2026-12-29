@@ -1721,9 +1721,12 @@ export function PullRequestDetailPanel({
       : null;
   const approvalCount =
     reviewOutcomes?.filter((entry) => entry.outcome === "approved" && !entry.stale).length ?? 0;
-  // Without full verdict history, an existing approval would read as missing or a stale one as current.
+  // Without full verdict history (or confirmed current approvers on hosts that omit verdicts),
+  // an existing approval would read as missing or a stale one as current.
   const viewerReview =
-    detail && reviewOutcomes !== null && !hostClient?.omitsReviewVerdicts
+    detail &&
+    reviewOutcomes !== null &&
+    (!hostClient?.omitsReviewVerdicts || detail.currentApprovers !== undefined)
       ? resolvePullRequestViewerReview({
           viewer: detail.viewer,
           author: detail.author,
