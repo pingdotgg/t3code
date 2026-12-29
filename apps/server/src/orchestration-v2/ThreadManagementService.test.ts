@@ -16,11 +16,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2Run,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  contextFullCompactionMessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -2402,3 +2403,91 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+it.effect(
+  "waitForThread falls back past a full window of held runs and a context-full compaction to the older failure",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:wait-window-context-full"), now);
+      const failed = makeRun(thread.id, RunId.make("run:context-full"), now, {
+        ordinal: 1,
+        status: "failed",
+        completedAt: now,
+      });
+      const held = Array.from({ length: 24 }, (_, index) =>
+        makeRun(thread.id, RunId.make(`run:held:${index + 1}`), now, {
+          ordinal: index + 2,
+          status: "queued",
+          queueHeld: true,
+          queuePosition: index + 1,
+        }),
+      );
+      const compaction = makeRun(thread.id, RunId.make("run:compaction"), now, {
+        ordinal: 26,
+        userMessageId: contextFullCompactionMessageId(thread.id, failed.id),
+        status: "running",
+        completedAt: null,
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          runEvent("run:failed", "run.created", failed),
+          ...held.map((run) => runEvent(`run:${run.id}`, "run.created", run)),
+          runEvent("run:compaction", "run.created", compaction),
+        ],
+      });
+
+      // Even while the compaction runs, an unscoped wait answers with the failure before it.
+      const immediate = yield* threads.waitForThread({
+        projectId: thread.projectId,
+        threadId: thread.id,
+        timeoutMs: 1_000,
+      });
+      expect(immediate).toMatchObject({
+        run: { id: failed.id, status: "failed" },
+        timedOut: false,
+      });
+
+      // Delegated-work waits stay open while the compaction runs, then settle on the failure.
+      const delegatedWaiter = yield* threads
+        .waitForThread({
+          projectId: thread.projectId,
+          threadId: thread.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 15_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(1_000);
+      expect(delegatedWaiter.pollUnsafe()).toBeUndefined();
+
+      yield* sink.write({
+        events: [
+          runEvent("run:compaction:done", "run.updated", {
+            ...compaction,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      const delegated = yield* Fiber.join(delegatedWaiter);
+      expect(delegated).toMatchObject({
+        run: { id: failed.id, status: "failed" },
+        resultRun: { id: failed.id, status: "failed" },
+        timedOut: false,
+      });
+
+      // Once compaction completes, the 25-run window still holds only held runs + the compaction.
+      const afterCompaction = yield* threads.waitForThread({
+        projectId: thread.projectId,
+        threadId: thread.id,
+        timeoutMs: 1_000,
+      });
+      expect(afterCompaction).toMatchObject({
+        run: { id: failed.id, status: "failed" },
+        timedOut: false,
+      });
+    }).pipe(Effect.provide(makeLayer())),
+);

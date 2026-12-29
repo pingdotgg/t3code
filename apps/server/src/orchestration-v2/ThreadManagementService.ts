@@ -771,7 +771,7 @@ const waitWindowDecides = (
     const target = runs.find((run) => run.id === targetRunId);
     return target !== undefined && target.status !== "cancelled";
   }
-  const latest = latestUnheldRun(runs);
+  const latest = latestAnsweringRun(runs);
   return (
     latest !== null &&
     latest.status !== "cancelled" &&
