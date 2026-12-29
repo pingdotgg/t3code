@@ -88,6 +88,17 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
   );
 }
 
+function accentTagStyle(accentColor: string) {
+  const light = providerAccentTagColors(accentColor, "light");
+  const dark = providerAccentTagColors(accentColor, "dark");
+  return {
+    "--tag-fill-light": light.fill,
+    "--tag-letters-light": light.letters,
+    "--tag-fill-dark": dark.fill,
+    "--tag-letters-dark": dark.letters,
+  } as CSSProperties;
+}
+
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
@@ -136,15 +147,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const placement = props.badgePlacement ?? (compact ? "inline" : "overlap");
   const corner = placement === "corner";
   const inline = placement === "inline";
-  const light = accentColor && providerAccentTagColors(accentColor, "light");
-  const dark = accentColor && providerAccentTagColors(accentColor, "dark");
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
         className={cn(
           "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
           inline ? "relative self-end" : "absolute",
-          !accentColor && "text-foreground",
+          accentColor
+            ? "bg-(--tag-fill-light) text-(--tag-letters-light) dark:bg-(--tag-fill-dark) dark:text-(--tag-letters-dark)"
+            : "text-foreground",
         )}
         style={{
           height: rem(tab.height),
@@ -154,11 +165,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           borderRadius: rem(tab.borderRadius),
           fontSize: rem(tab.fontSize),
           boxShadow: `0 0 0 ${rem(tab.ring)} ${indicatorBackground}`,
-          ...(light && dark
-            ? {
-                background: `light-dark(${light.fill}, ${dark.fill})`,
-                color: `light-dark(${light.letters}, ${dark.letters})`,
-              }
+          ...(accentColor
+            ? accentTagStyle(accentColor)
             : {
                 background:
                   "light-dark(color-mix(in srgb, var(--foreground) 10%, var(--background)), color-mix(in srgb, var(--foreground) 24%, var(--background)))",
