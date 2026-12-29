@@ -1751,24 +1751,26 @@ const layerBase: Layer.Layer<
       publish: (committed: A) => Effect.Effect<void>,
       priority: "command" | "background" = "background",
     ) =>
-      Effect.flatMap(CurrentProviderBatch, (batch) =>
-        batch === undefined
-          ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
-              Option.isSome(existing)
-                ? commitThenPublishNow(transaction, publish)
-                : coordinator.barrier(
-                    commitThenPublishNow(transaction, publish),
-                    threadIds,
-                    priority,
-                  ),
-            )
-          : transaction.pipe(
-              Effect.tap((committed) =>
-                Effect.sync(() => {
-                  batch.publish.push(publish(committed));
-                }),
+      ProviderCommitBatch.replayable(
+        Effect.flatMap(CurrentProviderBatch, (batch) =>
+          batch === undefined
+            ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
+                Option.isSome(existing)
+                  ? commitThenPublishNow(transaction, publish)
+                  : coordinator.barrier(
+                      commitThenPublishNow(transaction, publish),
+                      threadIds,
+                      priority,
+                    ),
+              )
+            : transaction.pipe(
+                Effect.tap((committed) =>
+                  Effect.sync(() => {
+                    batch.publish.push(publish(committed));
+                  }),
+                ),
               ),
-            ),
+        ),
       );
 
     const withProviderBatch: EventSinkV2Shape["withProviderBatch"] = Effect.fn(
@@ -1859,6 +1861,7 @@ const layerBase: Layer.Layer<
         );
       }),
       threadViewers.isViewed,
+      Effect.isSuccess(sql`SELECT 1`),
     );
 
     return EventSinkV2.of({

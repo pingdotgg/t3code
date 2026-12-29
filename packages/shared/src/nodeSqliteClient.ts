@@ -302,7 +302,12 @@ const prepare = (sql, cached) => {
 // SQLite ends a transaction itself on errors such as a full disk. Until the caller's ROLLBACK,
 // later statements must fail instead of committing outside it.
 let transaction = "none";
-// Node 23.11 has no isTransaction. BEGIN succeeds only when no transaction is open.
+const trackTransaction = (sql) => {
+  // Node 23.11 has no isTransaction, so follow the statements there.
+  if (db.isTransaction ?? ${beginsTransaction}.test(sql)) transaction = "open";
+  else if (db.isTransaction === false || ${endsTransaction}.test(sql)) transaction = "none";
+};
+// BEGIN succeeds only when no transaction is open.
 const transactionLost = () => {
   try {
     db.exec("BEGIN");
@@ -352,6 +357,7 @@ parentPort.on("message", (request) => {
         // A discarded result is read as BigInt: see the same line in the in-process client.
         statement.setReadBigInts(!raw || safeIntegers);
         const result = statement.run(...query.params);
+        if (!atomic) trackTransaction(sql);
         reportSetting(entry, sql);
         if (raw) rows = result;
         counts?.push(0);
@@ -385,6 +391,7 @@ parentPort.on("message", (request) => {
         count++;
         bytes += rowBytes;
       }
+      if (!atomic) trackTransaction(sql);
       reportSetting(entry, sql);
       counts?.push(count);
     }
@@ -393,8 +400,6 @@ parentPort.on("message", (request) => {
       db.exec("COMMIT");
       atomic = false;
     }
-    if (${beginsTransaction}.test(sql)) transaction = "open";
-    else if (${endsTransaction}.test(sql)) transaction = "none";
     if (counts) parentPort.postMessage({ id, rows, counts });
     else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
   } catch (error) {
@@ -1209,6 +1214,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
     // See the same state in the worker source.
     let transaction: "none" | "open" | "lost" = "none";
+    const trackTransaction = (sql: string) => {
+      // Typed as always present, but Node 23.11 lacks it.
+      const open: boolean | undefined = db.isTransaction;
+      if (open ?? beginsTransaction.test(sql)) transaction = "open";
+      else if (open === false || endsTransaction.test(sql)) transaction = "none";
+    };
     const transactionLost = () => {
       try {
         db.exec("BEGIN");
@@ -1244,8 +1255,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
               mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
           }
-          if (beginsTransaction.test(statement.sourceSQL)) transaction = "open";
-          else if (endsTransaction.test(statement.sourceSQL)) transaction = "none";
+          trackTransaction(statement.sourceSQL);
         } catch (cause) {
           if (transaction === "open" && transactionLost()) transaction = "lost";
           result = Exit.fail(
