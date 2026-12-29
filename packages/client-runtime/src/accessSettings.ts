@@ -15,7 +15,9 @@ import {
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import type { RelayManagedEndpointProviderKind } from "@t3tools/contracts/relay";
+import type { ServerIrohFailure } from "@t3tools/contracts/server";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { isIrohLocalHost } from "@t3tools/shared/irohUrl";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -44,7 +46,17 @@ import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
 
-export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
+export type AccessSettingId = "approval" | "tunnel" | "iroh" | "preview" | "activity" | "webhooks";
+
+/** Switches that are one server setting. The others are part of the T3 Connect link. */
+const SERVER_SETTINGS = {
+  approval: "requireConnectDeviceApproval",
+  iroh: "irohEnabled",
+  preview: "enablePreviewTunnel",
+} as const satisfies Partial<Record<AccessSettingId, keyof ServerSettingsPatch>>;
+
+const isServerSetting = (id: AccessSettingId): id is keyof typeof SERVER_SETTINGS =>
+  id in SERVER_SETTINGS;
 
 /** The switches of Sharing & access in their order, with one line that says what each is for. */
 export const ACCESS_SETTINGS: ReadonlyArray<{
@@ -61,6 +73,11 @@ export const ACCESS_SETTINGS: ReadonlyArray<{
     id: "tunnel",
     label: msg("Managed tunnel"),
     description: msg("Connect from any network"),
+  },
+  {
+    id: "iroh",
+    label: msg("Iroh tunnel"),
+    description: msg("Any network, no T3 Connect"),
   },
   {
     id: "preview",
@@ -97,6 +114,20 @@ export interface AccessSettingsEnvironment {
   >;
 }
 
+/** The iroh address an environment reports, once its tunnel is on and running. */
+export function irohTunnelAddress(config: AccessSettingsEnvironment["config"]): string | null {
+  return config?.directEndpoints?.find((endpoint) => endpoint.kind === "iroh")?.httpBaseUrl ?? null;
+}
+
+/** The environments whose iroh tunnel is on and whose pairing link this client may create. */
+export function irohTunnelEnvironments(
+  environments: ReadonlyArray<AccessSettingsEnvironment>,
+): ReadonlyArray<AccessSettingsEnvironment> {
+  return environments.filter(
+    ({ environment, config }) => environment.canCreateLink && irohTunnelAddress(config) !== null,
+  );
+}
+
 /**
  * A switch's new value, shown from the tap on. Once saved it applies only while the environment
  * still reports `settledOver`, the state from before, so the row changes once and not twice.
@@ -116,7 +147,7 @@ const pendingAccessChangesAtom = Atom.make<ReadonlyArray<PendingAccessChange>>([
 
 /** What a switch is read from, by identity: it is replaced when the environment reports again. */
 const settingSource = (id: AccessSettingId, { config, link }: AccessSettingsEnvironment): unknown =>
-  id === "approval" || id === "preview" ? (config?.settings ?? null) : link;
+  isServerSetting(id) ? (config?.settings ?? null) : link;
 
 function withPendingChanges(
   entry: AccessSettingsEnvironment,
@@ -131,8 +162,9 @@ function withPendingChanges(
   return pending.length === 0 ? entry : { ...entry, pending: new Map(pending) };
 }
 
-/** Whether this client's connection depends on the environment's tunnel. */
+/** What this client's connection depends on. */
 export interface TunnelUse {
+  readonly throughIroh: boolean;
   /** The connection in use is the tunnel, so it closes with it. */
   readonly throughTunnel: boolean;
   /** This client can't connect, or stay connected, without it. */
@@ -141,17 +173,20 @@ export interface TunnelUse {
 
 export function tunnelUse(
   entry: ConnectionCatalogEntry,
-  prepared: Pick<PreparedConnection, "target"> | null,
+  prepared: Pick<PreparedConnection, "target" | "httpBaseUrl" | "routeKind"> | null,
 ): TunnelUse {
-  if (prepared === null) return { throughTunnel: false, needsTunnel: false };
+  if (prepared === null) return { throughIroh: false, throughTunnel: false, needsTunnel: false };
   if (prepared.target._tag === "RelayConnectionTarget") {
-    return { throughTunnel: true, needsTunnel: true };
+    return { throughIroh: false, throughTunnel: true, needsTunnel: true };
   }
   const routes = connectionRoutes(entry);
   const activeId = connectionRouteId(prepared.target);
   const active = routes.find(({ target }) => connectionRouteId(target) === activeId);
   // Addresses learned from T3 Connect sign in through it, so they stop working too.
   return {
+    // `t3 iroh connect` serves a browser from `<start of the key>.localhost`.
+    throughIroh:
+      prepared.routeKind === "iroh" || isIrohLocalHost(new URL(prepared.httpBaseUrl).hostname),
     throughTunnel: false,
     needsTunnel: signsInThroughConnect(active) && routes.every(signsInThroughConnect),
   };
@@ -269,6 +304,15 @@ function reportedTarget(
         )
       : null;
   }
+  if (id === "iroh") {
+    return config?.environment.capabilities.irohSetting === true
+      ? both(
+          config.settings.irohEnabled,
+          policyLock(config.managedPolicy, "remoteClients", "irohEnabled") ??
+            (environment.canWrite ? null : NOT_YOURS),
+        )
+      : null;
+  }
   if (link === null) return null;
   const denied = policyLock(config?.managedPolicy, "connect");
   const tunnel = isManagedTunnelActive(link, relayProviderKind);
@@ -364,6 +408,62 @@ export function tunnelOffQuestion(
     ].join(" "),
     confirm: resolve(msg("Turn off")),
   };
+}
+
+/** Asked before a switch goes off that this client is connected through, or null. */
+export function accessSettingOffQuestion(
+  id: AccessSettingId,
+  environments: ReadonlyArray<AccessSettingsEnvironment>,
+  resolve: M,
+): ReturnType<typeof tunnelOffQuestion> {
+  if (id === "tunnel") return tunnelOffQuestion(environments, resolve);
+  if (id !== "iroh") return null;
+  const lost = environments.filter(({ connection }) => connection.throughIroh);
+  if (lost.length === 0) return null;
+  const names = lost.map(({ environment }) => environment.label).join(", ");
+  return {
+    title: resolve(msg("Turn off the iroh tunnel?")),
+    message: resolve(
+      msg`You're connected to ${{ environments: names }} this way, so this device will disconnect.`,
+    ),
+    confirm: resolve(msg("Turn off")),
+  };
+}
+
+/** Why a switch that is on does nothing, or null while it works. */
+export function accessSettingProblem(
+  id: AccessSettingId,
+  environments: ReadonlyArray<AccessSettingsEnvironment>,
+  resolve: M,
+): string | null {
+  if (id !== "iroh") return null;
+  const failed = (reason: ServerIrohFailure) =>
+    environments
+      .filter(
+        (entry) =>
+          entry.config?.irohFailure === reason && accessSettingTarget("iroh", entry)?.on === true,
+      )
+      .map(({ environment }) => environment.label)
+      .join(", ");
+  const start = failed("start");
+  const settings = failed("settings");
+  const lines = [
+    ...(start === ""
+      ? []
+      : [
+          resolve(
+            msg`Couldn't start on ${{ environments: start }}. Trying again every 30 seconds.`,
+          ),
+        ]),
+    ...(settings === ""
+      ? []
+      : [
+          resolve(
+            msg`Couldn't start on ${{ environments: settings }}. Check irohRelayUrls in the settings file there.`,
+          ),
+        ]),
+  ];
+  return lines.length === 0 ? null : lines.join("\n");
 }
 
 /** Tunnels that are on but that other devices can't get through. */
@@ -471,7 +571,7 @@ export function createAccessSettingWriter(app: {
     on: boolean,
     resolve: M,
   ) =>
-    id === "approval" || id === "preview"
+    isServerSetting(id)
       ? writeNow(id, environment, on, resolve)
       : withFreshLink(environment.environmentId, () => writeNow(id, environment, on, resolve));
   const writeNow = async (
@@ -485,17 +585,14 @@ export function createAccessSettingWriter(app: {
     const target = accessSettingTarget(id, current);
     const blocked = on ? target?.blocked.on : target?.blocked.off;
     if (blocked != null) return { refused: blocked };
-    if (id === "approval" || id === "preview") {
+    if (isServerSetting(id)) {
       return runAtomCommand(
         registry,
         app.updateSettings,
         {
           environmentId,
           input: {
-            patch:
-              id === "approval"
-                ? { requireConnectDeviceApproval: on }
-                : { enablePreviewTunnel: on },
+            patch: { [SERVER_SETTINGS[id]]: on },
           },
         },
         quiet,

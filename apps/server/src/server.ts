@@ -207,6 +207,7 @@ import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as HealthTelemetry from "./telemetry/HealthTelemetry.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as IrohHost from "./iroh/IrohHost.ts";
 import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
@@ -467,6 +468,7 @@ const layerHttpServer = Layer.unwrap(
         )
       : layerListen;
     return PrivateNetworkListener.layer(() => httpServer!).pipe(
+      Layer.merge(Layer.sync(IrohHost.HttpListener, () => httpServer!)),
       Layer.provideMerge(layerServe),
       Layer.merge(SpawnWorker.layerServer),
       Layer.merge(layerFileSystem),
@@ -1025,6 +1027,9 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       Layer.provide(layerCloudManagedEndpointRuntime.pipe(Layer.provide(ManagedPolicy.layer))),
     ),
   ),
+  Layer.provideMerge(
+    IrohHost.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(ServerSecretStore.layer)),
+  ),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -1245,10 +1250,9 @@ export const layerApplication = Layer.unwrap(
 
         // The CLI can read this machine's public address without creating a client session.
         const reachability = yield* ConnectReachability.ConnectReachability;
-        yield* reachability.tunnelChanges.pipe(
-          Stream.runForEach((connectTunnel) =>
-            publish(connectTunnel ? { ...state, connectTunnel } : state),
-          ),
+        const iroh = yield* IrohHost.IrohHost;
+        yield* IrohHost.runtimeStates(state, reachability.tunnelChanges, iroh.urls).pipe(
+          Stream.runForEach(publish),
           Effect.forkScoped,
         );
       }),

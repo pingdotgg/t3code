@@ -12,6 +12,13 @@ if (file("google-services.json").exists()) {
 android {
   namespace = "com.t3tools.nitrotrial"
   compileSdk = 36
+  // The iroh JVM jar also contains desktop binaries. Only package Android's AAR libraries.
+  packaging.resources.excludes += setOf(
+    "darwin-aarch64/libiroh_ffi.dylib",
+    "linux-aarch64/libiroh_ffi.so",
+    "linux-x86-64/libiroh_ffi.so",
+    "win32-x86-64/iroh_ffi.dll",
+  )
   ndkVersion = "29.0.14206865"
   defaultConfig {
     applicationId = "com.t3tools.nitrotrial"

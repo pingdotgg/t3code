@@ -1,5 +1,9 @@
 import type { McpServerConfig } from "@t3tools/contracts/agentTools";
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -107,6 +111,18 @@ describe("thread tool overrides", () => {
       disabledSkills: ["grill-me"],
       mcpServers: { linear, supabase: { ...supabase, enabled: false } },
     });
+  });
+});
+
+describe("settings that open a machine to other devices", () => {
+  it("need the permission to manage access, not just to edit settings", () => {
+    for (const patch of [
+      { irohEnabled: true },
+      { irohRelayUrls: ["https://relay.example/"] },
+      { enablePreviewTunnel: true },
+    ]) {
+      expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthAccessWriteScope]);
+    }
   });
 });
 

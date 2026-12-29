@@ -245,6 +245,8 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
         .addProxyRule("$scheme://127.0.0.1:${socks.port}")
         .addBypassRule("*")
         .removeImplicitRules()
+        // Machines reached over iroh, for the app's other webviews. See IrohForwards.kt.
+        .addBypassRule("127.84.3.1")
         .build()
       val set = runCatching {
         ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)

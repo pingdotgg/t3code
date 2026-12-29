@@ -2,6 +2,8 @@ import type { ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/b
 import type { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import type { RelayProtectedError } from "@t3tools/contracts/relay";
 import type { ManagedRelayClientError } from "../relay/managedRelay.ts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { dpopFailureText, relayProtectedErrorText } from "../relay/errorPresentation.ts";
 import type { RemoteEnvironmentAuthError } from "../authorization/remote.ts";
@@ -32,6 +34,42 @@ export function credentialMissingError(connectionId: string): ConnectionBlockedE
     ...translatableDetail(msg`Connection credential ${{ connectionId }} is unavailable.`),
     hop: "device",
   });
+}
+
+export function irohUnavailableError(): ConnectionBlockedError {
+  return new ConnectionBlockedError({
+    reason: "unsupported",
+    ...translatableDetail(msg("The iroh tunnel is not available in this client.")),
+    hop: "device",
+  });
+}
+
+class IrohOpenError extends Schema.TaggedError<IrohOpenError>()("IrohOpenError", {
+  cause: Schema.Defect(),
+}) {}
+
+/** Asks this device's iroh forwarder for a connection. Its own error text goes only to the log. */
+export const openIroh = <A>(open: () => Promise<A>): Effect.Effect<A, ConnectionTransientError> =>
+  Effect.tryPromise({ try: open, catch: (cause) => new IrohOpenError({ cause }) }).pipe(
+    Effect.tapError((error) => Effect.logWarning("Could not open an iroh connection.", { error })),
+    Effect.mapError(
+      () =>
+        new ConnectionTransientError({
+          reason: "remote-unavailable",
+          ...translatableDetail(msg("Could not open an iroh connection.")),
+        }),
+    ),
+  );
+
+/** The server cannot work with this client. A route this device cannot use says nothing about it. */
+export function isIncompatibleServerError(
+  error: ConnectionAttemptError | null,
+): error is ConnectionBlockedError {
+  return (
+    error?._tag === "ConnectionBlockedError" &&
+    error.reason === "unsupported" &&
+    error.hop !== "device"
+  );
 }
 
 /** The host itself answered and refused this device's credential, which pairing again fixes. */

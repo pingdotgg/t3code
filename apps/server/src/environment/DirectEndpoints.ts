@@ -1,4 +1,4 @@
-import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
+import type { ServerDirectEndpoint, ServerIrohFailure } from "@t3tools/contracts/server";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
@@ -31,6 +31,7 @@ import {
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as IrohHost from "../iroh/IrohHost.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
@@ -51,6 +52,7 @@ export class DirectEndpoints extends Context.Service<
   {
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    readonly irohStates?: Stream.Stream<IrohHost.State>;
     /** Emits each time T3 Connect has opened or closed this server's addresses. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
   }
@@ -198,6 +200,7 @@ export const make = Effect.gen(function* () {
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
+  const iroh = yield* Effect.serviceOption(IrohHost.IrohHost);
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
   // Only a listener nobody asked for checks once whether it runs in a cloud. Not every provider
   // serves metadata, so one that T3 Connect opens stays off the LAN of any virtual machine; `--lan`
@@ -291,9 +294,15 @@ export const make = Effect.gen(function* () {
             !tailnetIpv4Addresses.includes(new URL(endpoint.httpBaseUrl).hostname),
         )
       : endpoints;
-    return Option.isSome(servedUrl)
-      ? [...usable, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
-      : usable;
+    const available: Array<ServerDirectEndpoint> = [...usable];
+    if (Option.isSome(servedUrl)) {
+      available.push({ kind: "tailnet", httpBaseUrl: servedUrl.value });
+    }
+    if (Option.isSome(iroh)) {
+      const state = yield* iroh.value.state;
+      if (state.status === "ready") available.push({ kind: "iroh", httpBaseUrl: state.url });
+    }
+    return available;
   });
 
   const resolve = Effect.gen(function* () {
@@ -334,6 +343,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DirectEndpoints.of({
+    ...(Option.isSome(iroh) ? { irohStates: iroh.value.changes } : {}),
     resolveAvailable,
     resolve: Effect.fn("DirectEndpoints.resolve")(function () {
       return resolve;
@@ -344,11 +354,24 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(DirectEndpoints, make);
 
+export interface DirectDiscovery {
+  readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint>;
+  readonly irohFailure: ServerIrohFailure | null;
+}
+
+/** A policy refusal is left out: clients already show who manages the setting. */
+const irohFailure = (state: IrohHost.State): ServerIrohFailure | null =>
+  state.status !== "failed" || state.reason === "policy"
+    ? null
+    : state.reason === "settings"
+      ? "settings"
+      : "start";
+
 /**
  * Starts one full discovery in the caller's scope for a config subscription.
  * `initial` feeds the first snapshot: the settled result, else whichever of it
  * and a fresh bound scan ends first. `updates` delivers the full result later,
- * then a new list each time the addresses change.
+ * then a new list each time the addresses or iroh change.
  */
 export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(function* (
   service: DirectEndpoints["Service"],
@@ -367,6 +390,22 @@ export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(functi
     updates: Stream.concat(
       Stream.fromEffect(Fiber.join(discovery)),
       changes.pipe(Stream.mapEffect(() => service.resolveAvailable())),
+    ).pipe(
+      Stream.switchMap((endpoints): Stream.Stream<DirectDiscovery> => {
+        if (!service.irohStates) {
+          return Stream.succeed({ directEndpoints: endpoints, irohFailure: null });
+        }
+        const bound = endpoints.filter((endpoint) => endpoint.kind !== "iroh");
+        return service.irohStates.pipe(
+          Stream.map((state) => ({
+            directEndpoints:
+              state.status === "ready"
+                ? [...bound, { kind: "iroh" as const, httpBaseUrl: state.url }]
+                : bound,
+            irohFailure: irohFailure(state),
+          })),
+        );
+      }),
     ),
   };
 });

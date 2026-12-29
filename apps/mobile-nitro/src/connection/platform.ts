@@ -4,6 +4,7 @@ import {
   Connectivity,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
+import { makeMobileIrohGateway } from "@t3tools/client-runtime/mobile-iroh-gateway";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 import {
   managedRelayCredentialWakeups,
@@ -21,6 +22,7 @@ import { Platform } from "nitro-ui-core";
 
 import type { NetworkPath } from "app-t3platform";
 
+import { t3Platform } from "../platform/native.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import {
   currentAppState,
@@ -44,6 +46,19 @@ const CLERK_TOKEN_TIMEOUT = "15 seconds";
 
 const networkStatus = (path: NetworkPath) =>
   path.status === "online" || path.status === "offline" ? path.status : "unknown";
+
+const device = t3Platform();
+const irohGateway = makeMobileIrohGateway(
+  typeof device.startIroh === "function"
+    ? {
+        start: (id, relay, relays) => device.startIroh(id, relay, relays),
+        networkChange: () => device.changeIrohNetwork(),
+        stop: (id) => device.stopIroh(id),
+      }
+    : null,
+  // Android's address is LOCAL_HOST in IrohForwards.kt, which says why.
+  Platform.OS === "android" ? "127.84.3.1" : "127.0.0.1",
+);
 
 const layerConnectivity = Connectivity.layer({
   status: Effect.sync(() => networkStatus(currentNetworkPath())),
@@ -126,6 +141,22 @@ const layerWakeups = Wakeups.layer({
   ),
 });
 
+/** Without this iroh keeps its old network paths, on Android above all. */
+const layerIrohNetworkChanges = Layer.effectDiscard(
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (!irohGateway) return [];
+      return [
+        onNetworkPathChange(irohGateway.networkChange),
+        onAppStateChange((state) => {
+          if (state === "active") irohGateway.networkChange();
+        }),
+      ];
+    }),
+    (stops) => Effect.sync(() => stops.forEach((stop) => stop())),
+  ),
+);
+
 const layerCapabilities = Layer.succeedContext(
   Context.make(
     ClientCapabilities.CloudSession,
@@ -177,6 +208,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.PrimaryEnvironmentAuth,
       ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
     ),
+    Context.add(ClientCapabilities.IrohGateway, irohGateway),
     Context.add(ClientCapabilities.AnalyticsDevice, { id: Effect.succeedNone }),
     Context.add(
       ClientCapabilities.RelayDeviceIdentity,
@@ -219,6 +251,7 @@ const layerPlatformConnectionSource = Layer.succeed(
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
+  layerIrohNetworkChanges,
   layerCapabilities,
   layerPlatformConnectionSource,
   EnvironmentCache.layer,

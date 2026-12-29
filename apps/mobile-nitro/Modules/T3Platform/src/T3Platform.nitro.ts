@@ -58,6 +58,10 @@ export interface IncomingSharePayload {
 export declare class T3Platform extends HybridObject {
   public constructor();
 
+  startIroh(id: string, relay: string, relays: string[]): Promise<number>;
+  changeIrohNetwork(): Promise<void>;
+  stopIroh(id: string): Promise<void>;
+
   /** Emits a native trace event for a fixed startup milestone. */
   markStartupPhase(phase: string): void;
 

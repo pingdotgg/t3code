@@ -1,0 +1,22 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.iroh'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3iroh'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    consumerProguardFiles 'iroh-rules.pro'
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'computer.iroh:iroh-android:2.0.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+}

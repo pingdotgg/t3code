@@ -12,7 +12,7 @@ import {
   submitServerAuthCredential,
 } from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { remoteBackendOrigin, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -154,9 +154,9 @@ export function HostedPairingRouteSurface() {
   const [origin] = useState(() => {
     if (!request) return null;
     try {
-      return new URL(
+      return remoteBackendOrigin(
         resolveRemotePairingTarget({ host: request.host, pairingCode: request.token }).httpBaseUrl,
-      ).origin;
+      );
     } catch {
       return null;
     }

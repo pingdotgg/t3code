@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerSelfUpdateInput, ServerSelfUpdateResult } from "@t3tools/contracts/server";
+import { parseIrohUrl } from "@t3tools/shared/irohUrl";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,6 +23,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
 import {
   isLegacyUpdateHandoffLoss,
@@ -87,6 +89,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const webSocketConstructor = yield* Socket.WebSocketConstructor;
     const httpClient = yield* HttpClient.HttpClient;
+    const iroh = yield* ClientCapabilities.IrohGateway;
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
     // Discovery still holds the old relay descriptor and would re-block the
     // environment from it, so replace that before clearing the block.
@@ -215,11 +218,23 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     ].filter((url, index, all) => all.indexOf(url) === index);
     const resumed = yield* Effect.firstSuccessOf(
       pollUrls.map((httpBaseUrl) =>
-        fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
-          Effect.filterOrFail(
-            (descriptor) =>
-              descriptor.environmentId === environmentId && isCompatibleDescriptor(descriptor),
-            () => "not-ready" as const,
+        (parseIrohUrl(httpBaseUrl) === null
+          ? Effect.succeed(httpBaseUrl)
+          : iroh === null
+            ? Effect.fail("not-ready" as const)
+            : iroh.resolve(httpBaseUrl).pipe(
+                Effect.map((resolved) => resolved.httpBaseUrl),
+                Effect.mapError(() => "not-ready" as const),
+              )
+        ).pipe(
+          Effect.flatMap((resolvedHttpBaseUrl) =>
+            fetchRemoteEnvironmentDescriptor({ httpBaseUrl: resolvedHttpBaseUrl }).pipe(
+              Effect.filterOrFail(
+                (descriptor) =>
+                  descriptor.environmentId === environmentId && isCompatibleDescriptor(descriptor),
+                () => "not-ready" as const,
+              ),
+            ),
           ),
         ),
       ),

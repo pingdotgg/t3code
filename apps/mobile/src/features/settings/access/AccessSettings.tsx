@@ -3,13 +3,14 @@ import { useFocusEffect } from "@react-navigation/native";
 import {
   ACCESS_SETTINGS,
   type AccessSettingId,
+  accessSettingOffQuestion,
   accessSettingPresence,
+  accessSettingProblem,
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
   isAccessSettingSaving,
-  tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
 import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
@@ -24,7 +25,7 @@ import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import * as Effect from "effect/Effect";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Linking } from "react-native";
 
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -41,6 +42,7 @@ import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
 import { SettingsSection } from "../components/SettingsSection";
+import { IrohTunnelLinks } from "./IrohTunnelLink";
 import { accessEnvironmentsAtom } from "./accessClients";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
@@ -82,6 +84,7 @@ const {
 const ICONS: Record<AccessSettingId, AppSymbolName> = {
   approval: "checkmark.shield",
   tunnel: "globe",
+  iroh: "point.3.connected.trianglepath.dotted",
   preview: "desktopcomputer",
   activity: "bell.badge",
   webhooks: "tray.and.arrow.down",
@@ -119,13 +122,15 @@ export function AccessSettingsSection(props: {
           ) : null;
         }
         return (
-          <AccessSwitch
-            key={id}
-            id={id}
-            label={messages(label)}
-            description={presence === "checking" ? gt`Checking…` : messages(description)}
-            settings={settings}
-          />
+          <Fragment key={id}>
+            <AccessSwitch
+              id={id}
+              label={messages(label)}
+              description={presence === "checking" ? gt`Checking…` : messages(description)}
+              settings={settings}
+            />
+            {id === "iroh" ? <IrohTunnelLinks settings={settings} /> : null}
+          </Fragment>
         );
       })}
       {tunnelProblems(settings, messages).map(({ environmentId, label, message, helpUrl }) => (
@@ -203,15 +208,15 @@ function AccessSwitch(props: {
   };
   const change = (on: boolean) => {
     const environments = state.writes(on);
-    const question =
-      id === "tunnel" && !on
-        ? tunnelOffQuestion(
-            settings.filter(({ environment }) =>
-              environments.some(({ environmentId }) => environmentId === environment.environmentId),
-            ),
-            messages,
-          )
-        : null;
+    const question = on
+      ? null
+      : accessSettingOffQuestion(
+          id,
+          settings.filter(({ environment }) =>
+            environments.some(({ environmentId }) => environmentId === environment.environmentId),
+          ),
+          messages,
+        );
     if (question === null) return void save(environments, on);
     void Dialog.confirm({
       title: question.title,
@@ -225,7 +230,7 @@ function AccessSwitch(props: {
     <ScopedSwitchRow
       icon={ICONS[id]}
       label={label}
-      description={props.description}
+      description={accessSettingProblem(id, settings, messages) ?? props.description}
       state={state}
       saving={saving}
       onChange={change}

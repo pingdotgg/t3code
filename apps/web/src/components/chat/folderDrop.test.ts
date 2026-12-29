@@ -56,6 +56,14 @@ describe("folderDropTarget", () => {
       "remote",
     ],
     [
+      "another machine over iroh",
+      {
+        ...thinClient,
+        connection: { ...savedServer("http://127.0.0.1:43101"), routeKind: "iroh" as const },
+      },
+      "remote",
+    ],
+    [
       "a saved LAN server",
       { ...thinClient, connection: savedServer("http://192.168.1.20:3773") },
       "remote",

@@ -6,6 +6,8 @@ const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = [
   "electron-webauthn",
   "ffi-rs",
   "koffi",
+  // Loads its per-platform binary from disk.
+  "@number0/",
   "@koromix/",
   "@yuuang/",
   // Playwright reads its runtime bundle/driver from disk; inlining cannot replace those files.

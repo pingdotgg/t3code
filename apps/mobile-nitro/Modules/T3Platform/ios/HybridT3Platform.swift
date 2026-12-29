@@ -13,6 +13,22 @@ internal import UserNotifications
 final class HybridT3Platform: HybridT3PlatformSpec {
   private static let launchLog = OSLog(subsystem: "com.t3tools.nitrotrial", category: .pointsOfInterest)
 
+  private let forwards = IrohForwards()
+
+  func startIroh(id: String, relay: String, relays: [String]) throws -> any Promise<Double> {
+    .async { [forwards] in Double(try await forwards.start(id, relay, relays)) }
+  }
+
+  func changeIrohNetwork() throws -> any Promise<Void> {
+    .async { [forwards] in await forwards.networkChange() }
+  }
+
+  func stopIroh(id: String) throws -> any Promise<Void> {
+    .async { [forwards] in await forwards.stop(id) }
+  }
+
+  deinit { Task { [forwards] in await forwards.destroy() } }
+
   func markStartupPhase(phase: String) throws {
     os_signpost(.event, log: Self.launchLog, name: "Startup phase", "%{public}@", phase)
   }

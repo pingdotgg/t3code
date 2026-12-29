@@ -31,6 +31,7 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
   AccessPermissions: "access",
   AccessClient: "access",
   PairingLink: "access",
+  IrohTunnelLink: "access",
   Notifications: "notifications",
   General: "general",
   Language: "general",

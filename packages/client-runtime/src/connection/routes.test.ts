@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { irohLocalHost } from "@t3tools/shared/irohUrl";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { mSource } from "gt-i18n";
@@ -17,10 +18,13 @@ import {
   connectionRouteKind,
   connectionRouteLabelText,
   credentialConnectionId,
+  indirectUploadRoute,
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  isNearbyAddress,
+  routeHttpBaseUrl,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -55,6 +59,12 @@ const RELAY: ConnectionRoute = {
 };
 const LAN = direct("lan", "http://192.168.1.10:3773/");
 const TAILNET = direct("tailnet", "https://desk.tail1234.ts.net/");
+const IROH_ID_A = "aa".repeat(32);
+const IROH_ID_B = "bb".repeat(32);
+const IROH_RELAY_1 = `iroh://${IROH_ID_A}/?relay=${encodeURIComponent("https://r1.example/")}`;
+const IROH_RELAY_2 = `iroh://${IROH_ID_A}/?relay=${encodeURIComponent("https://r2.example/")}`;
+const IROH_B = `iroh://${IROH_ID_B}/?relay=${encodeURIComponent("https://r1.example/")}`;
+const IROH = direct(`bearer:${ENVIRONMENT_ID}:iroh://${IROH_ID_A}`, IROH_RELAY_1);
 const PUBLIC = direct("public", "https://desk.example.com/");
 
 function learned(id: string, httpBaseUrl: string): ConnectionRoute {
@@ -77,6 +87,7 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(PUBLIC)).toBe(true);
     expect(routeKeepsItsHost(direct("ts-tls", "https://desk.tail1234.ts.net/"))).toBe(true);
     expect(routeKeepsItsHost(direct("lo", "http://127.0.0.1:3773/"))).toBe(true);
+    expect(routeKeepsItsHost(IROH)).toBe(true);
     // With Tailscale down, a plain http tailnet address can reach another host:
     // carrier networks use 100.64.0.0/10 too, and nothing proves who answers.
     expect(routeKeepsItsHost(direct("ts", "http://desk.tail1234.ts.net:3773/"))).toBe(false);
@@ -102,7 +113,58 @@ describe("connection routes", () => {
     expect(isDirectUploadConnection(connection(LAN, "https://desk.example.com/"), true)).toBe(true);
     // A relay's address says nothing about the path the bytes take.
     expect(isDirectUploadConnection(connection(RELAY, "http://127.0.0.1:3773/"), true)).toBe(false);
+    // An iroh forward listens on loopback but traverses a peer/relay path, never direct uploads.
+    expect(
+      isDirectUploadConnection(
+        { target: IROH.target, httpBaseUrl: "http://127.0.0.1:45678/", routeKind: "iroh" },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      indirectUploadRoute({
+        target: IROH.target,
+        httpBaseUrl: "http://127.0.0.1:45678/",
+        routeKind: "iroh",
+      }),
+    ).toBe("other");
+    // `t3 iroh connect` gives a browser this address, with no saved route to say it is iroh.
+    expect(direct(`http://${irohLocalHost(IROH_ID_A, 45678)}/`)).toBe(false);
     expect(isDirectUploadConnection(null)).toBe(false);
+  });
+
+  it("classifies, labels, and ranks iroh routes between tailnet/vpn and public", () => {
+    const inBrowser = `http://${irohLocalHost(IROH_ID_A, 45678)}/`;
+    expect(connectionRouteKind(direct("cli", inBrowser))).toBe("iroh");
+    expect(isNearbyAddress(inBrowser)).toBe(false);
+    expect(isNearbyAddress(`iroh://${IROH_ID_A}/`)).toBe(false);
+    expect(connectionRouteKind(IROH)).toBe("iroh");
+    expect(connectionRouteLabelText(IROH)).toBe("Iroh");
+    const vpn = direct("vpn", "http://100.101.102.103:3773/");
+    expect(insertRoute([LAN, TAILNET, vpn, PUBLIC, RELAY], IROH)).toEqual([
+      LAN,
+      TAILNET,
+      vpn,
+      IROH,
+      PUBLIC,
+      RELAY,
+    ]);
+  });
+
+  it("keeps PR routing keys distinct across iroh hosts and stable across relay changes", () => {
+    const entryA1: ConnectionCatalogEntry = { ...IROH, enabled: true };
+    const entryA2: ConnectionCatalogEntry = {
+      ...direct(`bearer:${ENVIRONMENT_ID}:iroh://${IROH_ID_A}`, IROH_RELAY_2),
+      enabled: true,
+    };
+    const entryB: ConnectionCatalogEntry = {
+      ...direct(`bearer:${ENVIRONMENT_ID}:iroh://${IROH_ID_B}`, IROH_B),
+      enabled: true,
+    };
+    expect(pullRequestRoutingConnectionKey(entryA1)).not.toBeNull();
+    expect(pullRequestRoutingConnectionKey(entryA1)).toBe(pullRequestRoutingConnectionKey(entryA2));
+    expect(pullRequestRoutingConnectionKey(entryA1)).not.toBe(
+      pullRequestRoutingConnectionKey(entryB),
+    );
   });
 
   it("translates the Tailscale HTTPS label", () => {
@@ -361,5 +423,81 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+
+  it("learns iroh routes with a gateway, refreshes relay hints in place, and drops them", () => {
+    expect(
+      mergeLearnedRoutes({
+        entry: relayOnly,
+        activeRoute: RELAY,
+        reported: [{ kind: "iroh", httpBaseUrl: IROH_RELAY_1 }],
+        allowInsecure: true,
+        allowIroh: false,
+      }),
+    ).toBeNull();
+
+    const added = mergeLearnedRoutes({
+      entry: relayOnly,
+      activeRoute: RELAY,
+      reported: [{ kind: "iroh", httpBaseUrl: IROH_RELAY_1 }],
+      allowInsecure: true,
+      allowIroh: true,
+    })!;
+    expect(ids(added)).toEqual([`learned:${ENVIRONMENT_ID}:iroh://${IROH_ID_A}`, "relay"]);
+    expect(routeHttpBaseUrl(added[0]!)).toBe(IROH_RELAY_1);
+    expect(profileOf(added[0]!)).toMatchObject({
+      learned: true,
+      authorization: "t3-connect",
+      httpBaseUrl: IROH_RELAY_1,
+      wsBaseUrl: IROH_RELAY_1,
+    });
+
+    const withLearned = entryWithRoutes(relayOnly, added);
+    const refreshed = mergeLearnedRoutes({
+      entry: withLearned,
+      activeRoute: RELAY,
+      reported: [{ kind: "iroh", httpBaseUrl: IROH_RELAY_2 }],
+      allowInsecure: true,
+      allowIroh: true,
+    })!;
+    expect(ids(refreshed)).toEqual(ids(added));
+    expect(routeHttpBaseUrl(refreshed[0]!)).toBe(IROH_RELAY_2);
+
+    const dropped = mergeLearnedRoutes({
+      entry: entryWithRoutes(relayOnly, refreshed),
+      activeRoute: RELAY,
+      reported: [],
+      allowInsecure: true,
+      allowIroh: true,
+    })!;
+    expect(ids(dropped)).toEqual(["relay"]);
+  });
+
+  it("shares an HTTPS token with iroh without leaking an iroh token to plain HTTP", () => {
+    const httpsEntry = entryWithRoutes(relayOnly, [PUBLIC, RELAY]);
+    const learnedOverHttps = mergeLearnedRoutes({
+      entry: httpsEntry,
+      activeRoute: PUBLIC,
+      reported: [{ kind: "iroh", httpBaseUrl: IROH_RELAY_1 }],
+      allowInsecure: true,
+      allowIroh: true,
+    })!;
+    expect(ids(learnedOverHttps)).toEqual([
+      `learned:${ENVIRONMENT_ID}:iroh://${IROH_ID_A}@public`,
+      "public",
+      "relay",
+    ]);
+    expect(sendsTokenInClear(learnedOverHttps, learnedOverHttps[0]!)).toBe(false);
+
+    const irohEntry = entryWithRoutes(relayOnly, [IROH, RELAY]);
+    expect(
+      mergeLearnedRoutes({
+        entry: irohEntry,
+        activeRoute: IROH,
+        reported: [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
+        allowInsecure: true,
+        allowIroh: true,
+      }),
+    ).toBeNull();
   });
 });

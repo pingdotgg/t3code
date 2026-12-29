@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -22,7 +23,11 @@ import type {
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
-import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import {
+  isHostCredentialRefusal,
+  isIncompatibleServerError,
+  mapRemoteEnvironmentError,
+} from "./errors.ts";
 import * as HeaderAddressStore from "./headerAddressStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -38,6 +43,7 @@ import {
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcSession from "../rpc/session.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -168,6 +174,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
+  let unusableHere: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -186,6 +193,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       // A T3 Connect refusal cannot explain why a direct route failed.
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
+      // Nor can a route this device cannot use, and it must not end the other routes' retries.
+      else if (result.failure.hop === "device" && result.failure.reason === "unsupported")
+        unusableHere ??= result.failure;
       else blocked ??= result.failure;
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
@@ -217,7 +227,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     ) {
       const result = yield* attemptInTier(routes[0]!);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-      if (result.failure.reason === "unsupported") return yield* result.failure;
+      if (isIncompatibleServerError(result.failure)) return yield* result.failure;
       return undefined;
     }
     const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
@@ -282,7 +292,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             return { ...result.success, refusedRouteIds };
           }
           // An incompatible server is the same server on every route.
-          if (result.failure.reason === "unsupported") return yield* result.failure;
+          if (isIncompatibleServerError(result.failure)) return yield* result.failure;
         }
       } else {
         // Multiple routes share the same tier (e.g. work LAN and home LAN): race their checks so a
@@ -313,7 +323,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           if (result._tag === "Success") {
             return { ...result.success, refusedRouteIds };
           }
-          if (result.failure.reason === "unsupported") return yield* result.failure;
+          if (isIncompatibleServerError(result.failure)) return yield* result.failure;
         }
       }
       start = end;
@@ -347,7 +357,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         if (retried !== undefined && Exit.isSuccess(retried)) {
           const result = retried.value;
           if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-          if (result.failure.reason === "unsupported") return yield* result.failure;
+          if (isIncompatibleServerError(result.failure)) return yield* result.failure;
         } else {
           // Closing a socket mid-handshake can take a second, which nothing here waits for.
           yield* Fiber.interrupt(retry).pipe(
@@ -359,7 +369,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (checked === undefined || checked.check === "silent") continue;
       const result = yield* attemptInTier(checked.candidate.route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-      if (result.failure.reason === "unsupported") return yield* result.failure;
+      if (isIncompatibleServerError(result.failure)) return yield* result.failure;
     }
     stillSilent.sort((left, right) => left.index - right.index);
     const offset =
@@ -376,7 +386,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       const hadTransientBefore = transient !== undefined;
       const result = yield* attemptInTier(route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-      if (result.failure.reason === "unsupported") return yield* result.failure;
+      if (isIncompatibleServerError(result.failure)) return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
       // but it must not discard a transient error already recorded before this silent attempt.
       if (!hadTransientBefore && (blocked ?? relayRefused) !== undefined) transient = undefined;
@@ -409,6 +419,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     blocked ??
     firstTransient ??
     relayRefused ??
+    unusableHere ??
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
       ...translatableDetail(
@@ -444,6 +455,7 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const iroh = yield* ClientCapabilities.IrohGateway;
   const connectivity = yield* Connectivity.Connectivity;
   const { appState, changes: wakeups } = yield* ConnectionWakeups.ConnectionWakeups;
 
@@ -568,12 +580,18 @@ export const make = Effect.gen(function* () {
   ) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(
-      httpBaseUrl,
-      entry.target.environmentId,
-      routeKeepsItsHost(route),
-      checks,
-    ).pipe(
+    const checkAt = (address: string) =>
+      checkDescriptor(address, entry.target.environmentId, routeKeepsItsHost(route), checks);
+    const check =
+      parseIrohUrl(httpBaseUrl) === null
+        ? checkAt(httpBaseUrl)
+        : iroh === null
+          ? Effect.succeed<RouteCheck>("silent")
+          : iroh.resolve(httpBaseUrl).pipe(
+              Effect.flatMap((resolved) => checkAt(resolved.httpBaseUrl)),
+              Effect.orElseSucceed((): RouteCheck => "silent"),
+            );
+    return check.pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),

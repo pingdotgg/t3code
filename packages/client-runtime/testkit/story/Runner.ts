@@ -47,6 +47,7 @@ import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as ConnectionResolver from "../../src/connection/resolver.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import * as ConnectionWakeups from "../../src/connection/wakeups.ts";
+import * as ClientCapabilities from "../../src/platform/capabilities.ts";
 import * as Persistence from "../../src/platform/persistence.ts";
 import * as RelayEnvironmentDiscovery from "../../src/relay/discovery.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
@@ -100,6 +101,8 @@ export interface ClientStoryOptions {
   readonly atomRegistryOptions?: Parameters<typeof AtomRegistry.make>[0];
   /** Optional custom Effect layer merged into the client runtime (e.g. Tracer, Logger). */
   readonly extraLayer?: Layer.Layer<never>;
+  /** Fake `IrohGateway` for stories testing `iroh://` routes; omitted defaults to `null`. */
+  readonly irohGateway?: Context.Service.Shape<typeof ClientCapabilities.IrohGateway>;
 }
 
 export type StoryRuntimeServices =
@@ -330,6 +333,9 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       ...(includeDpopSigner ? [dpopSigner.layer] : []),
       layerRelayClient,
       layerDeterministicRandom,
+      ...(options.irohGateway === undefined
+        ? []
+        : [Layer.succeed(ClientCapabilities.IrohGateway, options.irohGateway)]),
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
     const fullLayer = ClientState.layer().pipe(

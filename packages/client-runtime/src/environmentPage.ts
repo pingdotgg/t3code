@@ -34,6 +34,7 @@ export const CONNECTION_ROUTE_ICONS = {
   lan: "wifi",
   tailnet: "point.3.connected.trianglepath.dotted",
   vpn: "lock",
+  iroh: "point.3.connected.trianglepath.dotted",
   public: "globe",
   ssh: "terminal",
 } as const satisfies Record<ConnectionRouteKind, string>;

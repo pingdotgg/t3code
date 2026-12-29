@@ -23,6 +23,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shell";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
+import * as DesktopIrohForwards from "./iroh/DesktopIrohForwards.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
 import * as ElectronMenu from "./electron/ElectronMenu.ts";
@@ -280,6 +281,7 @@ const layerDesktopApplication = Layer.mergeAll(
   ),
   // Updates closes the same tunnels the SSH IPC opens before quitAndInstall.
   Layer.provideMerge(layerDesktopSsh),
+  Layer.provideMerge(DesktopIrohForwards.layer()),
   Layer.provideMerge(layerDesktopWslBackend),
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),
 );

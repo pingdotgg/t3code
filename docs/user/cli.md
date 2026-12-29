@@ -15,6 +15,7 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 | `t3 connect`             | Manage T3 Connect (`t3 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
 | `t3 status`              | Show how other devices can reach this host (`--json`).                                                                           |
 | `t3 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+| `t3 iroh connect <link>` | Open another machine in this computer's browser over [iroh](./remote-access.md#iroh-tunnel) (`--port`, `--relay`).               |
 
 ## Background service and updates
 

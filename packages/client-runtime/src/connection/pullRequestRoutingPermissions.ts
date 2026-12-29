@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { irohOrigin, parseIrohUrl } from "@t3tools/shared/irohUrl";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -59,6 +60,10 @@ function routeConnectionKey(
         ? [profile.httpBaseUrl, profile.wsBaseUrl]
         : null;
   if (baseUrls === null) return null;
+  const iroh = parseIrohUrl(baseUrls[0]!);
+  if (iroh !== null) {
+    return JSON.stringify([target._tag, target.environmentId, irohOrigin(iroh)]);
+  }
   try {
     const urls = baseUrls.map((baseUrl) => new URL(baseUrl));
     if (

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { formatIrohUrl, irohOrigin, parseIrohUrl } from "./irohUrl.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -155,6 +156,23 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
   return searchToken.length > 0 ? searchToken : null;
 };
 
+const getPairingTokenFromRawUrl = (rawValue: string): string | null => {
+  const hashIndex = rawValue.indexOf("#");
+  const beforeHash = hashIndex === -1 ? rawValue : rawValue.slice(0, hashIndex);
+  if (hashIndex !== -1) {
+    const hashToken =
+      new URLSearchParams(rawValue.slice(hashIndex + 1)).get(PAIRING_TOKEN_PARAM)?.trim() ?? "";
+    if (hashToken.length > 0) {
+      return hashToken;
+    }
+  }
+  const queryIndex = beforeHash.indexOf("?");
+  if (queryIndex === -1) return null;
+  const searchToken =
+    new URLSearchParams(beforeHash.slice(queryIndex + 1)).get(PAIRING_TOKEN_PARAM)?.trim() ?? "";
+  return searchToken.length > 0 ? searchToken : null;
+};
+
 export const stripPairingTokenFromUrl = (url: URL): URL => {
   const next = new URL(url.toString());
   const hashParams = readHashParams(next);
@@ -202,6 +220,12 @@ export const readPairingAppLink = (value: string): string | null => {
   return url.searchParams.get(PAIRING_APP_LINK_PARAM)?.trim() || null;
 };
 
+/** The address to show before pairing with it. `URL.origin` is "null" for iroh. */
+export const remoteBackendOrigin = (httpBaseUrl: string): string => {
+  const iroh = parseIrohUrl(httpBaseUrl);
+  return iroh === null ? new URL(httpBaseUrl).origin : irohOrigin(iroh);
+};
+
 export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
   readonly host?: string;
@@ -209,6 +233,23 @@ export const resolveRemotePairingTarget = (input: {
 }): ResolvedRemotePairingTarget => {
   const pairingUrl = input.pairingUrl?.trim() ?? "";
   if (pairingUrl.length > 0) {
+    const appLinkTarget = readPairingAppLink(pairingUrl);
+    const irohCandidate =
+      appLinkTarget !== null && parseIrohUrl(appLinkTarget) !== null ? appLinkTarget : pairingUrl;
+    const irohAddress = parseIrohUrl(irohCandidate);
+    if (irohAddress !== null) {
+      const credential = getPairingTokenFromRawUrl(irohCandidate) ?? "";
+      if (!credential) {
+        throw new RemotePairingTokenMissingError({ host: irohAddress.endpointId });
+      }
+      const baseUrl = formatIrohUrl(irohAddress);
+      return {
+        credential,
+        httpBaseUrl: baseUrl,
+        wsBaseUrl: baseUrl,
+      };
+    }
+
     let url: URL;
     try {
       url = new URL(pairingUrl);
@@ -248,6 +289,18 @@ export const resolveRemotePairingTarget = (input: {
   const pairingCode = input.pairingCode?.trim() ?? "";
   if (!host) {
     throw new RemoteBackendUrlMissingError();
+  }
+  const irohHost = parseIrohUrl(host);
+  if (irohHost !== null) {
+    if (!pairingCode) {
+      throw new RemotePairingCodeMissingError({ host: irohHost.endpointId });
+    }
+    const baseUrl = formatIrohUrl(irohHost);
+    return {
+      credential: pairingCode,
+      httpBaseUrl: baseUrl,
+      wsBaseUrl: baseUrl,
+    };
   }
   const normalizedHost = normalizeRemoteBaseUrl(host, "direct-host");
   if (!pairingCode) {

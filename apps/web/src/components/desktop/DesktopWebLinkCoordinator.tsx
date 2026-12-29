@@ -9,7 +9,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
-import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import {
+  readPairingAppLink,
+  remoteBackendOrigin,
+  resolveRemotePairingTarget,
+} from "@t3tools/shared/remote";
 import { useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -133,7 +137,7 @@ export function DesktopWebLinkCoordinator() {
     // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
     let origin: string;
     try {
-      origin = new URL(resolveRemotePairingTarget({ pairingUrl }).httpBaseUrl).origin;
+      origin = remoteBackendOrigin(resolveRemotePairingTarget({ pairingUrl }).httpBaseUrl);
     } catch (error) {
       reportPairingFailure(error);
       return;

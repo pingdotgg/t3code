@@ -79,6 +79,7 @@
     "./listedModels": "./src/listedModels.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./orchestrationTiming": "./src/orchestrationTiming.ts",
+    "./irohUrl": "./src/irohUrl.ts",
     "./remote": "./src/remote.ts",
     "./relaySigning": "./src/relaySigning.ts",
     "./dpop": "./src/dpop.ts",

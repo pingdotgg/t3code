@@ -134,6 +134,32 @@
       "sourceUrl": "https://github.com/ghostty-org/ghostty"
     },
     {
+      "bundles": ["android", "ios", "mobile"],
+      "license": "MIT",
+      "name": "iroh-ffi",
+      "sourceUrl": "https://github.com/n0-computer/iroh-ffi",
+      "version": "2.0.0",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright 2025 N0, INC."]
+        }
+      ]
+    },
+    {
+      "bundles": ["android", "mobile"],
+      "license": "Apache-2.0",
+      "name": "Java Native Access (JNA)",
+      "sourceUrl": "https://github.com/java-native-access/jna",
+      "version": "5.17.0",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright (c) 2007-2015 Timothy Wall, All Rights Reserved"]
+        }
+      ]
+    },
+    {
       "bundles": ["assets", "web"],
       "license": "MIT",
       "name": "Symbols Nerd Font Mono",
@@ -425,6 +451,14 @@
       "generatedNotice": {
         "licenseId": "BSD-2-Clause",
         "copyrights": ["Copyright (c) 2026 Samuel Attard and Electron contributors"]
+      }
+    },
+    {
+      "license": "MIT",
+      "repositoryUrl": "https://github.com/n0-computer/iroh-ffi",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright 2025 N0, INC."]
       }
     },
     {

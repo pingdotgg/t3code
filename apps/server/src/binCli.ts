@@ -25,6 +25,7 @@ import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
+import type { irohCommand } from "./cli/iroh.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
@@ -140,6 +141,7 @@ type LoadedCliSubcommand =
   | typeof serviceCommand
   | typeof updateCommand
   | typeof installCommand
+  | typeof irohCommand
   | typeof uninstallCommand
   | typeof serviceLauncherCommand
   | typeof claudeHistoryCommand
@@ -203,6 +205,11 @@ function makeSubcommandEntries(
       name: "pair",
       description: "Mint a pairing token for a running T3 Code server and print it as a QR code.",
       load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
+    },
+    {
+      name: "iroh",
+      description: "Reach T3 Code on another machine over iroh, without a VPN or tunnel.",
+      load: () => import("./cli/iroh.ts").then((m) => m.irohCommand),
     },
     {
       name: "auth",

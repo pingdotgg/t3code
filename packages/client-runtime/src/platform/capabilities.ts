@@ -78,6 +78,21 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   { defaultValue: () => false },
 ) {}
 
+/**
+ * Opens a local port that reaches an `iroh://` address, and returns its loopback URLs. Repeated
+ * calls for one address reuse the port. `null` where the client cannot run iroh, such as a browser.
+ */
+export class IrohGateway extends Context.Reference<{
+  readonly resolve: (
+    irohUrl: string,
+  ) => Effect.Effect<
+    { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
+    ConnectionAttemptError
+  >;
+} | null>("@t3tools/client-runtime/platform/capabilities/IrohGateway", {
+  defaultValue: () => null,
+}) {}
+
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {

@@ -36,6 +36,7 @@ import type {
   PersistedConnectionTarget,
   SupervisorConnectionState,
 } from "./model.ts";
+import { isIncompatibleServerError } from "./errors.ts";
 import { ConnectionBlockedError } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
@@ -274,6 +275,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const iroh = yield* ClientCapabilities.IrohGateway;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -496,7 +498,7 @@ export const make = Effect.gen(function* () {
           });
           yield* SubscriptionRef.changes(supervisor.state).pipe(
             Stream.runForEach((state) =>
-              state.phase === "blocked" && state.lastFailure?.reason === "unsupported"
+              state.phase === "blocked" && isIncompatibleServerError(state.lastFailure)
                 ? setCompatibility(environmentId, state.lastFailure)
                 : Effect.void,
             ),
@@ -1181,6 +1183,7 @@ export const make = Effect.gen(function* () {
           activeRoute,
           reported: input.reported,
           allowInsecure: allowInsecureRoutes,
+          allowIroh: iroh !== null,
         });
         if (routes === null) return Option.none<ConnectionCatalogEntry>();
         const next = entryWithRoutes(entry, routes);

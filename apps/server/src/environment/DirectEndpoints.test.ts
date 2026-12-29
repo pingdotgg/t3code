@@ -543,7 +543,7 @@ describe("DirectEndpoints over T3 Connect", () => {
       const discovery = yield* DirectEndpoints.startDiscovery(service);
       const seen = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
       yield* discovery.updates.pipe(
-        Stream.runForEach((endpoints) => Queue.offer(seen, endpoints)),
+        Stream.runForEach(({ directEndpoints }) => Queue.offer(seen, directEndpoints)),
         Effect.forkScoped,
       );
       expect(yield* Queue.take(seen)).toEqual([]);

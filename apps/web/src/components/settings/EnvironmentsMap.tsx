@@ -217,6 +217,8 @@ function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
       return "Tailscale";
     case "vpn":
       return "VPN";
+    case "iroh":
+      return "Iroh";
     case "ssh":
       return "SSH";
     case "public":

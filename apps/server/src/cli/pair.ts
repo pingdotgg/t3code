@@ -8,6 +8,7 @@ import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
+import { formatIrohUrl, parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import {
@@ -269,6 +270,7 @@ const formatPairOutput = (input: {
   readonly serverLabel: string;
   readonly origin: string;
   readonly pairingUrl: string;
+  readonly irohPairingUrl?: string;
   readonly token: string;
   readonly expiresAt: DateTime.Utc;
   readonly notes: ReadonlyArray<string>;
@@ -280,6 +282,12 @@ const formatPairOutput = (input: {
     "",
     `Pairing URL: ${input.pairingUrl}`,
     `App link: ${buildPairingAppLink(input.pairingUrl)}`,
+    ...(input.irohPairingUrl === undefined
+      ? []
+      : [
+          `Iroh pairing URL: ${input.irohPairingUrl}`,
+          `Iroh app link: ${buildPairingAppLink(input.irohPairingUrl)}`,
+        ]),
     `Token: ${input.token}`,
     `Expires: ${DateTime.formatIso(input.expiresAt)}`,
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
@@ -295,16 +303,17 @@ type EnvironmentProbeResult =
 // Tailscale Serve's reply for a path without a handler. It is Go's stock one, so other servers send it too.
 const GO_NOT_FOUND_BODY = "404 page not found\n";
 
-const probeEnvironmentDescriptor: (
+export const probeEnvironmentDescriptor: (
   baseUrl: string,
+  timeout?: Duration.Input,
 ) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
   "pair.probeEnvironmentDescriptor",
 )(
-  function* (baseUrl: string) {
+  function* (baseUrl: string, timeout: Duration.Input = PAIR_PROBE_TIMEOUT) {
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
     const response = yield* client.execute(request).pipe(
-      Effect.timeout(PAIR_PROBE_TIMEOUT),
+      Effect.timeout(timeout),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
     // Gateway errors identify stale proxy mappings that pairing may repair.
@@ -645,6 +654,8 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
+      const irohAddress =
+        target.state.irohUrl === undefined ? null : parseIrohUrl(target.state.irohUrl);
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
@@ -668,7 +679,7 @@ export const pairCommand = Command.make("pair", {
             Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
           );
           notes.push(
-            `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
+            `${irohAddress === null ? "This URL" : "The first pairing URL"} is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(
@@ -690,12 +701,17 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const irohPairingUrl =
+        irohAddress === null
+          ? undefined
+          : buildPairingUrl(formatIrohUrl(irohAddress), issued.credential);
 
       yield* Console.log(
         formatPairOutput({
           serverLabel: target.descriptor.label,
           origin: target.state.origin,
           pairingUrl,
+          ...(irohPairingUrl === undefined ? {} : { irohPairingUrl }),
           token: issued.credential,
           expiresAt: issued.expiresAt,
           notes,

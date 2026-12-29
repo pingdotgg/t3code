@@ -134,6 +134,7 @@ const PROPER_NOUNS = [
   "OpenRouter",
   "Anthropic",
   "Tailscale",
+  "Iroh",
   "Simlock",
   "macOS",
   "Windows",

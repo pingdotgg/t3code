@@ -278,6 +278,22 @@ export class ClerkPasskeyNativePackageMissingError extends Schema.TaggedError<Cl
   }
 }
 
+export class IrohNativePackageMissingError extends Schema.TaggedError<IrohNativePackageMissingError>()(
+  "IrohNativePackageMissingError",
+  {
+    packageName: Schema.String,
+    binaryFileName: Schema.String,
+    packageEntryPath: Schema.String,
+    platform: BuildPlatform,
+    arch: BuildArch,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Iroh native package is missing: ${this.packageName}`;
+  }
+}
+
 export class UnsupportedHostBuildPlatformError extends Schema.TaggedError<UnsupportedHostBuildPlatformError>()(
   "UnsupportedHostBuildPlatformError",
   {
@@ -1570,6 +1586,33 @@ export function resolveKeyringNativeArtifacts(
   }));
 }
 
+/** iroh is a napi package too; Linux AppImages target glibc, so no musl variant ships. */
+function resolveIrohNativeArtifacts(
+  platform: typeof BuildPlatform.Type,
+  arch: typeof BuildArch.Type,
+): readonly ClerkPasskeyNativeArtifact[] {
+  const architectures = arch === "universal" ? (["arm64", "x64"] as const) : [arch];
+
+  if (platform === "mac") {
+    return architectures.map((architecture) => ({
+      packageName: `@number0/iroh-darwin-${architecture}`,
+      binaryFileName: `iroh.darwin-${architecture}.node`,
+    }));
+  }
+
+  if (platform === "win") {
+    return architectures.map((architecture) => ({
+      packageName: `@number0/iroh-win32-${architecture}-msvc`,
+      binaryFileName: `iroh.win32-${architecture}-msvc.node`,
+    }));
+  }
+
+  return architectures.map((architecture) => ({
+    packageName: `@number0/iroh-linux-${architecture}-gnu`,
+    binaryFileName: `iroh.linux-${architecture}-gnu.node`,
+  }));
+}
+
 export const assertStagedPathWithinStageDir = Effect.fn("assertStagedPathWithinStageDir")(
   function* (stageDir: string, targetPath: string, operation: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -1617,6 +1660,41 @@ const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(funct
       try: () => packageRequire.resolve(`${artifact.packageName}/${artifact.binaryFileName}`),
       catch: (cause) =>
         new KeyringNativePackageMissingError({
+          packageName: artifact.packageName,
+          binaryFileName: artifact.binaryFileName,
+          packageEntryPath,
+          platform,
+          arch,
+          cause,
+        }),
+    });
+    yield* fs.copyFile(sourcePath, path.join(packageDir, artifact.binaryFileName));
+  }
+});
+
+// Staged like keyring's: the napi loader checks beside index.js before the platform package electron-builder omits.
+const stageIrohNativeBinaries = Effect.fn("stageIrohNativeBinaries")(function* (
+  stageAppDir: string,
+  platform: typeof BuildPlatform.Type,
+  arch: typeof BuildArch.Type,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const packageEntryPath = yield* fs.realPath(
+    path.join(stageAppDir, "node_modules", "@number0", "iroh", "index.js"),
+  );
+  const packageDir = yield* assertStagedPathWithinStageDir(
+    stageAppDir,
+    path.dirname(packageEntryPath),
+    "stage iroh native binaries",
+  );
+  const packageRequire = NodeModule.createRequire(packageEntryPath);
+
+  for (const artifact of resolveIrohNativeArtifacts(platform, arch)) {
+    const sourcePath = yield* Effect.try({
+      try: () => packageRequire.resolve(`${artifact.packageName}/${artifact.binaryFileName}`),
+      catch: (cause) =>
+        new IrohNativePackageMissingError({
           packageName: artifact.packageName,
           binaryFileName: artifact.binaryFileName,
           packageEntryPath,
@@ -4529,6 +4607,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   );
   yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
+  yield* stageIrohNativeBinaries(stageAppDir, options.platform, options.arch);
   if (options.platform !== "win") {
     yield* pruneOnnxBindings(stageAppDir, options.platform, options.arch);
     yield* pruneCursorSdkBuilds(stageAppDir);

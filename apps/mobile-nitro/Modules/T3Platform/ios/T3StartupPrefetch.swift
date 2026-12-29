@@ -415,6 +415,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
         let connectionId = target["connectionId"] as? String,
         let profile = profileById[connectionId],
         let baseUrl = URL(string: profile.httpBaseUrl),
+        let scheme = baseUrl.scheme?.lowercased(), scheme == "http" || scheme == "https",
         let descriptorUrl = URL(string: ".well-known/t3/environment", relativeTo: baseUrl)?.absoluteURL
       else { continue }
       let normalized = normalize(url: descriptorUrl.absoluteString)

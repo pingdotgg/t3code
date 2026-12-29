@@ -2,13 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   ACCESS_SETTINGS,
   type AccessSettingId,
+  accessSettingOffQuestion,
   accessSettingPresence,
+  accessSettingProblem,
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
   isAccessSettingSaving,
-  tunnelOffQuestion,
+  irohTunnelEnvironments,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
 import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
@@ -24,12 +26,14 @@ import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { type ReactNode, useEffect } from "react";
 
 import { RELAY_URL } from "../../cloud/config.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import type { SettingsRoutes } from "../../routes.ts";
 import { managedRelayQueries, relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -79,6 +83,7 @@ const {
 const ICONS: Record<AccessSettingId, string> = {
   approval: "checkmark.shield",
   tunnel: "globe",
+  iroh: "point.3.connected.trianglepath.dotted",
   preview: "desktopcomputer",
   activity: "bell.badge",
   webhooks: "tray.and.arrow.down",
@@ -104,12 +109,13 @@ export function AccessSettingsSection(props: {
   );
   return (
     <GroupedSection separated title={m(msg("Settings"))}>
-      {ACCESS_SETTINGS.map(({ id, label, description }) => {
+      {ACCESS_SETTINGS.flatMap(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
-        if (presence === "hidden") return null;
+        if (presence === "hidden") return [];
         if (account && !signedIn) {
-          return id === "tunnel" ? (
+          if (id !== "tunnel") return [];
+          return [
             <MatrixListRow
               key={id}
               leading={<Icon name={ICONS[id]} size={22} color={theme.icon} />}
@@ -117,18 +123,19 @@ export function AccessSettingsSection(props: {
               value={m(msg("Sign in"))}
               chevron
               onPress={openAccount}
-            />
-          ) : null;
+            />,
+          ];
         }
-        return (
+        return [
           <AccessSwitch
             key={id}
             id={id}
             label={m(label)}
             description={presence === "checking" ? m(msg("Checking…")) : m(description)}
             settings={settings}
-          />
-        );
+          />,
+          ...(id === "iroh" ? irohTunnelLinkRows(settings) : []),
+        ];
       })}
       {tunnelProblems(settings, m).map((problem) => (
         <MatrixListRow
@@ -214,15 +221,15 @@ function AccessSwitch(props: {
   };
   const change = async (on: boolean) => {
     const environments = state.writes(on);
-    const question =
-      id === "tunnel" && !on
-        ? tunnelOffQuestion(
-            settings.filter(({ environment }) =>
-              environments.some(({ environmentId }) => environmentId === environment.environmentId),
-            ),
-            m,
-          )
-        : null;
+    const question = on
+      ? null
+      : accessSettingOffQuestion(
+          id,
+          settings.filter(({ environment }) =>
+            environments.some(({ environmentId }) => environmentId === environment.environmentId),
+          ),
+          m,
+        );
     if (question !== null) {
       const confirmed = await confirmAlert({
         title: question.title,
@@ -238,10 +245,42 @@ function AccessSwitch(props: {
     <ScopedToggleRow
       icon={ICONS[id]}
       title={label}
-      description={props.description}
+      description={accessSettingProblem(id, settings, m) ?? props.description}
       state={state}
       saving={saving}
       onChange={(on) => void change(on)}
+    />
+  );
+}
+
+/**
+ * "Show link" under the iroh switch, one per machine whose tunnel is on; the link pairs
+ * another machine.
+ */
+function irohTunnelLinkRows(settings: ReadonlyArray<AccessSettingsEnvironment>) {
+  const ready = irohTunnelEnvironments(settings);
+  const named = ready.length > 1;
+  return ready.map((entry) => (
+    <IrohTunnelLinkRow key={entry.environment.environmentId} entry={entry} named={named} />
+  ));
+}
+
+function IrohTunnelLinkRow(props: {
+  readonly entry: AccessSettingsEnvironment;
+  readonly named: boolean;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { entry, named } = props;
+  const { environmentId, label } = entry.environment;
+  return (
+    <MatrixListRow
+      leading={<Icon name="link" size={22} color={theme.icon} />}
+      title={m(msg("Show link"))}
+      {...(named ? { value: label } : {})}
+      chevron
+      onPress={() => navigation.push("IrohTunnelLink", { environmentId })}
     />
   );
 }
