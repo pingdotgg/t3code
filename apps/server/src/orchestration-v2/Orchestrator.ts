@@ -18882,23 +18882,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const withProgress = Effect.fn("Orchestrator.readDelegatedChildProgress")(function* (
         read: DelegatedChildControls,
       ) {
-        // The limit that blocks a queued run can be older than the window.
-        const limitOutsideWindow =
-          read.runsFloor !== undefined &&
-          read.runs.some(
-            (run) =>
-              run.status === "queued" &&
-              run.queueHeld !== true &&
-              latestExecutedRun(
-                read.runs.filter((other) => other.providerInstanceId === run.providerInstanceId),
-              ) === null,
-          );
-        const limitedRunIds = yield* readUsageLimitedRunIds(
-          childThreadId,
-          limitOutsideWindow
-            ? (yield* projectionStore.getThreadRecords(childThreadId, ["runs"])).runs
-            : read.runs,
-        );
+        const limitedRunIds = yield* readUsageLimitedRunIds(childThreadId, read.runs);
         const heldRunIds = read.runs.flatMap((run) =>
           run.status === "queued" && run.queueHeld === true ? [run.id] : [],
         );
