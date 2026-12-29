@@ -1222,7 +1222,8 @@ describe("document preview contents", () => {
         </text:list>
         <text:list text:style-name="Numbered" text:continue-list="second" xml:id="third">
           <text:list-item><text:p>Six</text:p></text:list-item>
-          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}</text:list-item>
+          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}
+          </text:list-item>
         </text:list>
         <text:p>Note</text:p>
         <text:list text:style-name="Numbered" text:continue-numbering="true">
@@ -1233,13 +1234,13 @@ describe("document preview contents", () => {
           <text:list-item>${nested}</text:list-item>
           <text:list-item><text:p>Eight</text:p>${nested}</text:list-item>
         </text:list>
-      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+      </office:text></office:body></office:document-content>`,
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     const sublist = '<ol type="a"><li><p>Subitem</p></li></ol>';
     const continuedSublist = (start: number) => sublist.replace("<ol", `<ol start="${start}"`);
-    expect(result.pages[0]!.html).toBe(
+    expect(result.pages[0]!.html.replaceAll(/>\s+</g, "><").trim()).toBe(
       `<ol start="3">${sublist}<li><p>Three</p></li>${sublist}<li><p>Four</p></li></ol>` +
         `<ol start="5">${sublist}<li><p>Five</p></li></ol>` +
         `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol><p>Note</p>` +
