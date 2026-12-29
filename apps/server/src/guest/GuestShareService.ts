@@ -505,8 +505,8 @@ const make = Effect.gen(function* () {
           if (path === null) return yield* uploadFailed;
           yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
           yield* fileSystem.copyFile(uploads[index]!.path, path);
-          yield* fileSystem.chmod(path, 0o444);
           stored.push(attachment);
+          yield* fileSystem.chmod(path, 0o444);
           yield* documents.ensure(path);
         }).pipe(Effect.mapError(() => uploadFailed)),
       { discard: true },
