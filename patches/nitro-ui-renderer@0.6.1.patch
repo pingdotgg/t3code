@@ -3825,7 +3825,7 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..165201fdc53338926165e62a60ec6b9fd70b29fa 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,6 +1,8 @@
@@ -3861,15 +3861,20 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
  
  internal class NativeTextInputView(context: Context) : EditText(context) {
    var decideEdit: ((String, String) -> String)? = null
-@@ -17,6 +36,7 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+@@ -17,8 +36,12 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
    var applyingText = false
    private var mutationDepth = 0
    private var compositionStart: String? = null
 +  private var appliedColors: Any? = null
  
    init {
++    // Material's underline; the row or the box around the field already shows where it is.
++    background = null
++    setPadding(0, paddingTop, 0, paddingBottom)
      val factory =
-@@ -34,6 +54,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+       object : Editable.Factory() {
+         override fun newEditable(source: CharSequence): Editable =
+@@ -34,6 +57,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
          override fun afterTextChanged(s: Editable?) = changed()
        }
      )
