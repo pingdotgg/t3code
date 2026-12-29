@@ -92,6 +92,8 @@ const SearchRequest = Schema.Struct({
   match: Schema.NullOr(Schema.String),
   /** The CJK pair index's FTS5 query, or null. With both null, search scans messages instead. */
   cjkMatch: Schema.NullOr(Schema.String),
+  /** True when the FTS5 match is broader than a token and must stream past MESSAGE_CANDIDATE_LIMIT. */
+  unboundedCandidates: Schema.optional(Schema.Boolean),
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
     Schema.Array(
@@ -208,7 +210,7 @@ function accentInsensitiveGlob(token: string): string {
   return `*${pattern.join("")}*`;
 }
 
-// SQLite keeps е and ё distinct. Expand at most three letters and let messageMatcher check the rest.
+// SQLite keeps е and ё distinct. Expand at most three letters per FTS5 chunk.
 function russianSpellings(phrase: string): string {
   const [first = "", ...parts] = phrase.split(/[её]/);
   let forms = [first];
@@ -216,6 +218,28 @@ function russianSpellings(phrase: string): string {
     forms = forms.flatMap((prefix) => [prefix + "е" + part, prefix + "ё" + part]);
   }
   return forms.length === 1 ? phrase : `(${forms.join(" OR ")})`;
+}
+
+// Split a token with >3 е/ё into covering >=3-char FTS5 chunks, each with <=3 е/ё.
+function russianTokenMatch(token: string, quote: (value: string) => string): string {
+  const chars = Array.from(token);
+  const yoIndices: number[] = [];
+  for (let index = 0; index < chars.length; index++) {
+    if (chars[index] === "е" || chars[index] === "ё") yoIndices.push(index);
+  }
+  if (yoIndices.length <= 3) return russianSpellings(quote(token));
+  const chunks: string[] = [];
+  let start = 0;
+  let yoOffset = 0;
+  while (start < chars.length) {
+    const end = yoIndices[yoOffset + 3] ?? chars.length;
+    const chunkStart = Math.min(start, Math.max(0, end - 3));
+    chunks.push(russianSpellings(quote(chars.slice(chunkStart, end).join(""))));
+    if (end >= chars.length) break;
+    start = end;
+    yoOffset += 3;
+  }
+  return [...new Set(chunks)].join(" AND ");
 }
 
 /**
@@ -231,8 +255,8 @@ function buildMessageSearch(
 ): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  const quoted = (tokens: ReadonlyArray<string>) =>
-    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  const quote = (token: string) => `"${token.replaceAll('"', '""')}"`;
+  const quoted = (tokens: ReadonlyArray<string>) => tokens.map(quote).join(" ");
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   // A two-character CJK word is too short for trigrams, so such a query reads the pair index
   // for its CJK words: a message holding one holds each pair of its letters. A pair is the
@@ -254,24 +278,18 @@ function buildMessageSearch(
     const count = phrase.match(/[её]/g)?.length ?? 0;
     if (count === 0) return phrase;
     if (count <= 3) return russianSpellings(phrase);
-    return long
-      .map((token) => {
-        const fourth = Array.from(token.matchAll(/[её]/g))[3];
-        return russianSpellings(quoted([token.slice(0, fourth?.index)]));
-      })
-      .join(" AND ");
+    return long.map((token) => russianTokenMatch(token, quote)).join(" AND ");
   };
-  const truncatedLong = indexed
-    ? long.filter((token) => (token.match(/[её]/g)?.length ?? 0) > 3)
-    : [];
+  const splitLong = indexed ? long.filter((token) => (token.match(/[её]/g)?.length ?? 0) > 3) : [];
   return {
     match: indexed ? indexedMatch() : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
+    ...(splitLong.length > 0 ? { unboundedCandidates: true } : {}),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
     substrings: (indexed
-      ? [...truncatedLong, ...narrowing]
+      ? [...splitLong, ...narrowing]
       : [...long.filter((token) => token.length > 2 || !cjkWords.includes(token)), ...narrowing]
     ).map((token) => ({
       token,
@@ -506,6 +524,7 @@ export const messageHitsQuery = (
   {
     match,
     cjkMatch,
+    unboundedCandidates,
     substrings,
     shortSpellings,
     hitLimit,
@@ -609,11 +628,10 @@ export const messageHitsQuery = (
             FROM ${index}
             WHERE ${index} MATCH ${indexMatch}
             ORDER BY ${index}.rowid DESC
-            -- A CJK pair is common, and the words beside it are only checked below: a limit
-            -- here would drop an older message holding all of them behind newer ones holding
-            -- only the pair. Pair hits are read until enough pass, at most every message
-            -- holding the pair.
-            ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
+            -- A CJK pair or a Russian token split into FTS5 chunks is broader than the full
+            -- query, which is checked below: a limit here would drop an older match behind
+            -- newer partial hits. Hits are read until enough pass, at most every index hit.
+            ${cjkMatch === null && !unboundedCandidates ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
           )
           SELECT
             messages.message_id AS "messageId",
