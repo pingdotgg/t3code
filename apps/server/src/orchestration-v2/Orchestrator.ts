@@ -22169,8 +22169,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // A Stop that reached the run before its limit failure landed had nothing to disarm.
           const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
+          // Armed late, it would pass for a "Resume now" once it is dispatched.
+          const abandoned =
+            Date.parse(input.limitRecovery.resetAt) <=
+              DateTime.toEpochMillis(yield* DateTime.now) && (yield* isAbandonedSubagent(thread));
           yield* dispatchWithReceiptEffect(
-            stopped
+            stopped || abandoned
               ? {
                   ...command,
                   limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },
