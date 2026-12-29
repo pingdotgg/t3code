@@ -1143,6 +1143,13 @@ describe("PullRequestSyncReactor", () => {
       linked: [],
     },
     {
+      name: "a hidden create after filtering a captured account response",
+      input:
+        'profile=$(\n  gh api user\n)\njq -r .blog <<< "$profile" && gh pr create --fill >/dev/null',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
       name: "a create alongside a gh api endpoint under user",
       input: "gh api user/repos && gh pr create --fill",
       output: "https://github.com/owner/repository/pull/124",
