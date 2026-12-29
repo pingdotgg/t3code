@@ -49,6 +49,8 @@ export class ViewedImageSnapshots extends Context.Service<
     readonly keep: (input: ViewedImageInput) => Effect.Effect<KeptViewedImage | null>;
     /** The copy's file, once a copy in progress is done. Null when there is none. */
     readonly resolve: (snapshotId: string, viewedPath: string) => Effect.Effect<string | null>;
+    /** Stops copies in progress, so none lands after its thread's or run's files are removed. */
+    readonly discard: (snapshotIds: ReadonlyArray<string>) => Effect.Effect<void>;
   }
 >()("t3/assets/ViewedImageSnapshots") {}
 
@@ -71,7 +73,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  const copies = new Map<string, Deferred.Deferred<void>>();
+  const copies = new Map<string, Fiber.Fiber<unknown, unknown>>();
 
   const attachmentPath = (relativePath: string) =>
     resolveAttachmentRelativePath({ attachmentsDir, relativePath });
@@ -89,7 +91,8 @@ const make = Effect.gen(function* () {
     const bytes = yield* read;
     if (bytes === null || bytes.byteLength === 0) return false;
     yield* fileSystem.writeFile(partPath, bytes).pipe(
-      Effect.andThen(fileSystem.rename(partPath, finalPath)),
+      // Interrupting a rename does not stop it, so `discard` must wait for one that has begun.
+      Effect.andThen(Effect.uninterruptible(fileSystem.rename(partPath, finalPath))),
       Effect.onError(() => fileSystem.remove(partPath, { force: true }).pipe(Effect.ignore)),
     );
     return true;
@@ -129,10 +132,9 @@ const make = Effect.gen(function* () {
       yield* Deferred.succeed(opened, { dimensions, snapshotId });
       return;
     }
-    const copied = yield* Deferred.make<void>();
-    copies.set(snapshotId, copied);
-    yield* Deferred.succeed(opened, { dimensions, snapshotId });
+    copies.set(snapshotId, Fiber.getCurrent()!);
     yield* Effect.gen(function* () {
+      yield* Deferred.succeed(opened, { dimensions, snapshotId });
       // The live asset route refuses these files, so neither they nor the provider's copy is kept.
       const isServerInternalPath = yield* makeIsServerInternalPath;
       if (yield* isServerInternalPath(canonicalPath)) return;
@@ -150,14 +152,7 @@ const make = Effect.gen(function* () {
         received.extension,
         Effect.sync(() => Buffer.from(received.data, "base64")),
       );
-    }).pipe(
-      Effect.ensuring(
-        Effect.suspend(() => {
-          copies.delete(snapshotId);
-          return Deferred.succeed(copied, undefined);
-        }),
-      ),
-    );
+    }).pipe(Effect.ensuring(Effect.sync(() => copies.delete(snapshotId))));
   });
 
   const keep = Effect.fn("ViewedImageSnapshots.keep")(function* (input: ViewedImageInput) {
@@ -183,8 +178,8 @@ const make = Effect.gen(function* () {
   ) {
     // Only a file attachment's id names an extension, and those can be documents.
     if (parseAttachmentFileExtension(snapshotId) !== null) return null;
-    const copied = copies.get(snapshotId);
-    if (copied) yield* Deferred.await(copied).pipe(Effect.timeoutOption("2 seconds"));
+    const copy = copies.get(snapshotId);
+    if (copy) yield* Fiber.await(copy).pipe(Effect.timeoutOption("2 seconds"));
     // Nearly every copy has its file's extension. The full lookup tries each one, blocking.
     const extension = path.extname(viewedPath).toLowerCase();
     const likely = SAFE_IMAGE_FILE_EXTENSIONS.has(extension)
@@ -195,7 +190,16 @@ const make = Effect.gen(function* () {
       : resolveAttachmentPathById({ attachmentsDir, attachmentId: snapshotId });
   });
 
-  return ViewedImageSnapshots.of({ keep, resolve });
+  const discard = Effect.fn("ViewedImageSnapshots.discard")(function* (
+    snapshotIds: ReadonlyArray<string>,
+  ) {
+    const running = snapshotIds.flatMap((snapshotId) => copies.get(snapshotId) ?? []);
+    if (running.length === 0) return;
+    // An interrupted copy cannot land any more, so one stuck closing its file is not waited for.
+    yield* Fiber.interruptAll(running).pipe(Effect.timeoutOption("2 seconds"));
+  });
+
+  return ViewedImageSnapshots.of({ keep, resolve, discard });
 });
 
 export const layer = Layer.effect(ViewedImageSnapshots, make);

@@ -1,5 +1,6 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as ViewedImageSnapshots from "../assets/ViewedImageSnapshots.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -542,6 +543,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
       Layer.provide(layerTerminalManagerTest),
     ),
   ),
+  Layer.provideMerge(ViewedImageSnapshots.layer),
   Layer.provideMerge(
     Layer.effect(
       DeviceService.DeviceService,
@@ -581,6 +583,34 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* cleanup.cleanupAttachments([attachmentId]);
         assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
       }),
+  );
+
+  it.effect("cleanupAttachments leaves no viewed image behind while its copy is being made", () =>
+    Effect.gen(function* () {
+      const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
+      const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.writeFile(`${workspaceRoot}/shot.png`, new Uint8Array(4_000_000).fill(1));
+      const kept = yield* snapshots.keep({
+        threadId: ThreadId.make("thread:viewed-image-cleanup"),
+        itemId: TurnItemId.make("item:viewed-image-cleanup"),
+        viewedPath: "shot.png",
+        output: null,
+        startedAt: null,
+        workspaceRoot,
+      });
+      const snapshotId = kept!.snapshotId!;
+      yield* cleanup.cleanupAttachments([snapshotId]);
+      // Waits for a copy in progress, as a client's request for the picture does.
+      assert.isNull(yield* snapshots.resolve(snapshotId, "shot.png"));
+      const files = yield* fileSystem.readDirectory(attachmentsDir);
+      assert.deepEqual(
+        files.filter((file) => file.startsWith(snapshotId)),
+        [],
+      );
+    }),
   );
 
   it.effect.each(["thread"] as const)(
