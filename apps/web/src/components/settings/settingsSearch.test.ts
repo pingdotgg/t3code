@@ -52,6 +52,11 @@ describe("searchSettings", () => {
     const spanish = (message: string | Msg) =>
       message === "Word wrap" ? "Ajuste de línea" : mSource(message);
     expect(searchSettings("ajuste", ITEMS, spanish).map((item) => item.id)).toEqual(["word-wrap"]);
+    const german = (message: string | Msg) =>
+      mSource(message) === "Battery saver" ? "Energiesparen" : mSource(message);
+    expect(searchSettings("Energiesparen", undefined, german).map((item) => item.id)).toEqual([
+      "background-activity",
+    ]);
     const sourceControlItems: ReadonlyArray<SettingsSearchItem> = [
       { id: "commit-style", title: "Commit style", to: "/settings/source-control" },
     ];

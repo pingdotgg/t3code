@@ -1106,6 +1106,7 @@ const SETTINGS_ROWS = [
       msg(
         "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
       ),
+      msg("Battery saver"),
     ],
   },
   {
