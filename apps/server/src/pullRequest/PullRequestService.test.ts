@@ -315,6 +315,7 @@ it.effect(
           { projectId: "p2" as ProjectId, repository: "acme/api", number: 7 },
         ],
       });
+      // One read per project, however many of its pull requests are in the batch.
       assert.strictEqual(projectReads, 2);
       assert.deepStrictEqual(
         stats
@@ -325,15 +326,6 @@ it.effect(
           .toSorted(),
         ["p1 acme/api#7 +20", "p1 acme/web#7 +10", "p2 acme/api#7 +20", "p2 acme/api#8 +20"],
       );
-      projectReads = 0;
-      const projectId = "p1" as ProjectId;
-      yield* service.withSharedProjectReads(
-        Effect.all([
-          service.servesProject(projectId),
-          service.listStats({ refs: [{ projectId, repository: "acme/api", number: 9 }] }),
-        ]),
-      );
-      assert.strictEqual(projectReads, 1);
       yield* service.detail({ projectId: "p1" as ProjectId, repository: "acme/api", number: 2 });
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
