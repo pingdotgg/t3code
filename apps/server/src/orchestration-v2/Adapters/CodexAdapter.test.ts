@@ -3579,6 +3579,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                 ? Effect.succeed({
                     config: {
                       model_auto_compact_token_limit: 200_000,
+                      mcp_servers: { docs: { command: "docs-mcp" } },
                       features: { mcp_connection_sharing: true },
                       plugins: { "unified-computer-use@openai-bundled": { enabled: true } },
                     },
