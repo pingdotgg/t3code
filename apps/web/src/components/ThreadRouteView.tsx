@@ -95,7 +95,6 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
-  // Only inert waits a frame; the contexts below still flip with the modal.
   const inert = useDeferredBackgroundInert(background);
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
