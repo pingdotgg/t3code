@@ -809,7 +809,19 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           );
         }
         yield* projections.apply(message(strokes, "mixed-names", "user", "Ask Søren about Lodz"));
-        assert.deepEqual(yield* threadIds("Søren Łódź"), [strokes]);
+        for (const query of ["Søren Łódź", '"about Łódź"', '"Søren about Łódź"']) {
+          assert.deepEqual(yield* threadIds(query), [strokes], query);
+        }
+        // Newer plain hits the matcher rejects must not crowd out the typed spelling.
+        yield* projections.apply(message(strokes, "typed-spelling", "user", "Før release"));
+        yield* Effect.forEach(
+          Array.from({ length: 2000 }, (_, index) =>
+            message(threadId, `crowd-${index}`, "user", "before release"),
+          ),
+          projections.apply,
+          { discard: true },
+        );
+        assert.deepEqual(yield* threadIds("før"), [strokes]);
         // Voicing marks make another word: "ガラス" is glass, "カラス" a crow.
         yield* projections.apply(message(strokes, "crow", "user", "カラスの写真"));
         assert.deepEqual(yield* threadIds("ガラス"), []);

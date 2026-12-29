@@ -181,8 +181,8 @@ const accentedForms = Map.groupBy(
   (char) => foldSearchQuery(char),
 );
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
-const plainLatin = (token: string) =>
-  Array.from(token, (char) => (ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char)).join("");
+// The Latin letters the trigram index keeps and the message matcher reads as plain ones.
+const INDEX_KEPT_LETTERS = /[łøđðħıǿǡ]/g;
 const isLatinSubstringToken = (token: string) =>
   Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
 // For ASCII tokens, only text that may hold an accented letter (by UTF-8
@@ -208,6 +208,40 @@ function accentInsensitiveGlob(token: string): string {
   return `*${pattern.join("")}*`;
 }
 
+const quoted = (tokens: ReadonlyArray<string>) =>
+  tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+
+/**
+ * The FTS5 query for messages that spell a word plainly where the query has a letter the
+ * index keeps ("Soren" for "Søren"), without those `match` finds; null when no word has one.
+ */
+function plainSpellingMatch(
+  match: string,
+  tokens: ReadonlyArray<string>,
+  near: number | null,
+): string | null {
+  const spellings = tokens.map((token) => [
+    ...new Set([token, token.replace(INDEX_KEPT_LETTERS, foldSearchQuery)]),
+  ]);
+  if (spellings.every((forms) => forms.length === 1)) return null;
+  const anyOf = (queries: ReadonlyArray<string>) => `(${queries.join(" OR ")})`;
+  const groups =
+    near === null
+      ? spellings.map((forms) => anyOf(forms.map((form) => quoted([form]))))
+      : // NEAR takes no alternatives. Neighbouring pairs keep the words close without
+        // listing every combination of a long phrase's spellings.
+        spellings
+          .slice(1)
+          .map((forms, index) =>
+            anyOf(
+              spellings[index]!.flatMap((previous) =>
+                forms.map((form) => `NEAR(${quoted([previous, form])}, ${near})`),
+              ),
+            ),
+          );
+  return `(${groups.join(" AND ")}) NOT (${match})`;
+}
+
 /**
  * The SQL inputs for a message search, or null when the query has no token
  * long enough to search. Tokens of three or more characters go to the
@@ -218,11 +252,13 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+):
+  | (Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> & {
+      readonly plainMatch: string | null;
+    })
+  | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  const quoted = (tokens: ReadonlyArray<string>) =>
-    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   // A two-character CJK word is too short for trigrams, so such a query reads the pair index
   // for its CJK words: a message holding one holds each pair of its letters. A pair is the
@@ -232,28 +268,17 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   const narrowing = short.filter(isLatinSubstringToken);
+  const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
-  // The index keeps strokes such as ø, which the matcher reads as o. Only Latin letters fold:
-  // the matcher also reads "ガ" as "カ", which would find other Japanese words.
-  const match = !indexed
-    ? null
-    : near === null
-      ? long
-          .map((token) => {
-            const forms = new Set([token, plainLatin(token)]);
-            return `(${Array.from(forms, (form) => quoted([form])).join(" OR ")})`;
-          })
-          .join(" AND ")
-      : [...new Set([quoted(long), quoted(long.map(plainLatin))])]
-          .map((phrases) => `NEAR(${phrases}, ${near})`)
-          .join(" OR ");
+  const match = !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`;
   return {
     match,
+    plainMatch: match === null ? null : plainSpellingMatch(match, long, near),
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -266,7 +291,9 @@ function buildMessageSearch(
       // The only ASCII spelling admitted by each Latin GLOB class, ignoring case.
       asciiToken:
         NON_ASCII.test(token) && !token.includes("\0") && isLatinSubstringToken(token)
-          ? plainLatin(token)
+          ? Array.from(token, (char) =>
+              ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char,
+            ).join("")
           : undefined,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
@@ -1021,11 +1048,16 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const { plainMatch, ...typed } = messageSearch;
+        const request = {
+          ...typed,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const typedRows = yield* searchRows(request);
+        if (plainMatch === null) return typedRows;
+        // Read apart, so plain hits ("for" inside "before") cannot use up the limit of "før".
+        return [...typedRows, ...(yield* searchRows({ ...request, match: plainMatch }))];
       }),
     );
     const best = new Map<ThreadId, Hit>();
