@@ -1,11 +1,9 @@
-import {
-  applyTerminalAttachStreamEvent,
-  createTerminalOutputWriter,
-  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EMPTY_TERMINAL_BUFFER_STATE,
-  terminalOutputText,
-} from "@t3tools/client-runtime/state/terminal";
+import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts/terminal";
 import { expect, it, vi } from "vite-plus/test";
+
+import { terminalOutputText } from "./terminalOutput.ts";
+import { createTerminalOutputWriter } from "./terminalOutputWriter.ts";
+import { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_BUFFER_STATE } from "./terminalSession.ts";
 
 function append(
   state: typeof EMPTY_TERMINAL_BUFFER_STATE,
@@ -41,4 +39,24 @@ it("appends across rollover without replay and seeds fresh writers with only bou
   const remountedWrite = vi.fn(async () => {});
   await createTerminalOutputWriter(remountedWrite).write(state.output);
   expect(remountedWrite.mock.calls).toEqual([[retained, true]]);
+});
+
+it("restores evicted input modes for a remounted view and a rebuilt native terminal", async () => {
+  const setModes = "\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[?2004h";
+  const writer = createTerminalOutputWriter(async () => {});
+  let state = append(EMPTY_TERMINAL_BUFFER_STATE, setModes);
+  for (let index = 0; index < 33; index += 1) {
+    state = append(state, `${index}\r\n`.padEnd(16 * 1024, "x"));
+    await writer.write(state.output);
+  }
+  expect(terminalOutputText(state.output)).not.toContain("\u001b");
+
+  const remountedWrite = vi.fn(async (_data: string, _reset: boolean) => {});
+  await createTerminalOutputWriter(remountedWrite).write(state.output);
+  const [data, reset] = remountedWrite.mock.calls[0]!;
+  expect(reset).toBe(true);
+  expect(data.startsWith("\u001b[?1049;1002;1006;2004h")).toBe(true);
+  // Native buffers keep this many bytes, so a longer reset would lose its leading modes again.
+  expect(data.length).toBeLessThanOrEqual(DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
+  expect(writer.replay()).toBe(data);
 });

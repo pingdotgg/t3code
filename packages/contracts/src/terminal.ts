@@ -230,6 +230,15 @@ function nextTerminalSequenceState(
   return mode;
 }
 
+/** The final byte of the CSI at `escape` when only digits and separators precede it, or -1. */
+function plainCsiEnd(text: string, escape: number): number {
+  if (text.charCodeAt(escape + 1) !== 0x5b) return -1;
+  let index = escape + 2;
+  let unit = text.charCodeAt(index);
+  while (unit >= 0x30 && unit <= 0x3b) unit = text.charCodeAt(++index);
+  return unit >= 0x40 && unit <= 0x7e ? index : -1;
+}
+
 /** Carry only the state needed before the next character, never discarded terminal text. */
 export function terminalReplayStateAfter(
   initial: TerminalReplayState,
@@ -243,6 +252,12 @@ export function terminalReplayStateAfter(
     if (sequenceState === TERMINAL_SEQUENCE_GROUND) {
       index = text.indexOf("\u001b", index);
       if (index < 0) break;
+      // Colors and cursor moves dominate live output and cannot change a mode.
+      const plainEnd = plainCsiEnd(text, index);
+      if (plainEnd >= 0) {
+        index = plainEnd;
+        continue;
+      }
     }
     const unit = text.charCodeAt(index);
     const previous = sequenceState;
