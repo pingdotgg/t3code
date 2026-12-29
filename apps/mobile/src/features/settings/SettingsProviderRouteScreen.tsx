@@ -23,46 +23,55 @@ import {
   providerDraftProblems,
   type ProviderTextId,
   savedProviderText,
-  withoutProviderDraftText,
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+} from "@t3tools/client-runtime/provider-update";
+import { providerPageStatus } from "@t3tools/client-runtime/provider-page-text";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { providerSecretSettings } from "@t3tools/client-runtime/provider-secret-forms";
-import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
-import { Keyboard, Pressable, type ScrollViewInstance, View } from "react-native";
+import { Keyboard, type ScrollViewInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import type { AppBarConfirm } from "../../components/ui/AppBar.types";
+import { ColorRow } from "../../components/ui/ColorRow";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
+import { useReasonAlert } from "./components/ProblemRow";
+import { ProviderStatusDot } from "./components/ProviderStatusDot";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   ProviderConfigSections,
   ProviderEnvironmentSection,
-  ProviderSetupSections,
+  providerSignInKeyRow,
 } from "./ProviderFields";
+import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { leaveSettingsPage } from "./settings-navigation";
+import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
+import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
+import { ProviderUsageAccess } from "./ProviderUsageAccess";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -87,14 +96,19 @@ export function SettingsProviderRouteScreen({
       navigation.dispatch(data.action);
       return;
     }
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      {
-        text: gt`Discard changes`,
-        style: "destructive",
-        onPress: () => navigation.dispatch(data.action),
-      },
-    ]);
+    Dialog.alert(
+      gt`Discard changes?`,
+      gt`Your unsaved changes will be lost.`,
+      [
+        { text: gt`Keep editing`, style: "cancel" },
+        {
+          text: gt`Discard changes`,
+          style: "destructive",
+          onPress: () => navigation.dispatch(data.action),
+        },
+      ],
+      { cancelable: true },
+    );
   });
   if (!environment) {
     return (
@@ -231,6 +245,7 @@ function ProviderDetail(props: {
     | { readonly kind: "variable"; readonly name: string | null }
     | null
   >(null);
+  const showReason = useReasonAlert();
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<ProviderTextId, number>());
   const barOverlap = useBarOverlap();
@@ -238,7 +253,7 @@ function ProviderDetail(props: {
     return (
       <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
         <Text className="px-2 text-foreground-muted">
-          {gt`This provider instance is no longer available on this device.`}
+          {gt`This provider is no longer available on this device.`}
         </Text>
       </ProviderPage>
     );
@@ -259,15 +274,8 @@ function ProviderDetail(props: {
   const changed = hasProviderDraft(draft);
   const changeText = (id: ProviderTextId, text: string) =>
     setDraft((current) => withProviderDraftText(current, instance, id, text));
-  const pickColor = async (color: string) => {
-    const typed = draft.texts.accentColor;
-    if (!(await saveNow(withProviderAccentColor(instance, color)))) return;
-    setDraft((current) =>
-      typed !== undefined && current.texts.accentColor === typed
-        ? withoutProviderDraftText(current, "accentColor")
-        : current,
-    );
-  };
+  const pickColor = (color: string | undefined) =>
+    saveNow(withProviderAccentColor(instance, color ?? ""));
   const saveDraft = async () => {
     Keyboard.dismiss();
     if (disabled) return;
@@ -320,7 +328,18 @@ function ProviderDetail(props: {
   const { enablementNote, enableDenial, enablement } = description;
   // Off in some checkouts only: the switch can still turn off the rest.
   const denied = !enablement.enabled && !enablement.mixed && enableDenial !== undefined;
+  const status = providerPageStatus(provider, enablement, instance.config, m);
+  const signInKey = providerSignInKeyRow({
+    description,
+    disabled,
+    onOpenSecret: ({ id }) => setSheet({ kind: "secret", id }),
+  });
+  const restartNotice =
+    provider && enablement.enabled && !isProviderUpdateActive(provider)
+      ? getProviderRestartNotice(provider)
+      : null;
   const footer = [
+    restartNotice,
     readOnly
       ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
       : undefined,
@@ -351,13 +370,22 @@ function ProviderDetail(props: {
         }
       >
         <SettingsSection title={environment.label} separated footer={footer || undefined}>
-          <ListRowLayout
-            label={gt`Status`}
-            description={[description.summary.headline, description.summary.detail]
-              .filter(Boolean)
-              .join(" · ")}
-            detail={description.versionLabel ?? undefined}
-          />
+          {status.full === null ? (
+            <ListRowLayout
+              mark={<ProviderStatusDot tone={status.dot} />}
+              label={status.text}
+              detail={description.versionLabel ?? undefined}
+            />
+          ) : (
+            <ListRow
+              mark={<ProviderStatusDot tone={status.dot} />}
+              label={status.text}
+              detail={description.versionLabel ?? undefined}
+              problem={status.line ?? undefined}
+              oneLine
+              onPress={() => showReason(status.text, status.full!)}
+            />
+          )}
           <SettingsSwitchRow
             label={gt({ context: "setting state" })`Enabled`}
             value={enablement.enabled}
@@ -382,75 +410,71 @@ function ProviderDetail(props: {
             />
           ) : null}
         </SettingsSection>
-        <View onLayout={({ nativeEvent }) => placeSection("accentColor", nativeEvent.layout.y)}>
-          <SettingsSection
-            title={gt`Appearance`}
-            separated
-            problem={
-              problems.has("accentColor")
-                ? gt`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`
-                : undefined
-            }
-          >
-            <ListInputRow
-              label={gt`Name`}
-              accessibilityLabel={gt`Display name`}
-              placeholder={description.definition?.label ?? gt`Instance label`}
-              value={draft.texts.displayName ?? savedProviderText(instance, "displayName")}
-              keyboard="verbatim"
-              disabled={textLocked}
-              onChangeText={(text) => changeText("displayName", text)}
-            />
-            <AccentSwatches
-              value={color}
-              disabled={disabled}
-              onPick={(picked) => void pickColor(picked)}
-            />
-            <ListInputRow
-              label={gt`Hex color`}
-              accessibilityLabel={gt`Custom hex accent color`}
-              placeholder="#2563eb"
-              value={draft.texts.accentColor ?? color ?? ""}
-              keyboard="verbatim"
-              disabled={textLocked}
-              onChangeText={(text) => changeText("accentColor", text)}
-            />
-            {color === undefined ? null : (
-              <ListActionRow
-                icon="xmark"
-                label={gt`Clear color`}
-                disabled={disabled}
-                onPress={() => void pickColor("")}
-              />
-            )}
-          </SettingsSection>
-        </View>
-        {!locked && provider && canManageProviderAccount(provider) ? (
-          <ProviderAccount environment={environment} provider={provider} />
+        {provider ? (
+          <ProviderVersionSection
+            environment={environment}
+            provider={provider}
+            enabled={enablement.enabled || enablement.mixed}
+            locked={locked}
+          />
         ) : null}
-        <ProviderSetupSections
-          description={description}
-          locked={locked}
+        {!locked && provider && canManageProviderAccount(provider) ? (
+          <ProviderAccount environment={environment} provider={provider} signInKey={signInKey} />
+        ) : signInKey === null ? null : (
+          <SettingsSection title={gt`Account`} footer={signInKey.footer}>
+            {signInKey.row}
+          </SettingsSection>
+        )}
+        <ProviderUsageAccess
+          instance={instance}
           disabled={disabled}
-          onOpenSecret={({ id }) => setSheet({ kind: "secret", id })}
+          onApply={(next) => void saveNow(next)}
         />
+        {provider?.nativeSessions?.canList === true ? (
+          <SettingsSection>
+            <SettingsRow
+              icon="bubble.left.and.bubble.right"
+              label={gt`Native sessions`}
+              onPress={() =>
+                pushSettingsPage(navigation, "SettingsProviderSessions", {
+                  environmentId: environment.environmentId,
+                  instanceId,
+                  ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+                })
+              }
+            />
+          </SettingsSection>
+        ) : null}
+        {managedCodex ? null : (
+          <ProviderProgramSection
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
+          />
+        )}
         {managedCodex ? (
-          <SettingsSection
-            title={gt`Runtime`}
-            footer={gt`T3 Code manages this Codex runtime. Use the existing CLI to set its path and home folder yourself.`}
+          <ProviderProgramSection
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
+            footer={gt`Use the existing CLI to set its path and home folder yourself.`}
           >
             <ListActionRow
               label={gt`Use existing CLI`}
               disabled={disabled}
               onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
             />
-          </SettingsSection>
+          </ProviderProgramSection>
         ) : description.definition === undefined ? (
           <SettingsSection
             title={gt`Runtime`}
             footer={
               (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
-              gt`This instance uses ${{ driver: String(row.driver) }}, which is not available in this build. Its configuration is preserved.`
+              gt`This provider uses ${{ driver: String(row.driver) }}, which this version of T3 Code doesn't include. Its settings are kept.`
             }
           >
             <ListRowLayout label={gt`Driver`} detail={String(row.driver)} />
@@ -471,17 +495,41 @@ function ProviderDetail(props: {
             onApply={(next) => void saveNow(next)}
           />
         )}
+        <ProviderModelsRow
+          environment={environment}
+          description={description}
+          providers={providers}
+        />
         <ProviderEnvironmentSection
           description={description}
           disabled={disabled}
           onOpenVariable={(variable) => setSheet({ kind: "variable", name: variable })}
         />
+        <SettingsSection title={gt`Appearance`} separated>
+          <ListInputRow
+            label={gt`Name`}
+            accessibilityLabel={gt`Display name`}
+            placeholder={description.definition?.label ?? gt`Instance label`}
+            value={draft.texts.displayName ?? savedProviderText(instance, "displayName")}
+            keyboard="verbatim"
+            disabled={textLocked}
+            onChangeText={(text) => changeText("displayName", text)}
+          />
+          <ColorRow
+            label={gt`Accent color`}
+            value={color}
+            canClear
+            disabled={disabled}
+            saves
+            onPick={pickColor}
+          />
+        </SettingsSection>
         {row.isDefault && row.explicitInstance === undefined ? null : (
           <SettingsSection footer={description.removalDenial}>
             <ListActionRow
               icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
               tone="danger"
-              label={row.isDefault ? gt`Reset to defaults` : gt`Delete provider`}
+              label={row.isDefault ? gt`Reset to defaults` : gt`Remove provider`}
               disabled={disabled || description.removalDenial !== undefined}
               onPress={confirmRemoval}
             />
@@ -506,58 +554,5 @@ function ProviderDetail(props: {
         />
       ) : null}
     </>
-  );
-}
-
-const SWATCHES_PER_ROW = 6;
-const SWATCH_ROWS = Array.from(
-  { length: Math.ceil(ProjectIconColor.literals.length / SWATCHES_PER_ROW) },
-  (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
-);
-
-export function AccentSwatches(props: {
-  readonly value: string | undefined;
-  readonly disabled: boolean;
-  readonly onPick: (color: string) => void;
-}) {
-  const m = useMessages();
-  const selected = props.value?.toLowerCase();
-  return (
-    <View className="gap-1 px-4 py-3">
-      <Text textRole="body" className="text-foreground">
-        <T>Accent color</T>
-      </Text>
-      <View className="-mx-1.5 max-w-[336px]">
-        {SWATCH_ROWS.map((names) => (
-          <View key={names[0]} className="flex-row justify-between">
-            {names.map((name) => {
-              const color = PROJECT_ICON_COLORS[name];
-              return (
-                <Pressable
-                  key={name}
-                  accessibilityRole="button"
-                  accessibilityLabel={m(groupIconColorLabels[name])}
-                  accessibilityState={{ selected: selected === color, disabled: props.disabled }}
-                  disabled={props.disabled}
-                  className={
-                    props.disabled
-                      ? "size-[44px] shrink items-center justify-center opacity-45"
-                      : "size-[44px] shrink items-center justify-center"
-                  }
-                  onPress={() => props.onPick(color)}
-                >
-                  <View
-                    className="size-8 items-center justify-center rounded-full"
-                    style={{ borderColor: color, borderWidth: selected === color ? 2 : 0 }}
-                  >
-                    <View className="size-6 rounded-full" style={{ backgroundColor: color }} />
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        ))}
-      </View>
-    </View>
   );
 }
