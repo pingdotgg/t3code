@@ -282,10 +282,14 @@ export function isInsideMarkdownCode(markdown: string, cursor: number): boolean 
 
 const ANY_ID = { has: () => true };
 
-/** A link in a closed code block is an example, unless `boundIds` has its record. */
+/**
+ * A link in a closed code block is an example, unless `boundIds` has its record. `namedIds`
+ * receives what `collectComposerContextIds` returns, for callers that need both from one scan.
+ */
 export function collectComposerContextReferences(
   text: string,
   boundIds?: { has(contextId: ComposerContextId): boolean },
+  namedIds?: Set<ComposerContextId>,
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
@@ -298,6 +302,7 @@ export function collectComposerContextReferences(
     const end = start + match[0].length;
     const parsed = parseComposerContextHref(match[3]!);
     if (!parsed) continue;
+    namedIds?.add(parsed.contextId);
     // A closed fence must open before the link ends and close after it starts.
     // Links are ordered, so a missing closer rules out every later link too.
     if (

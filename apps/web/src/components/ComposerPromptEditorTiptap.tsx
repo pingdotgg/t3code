@@ -203,7 +203,8 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
-  pasteAtCodeBlockEnd: (text: string) => boolean;
+  /** `readText` runs only when the prompt ends in a code block. */
+  pasteAtCodeBlockEnd: (readText: () => string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
@@ -1000,6 +1001,15 @@ function pastesIntoCode(view: EditorView): boolean {
   return isInCode(view) || isSelectionInInlineCode(view);
 }
 
+function readClipboardAtSelection(view: EditorView, data: DataTransfer, plainTextOnly: boolean) {
+  const intoCodeBlock = isInCodeBlock(view);
+  return readPastedComposerClipboard(
+    data,
+    plainTextOnly || (!intoCodeBlock && pastesIntoCode(view)),
+    intoCodeBlock,
+  );
+}
+
 /**
  * Which characters are code in the shown source that touches `start` to `end`. Shown source keeps
  * its delimiters as text, so it has to be parsed.
@@ -1626,12 +1636,10 @@ function ComposerPromptEditorTiptapInner(
     const onNewLine = newLineAt !== undefined;
     // Paste verbatim inside code; markdown parsing would split code spans or blocks and create chips.
     if (!onNewLine && isInCodeBlock(view)) {
+      const text = importPastedComposerText(paste, readCallbacks().importContextFragment);
       const { from, to } = view.state.selection;
       view.dispatch(
-        markAsClipboardEdit(
-          view.state.tr.insertText(pastedText, from, to),
-          "paste",
-        ).scrollIntoView(),
+        markAsClipboardEdit(view.state.tr.insertText(text, from, to), "paste").scrollIntoView(),
       );
       return true;
     }
@@ -2163,9 +2171,7 @@ function ComposerPromptEditorTiptapInner(
           if (!clipboardData) return false;
           const captured = capturedPastes.current.get(event);
           capturedPastes.current.delete(event);
-          const paste =
-            captured ??
-            readPastedComposerClipboard(clipboardData, literalText || pastesIntoCode(view));
+          const paste = captured ?? readClipboardAtSelection(view, clipboardData, literalText);
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
           if (!insertClipboardText(view, paste)) return false;
@@ -2199,10 +2205,7 @@ function ComposerPromptEditorTiptapInner(
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
           // Handling the drop skips ProseMirror's own focus call.
           view.focus();
-          return insertClipboardText(
-            view,
-            readPastedComposerClipboard(data, literalText || isInCode(view)),
-          );
+          return insertClipboardText(view, readClipboardAtSelection(view, data, literalText));
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
@@ -2229,10 +2232,10 @@ function ComposerPromptEditorTiptapInner(
 
   const onClipboardPasteCapture = (event: React.ClipboardEvent<HTMLElement>) => {
     onPaste(event, (plainTextOnly) => {
-      const paste = readPastedComposerClipboard(
-        event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && pastesIntoCode(editor.view)),
-      );
+      const plain = plainTextOnly || literalText;
+      const paste = editor
+        ? readClipboardAtSelection(editor.view, event.clipboardData, plain)
+        : readPastedComposerClipboard(event.clipboardData, plain);
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
     });
@@ -2656,11 +2659,12 @@ function ComposerPromptEditorTiptapInner(
               ),
         );
       },
-      pasteAtCodeBlockEnd: (text) => {
+      pasteAtCodeBlockEnd: (readText) => {
         if (!editor?.isEditable) return false;
         const { view } = editor;
         const end = Selection.atEnd(view.state.doc);
         if (!end.$from.parent.type.spec.code) return false;
+        const text = readText();
         if (!text) return false;
         view.focus();
         view.dispatch(

@@ -942,14 +942,15 @@ function UserTimelineRow({
       )) {
         copiedMarkdown.push(element.getAttribute("data-markdown-copy") ?? "");
       }
-      // A code block shows a link as text. A selection inside a diagram clones without its wrapper.
-      const diagram = '[data-language="mermaid" i], [data-markdown-mermaid]';
+      // A code block shows a link as text. A selection inside one clones without its wrapper.
+      const codeBlock = '[data-language]:not([data-language="mermaid" i])';
       const ancestor = range.commonAncestorContainer;
       const scope =
         ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
-      if (scope?.closest(diagram)) continue;
-      for (const element of container.querySelectorAll(diagram)) element.remove();
-      copiedMarkdown.push(container.textContent);
+      const blocks = scope?.closest(codeBlock)
+        ? [container]
+        : container.querySelectorAll(codeBlock);
+      for (const block of blocks) copiedMarkdown.push(block.textContent);
     }
     const fragment = selectedMessageContextFragment({
       markdown: copiedMarkdown.join("\n"),

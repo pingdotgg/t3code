@@ -30,19 +30,24 @@ export function readPastedPlainText(clipboardData: Pick<DataTransfer, "getData">
 export function readPastedComposerClipboard(
   clipboardData: Pick<DataTransfer, "getData">,
   plainTextOnly = false,
+  /** Keeps the text as copied, for a code block, but still brings the records it names. */
+  intoCodeBlock = false,
 ) {
   const plain = readPastedPlainText(clipboardData);
-  if (plainTextOnly || !plain) return { text: plain, context: null, hasCopiedContext: false };
+  if (plainTextOnly || !plain)
+    return { text: plain, context: null, hasCopiedContext: false, intoCodeBlock };
   const html = clipboardData.getData("text/html");
-  const text = restorePastedMarkdownLinks(plain, html);
+  const text = intoCodeBlock ? plain : restorePastedMarkdownLinks(plain, html);
   const copied =
     decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
     decodeComposerContextClipboardHtml(html);
-  const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
+  const threads = intoCodeBlock
+    ? { text, records: [] }
+    : threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-  if (source === null) return { text, context: null, hasCopiedContext: false };
+  if (source === null) return { text, context: null, hasCopiedContext: false, intoCodeBlock };
   const pastedIds = collectComposerContextIds(threads.text);
   const records = new Map<string, ComposerContextRecord>();
   for (const record of [...(copied?.records ?? []), ...threads.records]) {
@@ -63,13 +68,13 @@ export function readPastedComposerClipboard(
   };
   const hasCopiedContext =
     copied?.records.some((record) => pastedIds.has(record.contextId)) ?? false;
-  return { text, context, hasCopiedContext };
+  return { text, context, hasCopiedContext, intoCodeBlock };
 }
 
 export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;
 
 export function importPastedComposerText(
-  { text: pastedText, context: fragment }: PastedComposerClipboard,
+  { text: pastedText, context: fragment, intoCodeBlock }: PastedComposerClipboard,
   importContextFragment?: (
     fragment: ComposerContextClipboardFragment,
   ) => ReadonlyMap<string, string>,
@@ -91,6 +96,7 @@ export function importPastedComposerText(
         })
       : occurrence.source;
   });
+  if (intoCodeBlock) return text;
   // A thread the import refused, on a machine this agent cannot read, stays the link it was.
   return threadLinkContextReferences(text, fragment?.records ?? [], threadTitle, (record) =>
     nextId(record.contextId),

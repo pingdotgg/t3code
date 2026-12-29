@@ -1,3 +1,4 @@
+import type { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   joinBackward,
   joinForward,
@@ -54,7 +55,6 @@ import {
   type RichTextMark,
 } from "./richText.ts";
 import {
-  collectComposerContextIds,
   collectComposerContextReferences,
   type ComposerContextReferenceOccurrence,
 } from "@t3tools/shared/composerContextReferences";
@@ -2074,11 +2074,9 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
     pmBlockStart += block.nodeSize;
   });
 
-  const contextReferences = collectComposerContextReferences(acc.value);
-  // A link in a code block draws no chip but stays attached. Only a fence needs the second scan.
-  const contextIds = /```|~~~/.test(acc.value)
-    ? collectComposerContextIds(acc.value)
-    : new Set(contextReferences.map((reference) => reference.contextId));
+  // A link in a code block draws no chip but stays attached, so only the ids have it.
+  const contextIds = new Set<ComposerContextId>();
+  const contextReferences = collectComposerContextReferences(acc.value, undefined, contextIds);
   return {
     value: acc.value,
     runs: acc.runs,

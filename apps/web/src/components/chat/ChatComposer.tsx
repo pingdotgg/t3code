@@ -914,17 +914,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
   const prompt = composerDraft.prompt;
+  // Only a recording's tile gives way to its chip.
+  const isQueuedRecording = (attachment: ContractChatAttachment) =>
+    isQueuedFileAttachment(attachment) && voiceMessageDuration(attachment) !== null;
+  const needsChipIds =
+    (questionAttachmentTarget === null && composerDraft.files.length > 0) ||
+    activeEditingQueuedAttachments?.some(({ attachment }) => isQueuedRecording(attachment));
   // Without record ids: a code block draws no chip, so its attachment keeps the card.
   const chipIds = new Set<string>(
-    activeEditingQueuedAttachments || composerDraft.files.length > 0
+    needsChipIds
       ? collectComposerContextReferences(prompt).map((reference) => reference.contextId)
       : [],
   );
   const queuedTiles = activeEditingQueuedAttachments?.filter(
     ({ attachment, contextIds }) =>
-      !contextIds?.some((contextId) => chipIds.has(contextId)) ||
-      !isQueuedFileAttachment(attachment) ||
-      voiceMessageDuration(attachment) === null,
+      !isQueuedRecording(attachment) || !contextIds?.some((contextId) => chipIds.has(contextId)),
   );
   const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
     ? removedEditingQueuedAttachments
@@ -4167,7 +4171,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (selection && (remaining || selection.start !== selection.end)) {
       applyPromptReplacement(selection.start, selection.end, remaining);
     } else if (remaining) {
-      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(remaining))
+      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(() => remaining))
         insertComposerTextAtEnd(remaining);
     } else {
       focusComposer();
@@ -4734,8 +4738,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
-          return true;
+        const readForCodeBlock = () =>
+          importPastedComposerText(
+            readPastedComposerClipboard(
+              clipboardData,
+              bypassAutoAttachment || isLiteralPendingAnswer,
+              true,
+            ),
+            importContextFragment,
+          );
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readForCodeBlock)) return true;
         const promptLength = promptRef.current.length;
         if (
           !paste.hasCopiedContext &&

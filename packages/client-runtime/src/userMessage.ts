@@ -55,11 +55,10 @@ export function withoutVoiceReferences(
       : [],
   );
   if (!ids?.length) return text;
-  const idSet = new Set(ids);
   let result = "";
   let cursor = 0;
-  for (const ref of collectComposerContextReferences(text, idSet)) {
-    if (!idSet.has(ref.contextId)) continue;
+  for (const ref of collectComposerContextReferences(text, { has: (id) => ids.includes(id) })) {
+    if (!ids.includes(ref.contextId)) continue;
     result += text.slice(cursor, ref.start);
     cursor = ref.end;
     if (text[cursor] === " " && (!result || result.endsWith(" "))) cursor++;
@@ -93,8 +92,9 @@ export function splitUserMessageFileQuotes(
   }
   let text = "";
   let cursor = 0;
-  const recordIds = new Set(records.map((record) => record.contextId));
-  for (const ref of collectComposerContextReferences(source, recordIds)) {
+  for (const ref of collectComposerContextReferences(source, {
+    has: (id) => records.some((record) => record.contextId === id),
+  })) {
     if (ref.kind !== "review-comment") continue;
     const record = records.find((item) => item.contextId === ref.contextId);
     if (

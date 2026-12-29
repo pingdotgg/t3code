@@ -326,9 +326,10 @@ function withoutAttachmentChips(
 
 /** The queued message's attachments that `text` links to, also from inside a code block. */
 function linkedAttachmentIds(edit: QueuedRunEdit, text: string): ReadonlySet<string> {
+  if (!edit.context?.records.length) return new Set();
   const linked = collectComposerContextIds(text);
   return new Set(
-    edit.context?.records.flatMap((record) =>
+    edit.context.records.flatMap((record) =>
       "attachmentId" in record && linked.has(record.contextId) ? [record.attachmentId] : [],
     ),
   );
