@@ -17,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -373,12 +374,17 @@ export const make = Effect.gen(function* BrowserImportMake() {
     return yield* Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const handle = yield* spawner.spawn(
-        ChildProcess.make(launch.command, launch.args, {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-          ...(launch.longRunning ? { detached: true } : {}),
-        }),
+        // A failed spawn copies its arguments into the error, and a pairing link holds a token.
+        ChildProcess.make(
+          launch.command,
+          launch.args.map((arg) => Redacted.make(arg)),
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            ...(launch.longRunning ? { detached: true } : {}),
+          },
+        ),
       );
       // The browser outlives this app; a launcher reports whether it found the browser.
       if (launch.longRunning) {
@@ -392,7 +398,7 @@ export const make = Effect.gen(function* BrowserImportMake() {
       Effect.tapError((cause) =>
         Effect.logWarning("Could not open a page in a browser", {
           sourceId: input.sourceId,
-          cause,
+          reason: cause._tag === "PlatformError" ? cause.reason._tag : cause._tag,
         }),
       ),
       Effect.orElseSucceed(() => false),
