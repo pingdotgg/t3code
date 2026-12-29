@@ -10,6 +10,7 @@ import { expect as expectElement, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../i18n/I18n.ts";
+import { fileTypeIconStyle } from "../ui/fileTypeIcon.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 
 import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
@@ -122,6 +123,23 @@ it.live("a code block's header shows the Windows path its fence names, as apps/w
         .toEqual(["C:\\repo\\.env", "C:\\repo\\src\\App.tsx"]),
     );
   }),
+);
+
+it.live(
+  "a code block's header names a file with a line position, with its file icon, as apps/web (#67652)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount("```ts src/app.ts:12-20\nconst a = 1;\n```");
+      const header = () => container.querySelector(".t3-chat-codeblock-language");
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() => header()?.textContent, { timeout: 20_000 })
+          .toBe("src/app.ts:12-20"),
+      );
+      expect(header()?.querySelector("[aria-hidden]")?.getAttribute("style")).toBe(
+        fileTypeIconStyle("src/app.ts"),
+      );
+    }),
 );
 
 it.live("a bare file URL in chat links to the file its escapes name, as apps/web (#65121)", () =>

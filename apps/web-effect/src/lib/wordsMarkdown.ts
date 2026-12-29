@@ -69,6 +69,7 @@ import { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts/orchestrati
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   absoluteFilePathMatches,
+  INLINE_CODE_POSITION_PATTERN,
   literalFileLinkLabel,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -1139,7 +1140,9 @@ function codeBlockFrame(
     icon.setAttribute("aria-hidden", "true");
     icon.setAttribute(
       "style",
-      fileTypeIconStyle(title) ?? fileTypeIconStyle("file.t3-no-such-language") ?? "",
+      fileTypeIconStyle(title.replace(INLINE_CODE_POSITION_PATTERN, "")) ??
+        fileTypeIconStyle("file.t3-no-such-language") ??
+        "",
     );
     const titleName = document.createElement("span");
     titleName.className = "truncate";
@@ -2038,7 +2041,8 @@ function makeInert(root: DocumentFragment) {
   }
   for (const code of root.querySelectorAll("code")) {
     if (code.parentElement?.tagName !== "PRE") code.replaceWith(code.textContent ?? "");
-    else if (code.classList.contains("language-mermaid")) code.className = "language-text";
+    else if ([...code.classList].some((name) => name.toLowerCase() === "language-mermaid"))
+      code.className = "language-text";
   }
 }
 

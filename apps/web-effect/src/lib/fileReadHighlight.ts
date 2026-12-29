@@ -50,6 +50,8 @@ export const MountFileReadHighlight = Mount.make(
 );
 
 function paint(code: Element, tokens: ReadonlyArray<ThemedToken>) {
+  // A blank line keeps the break that copying needs.
+  if (tokens.every((token) => token.content === "")) return;
   code.replaceChildren(
     ...tokens.map((token) => {
       const span = code.ownerDocument.createElement("span");
@@ -66,7 +68,8 @@ function highlightLines(diffs: Diffs, root: HTMLElement, path: string, theme: st
   const codes = Array.from(root.querySelectorAll("[data-file-read-line]"));
   const source = codes.map((code) => code.textContent ?? "");
   codes.forEach((code, index) => {
-    if (code.firstElementChild !== null) code.textContent = source[index] ?? "";
+    const text = source[index] ?? "";
+    if (text !== "" && code.firstElementChild !== null) code.textContent = text;
   });
 
   let lineCount = 0;

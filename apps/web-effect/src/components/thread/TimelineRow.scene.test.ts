@@ -256,6 +256,20 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect(
+    "Space scrolls a focused approval's command instead of typing into the composer, as apps/web (#67888)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });
+        s.expect(
+          Locator.and(
+            Locator.attr("data-approval-detail"),
+            Locator.attr("aria-keyshortcuts", "Space Shift+Space"),
+          ),
+        ).toExist();
+      }),
+  );
+
   it.effect("draws the approval actions as real buttons, not text links (#47713)", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });

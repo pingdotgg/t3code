@@ -281,6 +281,7 @@ export const CommandOutputPanel = Html.component({
           : h.div.class("text-muted-foreground italic").children(m(msg("No output.")));
       }
       const scroller = h.div
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .class(
           "overflow-auto text-muted-foreground",
           h.props.compact === true ? "max-h-16 whitespace-pre" : "max-h-80",

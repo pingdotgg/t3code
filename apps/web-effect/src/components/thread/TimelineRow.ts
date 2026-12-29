@@ -71,7 +71,11 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import {
+  proposedPlanFileName,
+  proposedPlanTitle,
+  stripDisplayedPlanMarkdown,
+} from "@t3tools/shared/proposedPlanText";
 import {
   createAssistantTextSelector,
   splitsSurrogatePair,
@@ -264,7 +268,7 @@ import {
   workDisclosureId,
 } from "./timelineAgents.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
-import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
+import { collapsedPlanPreview, planExportMarkdown } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { CommandOutputNotice } from "./commandOutputNotice.ts";
@@ -583,7 +587,7 @@ const DownloadPlan = Command.make(
   { args: { markdown: Schema.String } },
   ({ markdown }) =>
     HtmlFiles.download(
-      new File([planExportMarkdown(markdown)], planFileName(markdown), {
+      new File([planExportMarkdown(markdown)], proposedPlanFileName(markdown), {
         type: "text/markdown;charset=utf-8",
       }),
     ).pipe(Effect.as(Component.noop)),
@@ -3113,6 +3117,7 @@ function renderWorkGroupBody(
         h.div
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
+          .attr("aria-keyshortcuts", "Space Shift+Space")
           .class(
             "scrollbar-gutter-stable flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto ps-4",
           )
@@ -3332,6 +3337,7 @@ function renderLiveWorkGroup(
         h.div
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
+          .attr("aria-keyshortcuts", "Space Shift+Space")
           .class(
             "scrollbar-gutter-stable flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto ps-4",
           )
@@ -3486,6 +3492,7 @@ function approvalText(h: H, m: M, text: string, label: string, className?: strin
       .attr("aria-label", name)
       .attr("tabindex", "0")
       .attr("data-approval-detail", detail)
+      .attr("aria-keyshortcuts", "Space Shift+Space")
       .class(
         mergeClasses(
           "block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

@@ -18,6 +18,15 @@ it("opens on the longest word the snippet shows when it ends before the longest,
   expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
 });
 
+it("opens on a word of an exact phrase the snippet shows with Markdown marks, as apps/web (#67783)", () => {
+  const formatted = { snippet: "A test: run _vp_ test first", messageId: "message-formatted" };
+  const find = findForMessageMatch(formatted, '"run vp test"');
+  expect(find.query).toBe("test");
+  expect(find.near?.before).toBe("A test: run _vp_ ");
+  const literal = { snippet: "Then call **kwargs" };
+  expect(findForMessageMatch(literal, '"call **kwargs"').query).toBe("call **kwargs");
+});
+
 it("keeps touching hits of an unquoted query apart, so find keeps the query as typed, as apps/web (#61462)", () => {
   for (const [snippet, query, occurrences] of [
     ["errorerror, then error.", "error", 3],

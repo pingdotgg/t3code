@@ -3,6 +3,7 @@ import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { proposedPlanFileName } from "@t3tools/shared/proposedPlanText";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -12,7 +13,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, Dialog, Input } from "../../ui/index.ts";
 import * as Toast from "../../ui/Toast.ts";
-import { planExportMarkdown, planFileName } from "./proposedPlan.ts";
+import { planExportMarkdown } from "./proposedPlan.ts";
 
 const SavePlanMessage = UiSchema.TaggedEnum({
   UpdatedPath: { value: Schema.String },
@@ -70,7 +71,7 @@ export const SavePlanToWorkspace = Html.component({
 })
   .make({
     init: ({ props }) => ({
-      path: props.initialPath || planFileName(props.markdown),
+      path: props.initialPath || proposedPlanFileName(props.markdown),
       lastPath: props.initialPath,
       saving: false,
     }),
@@ -156,7 +157,7 @@ export const SavePlanToWorkspace = Html.component({
                         disabled: saving,
                         onUpdate: (value) => SavePlanMessage.UpdatedPath({ value }),
                       })
-                        .attr("placeholder", planFileName(markdown))
+                        .attr("placeholder", proposedPlanFileName(markdown))
                         .attr("spellcheck", "false"),
                     ),
                   ),
