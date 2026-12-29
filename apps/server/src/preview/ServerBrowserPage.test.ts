@@ -191,6 +191,27 @@ describe("server browser element refs", () => {
     ]);
   });
 
+  it("captures only pixels without revoking the refs the agent holds", async () => {
+    await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
+    const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
+    const ariaSnapshot = vi.spyOn(page, "ariaSnapshot");
+    const pixels = await ServerBrowserPage.snapshotPixels({
+      page,
+      cdp,
+      renderScale: 1,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+    });
+    expect(pixels).toEqual({
+      url: "about:blank",
+      screenshot: { mimeType: "image/png", data: expect.any(String), width: 1280, height: 720 },
+    });
+    expect(ariaSnapshot).not.toHaveBeenCalled();
+    await ServerBrowserPage.click(page, { locator, timeoutMs: 1_000 });
+    expect(await page.locator("button").textContent()).toBe("clicked");
+  });
+
   it("returns from a click once it opens a dialog", async () => {
     await page.setContent(
       `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
