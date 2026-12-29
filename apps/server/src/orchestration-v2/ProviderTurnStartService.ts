@@ -721,6 +721,53 @@ export const layer: Layer.Layer<
                   Effect.succeed({ subagents: [], nodes: [], turnItems: [] }),
               }),
             ),
+        loadOpenStreamedSteps: Effect.fn("ProviderTurnStartService.loadOpenStreamedSteps")(
+          function* (providerTurnId: ProviderTurnId) {
+            const stored = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["messages", "nodes", "turnItems"],
+              {
+                messageRunIds: [input.runId],
+                messageRoles: ["assistant"],
+                nodeRunId: input.runId,
+                turnItemRunIds: [input.runId],
+                turnItemTypes: ["assistant_message", "reasoning", "compaction"],
+                turnItemStatuses: ["pending", "running", "waiting"],
+              },
+            );
+            const turnItems = stored.turnItems.filter(
+              (item) => item.providerTurnId === providerTurnId,
+            );
+            const messageIds = new Set(
+              turnItems.flatMap((item) =>
+                item.type === "assistant_message" ? [item.messageId] : [],
+              ),
+            );
+            // Compactions have no node kind of their own: some share the root node, others get a
+            // tool or system node with the same native item.
+            const compactions = new Map(
+              turnItems.flatMap((item) =>
+                item.type === "compaction" && item.nodeId !== null && item.nativeItemRef !== null
+                  ? [[item.nodeId, item.nativeItemRef.nativeId] as const]
+                  : [],
+              ),
+            );
+            return {
+              turnItems,
+              messages: stored.messages.filter(
+                (message) => message.streaming && messageIds.has(message.id),
+              ),
+              nodes: stored.nodes.filter(
+                (node) =>
+                  node.providerTurnId === providerTurnId &&
+                  (node.kind === "assistant_message" ||
+                    node.kind === "reasoning" ||
+                    (node.nativeItemRef !== null &&
+                      compactions.get(node.id) === node.nativeItemRef.nativeId)),
+              ),
+            };
+          },
+        ),
         loadRunInterruptReason: () =>
           projectionStore
             .getThreadRecords(input.threadId, ["turnItems"], {
@@ -4114,6 +4161,7 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
+        loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
         ...(prompt.steers.length === 0
           ? {}
           : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
