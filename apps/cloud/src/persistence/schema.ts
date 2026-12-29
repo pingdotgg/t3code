@@ -7,6 +7,7 @@ import type {
   CabriCodeSsoDefaultRole,
   CabriCodeSsoMappedRole,
   CabriCodeSsoProviderKind,
+  CabriCodeTeamRole,
   CabriCodeWebhookDeliveryStatus,
   CabriCodeWorkflowStateKind,
 } from "@t3tools/contracts/cabricodeAdmin";
@@ -243,6 +244,42 @@ export const orgPolicyKeys = pgTable(
   ],
 );
 
+export const teams = pgTable(
+  "cabricode_teams",
+  {
+    id: id(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [uniqueIndex("cabricode_teams_org_slug_uidx").on(table.orgId, table.slug)],
+);
+
+/** Members of the team's org alone: leaving the org ends these rows too. */
+export const teamMembers = pgTable(
+  "cabricode_team_members",
+  {
+    teamId: uuid("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("member").$type<CabriCodeTeamRole>(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.teamId, table.userId] }),
+    index("cabricode_team_members_user").on(table.userId),
+    check("cabricode_team_members_role", sql`${table.role} in ('lead', 'member')`),
+  ],
+);
+
 /** Who else in the org may reach an environment. Revoked rows stay for the audit trail. */
 export const environmentGrants = pgTable(
   "cabricode_environment_grants",
@@ -251,7 +288,7 @@ export const environmentGrants = pgTable(
     orgId: orgId(),
     environmentId: text("environment_id").notNull(),
     subjectType: text("subject_type").notNull().$type<CabriCodeGrantSubject["subjectType"]>(),
-    /** A user id, or the name of an org role. */
+    /** A user id, the name of an org role, or a team's id. */
     subjectId: text("subject_id").notNull(),
     accessLevel: text("access_level").notNull().$type<CabriCodeGrantAccessLevel>(),
     grantedByUserId: text("granted_by_user_id").references(() => user.id, {

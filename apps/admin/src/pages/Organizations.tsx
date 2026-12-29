@@ -12,6 +12,7 @@ import { FormDialog } from "../components/FormDialog";
 import { OrgSettingsPanel } from "../components/OrgSettingsPanel";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
+import { TeamsPanel } from "../components/TeamsPanel";
 import { Timestamp } from "../components/Timestamp";
 import { Alert } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
@@ -159,7 +160,7 @@ function MemberRow({
           variant="danger"
           disabled={locked}
           title={`Remove ${member.email}?`}
-          description="They lose access to the organization's environments and issues. You can invite them again."
+          description="They leave its teams, and lose access to the organization's environments and issues. You can invite them again."
           successMessage="Member removed"
           onConfirm={() =>
             callAdmin((client) =>
@@ -344,11 +345,15 @@ function OrganizationDetail({ org }: { readonly org: CabriCodeAdminOrg }) {
       <Tabs.Root defaultValue="members">
         <TabList>
           <Tab value="members">Members</Tab>
+          <Tab value="teams">Teams</Tab>
           <Tab value="invitations">Invitations</Tab>
           <Tab value="settings">Settings</Tab>
         </TabList>
         <Tabs.Panel value="members">
           <Members orgId={org.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="teams">
+          <TeamsPanel org={org} />
         </Tabs.Panel>
         <Tabs.Panel value="invitations">
           <Invitations orgId={org.id} />
@@ -413,7 +418,7 @@ export function OrganizationsPage() {
               <OrganizationDetail key={selected.id} org={selected} />
             ) : (
               <p className="rounded-xl border border-dashed px-3 py-10 text-center text-muted-foreground">
-                Pick an organization to manage its members, invitations and settings.
+                Pick an organization to manage its members, teams, invitations and settings.
               </p>
             )}
           </div>

@@ -20,6 +20,16 @@ import { CopyLink } from "../components/CopyLink";
 import { createGrant, durationOptions, GrantsPanel, revokeGrant } from "../components/GrantsPanel";
 import { OrgSettingsPanel, updateOrgSettings } from "../components/OrgSettingsPanel";
 import { QueryState } from "../components/QueryState";
+import {
+  addTeamMember,
+  createTeam,
+  deleteTeam,
+  removeTeamMember,
+  setTeamRole,
+  TeamMembers,
+  TeamsPanel,
+  updateTeam,
+} from "../components/TeamsPanel";
 import { SessionView } from "../components/SessionGate";
 import { inviteLink } from "../lib/inviteLink";
 import { fromLocalInput, toLocalInput } from "../lib/localDateTime";
@@ -111,6 +121,7 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
     ...asSuperadmin,
     "GET /v1/admin/orgs/org_acme/members": () =>
       Response.json({ members: [member("grace", "member")] }),
+    "GET /v1/admin/orgs/org_acme/teams": () => Response.json({ teams: [] }),
     "GET /v1/admin/orgs/org_acme/settings": () => Response.json(settings),
     [`GET ${path}`]: () => Response.json({ grants }),
     [`POST ${path}`]: ({ body }) => {
@@ -153,6 +164,34 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
 
   await page.mutate(() => revokeGrant(environment, "grant_1"));
   expect(await page.html()).toContain("Only its owner can reach it.");
+});
+
+it("names the team that a grant goes to", async () => {
+  const environment = { orgId, environmentId: EnvironmentId.make("env_1") };
+  const path = "/v1/admin/orgs/org_acme/environments/env_1/grants";
+  const grant = {
+    id: "grant_1",
+    environmentId: "env_1",
+    subjectType: "team",
+    subjectId: "team_web",
+    subjectLabel: "Web Platform",
+    accessLevel: "operate",
+    grantedByUserId: ADA.id,
+    createdAt: AT,
+    expiresAt: null,
+  };
+  fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/orgs/org_acme/members": () => Response.json({ members: [] }),
+    "GET /v1/admin/orgs/org_acme/teams": () => Response.json({ teams: [] }),
+    "GET /v1/admin/orgs/org_acme/settings": () => Response.json(settings),
+    [`GET ${path}`]: () => Response.json({ grants: [grant] }),
+  });
+  const page = await openPage("/environments", () => <GrantsPanel environment={environment} />);
+  const html = await page.html();
+  expect(html).toMatch(/Web Platform<\/div><div[^>]*>Team</u);
+  expect(html).not.toContain("team_web");
+  expect(buttonTag(html, "Revoke access of Web Platform")).toBeDefined();
 });
 
 it("offers the durations that the organization allows", () => {
@@ -253,6 +292,103 @@ describe("members", () => {
     expect(buttonTag(await openMembers("owner"), "Remove olga@example.test")).not.toContain(
       "disabled=",
     );
+  });
+});
+
+describe("an organization's teams", () => {
+  const path = "/v1/admin/orgs/org_acme/teams";
+  const web = {
+    id: "team_web",
+    orgId,
+    name: "Web Platform",
+    slug: "web-platform",
+    description: "Runs the site",
+    memberCount: 1,
+    createdAt: AT,
+    updatedAt: AT,
+  };
+  const grace = {
+    userId: "user_grace",
+    email: "grace@example.test",
+    name: "grace",
+    banned: false,
+    orgRole: "viewer",
+    role: "lead",
+    addedAt: AT,
+  };
+  const answers = {
+    ...asOrgAdmin,
+    [`GET ${path}`]: () => Response.json({ teams: [web] }),
+    [`GET ${path}/team_web/members`]: () => Response.json({ members: [grace] }),
+    "GET /v1/admin/orgs/org_acme/members": () =>
+      Response.json({ members: [member("grace", "viewer"), member("linus", "member")] }),
+  };
+
+  it("are listed with what each one is, and send what was typed", async () => {
+    const noContent = () => new Response(null, { status: 204 });
+    const cloud = fakeCloud({
+      ...answers,
+      [`POST ${path}`]: () => Response.json(web),
+      [`PATCH ${path}/team_web`]: () => Response.json(web),
+      [`DELETE ${path}/team_web`]: noContent,
+      [`POST ${path}/team_web/members`]: () => Response.json(grace),
+      [`PATCH ${path}/team_web/members/user_grace`]: noContent,
+      [`DELETE ${path}/team_web/members/user_grace`]: noContent,
+    });
+    const page = await openPage("/organizations", () => (
+      <TeamsPanel org={{ id: orgId, suspendedAt: null }} />
+    ));
+    const html = await page.html();
+    for (const text of [web.name, web.slug, web.description]) expect(html).toContain(text);
+    expect(buttonTag(html, "Members of Web Platform")).toContain('aria-expanded="false"');
+
+    const params = { orgId, teamId: web.id };
+    await createTeam(orgId, formOf({ name: " Web Platform ", slug: "", description: "" }));
+    expect(cloud.to(`POST ${path}`)).toMatchObject([
+      { body: { name: "Web Platform", description: null } },
+    ]);
+    expect(cloud.to(`POST ${path}`)[0]!.body).not.toHaveProperty("slug");
+    await updateTeam(params, formOf({ name: "Web", slug: "web", description: "New" }));
+    expect(cloud.to(`PATCH ${path}/team_web`)).toMatchObject([
+      { body: { name: "Web", slug: "web", description: "New" } },
+    ]);
+    await addTeamMember(params, { userId: "user_linus", role: "member" });
+    expect(cloud.to(`POST ${path}/team_web/members`)).toMatchObject([
+      { body: { userId: "user_linus", role: "member" } },
+    ]);
+    await setTeamRole(params, grace.userId, "member");
+    expect(cloud.to(`PATCH ${path}/team_web/members/user_grace`)).toMatchObject([
+      { body: { role: "member" } },
+    ]);
+    await removeTeamMember(params, grace.userId);
+    expect(cloud.to(`DELETE ${path}/team_web/members/user_grace`)).toHaveLength(1);
+    await deleteTeam(params);
+    expect(cloud.to(`DELETE ${path}/team_web`)).toHaveLength(1);
+  });
+
+  it("show who is in one, and are read-only while the org is suspended", async () => {
+    fakeCloud(answers);
+    const team = { ...web, orgId };
+    const members = async (readOnly: boolean) =>
+      (
+        await openPage("/organizations", () => <TeamMembers team={team} readOnly={readOnly} />)
+      ).html();
+    const remove = "Remove grace@example.test from the team";
+    const open = await members(false);
+    expect(open).toContain("viewer");
+    expect(open).toContain("Add to team");
+    expect(buttonTag(open, remove)).not.toContain("disabled=");
+    const locked = await members(true);
+    expect(locked).not.toContain("Add to team");
+    expect(buttonTag(locked, remove)).toContain("disabled=");
+
+    const panel = await (
+      await openPage("/organizations", () => <TeamsPanel org={{ id: orgId, suspendedAt: AT }} />)
+    ).html();
+    expect(panel).toContain("read-only while the organization is suspended");
+    for (const name of ["Edit Web Platform", "Delete Web Platform"]) {
+      expect(buttonTag(panel, name)).toContain("disabled=");
+    }
   });
 });
 

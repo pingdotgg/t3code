@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 
 import { type CloudDatabase, CloudDbError } from "../db.ts";
 
-const migrationsFolder = NodeURL.fileURLToPath(new URL("../../migrations", import.meta.url));
+export const migrationsFolder = NodeURL.fileURLToPath(new URL("../../migrations", import.meta.url));
 
 /** Applies the committed migrations that are missing, on `pg` and PGlite alike. */
 export const migrate = Effect.fn("persistence.migrate")(function* (db: CloudDatabase) {

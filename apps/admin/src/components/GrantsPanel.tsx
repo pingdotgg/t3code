@@ -2,6 +2,7 @@ import type {
   CabriCodeAdminEnvironment,
   CabriCodeEnvironmentGrant,
   CabriCodeEnvironmentGrantCreateInput,
+  CabriCodeGrantSubject,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
 import type { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
@@ -10,14 +11,14 @@ import { useState } from "react";
 
 import { ACCESS_LEVELS, ACCESS_TONES, ORG_ROLES } from "../lib/access";
 import { callAdmin } from "../lib/adminApi";
-import { grantsQuery, membersQuery, orgSettingsQuery } from "../lib/queries";
+import { grantsQuery, membersQuery, orgSettingsQuery, teamsQuery } from "../lib/queries";
 import { ConfirmButton } from "./ConfirmButton";
 import { ErrorNotice, QueryState } from "./QueryState";
 import { Timestamp } from "./Timestamp";
 import { Alert } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { Select } from "./ui/select";
+import { Select, type SelectOption } from "./ui/select";
 import { Cell, EmptyRow, Table } from "./ui/table";
 import { toast } from "./ui/toast";
 
@@ -29,7 +30,9 @@ const REVOKE_EFFECT =
 const SUBJECT_TYPES = [
   { value: "user", label: "User" },
   { value: "role", label: "Role" },
-] as const;
+  { value: "team", label: "Team" },
+] as const satisfies ReadonlyArray<SelectOption<CabriCodeGrantSubject["subjectType"]>>;
+const SUBJECT_NAMES = Object.fromEntries(SUBJECT_TYPES.map(({ value, label }) => [value, label]));
 
 const DURATIONS = [2, 24, 168, 720];
 const inWords = (hours: number) => {
@@ -57,7 +60,9 @@ export const revokeGrant = ({ orgId, environmentId }: Environment, grantId: stri
 
 function GrantForm({ environment }: { readonly environment: Environment }) {
   const members = useQuery(membersQuery(environment.orgId));
-  const [subjectType, setSubjectType] = useState<"user" | "role">("user");
+  const teams = useQuery(teamsQuery(environment.orgId));
+  const [subjectType, setSubjectType] = useState<CabriCodeGrantSubject["subjectType"]>("user");
+  const [teamId, setTeamId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<CabriCodeOrgRole>("member");
   const [accessLevel, setAccessLevel] = useState<CabriCodeGrantAccessLevel>("connect");
@@ -70,6 +75,7 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
     mutationFn: (input: CabriCodeEnvironmentGrantCreateInput) => createGrant(environment, input),
     onSuccess: () => toast.success("Access granted"),
   });
+  const subjectId = { user: userId, team: teamId, role }[subjectType];
   return (
     <form
       className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs/5 dark:bg-input/32"
@@ -78,8 +84,8 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
         const terms = { accessLevel, expiresInHours: duration === null ? null : Number(duration) };
         if (subjectType === "role") {
           grant.mutate({ subjectType, subjectId: role, ...terms });
-        } else if (userId !== null) {
-          grant.mutate({ subjectType, subjectId: userId, ...terms });
+        } else if (subjectId !== null) {
+          grant.mutate({ subjectType, subjectId, ...terms });
         }
       }}
     >
@@ -92,6 +98,21 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
         />
         {subjectType === "role" ? (
           <Select label="Role" options={ORG_ROLES} value={role} onChange={setRole} />
+        ) : subjectType === "team" ? (
+          <Select
+            label="Team"
+            placeholder={
+              teams.isError
+                ? "Could not load teams"
+                : teams.data?.length === 0
+                  ? "No teams yet"
+                  : "Choose a team"
+            }
+            options={(teams.data ?? []).map(({ id, name }) => ({ value: id, label: name }))}
+            value={teamId}
+            onChange={setTeamId}
+            disabled={teams.data?.length === 0}
+          />
         ) : (
           <Select
             label="Member"
@@ -118,11 +139,7 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
           A new grant replaces the one they already have.
           {maxHours !== null && ` Grants in this organization expire within ${inWords(maxHours)}.`}
         </p>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={grant.isPending || (subjectType === "user" && userId === null)}
-        >
+        <Button type="submit" variant="primary" disabled={grant.isPending || subjectId === null}>
           Grant access
         </Button>
       </div>
@@ -137,8 +154,10 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
   const subjectName = (grant: CabriCodeEnvironmentGrant) =>
     grant.subjectType === "role"
       ? `Every ${grant.subjectId}`
-      : (members.data?.find((member) => member.userId === grant.subjectId)?.email ??
-        grant.subjectId);
+      : grant.subjectType === "team"
+        ? grant.subjectLabel
+        : (members.data?.find((member) => member.userId === grant.subjectId)?.email ??
+          grant.subjectId);
   return (
     <div className="flex flex-col gap-4">
       <Alert role="note" tone="warning" className="text-xs">
@@ -158,7 +177,7 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
                 <Cell>
                   <div className="max-w-52 truncate font-medium">{subjectName(grant)}</div>
                   <div className="text-xs text-muted-foreground">
-                    {grant.subjectType === "role" ? "Role" : "User"}
+                    {SUBJECT_NAMES[grant.subjectType]}
                   </div>
                 </Cell>
                 <Cell>

@@ -1,5 +1,18 @@
 import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
-import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,7 +21,7 @@ import { recordAudit } from "../auth/audit.ts";
 import { holdsRole, isActiveUser } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, user } from "../persistence/auth-schema.ts";
-import { environmentGrants, environmentLinks } from "../persistence/schema.ts";
+import { environmentGrants, environmentLinks, teamMembers, teams } from "../persistence/schema.ts";
 import { type ActiveLink, forOwner, selectActiveLinks } from "./EnvironmentLinks.ts";
 import * as EnvironmentSessions from "./EnvironmentSessions.ts";
 
@@ -29,11 +42,14 @@ const isOverdueGrant = and(
   lte(environmentGrants.expiresAt, sql`now()`),
 );
 
-/** Whose sessions a grant's end ends: a role's holders are unknown, so everyone's who has a grant. */
+/**
+ * Whose sessions a grant's end ends. Who held a role or was in a team since is unknown, so for
+ * those it is everyone's who has a grant.
+ */
 export const actorOf = (grant: { readonly subjectType: string; readonly subjectId: string }) =>
   grant.subjectType === "user" ? { actorUserId: grant.subjectId } : {};
 
-/** The grants that hold for a user now, by their id or by the role they have in the org. */
+/** The grants that hold for a user now: by their id, their role in the org, or a team they are in. */
 const selectHeldGrants = (db: CloudDb.CloudDatabase, userId: string, match: SQL) =>
   db
     .select({
@@ -62,6 +78,23 @@ const selectHeldGrants = (db: CloudDb.CloudDatabase, userId: string, match: SQL)
           and(
             eq(environmentGrants.subjectType, "role"),
             holdsRole(member.role, environmentGrants.subjectId),
+          ),
+          and(
+            eq(environmentGrants.subjectType, "team"),
+            exists(
+              db
+                .select({ id: teams.id })
+                .from(teamMembers)
+                .innerJoin(teams, eq(teams.id, teamMembers.teamId))
+                .where(
+                  and(
+                    eq(teamMembers.userId, userId),
+                    eq(teams.orgId, environmentGrants.orgId),
+                    // The column also holds names of roles, which are no uuids.
+                    sql`${teams.id}::text = ${environmentGrants.subjectId}`,
+                  ),
+                ),
+            ),
           ),
         ),
       ),

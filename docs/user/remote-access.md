@@ -42,7 +42,7 @@ By default, any device signed into your CabriCode Cloud account can connect. Tur
 
 ### Give other people access
 
-An owner or admin of your organization can let a member use one machine. In the administration dashboard, open **Environments**, choose the machine, and add a grant:
+An owner or admin of your organization can let others in it use one machine. In the administration dashboard, open **Environments**, choose the machine, and add a grant for one person, everyone with a role, or a team:
 
 - **Connect**: read the machine's threads.
 - **Operate**: also run turns, terminals, and commands, and change files. Give it only to people you would let use the computer itself.
@@ -50,7 +50,9 @@ An owner or admin of your organization can let a member use one machine. In the 
 
 Each grant lasts until you revoke it, or for the **Duration** you pick. Your organization can set a maximum.
 
-Revoking a grant ends that person's sessions on the machine, or as soon as it is online again. If your organization is suspended, none of its machines can be reached through the cloud until the suspension ends. Agents keep running, and LAN and Tailscale pairings keep working.
+To share with the same people more than once, make a team in **Organizations → Teams**. Whoever you add to it later gets the team's machines too, and whoever you remove loses them.
+
+Revoking a grant ends the sessions it gave on the machine, or as soon as it is online again. If your organization is suspended, none of its machines can be reached through the cloud until the suspension ends. Agents keep running, and LAN and Tailscale pairings keep working.
 
 ## Pair over a LAN or private network
 

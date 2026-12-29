@@ -115,6 +115,8 @@ import {
   environmentLinks,
   orgSettings,
   sharedThreadSnapshots,
+  teamMembers,
+  teams,
   tunnelAllocations,
 } from "../persistence/schema.ts";
 import { enforceRateLimit } from "../rateLimits.ts";
@@ -132,8 +134,10 @@ import {
   lockActiveOrg,
   lockCaller,
   lockManager,
+  lockMemberships,
   lockSuperadmin,
   lockSuperadmins,
+  lockTeam,
   makeRequireOrg,
   makeResolveScope,
   makeTransaction,
@@ -287,7 +291,10 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       target: GrantTarget & { readonly grantId: string },
     ) => Effect.Effect<void, AdminError>;
-    /** Only an org owner opens an owner's machine, and nobody opens another's to themselves. */
+    /**
+     * Only an org owner opens an owner's machine, and nobody opens another's to themselves, be it
+     * through their role or a team they are in.
+     */
     readonly createGrant: (
       caller: AdminCaller,
       target: GrantTarget,
@@ -499,12 +506,13 @@ const selectAuditLogs = async (
   }));
 };
 
-const toGrant = (row: typeof environmentGrants.$inferSelect) =>
+const toGrant = (row: typeof environmentGrants.$inferSelect, teamName: string | null | undefined) =>
   ({
     id: row.id,
     environmentId: row.environmentId,
     subjectType: row.subjectType,
     subjectId: row.subjectId,
+    ...(row.subjectType === "team" && { subjectLabel: teamName ?? row.subjectId }),
     accessLevel: row.accessLevel,
     grantedByUserId: row.grantedByUserId,
     createdAt: instant(row.createdAt),
@@ -1398,16 +1406,23 @@ export const layer = Layer.effect(
             .limit(1);
           if (!linked) return notFound("Environment");
           const rows = await tx
-            .select()
+            .select({ grant: environmentGrants, teamName: teams.name })
             .from(environmentGrants)
+            .leftJoin(
+              teams,
+              and(
+                eq(environmentGrants.subjectType, "team"),
+                sql`${teams.id}::text = ${environmentGrants.subjectId}`,
+              ),
+            )
             .where(and(grantsOf(target), isActiveGrant))
             .orderBy(asc(environmentGrants.createdAt), asc(environmentGrants.id));
-          return rows.map(toGrant);
+          return rows.map(({ grant, teamName }) => toGrant(grant, teamName));
         });
       }),
       createGrant: Effect.fn("AdminService.createGrant")(function* (caller, target, input) {
         const { orgId, environmentId } = target;
-        const { subjectType, subjectId, accessLevel, expiresInHours = null } = input;
+        const { subjectType, accessLevel, expiresInHours = null } = input;
         yield* requireOrg(caller, orgId);
         const outcome = yield* transaction("admin-create-grant", async (tx) => {
           await tx.execute(
@@ -1416,9 +1431,21 @@ export const layer = Layer.effect(
           // Waits for an unlink under way, which would miss the new grant.
           const [link, ...others] = await selectMachines(tx, target).for("share");
           if (!link) return notFound("Environment");
-          // And for the removal of a member.
-          const current = await lockManager(tx, caller, orgId, [link.ownerUserId, subjectId]);
+          // And for the removal of a member, or a change of the team.
+          await lockMemberships(tx, orgId, [
+            caller.principal.userId,
+            link.ownerUserId,
+            input.subjectId,
+          ]);
+          const team =
+            subjectType === "team"
+              ? await lockTeam(tx, { orgId, teamId: input.subjectId }, "share")
+              : null;
+          const current = await lockCaller(tx, caller, managesOrg(orgId));
           if (isForbidden(current)) return current;
+          if (team === undefined) return notFound("Team");
+          // As it is stored: a uuid can be written in more than one way.
+          const subjectId = team?.id ?? input.subjectId;
           const suspended = await lockActiveOrg(tx, orgId);
           if (suspended) return suspended;
           const { defaultGrantMaxHours: maxHours } = await loadOrgSettings(tx, orgId);
@@ -1456,7 +1483,11 @@ export const layer = Layer.effect(
             });
           }
           const reachesCaller =
-            subjectType === "user" ? subjectId === userId : roles.get(userId)?.has(subjectId);
+            subjectType === "user"
+              ? subjectId === userId
+              : team
+                ? await isInTeam(tx, team.id, userId)
+                : roles.get(userId)?.has(subjectId);
           if (link.ownerUserId !== userId && reachesCaller) {
             return new CabriCodeForbiddenError({
               detail: "You cannot grant yourself access to someone else's machine.",
@@ -1510,7 +1541,7 @@ export const layer = Layer.effect(
             ...actorOf(input),
             reason: "grant.replaced",
           });
-          return { grant: toGrant(created!), queued };
+          return { grant: toGrant(created!, team?.name), queued };
         });
         yield* sessions.deliver({ queued: outcome.queued, ...by(caller) });
         return outcome.grant;
@@ -1635,6 +1666,14 @@ export const layer = Layer.effect(
 );
 
 const by = ({ principal, headers }: AdminCaller) => ({ endedByUserId: principal.userId, headers });
+
+const isInTeam = async (tx: CloudDb.CloudDatabase, teamId: string, userId: string) => {
+  const held = await tx
+    .select({ userId: teamMembers.userId })
+    .from(teamMembers)
+    .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+  return held.length > 0;
+};
 
 const isForOwner = (row: { readonly role: string | null }) =>
   parseRoles(row.role ?? "").has("owner");

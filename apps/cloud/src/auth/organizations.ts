@@ -61,21 +61,26 @@ export async function createDefaultScope(
   }
 }
 
+/** `Équipe Web` becomes `equipe-web`; empty when nothing of it can go into a slug. */
+export const toSlug = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40)
+    .replace(/^-|-$/g, "");
+
 /** Creates an org with its owner and first issue scope. Call inside a transaction. */
 export async function createOrganization(
   tx: CloudDatabase,
   input: { readonly name: string; readonly ownerUserId: string },
 ) {
   const id = NodeCrypto.randomUUID();
-  const slug = input.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40);
   const org = {
     id,
     name: input.name,
-    slug: `${slug || "org"}-${id.slice(0, 8)}`,
+    slug: `${toSlug(input.name) || "org"}-${id.slice(0, 8)}`,
   };
   await tx.insert(organization).values({ ...org, createdAt: utcNow });
   await tx.insert(member).values({

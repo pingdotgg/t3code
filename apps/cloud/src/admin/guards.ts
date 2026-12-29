@@ -12,6 +12,8 @@ import type { AuditHeaders } from "../auth/audit.ts";
 import { holdsRole, isActiveUser } from "../auth/organizations.ts";
 import type * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
+import { Uuid } from "../persistence/paging.ts";
+import { teams } from "../persistence/schema.ts";
 import {
   type AdminPrincipal,
   isSuperadmin,
@@ -126,25 +128,43 @@ export const isLastSuperadmin = async (tx: CloudDb.CloudDatabase, userId: string
   return others!.total === 0;
 };
 
-/** Locks the caller's membership too, and those of `others`, in one order for everyone. */
+/** In one order for everyone. Take it before `lockTeam` and `lockCaller`. */
+export const lockMemberships = (
+  tx: CloudDb.CloudDatabase,
+  orgId: string,
+  userIds: ReadonlyArray<string>,
+) =>
+  tx
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.organizationId, orgId), inArray(member.userId, [...userIds])))
+    .orderBy(asc(member.id))
+    .for("share");
+
+/** Locks the caller's membership too. */
 export const lockManager = async (
   tx: CloudDb.CloudDatabase,
   caller: AdminCaller,
   orgId: string,
-  others: ReadonlyArray<string> = [],
 ) => {
-  await tx
-    .select({ id: member.id })
-    .from(member)
-    .where(
-      and(
-        eq(member.organizationId, orgId),
-        inArray(member.userId, [caller.principal.userId, ...others]),
-      ),
-    )
-    .orderBy(asc(member.id))
-    .for("share");
+  await lockMemberships(tx, orgId, [caller.principal.userId]);
   return lockCaller(tx, caller, managesOrg(orgId));
+};
+
+const isUuid = Schema.is(Uuid);
+/** One of the org's teams, or undefined. Take it after the org's members and before accounts. */
+export const lockTeam = async (
+  tx: CloudDb.CloudDatabase,
+  { orgId, teamId }: { readonly orgId: string; readonly teamId: string },
+  strength: "share" | "update",
+) => {
+  if (!isUuid(teamId)) return undefined;
+  const [team] = await tx
+    .select()
+    .from(teams)
+    .where(and(eq(teams.id, teamId), eq(teams.orgId, orgId)))
+    .for(strength);
+  return team;
 };
 
 /** Refuses a suspended org, and keeps it from being suspended until the transaction ends. */

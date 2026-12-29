@@ -60,6 +60,24 @@ export const membersQuery = (orgId: CabriCodeOrgId) =>
     select: ({ members }) => members,
   });
 
+export const teamsQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["teams", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.teams.list({ params: { orgId } }), signal),
+    select: ({ teams }) => teams,
+  });
+
+export const teamMembersQuery = (params: {
+  readonly orgId: CabriCodeOrgId;
+  readonly teamId: string;
+}) =>
+  queryOptions({
+    queryKey: ["team-members", params],
+    queryFn: ({ signal }) => callAdmin((client) => client.teams.listMembers({ params }), signal),
+    select: ({ members }) => members,
+  });
+
 export const invitationsQuery = (orgId: CabriCodeOrgId) =>
   queryOptions({
     queryKey: ["invitations", orgId],

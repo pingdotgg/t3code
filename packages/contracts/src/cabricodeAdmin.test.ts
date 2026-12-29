@@ -78,6 +78,8 @@ describe("CabriCodeAdminApi", () => {
       "GET /v1/admin/orgs": "members:read",
       "GET /v1/admin/orgs/:orgId/members": "members:read",
       "GET /v1/admin/orgs/:orgId/policy": "policies:read",
+      "GET /v1/admin/orgs/:orgId/teams": "members:read",
+      "GET /v1/admin/orgs/:orgId/teams/:teamId/members": "members:read",
     });
   });
 
@@ -131,6 +133,7 @@ describe("CabriCodeAdminApi", () => {
           .handle("create", ({ params, payload }) =>
             Effect.succeed({
               ...payload,
+              subjectLabel: "Web",
               id: "grant-1",
               environmentId: params.environmentId,
               grantedByUserId: "user-1",
@@ -306,13 +309,14 @@ describe("single sign-on providers", () => {
 describe("environment grants", () => {
   const accepts = Schema.is(CabriCodeEnvironmentGrantCreateInput);
 
-  it("takes any user id, but only roles an org has", () => {
+  it("takes any user or team id, but only roles an org has", () => {
     expect(accepts({ subjectType: "user", subjectId: "u1", accessLevel: "connect" })).toBe(true);
     expect(accepts({ subjectType: "role", subjectId: "viewer", accessLevel: "admin" })).toBe(true);
     expect(accepts({ subjectType: "role", subjectId: "superadmin", accessLevel: "admin" })).toBe(
       false,
     );
-    expect(accepts({ subjectType: "team", subjectId: "t1", accessLevel: "connect" })).toBe(false);
+    expect(accepts({ subjectType: "team", subjectId: "t1", accessLevel: "connect" })).toBe(true);
+    expect(accepts({ subjectType: "group", subjectId: "g1", accessLevel: "connect" })).toBe(false);
     expect(accepts({ subjectType: "user", subjectId: "u1", accessLevel: "owner" })).toBe(false);
   });
 });
