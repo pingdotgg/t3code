@@ -48,6 +48,7 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { rankPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
@@ -647,9 +648,7 @@ function usePullRequestSearch(input: {
   return {
     entries: withLinkedComposerPullRequestsFirst({
       keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
+      matches: rankPullRequestMatches([...unique.values()], input.query),
       linked,
       query: input.query,
       limit: 20,

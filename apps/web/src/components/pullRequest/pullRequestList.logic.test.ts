@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestAction, PullRequestListEntry } from "@t3tools/contracts/pullRequest";
+import { rankPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   comparePullRequestsByRecency,
@@ -25,7 +26,6 @@ import {
   mergePullRequestDiffStats,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
-  rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
   sortPullRequestGroups,
   applyPullRequestOverrides,
@@ -119,20 +119,17 @@ describe("ranking what a search found", () => {
   const row = (overrides: Partial<PullRequestListEntry> & { number?: number }) =>
     entry({ number: 1, ...overrides });
 
-  it.each([
-    ["welcome wizard", { title: "Add the welcome wizard" }],
-    ["#1 octocat", { title: "Update docs" }],
-  ])(
-    "puts the pull request whose row shows %j above one that merely mentions it",
-    (query, shown) => {
-      const visible = row({ number: 1, ...shown, updatedAt: "2026-07-01T00:00:00Z" });
+  it.each([["welcome wizard", "Add the welcome wizard"]])(
+    "puts the pull request whose title says %j above one that merely mentions it",
+    (query, title) => {
+      const titled = row({ number: 1, title, updatedAt: "2026-07-01T00:00:00Z" });
       const mentioned = row({
         number: 2,
-        title: "Follow-up to #1",
+        title: "Unrelated work",
         updatedAt: "2026-08-01T00:00:00Z",
       });
       expect(
-        rankPullRequestMatches([mentioned, visible], query).map((entry) => entry.number),
+        rankPullRequestMatches([mentioned, titled], query).map((entry) => entry.number),
       ).toEqual([1, 2]);
     },
   );

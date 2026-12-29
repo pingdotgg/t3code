@@ -47,7 +47,7 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
-import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
+import { rankPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";

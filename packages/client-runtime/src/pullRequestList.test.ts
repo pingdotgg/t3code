@@ -65,4 +65,23 @@ describe("filterPullRequestList", () => {
     expect(numbers({ filters: { labels: [["bug", "DOCS"]] } })).toEqual([1, 3]);
     expect(numbers({}, "-label:BUG")).toEqual([2, 3]);
   });
+
+  it("puts the pull request a search names above a newer one that only mentions it", () => {
+    const named = {
+      ...entry(1, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"),
+      title: "Update docs",
+    };
+    const mention = {
+      ...entry(2, "2026-01-02T00:00:00Z", "2026-02-02T00:00:00Z"),
+      title: "Follow-up to #1",
+    };
+    const found = filterPullRequestList(
+      [mention, named],
+      DEFAULT_PR_LIST_CONTROLS,
+      {},
+      "#1 feature",
+      new Set(["github.com"]),
+    );
+    expect(found.map((pullRequest) => pullRequest.number)).toEqual([1, 2]);
+  });
 });

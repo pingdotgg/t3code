@@ -699,48 +699,6 @@ export function resolveSelectedEnvironmentId<Id extends string>(
   return knownEnvironmentIds.has(namedEnvironmentId) ? namedEnvironmentId : fallbackEnvironmentId;
 }
 
-/** Host search also matches bodies and commits absent from visible row fields. */
-export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = foldPullRequestCompletionSearch(query.trim());
-  if (needle.length === 0) return 0;
-  const number = needle.replace(/^#/u, "");
-  if (String(entry.number) === number) return 100;
-
-  const title = foldPullRequestCompletionSearch(entry.title);
-  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
-  if (title === needle) return 90;
-  if (title.includes(needle)) return 80;
-  if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  const branch = foldPullRequestCompletionSearch(entry.headBranch);
-  if (branch.includes(needle)) return 60;
-  const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
-  if (author.includes(needle)) return 50;
-  const repository = foldPullRequestCompletionSearch(entry.repository);
-  if (repository.includes(needle)) return 40;
-  const isOwnNumber = (term: string) => term.replace(/^#/u, "") === String(entry.number);
-  const isVisible = (term: string) =>
-    isOwnNumber(term) || [title, branch, author, repository].some((field) => field.includes(term));
-  // The numbered pull request goes above others that only mention its number.
-  if (terms.length > 1 && terms.every(isVisible)) return terms.some(isOwnNumber) ? 36 : 35;
-  if (terms.some((term) => title.includes(term))) return 30;
-  return 10;
-}
-
-export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
-  entries: ReadonlyArray<Entry>,
-  query: string,
-): ReadonlyArray<Entry> {
-  if (query.trim().length === 0) return entries;
-  return entries
-    .map((entry) => ({
-      entry,
-      score: scorePullRequestMatch(entry, query),
-      updated: toSortableTimestamp(entry.updatedAt),
-    }))
-    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
-    .map(({ entry }) => entry);
-}
-
 export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   hasMeasuredSize: (entry: Entry) => boolean = (entry) => entry.additions + entry.deletions > 0,

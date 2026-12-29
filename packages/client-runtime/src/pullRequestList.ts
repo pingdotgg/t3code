@@ -11,9 +11,11 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
+import { compareUpdateTimestamps } from "./pullRequestListMerge.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { toSortableTimestamp } from "./state/threadSort.ts";
 
 /** Newest update first, parsing each row's time once; an unreadable time sorts as 0. */
 export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
@@ -290,6 +292,53 @@ function pullRequestListEntryRepositoryKey(
   );
 }
 
+type PullRequestMatchFields = Pick<
+  PullRequestListEntry,
+  "number" | "title" | "headBranch" | "author" | "repository"
+>;
+
+/** Host search also matches bodies and commits absent from visible row fields. */
+export function scorePullRequestMatch(entry: PullRequestMatchFields, query: string): number {
+  const needle = foldPullRequestCompletionSearch(query.trim());
+  if (needle.length === 0) return 0;
+  const number = needle.replace(/^#/u, "");
+  if (String(entry.number) === number) return 100;
+
+  const title = foldPullRequestCompletionSearch(entry.title);
+  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
+  if (title === needle) return 90;
+  if (title.includes(needle)) return 80;
+  if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
+  const branch = foldPullRequestCompletionSearch(entry.headBranch);
+  if (branch.includes(needle)) return 60;
+  const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
+  if (author.includes(needle)) return 50;
+  const repository = foldPullRequestCompletionSearch(entry.repository);
+  if (repository.includes(needle)) return 40;
+  const row = `${title}\n${branch}\n${author}\n${repository}`;
+  const isOwnNumber = (term: string) => term === `${entry.number}` || term === `#${entry.number}`;
+  // The numbered pull request goes above others that only mention its number.
+  if (terms.length > 1 && terms.every((term) => isOwnNumber(term) || row.includes(term))) {
+    return terms.some(isOwnNumber) ? 36 : 35;
+  }
+  if (terms.some((term) => title.includes(term))) return 30;
+  return 10;
+}
+
+export function rankPullRequestMatches<
+  Entry extends PullRequestMatchFields & Pick<PullRequestListEntry, "updatedAt">,
+>(entries: ReadonlyArray<Entry>, query: string): ReadonlyArray<Entry> {
+  if (query.trim().length === 0) return entries;
+  return entries
+    .map((entry) => ({
+      entry,
+      score: scorePullRequestMatch(entry, query),
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
+    .map(({ entry }) => entry);
+}
+
 export function filterPullRequestList<
   Entry extends PullRequestListEntry & { environmentId?: string },
 >(
@@ -370,6 +419,9 @@ export function filterPullRequestList<
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
   }
   if (unique.size < 2) return [...unique.values()];
+  if (words.length > 0 && controls.sort === "updated") {
+    return rankPullRequestMatches([...unique.values()], parsed.text);
+  }
   const sortByCreated = controls.sort === "created";
   const direction = controls.sort === "oldest" ? 1 : -1;
   return Array.from(unique.values(), (entry) => ({
