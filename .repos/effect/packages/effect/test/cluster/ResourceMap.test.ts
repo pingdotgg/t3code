@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
+import { Deferred, Effect, Exit, Fiber, Scheduler, Scope } from "effect"
 import { ResourceMap } from "effect/cluster/internal/resourceMap"
 
 describe("ResourceMap", () => {
@@ -97,5 +97,26 @@ describe("ResourceMap", () => {
 
       assert.strictEqual(finalized, 1)
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
+    }))
+
+  it.effect("a value visible to getUnsafe survives its only get being interrupted", () =>
+    Effect.gen(function*() {
+      const orphaned: Array<number> = []
+      // Each budget shifts where the lookup fiber yields after resolving.
+      for (let budget = 1; budget < 16; budget++) {
+        let finalized = 0
+        const mapScope = yield* Scope.make()
+        const map = yield* ResourceMap.make((_key: string) =>
+          Effect.as(Effect.addFinalizer(() => Effect.sync(() => finalized++)), 1)
+        ).pipe(Scope.provide(mapScope))
+        yield* Effect.gen(function*() {
+          const getter = yield* Effect.forkChild(map.get("key"), { startImmediately: true })
+          while (map.getUnsafe("key") === undefined) yield* Effect.yieldNow
+          yield* Fiber.interrupt(getter)
+          yield* Scope.close(mapScope, Exit.void)
+        }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, budget))
+        if (finalized !== 1) orphaned.push(budget)
+      }
+      assert.deepStrictEqual(orphaned, [])
     }))
 })

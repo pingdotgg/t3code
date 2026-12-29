@@ -8,6 +8,7 @@ describe("page scroll helpers", () => {
   ) => ({
     altKey: false,
     clientHeight: 200,
+    composerEmpty: false,
     ctrlKey: false,
     defaultPrevented: false,
     isComposing: false,
@@ -18,6 +19,20 @@ describe("page scroll helpers", () => {
     scrollTop: 0,
     shiftKey: false,
     ...overrides,
+  });
+
+  test.each(["Home", "End"])("leaves %s in the composer unless the draft is empty", (key) => {
+    expect(getTimelinePageScrollKey(composerPageScrollEvent({ key }))).toBeNull();
+    const empty = { key, composerEmpty: true };
+    expect(getTimelinePageScrollKey(composerPageScrollEvent(empty))).toBe(key);
+    expect(
+      getTimelinePageScrollKey(
+        composerPageScrollEvent({ ...empty, scrollHeight: 600, scrollTop: 200 }),
+      ),
+    ).toBeNull();
+    expect(
+      getTimelinePageScrollKey(composerPageScrollEvent({ ...empty, shiftKey: true })),
+    ).toBeNull();
   });
 
   test("leaves page keys to an overflowing composer until it reaches the boundary", () => {

@@ -17,9 +17,9 @@ const fixture = Effect.fnUntraced(function*(name: string) {
 
 const text = (bytes: Uint8Array) => textDecoder.decode(bytes)
 
-const encode = <E>(entries: ReadonlyArray<Tar.Entry<E>>) =>
+const encode = <E>(entries: ReadonlyArray<Tar.Entry<E>>, options?: Tar.EncodeOptions) =>
   Stream.fromIterable(entries).pipe(
-    Stream.pipeThroughChannel(Tar.encode()),
+    Stream.pipeThroughChannel(Tar.encode(options)),
     Stream.mkUint8Array
   )
 
@@ -80,6 +80,18 @@ describe("Tar", () => {
         assert.strictEqual(yield* failure(encode([short])), "SizeMismatch")
         const long = Tar.fileStream("f", 2, Stream.make(textEncoder.encode("abc")))
         assert.strictEqual(yield* failure(encode([long])), "SizeMismatch")
+      }))
+
+    it.effect("omits the end-of-archive marker when omitEndOfArchive is true", () =>
+      Effect.gen(function*() {
+        const first = yield* encode([Tar.file("a.txt", "a")], { omitEndOfArchive: true })
+        const last = yield* encode([Tar.file("b.txt", "b")])
+        const output = yield* decode(Buffer.concat([first, last]))
+        assert.deepStrictEqual(output.map((entry) => entry.header.path), ["a.txt", "b.txt"])
+        assert.deepStrictEqual(output.map((entry) => text(entry.body)), ["a", "b"])
+        assert.strictEqual((yield* encode([], { omitEndOfArchive: true })).length, 0)
+        assert.deepStrictEqual(yield* encode([]), new Uint8Array(1024))
+        assert.deepStrictEqual(yield* encode([], { omitEndOfArchive: false }), new Uint8Array(1024))
       }))
   })
 

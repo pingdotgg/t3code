@@ -22,11 +22,10 @@ import { Button } from "../ui/button";
 import {
   buildDiffFileTreeUpdates,
   compareDiffFileTreeEntries,
-  collectDirectoryPaths,
   diffFileTreeModel,
+  diffFileTreePositions,
   type DiffFileTreeEntry,
 } from "./diffFileTree.logic";
-import { diffFileTreePositions } from "@t3tools/client-runtime/diff-file-order";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export type { DiffFileTreeEntry } from "./diffFileTree.logic";
@@ -64,7 +63,7 @@ export function DiffFileTree({
   const presented = diffFileTreeModel(paths);
   const modelPaths = presented.paths;
   const icons = presented.icons;
-  const directoryPaths = collectDirectoryPaths(modelPaths);
+  const directoryPaths = presented.directoryPaths;
   const positions = diffFileTreePositions(modelPaths);
   const [ordering] = useState(() => {
     let currentPositions: ReadonlyMap<string, number> = new Map();
@@ -182,13 +181,17 @@ export function DiffFileTree({
     if (expansionKey !== undefined) {
       const applied = appliedDirectories.current;
       const shown = applied?.key === expansionKey ? applied.paths : new Set<string>();
-      const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey) ?? [];
+      const collapsed = new Set(collapsedDirectoriesByExpansionKey.get(expansionKey));
       for (const path of directoryPaths) {
-        if (shown.has(path)) continue;
+        if (shown.has(path) || collapsed.has(path)) continue;
         const directory = model.getItem(path);
-        if (directory === null || !("expand" in directory)) continue;
-        if (collapsed.includes(path)) directory.collapse();
-        else directory.expand();
+        if (directory !== null && "expand" in directory) directory.expand();
+      }
+      // Expanding a folder also expands its parents, so collapse afterwards.
+      for (const path of directoryPaths) {
+        if (!collapsed.has(path)) continue;
+        const directory = model.getItem(path);
+        if (directory !== null && "collapse" in directory) directory.collapse();
       }
       appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };
     }

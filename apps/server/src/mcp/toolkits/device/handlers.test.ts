@@ -1,4 +1,4 @@
-import type { DeviceHostSummary } from "@t3tools/contracts";
+import type { DeviceHostSummary } from "@t3tools/contracts/device";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 
@@ -7,8 +7,6 @@ import { resolveHostId } from "./handlers.ts";
 const hosts = [
   { id: "local", label: "This machine" },
   { id: "0dc4f37b-5e0a-4f4c-9a51-0c6b8e8a1f2d", label: "oliverMac" },
-  { id: "mini-1", label: "Mac mini" },
-  { id: "mini-2", label: "Mac mini" },
 ].map((host): DeviceHostSummary => ({
   ...host,
   kind: host.id === "local" ? "local" : "ssh",

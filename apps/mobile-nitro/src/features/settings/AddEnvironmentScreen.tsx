@@ -6,7 +6,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -23,6 +23,7 @@ import { cameraPermission, QrScanner, requestCameraPermission } from "../../ui/Q
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { FieldRow } from "./controls.tsx";
 import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
@@ -186,6 +187,7 @@ export function AddEnvironmentScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={26}
         paddingTop={signInFirst ? 16 : 4}
         paddingBottom={24}
@@ -271,15 +273,15 @@ export function AddEnvironmentScreen() {
               cornerRadius: 26,
             }}
           >
-            <PairingInputRow
+            <FieldRow
               key={`host:${fieldsKey}`}
               label={m(msg("Address"))}
               placeholder="192.168.1.100:3773"
               defaultValue={host}
               onChange={onHostChange}
             />
-            <View layout={{ height: 1, marginLeft: 16 }} style={{ background: theme.separator }} />
-            <PairingInputRow
+            <View layout={{ height: 1, marginLeft: 18 }} style={{ background: theme.separator }} />
+            <FieldRow
               key={`code:${fieldsKey}`}
               label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
@@ -309,37 +311,6 @@ export function AddEnvironmentScreen() {
         {signedIn ? <T3ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
       </ScrollPage>
-    </View>
-  );
-}
-
-function PairingInputRow(props: {
-  readonly label: string;
-  readonly placeholder: string;
-  readonly defaultValue: string;
-  readonly onChange: (value: string) => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View
-      layout={{
-        minHeight: 48,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
-      }}
-    >
-      <Text fontSize={16} color={theme.secondary} layout={{ width: 80 }}>
-        {props.label}
-      </Text>
-      <TextInput
-        defaultValue={props.defaultValue}
-        placeholder={props.placeholder}
-        onTextChanged={(change) => props.onChange(change.text)}
-        layout={{ flex: 1, height: 48 }}
-      />
     </View>
   );
 }

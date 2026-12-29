@@ -11,7 +11,9 @@ export interface GrepOutputResult {
 const PREVIEW_BUDGET_CHARS = 8_000;
 const NOTE_MAX_CHARS = 500;
 
-const SUMMARY_LINE = /^(?:Found \d+ (?:match|file)|No (?:files|matches) found)/i;
+// The word must end the summary's first clause, so files such as `Found 2 files.txt` stay matches.
+const SUMMARY_LINE =
+  /^(?:Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found)(?=$|[\s:(]|[.!]+$)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
@@ -23,7 +25,12 @@ const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
 
-function inlineMatch(line: string) {
+function inlineMatch(line: string, searchedFile: string | undefined) {
+  // `-H` repeats the searched file's name, which may itself hold `:N:`.
+  if (searchedFile !== undefined && line.startsWith(`${searchedFile}:`)) {
+    const named = /^(\d+):(.*)$/.exec(line.slice(searchedFile.length + 1));
+    if (named) return { fileName: searchedFile, line: Number(named[1]), text: named[2] ?? "" };
+  }
   const inline = PATH_LINE_TEXT.exec(line);
   if (!inline) return undefined;
   const match = Number(inline[2]) === 0 ? (PATH_POSITIVE_LINE_TEXT.exec(line) ?? inline) : inline;
@@ -69,13 +76,18 @@ export function parseGrepOutput(
     }
     if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
     const heading = FILE_HEADING.exec(trimmed);
-    if (heading) {
+    // A searched file named `File: …` is ripgrep's `-H` name, not a Gemini heading.
+    const namesSearchedFile =
+      options?.searchedFile === true &&
+      (line === root ||
+        (line.startsWith(`${root}:`) && RIPGREP_NUMBERED_LINE.test(line.slice(root.length + 1))));
+    if (heading && !namesSearchedFile) {
       file = heading[1];
       ripgrepFormat = undefined;
       continue;
     }
     const nextLine = lines[index + 1] ?? "";
-    const inline = inlineMatch(line);
+    const inline = inlineMatch(line, options?.searchedFile === true ? root : undefined);
     // Check for path-N-text context before a numeric filename can be read as a line number.
     if (
       inline &&
@@ -99,6 +111,7 @@ export function parseGrepOutput(
       // Two inline rows can also look like a bare heading and its numbered match.
       if (
         ripgrepFormat === undefined &&
+        (options?.searchedFile !== true || line !== root) &&
         PATH_LINE_TEXT.test(nextLine) &&
         PATH_LINE_TEXT.test(trimmed)
       ) {

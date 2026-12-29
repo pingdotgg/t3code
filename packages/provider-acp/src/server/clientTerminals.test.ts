@@ -25,13 +25,16 @@ const withTerminals = <A, E>(use: (terminals: AcpClientTerminals) => Effect.Effe
   }).pipe(Effect.provide(NodeServices.layer));
 
 describe("AcpClientTerminals", () => {
-  it.live("runs a command, buffers output, and reports the exit status", () =>
+  it.live("sends EOF to the command and reports its output and exit status", () =>
     withTerminals((terminals) =>
       Effect.gen(function* () {
         const created = yield* terminals.create({
           sessionId: "session",
           command: process.execPath,
-          args: ["-e", "console.log('hello from acp'); process.exit(3);"],
+          args: [
+            "-e",
+            "process.stdin.on('end', () => { console.log('hello from acp'); process.exitCode = 3; }).resume();",
+          ],
         });
 
         const exit = yield* terminals.waitForExit({
@@ -135,7 +138,11 @@ describe("AcpClientTerminals", () => {
           const created = yield* terminals.create({
             sessionId: "session",
             command: process.execPath,
-            args: ["-e", `process.stdout.write(${JSON.stringify(text)});`],
+            // One write per timer tick so the buffer trims across many chunks.
+            args: [
+              "-e",
+              `const t = ${JSON.stringify(text)}; let i = 0; const w = () => { if (i < t.length) { process.stdout.write(t[i++]); setTimeout(w); } }; w();`,
+            ],
             outputByteLimit: limit,
           });
           yield* terminals.waitForExit({ sessionId: "session", terminalId: created.terminalId });
@@ -145,11 +152,40 @@ describe("AcpClientTerminals", () => {
             terminalId: created.terminalId,
           });
           expect(output.truncated).toBe(true);
-          expect(output.output.endsWith("TAIL")).toBe(true);
-          expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(limit);
-          expect(output.output).not.toContain("\uFFFD");
+          expect(output.output).toBe(text.slice(-limit));
         }),
       ),
+  );
+
+  it.live("trims released snapshots before output the agent can still request", () =>
+    withTerminals((terminals) =>
+      Effect.gen(function* () {
+        const sessionId = "session";
+        const limit = 8 * 1024 * 1024;
+        const run = Effect.fnUntraced(function* (bytes: number) {
+          const terminal = yield* terminals.create({
+            sessionId,
+            command: process.execPath,
+            args: ["-e", `process.stdout.write(Buffer.alloc(${bytes}, 97))`],
+            outputByteLimit: limit,
+          });
+          const request = { sessionId, ...terminal };
+          yield* terminals.waitForExit(request);
+          return request;
+        });
+        const pending = yield* run(4);
+        const released = yield* run(limit);
+        yield* terminals.release(released);
+        yield* run(limit);
+
+        const result = yield* terminals.output(pending);
+        expect(result.output).toBe("aaaa");
+        expect(result.truncated).toBe(false);
+        const snapshot = terminals.readOutputSnapshot(sessionId, released.terminalId);
+        expect(snapshot?.truncated).toBe(true);
+        expect(snapshot?.output.length).toBe(limit - 4);
+      }),
+    ),
   );
 
   it.live("kills long-running commands and rejects released terminal handles", () =>
