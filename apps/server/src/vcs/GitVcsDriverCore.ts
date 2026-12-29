@@ -1159,11 +1159,13 @@ function isRefLockFailure(stderr: string): boolean {
 }
 
 // Covers a stalled or dropped HTTP(S) transfer, not a refused connection or an HTTP status.
+// "unable to access" has no curl code, and curl's words vary by version, protocol and TLS library.
+// curl also repeats host names, and a name like closed.example.com says nothing about a drop.
 function isHttpTransferFailure(stderr: string): boolean {
   return stderr
     .split(/\r?\n/)
     .some((line) =>
-      /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+: Operation too slow\b)/i.test(
+      /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+':.* (?:Operation too slow|(?:Recv|Send) failure|reset|closed|EOF|Empty reply|the peer|partial file|bytes missing|framing layer|SSL_ERROR_SYSCALL|non-properly terminated|(?:pull|push) function|receive handshake)(?![\w.-]*\w))/i.test(
         line.trim(),
       ),
     );
@@ -12188,7 +12190,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.flatMap((result) => {
           if (result.exitCode === 0) return Effect.succeed(result);
           // A fetch that lost a ref to another fetch (say, the status poll), a stalled
-          // socket or a dropped SSH connection succeeds on a rerun. The low-speed limit also
+          // socket or a dropped connection succeeds on a rerun. The low-speed limit also
           // aborts a remote that is slow but alive, so the one rerun drops it.
           if (
             isRefLockFailure(result.stderr) ||

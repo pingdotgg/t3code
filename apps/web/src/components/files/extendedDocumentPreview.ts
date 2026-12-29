@@ -148,6 +148,7 @@ function odfStyleMarks(
       "style:text-underline-style",
       "style:text-line-through-style",
       "style:text-position",
+      "fo:text-transform",
     ])
       found[key] ??= properties[key]?.trim();
     // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
@@ -182,6 +183,10 @@ function odfStyleMarks(
     normalStyle: found["fo:font-style"] === "normal",
     // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as in RTF.
     symbol: found.font === undefined ? undefined : /^(['"]?)symbol\1$/i.test(found.font),
+    caps:
+      found["fo:text-transform"] === undefined
+        ? undefined
+        : found["fo:text-transform"] === "uppercase",
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -215,9 +220,14 @@ async function odfHtml(
   // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
   decorations: readonly ("u" | "s")[] = [],
   symbol = false,
+  caps = false,
 ): Promise<string> {
   const decorate = (value: string) =>
-    decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
+    decorations.reduceRight(
+      (inner, mark) => `<${mark}>${inner}</${mark}>`,
+      // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
+      caps && !symbol ? `<span data-odf-caps>${value}</span>` : value,
+    );
   // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
   const slideField = !odfSlide
     ? undefined
@@ -293,7 +303,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps)}`;
   }
   if (
     [
@@ -378,6 +388,7 @@ async function odfHtml(
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
   const inherited = drawing ? [] : decorations;
   const childSymbol = style?.symbol ?? (!drawing && symbol);
+  const childCaps = style?.caps ?? (!drawing && caps);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -408,6 +419,7 @@ async function odfHtml(
       childScript,
       childDecorations,
       childSymbol,
+      childCaps,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
