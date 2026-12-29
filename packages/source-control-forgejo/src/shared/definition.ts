@@ -28,11 +28,11 @@ const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const SOURCE_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
-// Below an unknown mount every page path is also a possible clone path, so only routes no real
-// mount resembles count: a view of a ref, a full commit hash, and a number under `pulls` or
-// `issues`, which no owner can be named.
+// Below an unknown mount path most page paths are also clone paths: `/a/b/raw/branch/c/d` may be
+// the repository `c/d`. No owner can be named `pulls` or `issues`, so a path ending in one of
+// their numbers is always a page.
 const MOUNTED_PAGE_PATH =
-  /^\/([^/]+(?:\/[^/]+)+?)\/(?:(?:src|raw|blame|commits)\/(?:branch|tag|commit)\/[^/]|commit\/(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\/?$|(?:pulls|issues)\/\d+\/?$)/u;
+  /^\/([^/]+(?:\/[^/]+)+?)\/(?:src\/(?:branch|tag|commit)\/[^/]|(?:pulls|issues)\/\d+\/?$)/u;
 // These public servers have no mount path, so a repository is exactly two segments here.
 const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
 // An owner's own boards are at `/owner/-/projects`, which names no repository.
@@ -51,6 +51,41 @@ function isForgejoHost(hostname: string): boolean {
     host.split(".").includes("forgejo") ||
     host.split(".").includes("gitea")
   );
+}
+
+/**
+ * The path `url`'s server is mounted below, read from a repository known on that server: empty
+ * at the root, null when no repository says or `url` is outside it.
+ */
+function mountPathOf(url: URL, knownRepositoryUrl: string | undefined): string | null {
+  if (ROOT_MOUNTED_HOSTS.has(url.hostname)) return "";
+  let repository: URL;
+  try {
+    repository = new URL(knownRepositoryUrl ?? "");
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/u.test(repository.protocol) || repository.host !== url.host) return null;
+  const segments = repository.pathname.split("/").filter(Boolean);
+  if (segments.length < 2) return null;
+  const mount = segments
+    .slice(0, -2)
+    .map((segment) => `/${segment}`)
+    .join("");
+  return url.pathname.startsWith(`${mount}/`) ? mount : null;
+}
+
+/** Below a known mount path a repository is exactly the next two segments. */
+function repositoryUrlBelowMount(url: URL, mount: string, known: boolean): string | null {
+  const below = new URL(url);
+  below.pathname = url.pathname.slice(mount.length);
+  const repositoryUrl =
+    repositoryUrlFromPagePath(below, ROOT_MOUNTED_PAGE_PATH) ??
+    (known ? repositoryUrlFromPagePath(below, REPOSITORY_HOME_PATH) : null);
+  if (repositoryUrl === null) return null;
+  const mounted = new URL(repositoryUrl);
+  mounted.pathname = `${mount}${mounted.pathname}`;
+  return mounted.href;
 }
 
 const changeRequestHeadRef = (number: number) => `refs/pull/${number}/head`;
@@ -121,17 +156,15 @@ export const definition = defineSourceControl({
   changeRequestUrlFromReferenceAutolink: () => null,
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
-  repositoryUrlFromPage: (url, known) => {
+  repositoryUrlFromPage: (url, known, knownRepositoryUrl) => {
     // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const route = ROOT_MOUNTED_HOSTS.has(url.hostname)
-      ? ROOT_MOUNTED_PAGE_PATH
-      : known
-        ? MOUNTED_PAGE_PATH
-        : SOURCE_PAGE_PATH;
+    const mount = mountPathOf(url, knownRepositoryUrl);
     const repositoryUrl =
-      repositoryUrlFromPagePath(url, route) ??
-      (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null);
+      mount === null
+        ? (repositoryUrlFromPagePath(url, known ? MOUNTED_PAGE_PATH : SOURCE_PAGE_PATH) ??
+          (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null))
+        : repositoryUrlBelowMount(url, mount, known);
     // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },

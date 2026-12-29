@@ -331,11 +331,15 @@ export interface SourceControlDefinition {
    */
   readonly parseIssueUrl?: (url: URL, known: boolean) => IssueLink | null;
   /**
-   * The repository URL when `url` is a page inside one of this host's repositories. `known` is set
-   * when the caller already knows this host serves the URL's repository. Off a known host, return
-   * `url.href` when the path may already be a clone URL, so no rewrite happens.
+   * The repository URL when `url` is a page inside one of this host's repositories, which `known`
+   * says the caller is sure of. Off a known host, return `url.href` when the path may already be a
+   * clone URL. `knownRepositoryUrl` is a repository's web address on the same server.
    */
-  readonly repositoryUrlFromPage?: (url: URL, known: boolean) => string | null;
+  readonly repositoryUrlFromPage?: (
+    url: URL,
+    known: boolean,
+    knownRepositoryUrl?: string,
+  ) => string | null;
   /**
    * The change request URL a `reference` autolink might name, such as a GitHub `#123` written
    * through the issue route. Only a candidate: the caller must read it as a change request
@@ -780,9 +784,14 @@ export interface SourceControlDefinitionRegistry {
   readonly changeRequestUrlFromReferenceAutolink: (url: string) => string | null;
   /**
    * The repository a page URL copied from a browser is in, such as a branch or file view. `kind` is
-   * the host known to serve the URL, for a server whose name does not say.
+   * the host known to serve the URL, for a server whose name does not say, and
+   * `knownRepositoryUrl` the web address of a repository already known on that server.
    */
-  readonly repositoryUrlFromPage: (url: string, kind?: SourceControlProviderKind) => string | null;
+  readonly repositoryUrlFromPage: (
+    url: string,
+    kind?: SourceControlProviderKind,
+    knownRepositoryUrl?: string,
+  ) => string | null;
   /**
    * The host a remote is on, from the first definition in recognition order that claims it, or an
    * unknown host. Null when the remote names no host.
@@ -989,7 +998,7 @@ export function makeSourceControlDefinitionRegistry(
       }
       return null;
     },
-    repositoryUrlFromPage: (value, kind) => {
+    repositoryUrlFromPage: (value, kind, knownRepositoryUrl) => {
       const url = httpUrl(value);
       if (url === null) return null;
       // A recognized host's paths are its own, so another host's any-host route never rewrites them.
@@ -997,7 +1006,7 @@ export function makeSourceControlDefinitionRegistry(
       const owner =
         (remote === null ? undefined : remoteOwner(remote)) ??
         (kind === undefined ? undefined : byKind.get(kind));
-      if (owner) return owner.repositoryUrlFromPage?.(url, true) ?? null;
+      if (owner) return owner.repositoryUrlFromPage?.(url, true, knownRepositoryUrl) ?? null;
       // Elsewhere a path ending in `.git` is already a clone URL, whatever routes it contains.
       if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
       // On an unrecognized host, only rewrite when every route that matches agrees. A route that
