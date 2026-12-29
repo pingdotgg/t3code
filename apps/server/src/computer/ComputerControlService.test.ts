@@ -1147,6 +1147,42 @@ describe("ComputerControlService with a fake driver", () => {
     }).pipe(Effect.provide(layerDriver)),
   );
 
+  it.effect("a caller without a thread gives control back once it goes quiet", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        allowRemoteComputerControl: true,
+        computerDefaultPreset: "act",
+      });
+      const callers = [
+        { kind: "peer", linkOrigin: "link", remoteAllowed: true },
+        { kind: "external-client", clientSessionId: "client" },
+      ] as const;
+      for (const provenance of callers) {
+        const t = yield* start([window("1", "Notes", 10, { focused: true })]);
+        const { threadId: _, runId: __, ...threadless } = { ...t.caller, provenance };
+        const key = { app: "Notes", actions: [{ kind: "key", key: "a" }] } as const;
+        yield* t.service.act(threadless, key);
+        const waiting = yield* t.service
+          .act(threadless, {
+            ...key,
+            actions: Array.from({ length: 12 }, () => ({ kind: "wait", ms: 10_000 }) as const),
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("119 seconds");
+        expect((yield* t.service.act(t.caller, key).pipe(Effect.flip)).code).toBe(
+          "control-interrupted",
+        );
+        while (waiting.pollUnsafe() === undefined) yield* TestClock.adjust("100 millis");
+        expect(yield* Fiber.join(waiting)).toMatchObject({ ok: true, completedCount: 12 });
+        yield* TestClock.adjust("119 seconds");
+        yield* t.service.act(t.caller, key).pipe(Effect.flip);
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* t.service.act(t.caller, key)).ok).toBe(true);
+      }
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
   it.effect("batches sent in parallel run one after the other", () =>
     Effect.gen(function* () {
       const t = yield* start([window("1", "Notes", 10, { focused: true })]);

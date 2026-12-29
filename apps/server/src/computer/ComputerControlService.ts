@@ -43,6 +43,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -73,6 +74,9 @@ const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Setting
 const SDK_CALL_TIMEOUT = "8 seconds";
 const SDK_SHUTDOWN_TIMEOUT = "2 seconds";
 const APPROVAL_TIMEOUT = "5 minutes";
+/** How long a caller without a thread here, which has no turn end, keeps control between calls. */
+const THREADLESS_LEASE_IDLE = "2 minutes";
+const WAITING_FOR_CLIENT_APPROVAL = "Waiting for approval.";
 const APPS_CACHE_TTL_MS = 4_000;
 const WINDOWS_CACHE_TTL_MS = 1_500;
 const CAPTURE_HUMAN_FAST_INTERVAL_MS = 50;
@@ -966,7 +970,7 @@ export const makeClientApprovals = () => {
         // Never read: the elicitation request is this call's answer.
         return yield* new ComputerControlError({
           code: "approval-denied",
-          detail: "Waiting for approval.",
+          detail: WAITING_FOR_CLIENT_APPROVAL,
         });
       case "unavailable":
         return yield* new ComputerControlError({
@@ -1788,7 +1792,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   const leaseOwnerOf = (caller: ComputerCallerContext): string =>
     caller.provenance.kind === "peer"
       ? `peer:${caller.provenance.linkOrigin}:${caller.peerThread !== undefined ? `${caller.peerThread.environmentId}:${caller.peerThread.threadId}` : (caller.threadId ?? "")}`
-      : (caller.threadId ?? caller.provenance.kind);
+      : (caller.threadId ??
+        (caller.provenance.kind === "external-client" &&
+        caller.provenance.clientSessionId !== undefined
+          ? `client:${caller.provenance.clientSessionId}`
+          : caller.provenance.kind));
 
   // A linked machine names its own threads, so the grant is also tied to the link's session:
   // another link cannot claim it by sending the same thread id.
@@ -4353,6 +4361,59 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       }),
     );
 
+  // Release the agent lease so the user can interact with the app, while keeping the app visible in the panel.
+  const releaseLease = Effect.suspend(() => {
+    activeRunId = undefined;
+    return updateControl(
+      { controller: "unclaimed", activeLeaseOwner: undefined, activeThreadId: undefined },
+      true,
+    );
+  });
+
+  const threadlessCalls = new Map<string, { running: number; latest: number }>();
+  /** Runs a call, then frees the lease of a caller that no turn end will free once it goes quiet. */
+  const releasingWhenIdle =
+    <Options, A>(
+      call: (
+        caller: ComputerCallerContext,
+        options: Options,
+      ) => Effect.Effect<A, ComputerControlError>,
+    ) =>
+    (caller: ComputerCallerContext, options: Options): Effect.Effect<A, ComputerControlError> => {
+      if (caller.threadId !== undefined) return call(caller, options);
+      const owner = leaseOwnerOf(caller);
+      return Effect.suspend(() => {
+        const calls = threadlessCalls.get(owner) ?? { running: 0, latest: 0 };
+        threadlessCalls.set(owner, calls);
+        calls.running += 1;
+        calls.latest += 1;
+        return call(caller, options).pipe(
+          Effect.onExit((exit) => {
+            calls.running -= 1;
+            if (calls.running > 0) return Effect.void;
+            const ended = calls.latest;
+            const error = Option.getOrUndefined(Exit.findErrorOption(exit));
+            return Effect.sleep(
+              error?.detail === WAITING_FOR_CLIENT_APPROVAL
+                ? APPROVAL_TIMEOUT
+                : THREADLESS_LEASE_IDLE,
+            ).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (calls.running > 0 || calls.latest !== ended) return Effect.void;
+                  threadlessCalls.delete(owner);
+                  return controlState.controller === "agent" && activeLeaseOwner === owner
+                    ? releaseLease
+                    : Effect.void;
+                }),
+              ),
+              Effect.forkIn(workers),
+            );
+          }),
+        );
+      });
+    };
+
   const releaseThreadLease = Effect.fn("ComputerControlService.releaseThreadLease")(function* (
     threadId: ThreadId,
     cancelPendingApprovals: boolean,
@@ -4371,16 +4432,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       }
     }
     if (controlState.controller === "agent" && controlState.activeThreadId === threadId) {
-      activeRunId = undefined;
-      // Release the agent lease so the user can interact with the app, while keeping the app visible in the panel.
-      yield* updateControl(
-        {
-          controller: "unclaimed",
-          activeLeaseOwner: undefined,
-          activeThreadId: undefined,
-        },
-        true,
-      );
+      yield* releaseLease;
     }
   });
 
@@ -4464,9 +4516,9 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     }),
     control,
     resolveApproval,
-    takeSnapshot,
-    act,
-    appOperation,
+    takeSnapshot: releasingWhenIdle(takeSnapshot),
+    act: releasingWhenIdle(act),
+    appOperation: releasingWhenIdle(appOperation),
     handoff,
     authorizeProofRecording,
     notifyTurnEnded: Effect.fn("ComputerControlService.notifyTurnEnded")((threadId) =>
