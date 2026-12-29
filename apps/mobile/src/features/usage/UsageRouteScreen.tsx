@@ -181,7 +181,7 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
-  const coverage = usageCoverage(selectedEnvironments, merged, m);
+  const coverage = usageCoverage(selectedEnvironments, merged, m, hiddenProviders);
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );

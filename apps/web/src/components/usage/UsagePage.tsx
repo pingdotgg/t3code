@@ -1188,7 +1188,7 @@ function UsageCoverageNotice({
   return (
     <div className="flex flex-col gap-1 border-t border-border px-2 py-2 text-xs text-muted-foreground">
       {failed.map((environment) => (
-        <span key={environment.environmentId}>
+        <span key={environment.label}>
           {gt`${{ environment: environment.label }}: ${{ error: environment.error }}`}
         </span>
       ))}

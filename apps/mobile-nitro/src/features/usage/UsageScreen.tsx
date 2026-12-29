@@ -372,7 +372,7 @@ export function UsageScreen() {
         </Text>,
       );
     }
-    const coverage = usageCoverage(selectedEnvironments, merged, m);
+    const coverage = usageCoverage(selectedEnvironments, merged, m, hiddenProviders);
     if (isPending) {
       muted("pending", m(msg("Scanning provider transcripts…")));
     } else if (selectedEnvironments.length === 0) {
