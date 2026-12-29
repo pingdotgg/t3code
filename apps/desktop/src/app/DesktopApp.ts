@@ -492,10 +492,14 @@ const scopedProgram = Effect.scoped(
 
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
     yield* Effect.addFinalizer(() =>
       // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
+      // Retired Tailscale Serve routes go after the backends stop: the old backend's
+      // repair loop can republish one between the settings change and its exit.
       stopAllPoolInstances().pipe(
+        Effect.andThen(serverExposure.disableRetiredTailscaleServeRoutes),
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),

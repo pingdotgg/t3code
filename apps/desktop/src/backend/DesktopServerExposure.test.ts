@@ -68,6 +68,58 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
   );
 }
 
+function layerRecordingSpawner(input: {
+  readonly serveStatusJson: string;
+  readonly offExitCode?: number;
+  readonly commands: Array<ReadonlyArray<string>>;
+}) {
+  return Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make((command) =>
+      Effect.sync(() => {
+        const childProcess = command as unknown as {
+          readonly args: ReadonlyArray<string>;
+        };
+        const args = childProcess.args;
+        input.commands.push(args);
+        const stdout =
+          args[0] === "serve" && args[1] === "status"
+            ? input.serveStatusJson
+            : JSON.stringify({
+                Self: { DNSName: "desktop.tail.ts.net.", TailscaleIPs: ["100.90.1.2"] },
+              });
+        const code = args.includes("off") ? (input.offExitCode ?? 0) : 0;
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+          exitStatus: Effect.succeed({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(code),
+          }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(encoder.encode(stdout)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    ),
+  );
+}
+
+const serveRootRouteJson = (proxyPort: number) =>
+  JSON.stringify({
+    Web: {
+      "desktop.tail.ts.net:443": {
+        Handlers: { "/": { Proxy: `http://127.0.0.1:${proxyPort}` } },
+      },
+    },
+  });
+
 function layerEnvironmentFor(baseDir: string, env: Record<string, string | undefined> = {}) {
   return DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -390,6 +442,144 @@ describe("DesktopServerExposure", () => {
       }),
     ),
   );
+
+  it.effect("removes its own Serve root route when Tailscale HTTPS is turned off", () => {
+    const commands: Array<ReadonlyArray<string>> = [];
+    return withHarness(
+      emptyNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.load;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+        commands.length = 0;
+
+        const change = yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+
+        assert.equal(change.state.tailscaleServeEnabled, false);
+        assert.equal(change.requiresRelaunch, true);
+        // The route is read back and removed here, before the relaunch the IPC
+        // handler performs next: on Windows the old backend is force-killed, so
+        // its scope release never removes the route.
+        assert.deepEqual(commands, [
+          ["serve", "status", "--json"],
+          ["status", "--json"],
+          ["serve", "--https=443", "--set-path=/", "off"],
+        ]);
+      }),
+      {},
+      layerRecordingSpawner({ serveStatusJson: serveRootRouteJson(4173), commands }),
+    );
+  });
+
+  it.effect(
+    "removes a retired Serve route again at shutdown if the old backend republishes it",
+    () => {
+      const commands: Array<ReadonlyArray<string>> = [];
+      return withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* settings.load;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+          commands.length = 0;
+
+          // The recording spawner still reports the route, as it would after the
+          // old backend's repair loop republishes it before the relaunch kills it.
+          // Shutdown runs this after the backends stop, so nothing republishes it.
+          yield* serverExposure.disableRetiredTailscaleServeRoutes;
+
+          assert.deepEqual(commands, [
+            ["serve", "status", "--json"],
+            ["status", "--json"],
+            ["serve", "--https=443", "--set-path=/", "off"],
+          ]);
+
+          commands.length = 0;
+          yield* serverExposure.disableRetiredTailscaleServeRoutes;
+          assert.deepEqual(commands, []);
+        }),
+        {},
+        layerRecordingSpawner({ serveStatusJson: serveRootRouteJson(4173), commands }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps a retired Serve route when Tailscale HTTPS is turned back on at its port",
+    () => {
+      const commands: Array<ReadonlyArray<string>> = [];
+      return withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* settings.load;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+          commands.length = 0;
+
+          yield* serverExposure.disableRetiredTailscaleServeRoutes;
+
+          assert.deepEqual(commands, []);
+        }),
+        {},
+        layerRecordingSpawner({ serveStatusJson: serveRootRouteJson(4173), commands }),
+      );
+    },
+  );
+
+  it.effect("leaves another app's Serve root route alone when turning Tailscale HTTPS off", () => {
+    const commands: Array<ReadonlyArray<string>> = [];
+    return withHarness(
+      emptyNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.load;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+        commands.length = 0;
+
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+
+        assert.isFalse(commands.some((args) => args.includes("off")));
+      }),
+      {},
+      layerRecordingSpawner({ serveStatusJson: serveRootRouteJson(9000), commands }),
+    );
+  });
+
+  it.effect("still turns Tailscale HTTPS off when removing the Serve route fails", () => {
+    const commands: Array<ReadonlyArray<string>> = [];
+    return withHarness(
+      emptyNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.load;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+
+        const change = yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+
+        assert.equal(change.state.tailscaleServeEnabled, false);
+        assert.isTrue(commands.some((args) => args.includes("off")));
+      }),
+      {},
+      layerRecordingSpawner({
+        serveStatusJson: serveRootRouteJson(4173),
+        offExitCode: 1,
+        commands,
+      }),
+    );
+  });
 
   it.effect("keeps Tailscale-only hosts network-accessible", () =>
     withHarness(
