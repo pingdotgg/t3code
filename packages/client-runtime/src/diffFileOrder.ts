@@ -24,14 +24,7 @@ function groupByDirectory<F>(files: ReadonlyArray<F>, pathOf: (file: F) => strin
   );
 }
 
-/**
- * Review order shared by every client: source, then tests, then generated files, each by path, with
- * every directory kept together so the list matches a file tree. It reads paths only, never imports.
- */
-export function orderDiffFilesForReview<F>(
-  files: ReadonlyArray<F>,
-  pathOf: (file: F) => string,
-): ReadonlyArray<F> {
+function orderPage<F>(files: ReadonlyArray<F>, pathOf: (file: F) => string): F[] {
   const ranked = files.map((file) => {
     const path = pathOf(file);
     return { file, path, tier: reviewTier(path) };
@@ -41,4 +34,16 @@ export function orderDiffFilesForReview<F>(
     ranked.map(({ file }) => file),
     pathOf,
   );
+}
+
+/**
+ * Review order shared by every client: source, then tests, then generated files, each by path, with
+ * every directory kept together so the list matches a file tree. It reads paths only, never imports.
+ * Each loaded page is ordered on its own, so a later page never moves the files already on screen.
+ */
+export function orderDiffFilesForReview<F>(
+  pages: ReadonlyArray<ReadonlyArray<F>>,
+  pathOf: (file: F) => string,
+): ReadonlyArray<F> {
+  return pages.flatMap((files) => orderPage(files, pathOf));
 }

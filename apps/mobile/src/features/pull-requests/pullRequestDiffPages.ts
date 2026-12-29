@@ -120,7 +120,7 @@ export function combinePullRequestDiffPages(
     return value;
   });
   const files = orderDiffFilesForReview(
-    parsed.flatMap((page) => (page.kind === "files" ? page.files : [])),
+    parsed.map((page) => (page.kind === "files" ? page.files : [])),
     (file) => file.path,
   );
   if (files.length === 0) return parsed[0] ?? { kind: "empty" };

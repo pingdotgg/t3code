@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { orderDiffFilesForReview } from "./diffFileOrder.ts";
 
-const order = (paths: ReadonlyArray<string>) => orderDiffFilesForReview(paths, (path) => path);
+const order = (paths: ReadonlyArray<string>) => orderDiffFilesForReview([paths], (path) => path);
 
 describe("orderDiffFilesForReview", () => {
   it("places source before tests and generated files across path conventions", () => {

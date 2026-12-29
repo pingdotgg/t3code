@@ -278,7 +278,7 @@ function diffModel(
   const model: DiffModel = {
     parsedSlices,
     loadedFiles: orderDiffFilesForReview(
-      parsedSlices.flatMap((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
+      parsedSlices.map((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
       resolveFileDiffPath,
     ),
     sourceFileStats: new Map(
