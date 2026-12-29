@@ -27,6 +27,10 @@ export function createSourceControlEnvironmentAtoms<R, E>(
   const tracked = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:source-control:tracked-repositories",
     tag: WS_METHODS.sourceControlTrackedRepositories,
+    refreshTrigger: ({ environmentId }) =>
+      discovery({ environmentId, input: {} }).pipe(
+        Atom.map((result) => (result._tag === "Success" ? result.timestamp : 0)),
+      ),
     idleTtlMs: 0,
     staleTimeMs: 0,
   });
