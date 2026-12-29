@@ -156,10 +156,9 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (!saved.has(environmentId) && !warmed.has(environmentId)) {
               warmed.add(environmentId);
-              const removed = yield* Effect.option(storage.listRemoved);
-              if (Option.exists(removed, (ids) => !ids.includes(environmentId))) {
+              const removed = Option.getOrNull(yield* Effect.option(storage.listRemoved));
+              if (removed && !removed.includes(environmentId))
                 yield* remote.warmHost(environment.endpoint.httpBaseUrl);
-              }
             }
             if (
               saved.has(environmentId) ||

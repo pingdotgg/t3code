@@ -131,9 +131,9 @@ export function useAssetImageLoader(
   const query = asset ? pngQuery(environmentId, asset.url) : "";
   const key =
     asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
-  const uri = asset && asset.url + query;
-  const image = uri && key ? assetImage(environmentId, key + query, uri) : null;
+  const image = !asset || !key ? null : assetImage(environmentId, key + query, asset.url + query);
   // Before the next task, so an image that a view has just taken is never freed.
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
-  return uri === null ? null : (image?.loader ?? imageLoaderFor(uri));
+  if (asset === null) return null;
+  return image === null ? imageLoaderFor(asset.url + query) : image.loader;
 }

@@ -110,30 +110,23 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
 
 /** Use Clerk's offline startup only while a saved session can cover the first requests. */
 export function attachCloudAccount(clerk: ClerkInstance): void {
-  const resources = clerk as unknown as {
-    __internal_getCachedResources?(): Promise<{
-      client?: { last_active_session_id?: string | null };
-    }>;
+  const resources = clerk as ClerkInstance & {
     __internal_onBeforeRequest?(hook: (request: RequestInit & { path?: string }) => unknown): void;
-    __internal_reloadInitialResources?(): Promise<void>;
   };
   const saved = getComposerCloudAccountId()
     .then(async (id) => {
       const reload = resources.__internal_reloadInitialResources?.bind(resources);
       if (id === null || !reload || !resources.__internal_onBeforeRequest) return false;
-      const cached = await resources.__internal_getCachedResources?.();
+      const cached = await clerk.__internal_getCachedResources?.();
       // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's cached client is not an RPC client.
       if (!cached?.client?.last_active_session_id) return false;
       setTimeout(() => void settlePromise(reload), 30_000);
       return true;
     })
     .catch(() => false);
-  // Let subsequent requests through, including a new sign-in during the delay.
   const launch = new Set(["/environment", "/client"]);
   resources.__internal_onBeforeRequest?.(async ({ method, path = "" }) => {
-    if (method === "GET" && launch.delete(path) && (await saved)) {
-      throw new Error("Starting from the saved sign-in.");
-    }
+    if (method === "GET" && launch.delete(path) && (await saved)) throw new Error("Offline launch");
   });
   cloudAccountService.attach(clerk);
 }

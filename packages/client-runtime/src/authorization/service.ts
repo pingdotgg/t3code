@@ -67,11 +67,11 @@ export interface AuthorizedRemoteEnvironment {
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Send authorization directly on the WebSocket upgrade instead of minting a ticket first.
+   * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
+   * Relay connections can also send a DPoP proof on upgrade.
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
-  /** Open a connection that the next WebSocket to this host picks up. */
   readonly warmWebSocketHost?: (httpBaseUrl: string) => void;
 }
 
@@ -120,7 +120,6 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly rejectedAccessToken?: string;
       readonly directHttpBaseUrl?: string;
     }) => Effect.Effect<AuthorizedRemoteHttpEnvironment, ConnectionAttemptError>;
-    /** Opens the connections that a login and a socket to this host will use. */
     readonly warmHost: (httpBaseUrl: string) => Effect.Effect<void>;
     /**
      * Lets the next direct authorization of this address skip its own descriptor
@@ -327,10 +326,22 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
     function* (
       token: TokenStore.RemoteDpopAccessToken,
+      onUpgrade: boolean,
       timeoutMs?: number,
       directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
     ) {
       const endpoint = directEndpoint ?? token.endpoint;
+      if (onUpgrade) {
+        unconfirmedUpgradeLogins.add(token.environmentId);
+        const socket = rpcSocketUrl(endpoint.wsBaseUrl);
+        const url = environmentEndpointUrl(endpoint.httpBaseUrl, socket.pathname);
+        const proof = signer.createProof({ method: "GET", url, accessToken: token.accessToken });
+        const error = proofError(msg("Could not create the websocket authorization proof."));
+        const dpop = yield* proof.pipe(Effect.mapError(error));
+        yield* appendClientAnalyticsParams(socket, presentation.metadata, "relay");
+        const socketHeaders = { authorization: `DPoP ${token.accessToken}`, dpop };
+        return { socketUrl: socket.toString(), socketHeaders };
+      }
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
@@ -352,20 +363,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
-
-  const loginOnUpgrade = Effect.fnUntraced(function* (token: TokenStore.RemoteDpopAccessToken) {
-    unconfirmedUpgradeLogins.add(token.environmentId);
-    const url = rpcSocketUrl(token.endpoint.wsBaseUrl);
-    const proofUrl = environmentEndpointUrl(token.endpoint.httpBaseUrl, url.pathname);
-    const dpop = yield* signer
-      .createProof({ method: "GET", url: proofUrl, accessToken: token.accessToken })
-      .pipe(
-        Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
-      );
-    yield* appendClientAnalyticsParams(url, presentation.metadata, "relay");
-    const socketHeaders = { authorization: `DPoP ${token.accessToken}`, dpop };
-    return { socketUrl: url.toString(), socketHeaders };
-  });
 
   const sessionChanged = () =>
     new ConnectionBlockedError({
@@ -839,19 +836,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
-      const onUpgrade =
-        endpoint === undefined &&
-        options.directWebSocketHeaders === true &&
-        !unconfirmedUpgradeLogins.delete(input.expectedEnvironmentId);
-      const socket = Effect.result(
-        onUpgrade
-          ? loginOnUpgrade(issued.token)
-          : createDpopSocketUrl(issued.token, timeoutMs, endpoint),
-      );
-      const known =
-        issued.descriptor ??
-        directDescriptor ??
-        (onUpgrade ? yield* lastDescriptor(input.expectedEnvironmentId) : undefined);
+      const headers = !endpoint && options.directWebSocketHeaders === true;
+      const upgrade = headers && !unconfirmedUpgradeLogins.delete(input.expectedEnvironmentId);
+      const socket = Effect.result(createDpopSocketUrl(issued.token, upgrade, timeoutMs, endpoint));
+      let known = issued.descriptor ?? directDescriptor;
+      if (!known && upgrade) known = yield* lastDescriptor(input.expectedEnvironmentId);
       if (known !== undefined) {
         return Result.map(yield* socket, (login) => authorized(issued.token, login, known));
       }

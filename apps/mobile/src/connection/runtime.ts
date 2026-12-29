@@ -19,9 +19,8 @@ import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
 
-const nativeControls = requireOptionalNativeModule<{
-  readonly warmWebSocketHost?: (httpBaseUrl: string) => void;
-}>("T3NativeControls");
+type NativeControls = { warmWebSocketHost?(httpBaseUrl: string): void };
+const nativeControls = requireOptionalNativeModule<NativeControls>("T3NativeControls");
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 

@@ -6,6 +6,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
 const WINDOW = 32 * 1024;
+const finishFlush = NodeZlib.constants.Z_SYNC_FLUSH;
 
 /** One raw deflate stream per socket, for proxies such as cloudflared that drop permessage-deflate. */
 export function deflateSocketFrames(socket: Socket.Socket): Socket.Socket {
@@ -15,18 +16,14 @@ export function deflateSocketFrames(socket: Socket.Socket): Socket.Socket {
       let sent = Buffer.alloc(0);
       const deflate = (frame: string | Uint8Array) => {
         const bytes = Buffer.from(frame);
-        const deflated = NodeZlib.deflateRawSync(bytes, {
-          dictionary: sent,
-          finishFlush: NodeZlib.constants.Z_SYNC_FLUSH,
-        });
+        const deflated = NodeZlib.deflateRawSync(bytes, { dictionary: sent, finishFlush });
         sent = (bytes.length >= WINDOW ? bytes : Buffer.concat([sent, bytes])).subarray(-WINDOW);
         return deflated;
       };
-      // Later frames build on this one, so no other fiber and no interrupt may come between
-      // deflating a frame and sending it.
-      const lock = Semaphore.makeUnsafe(1);
+      // The dictionary must advance in wire order, even when a writer is interrupted.
+      const lock = Semaphore.makeUnsafe(1).withPermits(1);
       const inOrder = <A, E, R>(send: () => Effect.Effect<A, E, R>) =>
-        lock.withPermits(1)(Effect.uninterruptible(Effect.suspend(send)));
+        lock(Effect.uninterruptible(Effect.suspend(send)));
       return {
         write: (chunk) =>
           inOrder(() => writer.write(Socket.isCloseEvent(chunk) ? chunk : deflate(chunk))),

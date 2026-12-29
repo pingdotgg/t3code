@@ -569,14 +569,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
-    const socketStartedAtMs = yield* Clock.currentTimeMillis;
-    let configRequestedAtMs = socketStartedAtMs;
-    let openedInMs = 0;
+    const started = yield* Clock.currentTimeMillis;
+    let opened = started;
     let linkEnded: (() => void) | undefined;
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Effect.gen(function* () {
-        configRequestedAtMs = yield* Clock.currentTimeMillis;
-        openedInMs = configRequestedAtMs - socketStartedAtMs;
+        opened = yield* Clock.currentTimeMillis;
         yield* Deferred.succeed(connected, undefined);
       }),
       onDisconnect: Effect.suspend(() => {
@@ -747,6 +745,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     });
     // An interrupt while the session is not closing came from the server; it ends the subscription.
     let closingSession = false;
+    let configRequestedAtMs = yield* Clock.currentTimeMillis;
     const openResolvedServerConfigStream = (
       input: ServerConfigSubscriptionInput,
       baselineConfig?: ServerConfig,
@@ -956,16 +955,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           if (event.type === "snapshot") {
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
-            const { environment, serverTime } = event.config;
-            if (isInitialConfig && environment.environmentId === connection.environmentId) {
+            const host = event.config.environment;
+            if (isInitialConfig && host.environmentId === connection.environmentId) {
+              const { serverTime } = event.config;
               const receivedAtMs = yield* Clock.currentTimeMillis;
+              configRequestedAtMs = Math.max(configRequestedAtMs, opened);
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),
                 requestedAtMs: configRequestedAtMs,
                 receivedAtMs,
               });
               // A busy host may delay one response. A slow link delays both.
-              const roundTrip = Math.min(openedInMs, receivedAtMs - configRequestedAtMs);
+              const roundTrip = Math.min(opened - started, receivedAtMs - configRequestedAtMs);
               linkEnded = recordRoundTrip(connection.environmentId, roundTrip);
             }
             yield* Deferred.succeed(initialConfigDeferred, event.config);

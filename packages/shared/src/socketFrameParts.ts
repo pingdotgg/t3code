@@ -120,7 +120,7 @@ export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
   });
 }
 
-/** Client side: inflates the binary frames of the socket's one deflate stream and joins parts. */
+/** Client side: joins parts back into whole frames. */
 export function joinSocketFrameParts(socket: Socket.Socket, encoding?: "deflate"): Socket.Socket {
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
@@ -129,15 +129,14 @@ export function joinSocketFrameParts(socket: Socket.Socket, encoding?: "deflate"
       let inflate: Inflate | undefined;
       let inflated = "";
       const join = (frame: string | Uint8Array) => {
-        if (typeof frame !== "string") {
-          if (encoding === undefined) return frame;
-          // A server may still send plain text. Allocate a dictionary only on the first binary reply.
+        if (encoding && typeof frame !== "string") {
           inflate ??= new Inflate((bytes) => {
             inflated = utf8.decode(bytes);
           });
           inflate.push(frame);
           frame = inflated;
         }
+        if (typeof frame !== "string") return frame;
         if (frame.startsWith(PART_PREFIX)) {
           pending += frame.slice(PART_PREFIX.length);
           return PART_RECEIVED_FRAME;
