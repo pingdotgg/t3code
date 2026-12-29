@@ -79,38 +79,6 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
   });
-  it.each([
-    ["first-party endpoint", "https://api.anthropic.com", false, [], "claude-haiku-5-5"],
-    ["custom endpoint", "https://gateway.example/anthropic", false, [], "custom-a"],
-    ["custom endpoint, first unusable", "https://gateway.example", false, ["custom-a"], "custom-b"],
-    ["hidden default", undefined, true, [], "custom-a"],
-    [
-      "hidden default, no usable custom",
-      undefined,
-      true,
-      ["custom-a", "custom-b"],
-      "antigravity-default",
-    ],
-  ])("orders custom models and the driver default: %s", (_, url, hidden, unusable, expected) => {
-    const claude = ProviderInstanceId.make("claudeAgent");
-    const fallback = fallbackTextGenerationModelSelection(
-      {
-        [claude]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          environment: url ? [{ name: "ANTHROPIC_BASE_URL", value: url, sensitive: false }] : [],
-          config: { customModels: ["custom-a", "custom-b"] },
-        },
-      },
-      (instanceId, _driver, model) =>
-        instanceId === "antigravity" || (instanceId === claude && !unusable.includes(model)),
-      {
-        providerModelPreferences: {
-          [claude]: { hiddenModels: hidden ? ["claude-haiku-5-5"] : [], modelOrder: [] },
-        },
-      },
-    );
-    expect(fallback?.model).toBe(expected);
-  });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
   it("uses Composer 2.5 when only Cursor is enabled", () => {
     expect(

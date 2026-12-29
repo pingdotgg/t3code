@@ -9,6 +9,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Deferred from "effect/Deferred";
@@ -98,7 +99,6 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
-  "exhausted, fallback on a custom endpoint",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -158,10 +158,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted, fallback on a custom endpoint" && instanceId === fallback
-          ? { auth: { status: "authenticated", type: "customEndpoint" } }
-          : {}),
-        ...(primaryState.startsWith("exhausted") && instanceId === primary
+        ...(primaryState === "exhausted" && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -191,8 +188,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           config: { customModels: [threadDefault.model] },
         },
       },
-      defaultModelSelection:
-        primaryState === "exhausted, fallback on a custom endpoint" ? selection : threadDefault,
+      defaultModelSelection: threadDefault,
       ...(primaryState === "disabled, fallback disabled for project"
         ? {
             projectSettingsOverrides: {
@@ -247,10 +243,200 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               model:
                 DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
             }
-          : primaryState === "exhausted, fallback on a custom endpoint"
-            ? { instanceId: fallback, model: threadDefault.model }
-            : threadDefault,
+          : threadDefault,
     ]);
+  }),
+);
+
+const HAIKU = "claude-haiku-5-5";
+const GATEWAY_AUTH = {
+  status: "authenticated",
+  type: "customEndpoint",
+  endpoint: "https://gateway.example",
+} as const;
+
+interface FallbackModelScenario {
+  readonly name: string;
+  readonly codex: "exhausted" | "off" | "off for project";
+  readonly auth?: ServerProvider["auth"];
+  readonly hidden?: boolean;
+  readonly incapable?: ReadonlyArray<string>;
+  readonly explicit?: boolean;
+  readonly projectDefault?: string;
+  readonly model: string;
+}
+
+it.effect.each<FallbackModelScenario>([
+  { name: "exhausted primary, gateway", codex: "exhausted", auth: GATEWAY_AUTH, model: "custom-a" },
+  {
+    name: "exhausted primary, gateway environment overridden to first party",
+    codex: "exhausted",
+    model: HAIKU,
+  },
+  { name: "primary off in settings, gateway", codex: "off", auth: GATEWAY_AUTH, model: "custom-a" },
+  {
+    name: "primary off for the project, gateway, first custom model cannot generate text",
+    codex: "off for project",
+    auth: GATEWAY_AUTH,
+    incapable: ["custom-a"],
+    model: "custom-b",
+  },
+  {
+    name: "primary off for the project, gateway, project default is a custom model",
+    codex: "off for project",
+    auth: GATEWAY_AUTH,
+    projectDefault: "custom-b",
+    model: "custom-b",
+  },
+  { name: "primary off in settings, first party", codex: "off", model: HAIKU },
+  {
+    name: "primary off in settings, default hidden",
+    codex: "off",
+    hidden: true,
+    model: "custom-a",
+  },
+  {
+    name: "primary off in settings, default hidden, no usable custom model",
+    codex: "off",
+    hidden: true,
+    incapable: ["custom-a", "custom-b"],
+    model: "antigravity-default",
+  },
+  {
+    name: "explicit built-in model on a gateway",
+    codex: "off",
+    auth: GATEWAY_AUTH,
+    explicit: true,
+    model: HAIKU,
+  },
+])("text generation fallback model: $name", (scenario) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project-a");
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const calls: ModelSelection[] = [];
+    const instances = [codex, claude, ProviderInstanceId.make("antigravity")].map(
+      (instanceId): ProviderInstance => {
+        const driver = ProviderDriverKind.make(instanceId);
+        return {
+          instanceId,
+          driverKind: driver,
+          continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+          displayName: undefined,
+          enabled: true,
+          snapshot: makeStaticSnapshot({
+            instanceId,
+            driver,
+            enabled: instanceId !== codex || scenario.codex !== "off",
+            installed: true,
+            status: "ready",
+            auth: (instanceId === claude ? scenario.auth : undefined) ?? {
+              status: "authenticated",
+            },
+            version: null,
+            checkedAt: "1970-01-01T00:00:00Z",
+            models:
+              instanceId === claude
+                ? (scenario.incapable ?? []).map((slug) => ({
+                    slug,
+                    name: slug,
+                    isCustom: true,
+                    supportsTextGeneration: false,
+                    capabilities: null,
+                  }))
+                : [],
+            slashCommands: [],
+            skills: [],
+            ...(instanceId === codex && scenario.codex === "exhausted"
+              ? {
+                  usageLimits: {
+                    checkedAt: "1970-01-01T00:00:00Z",
+                    windows: [
+                      { id: "session", kind: "session", label: "Session", usedPercent: 100 },
+                    ],
+                  },
+                }
+              : {}),
+          }),
+          orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
+          textGeneration: makeRecordingTextGeneration(
+            calls,
+            JSON.stringify({ title: "Generated title" }),
+          ),
+        };
+      },
+    );
+    const settingsLayer = ServerSettings.layerTest({
+      textGenerationModelSelection: scenario.explicit
+        ? { instanceId: claude, model: HAIKU }
+        : { instanceId: codex, model: "chat-model" },
+      providerInstances: {
+        [codex]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: scenario.codex !== "off",
+          config: {},
+        },
+        [claude]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          environment: [
+            { name: "ANTHROPIC_BASE_URL", value: "https://gateway.example", sensitive: false },
+          ],
+          config: { customModels: ["custom-a", "custom-b"] },
+        },
+        [ProviderInstanceId.make("antigravity")]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          config: {},
+        },
+      },
+      providerModelPreferences: {
+        [claude]: { hiddenModels: scenario.hidden ? [HAIKU] : [], modelOrder: [] },
+      },
+      projectSettingsOverrides:
+        scenario.codex === "off for project"
+          ? {
+              [projectId]: {
+                providerInstances: { [codex]: { enabled: false } },
+                ...(scenario.projectDefault
+                  ? {
+                      defaultModelSelection: { instanceId: claude, model: scenario.projectDefault },
+                    }
+                  : {}),
+              },
+            }
+          : {},
+    });
+    yield* Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const service = yield* TextGeneration.make;
+      yield* service.generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        linkedContext: "",
+        modelSelection: resolveProjectSettings(yield* settings.getSettings, projectId).settings
+          .textGenerationModelSelection,
+        projectId,
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+        ).pipe(Layer.provideMerge(settingsLayer)),
+      ),
+    );
+    expect(calls.map((call) => call.model)).toEqual([scenario.model]);
   }),
 );
 

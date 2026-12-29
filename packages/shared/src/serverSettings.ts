@@ -34,7 +34,6 @@ import {
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { customClaudeApiEndpointHost } from "./claudeEndpoint.ts";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
@@ -71,18 +70,12 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
-const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+// In-process only: a selection the user saved never carries this, whatever model it names.
+const substitutedSelections = new WeakSet<ModelSelection>();
 
-// Codex ignores OPENAI_BASE_URL; its endpoint comes from its own config, so only its snapshot knows it.
-function hasConfiguredCustomEndpoint(
-  instance: ServerSettings["providerInstances"][ProviderInstanceId] | undefined,
-): boolean {
-  if (instance?.driver !== CLAUDE_DRIVER) return false;
-  const baseUrl = instance.environment?.findLast(
-    ({ name }) => name === "ANTHROPIC_BASE_URL",
-  )?.value;
-  return typeof baseUrl === "string" && customClaudeApiEndpointHost(baseUrl) !== undefined;
-}
+/** Settings chose this selection for a disabled provider, without knowing where the instance's requests go. */
+export const isSubstitutedTextGenerationSelection = (selection: ModelSelection): boolean =>
+  substitutedSelections.has(selection);
 
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
@@ -90,39 +83,29 @@ export function fallbackTextGenerationModelSelection(
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
   options?: {
     readonly defaultModelSelection?: ModelSelection | null;
-    readonly providerModelPreferences?: ServerSettings["providerModelPreferences"];
-    readonly preferCustomModels?: (instanceId: ProviderInstanceId) => boolean;
+    /** Models to try on an instance in place of its driver default. */
+    readonly preferredModels?: (
+      instanceId: ProviderInstanceId,
+      driverDefault: string,
+    ) => ReadonlyArray<string> | undefined;
   },
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
-  // The thread default's custom model wins on its instance. A custom endpoint may not serve the
-  // driver default, and a hidden one is unwanted, so there the configured custom models come first.
+  // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
     const config = instance?.config as { customModels?: unknown } | undefined;
-    const customModels = readCustomModelEntries(config?.customModels).map((entry) => entry.slug);
-    const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
-    const threadCustom =
-      threadDefault?.instanceId === instanceId && customModels.includes(threadDefault.model)
-        ? [threadDefault]
-        : [];
-    // Custom models stay visible even when listed as hidden, as in the clients.
-    const defaultHidden =
-      options?.providerModelPreferences?.[instanceId]?.hiddenModels.includes(
-        driverDefault.model,
-      ) === true && !customModels.includes(driverDefault.model);
-    const prefersCustom =
-      customModels.length > 0 &&
-      (defaultHidden ||
-        options?.preferCustomModels?.(instanceId) === true ||
-        hasConfiguredCustomEndpoint(instance));
-    if (!prefersCustom) return [...threadCustom, driverDefault];
-    return [
-      ...threadCustom,
-      ...customModels.map((model) => ({ instanceId, model })),
-      ...(defaultHidden ? [] : [driverDefault]),
-    ];
+    const driverDefault = defaultTextGenerationModel(driver);
+    const defaults = (options?.preferredModels?.(instanceId, driverDefault) ?? [driverDefault]).map(
+      (model) => ({ instanceId, model }),
+    );
+    return threadDefault?.instanceId === instanceId &&
+      readCustomModelEntries(config?.customModels).some(
+        (entry) => entry.slug === threadDefault.model,
+      )
+      ? [threadDefault, ...defaults]
+      : defaults;
   };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
@@ -136,7 +119,10 @@ export function fallbackTextGenerationModelSelection(
   ];
   for (const [instanceId, driver] of candidates) {
     for (const selection of selectionsFor(instanceId, driver)) {
-      if (isEnabled(instanceId, driver, selection.model)) return selection;
+      if (!isEnabled(instanceId, driver, selection.model)) continue;
+      const substituted = { ...selection };
+      substitutedSelections.add(substituted);
+      return substituted;
     }
   }
   return null;
