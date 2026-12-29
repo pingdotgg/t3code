@@ -121,8 +121,10 @@ export function trackInputWindow(view: Window): void {
     inputWindow = view;
     for (const listener of inputWindowListeners) listener();
   };
-  view.addEventListener("pointerdown", record, { capture: true });
-  view.addEventListener("keydown", record, { capture: true });
+  // Assistive technology can click or open a menu without a press or key before it.
+  for (const type of ["pointerdown", "keydown", "click", "contextmenu"]) {
+    view.addEventListener(type, record, { capture: true });
+  }
 }
 
 if (typeof window !== "undefined") trackInputWindow(window);
