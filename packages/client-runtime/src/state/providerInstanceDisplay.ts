@@ -135,9 +135,9 @@ export function providerAccentForegroundColor(accentColor: string) {
   };
   const luminance =
     0.2126 * linearChannel(1) + 0.7152 * linearChannel(3) + 0.0722 * linearChannel(5);
-  const blackContrast = (luminance + 0.05) / 0.05;
   const whiteContrast = 1.05 / (luminance + 0.05);
-  return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
+  // Picking the higher WCAG ratio puts black on saturated mid-tones, where tiny letters smudge.
+  return whiteContrast >= 3 ? "#ffffff" : "#000000";
 }
 
 /**
