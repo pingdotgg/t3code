@@ -391,6 +391,7 @@ describe("attachment preview classification", () => {
     for (const [hex, text] of [
       ["6d75746578e6690a", "mutex鎖\n"],
       ["2f2f20636c69656e74c5637365727665720a", "// client與server\n"],
+      ["2f2f20d778636f6e66696720e6696d757465780a", "// 讀config 鎖mutex\n"],
       ["6572726f723de565d5600a636c6f73653dea50e95d0a", "error=錯誤\nclose=關閉\n"],
       ["8844310a8844320a", "圖1\n圖2\n"],
       ["c3e6bbfd0a3530a94f0a3531a94f0a", "面积\n50㎡\n51㎡\n"],

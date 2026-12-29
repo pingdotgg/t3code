@@ -171,21 +171,41 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
   }
 });
 
-it("does not show Windows-1252 text as Chinese", async () => {
-  vi.stubGlobal("fetch", async () => new Response(Buffer.from("Straße, Müller\n", "latin1")));
+it("shows no page of Windows-1252 text as Chinese while it downloads", async () => {
+  const results: TextPreviewResult[] = [];
+  const failed = Promise.withResolvers<void>();
+  const worker = Object.assign(new EventTarget(), {
+    postMessage: (result: TextPreviewResult) => {
+      results.push(result);
+      if (result.type === "error") failed.resolve();
+    },
+  });
+  vi.stubGlobal("self", worker);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Buffer.from(`Straße, Müller\n${"id=10\n".repeat(100)}`, "latin1"));
+      controller.enqueue(Buffer.from("id=20\n".repeat(100)));
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
   try {
-    await expect(openWorker({ src: "/latin.txt", delimiter: null })).rejects.toThrow(
-      "text-not-utf8",
-    );
+    vi.resetModules();
+    await import("./largeText.worker");
+    const data = { type: "open", src: "/latin.txt", delimiter: null };
+    worker.dispatchEvent(new MessageEvent("message", { data }));
+    await failed.promise;
+    expect(results.filter((result) => result.type === "page")).toEqual([]);
+    expect(results.at(-1)).toMatchObject({ type: "error", code: "text-not-utf8" });
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
-it("keeps a GBK file whose first chunk alone reads as Windows-1252", async () => {
-  // GBK `// 讀config 鎖mutex`, then lines of 中文 in a second chunk.
+it("shows a GBK file whose first chunk alone reads as Windows-1252", async () => {
+  // GBK `// 鎖config 鎖mutex`, then lines of 中文 in a second chunk.
   const first = Buffer.concat([
-    Buffer.from("2f2f20d778636f6e66696720e6696d757465780a", "hex"),
+    Buffer.from("2f2f20e669636f6e66696720e6696d757465780a", "hex"),
     Buffer.from("id=10\n".repeat(100)),
   ]);
   const body = new ReadableStream<Uint8Array>({
@@ -198,7 +218,7 @@ it("keeps a GBK file whose first chunk alone reads as Windows-1252", async () =>
   vi.stubGlobal("fetch", async () => new Response(body));
   try {
     const page = await openWorker({ src: "/gbk.txt", delimiter: null });
-    expect((await page(0))[0]).toEqual(["// 讀config 鎖mutex"]);
+    expect((await page(0))[0]).toEqual(["// 鎖config 鎖mutex"]);
   } finally {
     vi.unstubAllGlobals();
   }

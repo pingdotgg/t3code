@@ -21,6 +21,8 @@ const isUpper = (byte: number) => byte >= 0x41 && byte <= 0x5a;
 const isWesternPair = (before: number, lead: number, trail: number, after: number) => {
   if (lead === 0xb0)
     return (trail === 0x43 || trail === 0x46) && !isLower(after) && !isUpper(after);
+  // 0xD7 and 0xF7 are the multiplication and division signs.
+  if (lead === 0xd7 || lead === 0xf7) return false;
   const lowerLead =
     lead >= 0xdf || lead === 0x92 || lead === 0x9a || lead === 0x9c || lead === 0x9e;
   if (lowerLead) return isLower(trail) && (isLower(before) || isLower(after));

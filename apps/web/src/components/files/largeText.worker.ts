@@ -26,7 +26,8 @@ let complete = false;
 let columns = 1;
 // Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030 or
 // CP949 character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
-let encoding: "utf-8" | LegacyTextEncoding = "utf-8";
+// Null while a download reads as neither legacy encoding; pages wait, as later bytes can settle it.
+let encoding: "utf-8" | LegacyTextEncoding | null = "utf-8";
 // Sent or asked for so far; they are sent again when more bytes change the encoding.
 const wantedPages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
@@ -50,7 +51,7 @@ function set(index: number, value: number) {
   offsets[index >>> 16] ??= new Float64Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
-async function read(start: number, end: number, as = encoding) {
+async function read(start: number, end: number, as: string) {
   let low = 0;
   let high = chunks.length;
   while (low + 1 < high) {
@@ -77,6 +78,7 @@ async function page(index: number) {
   if (start >= end) return;
   wantedPages.add(index);
   const as = encoding;
+  if (as === null) return;
   const text = await read(at(start), at(end), as);
   if (as !== encoding) return page(index);
   const rows = delimiter
@@ -187,9 +189,8 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         for (const chunk of chunks) legacy.push(new Uint8Array(await chunk.blob.arrayBuffer()));
       }
     }
-    // Later bytes can still settle on GB18030, so "neither" counts only once the file has ended.
-    // Such text then reads as UTF-8, where its non-ASCII pages fail as text-not-utf8.
-    const next = legacy.encoding() ?? (value ? "gb18030" : "utf-8");
+    // A file that ends as neither reads as UTF-8, where its non-ASCII pages fail as text-not-utf8.
+    const next = legacy.encoding() ?? (value ? null : "utf-8");
     if (next === encoding) return;
     encoding = next;
     for (const index of wantedPages) await page(index);
@@ -356,7 +357,7 @@ self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
       : input.type === "page"
         ? page(input.index)
         : complete
-          ? read(0, size).then((text) => reply({ type: "copy", text }))
+          ? read(0, size, encoding ?? "utf-8").then((text) => reply({ type: "copy", text }))
           : Promise.reject(new PreviewError({ code: "text-copy-before-loaded" }))
   ).catch((cause: unknown) =>
     reply({
