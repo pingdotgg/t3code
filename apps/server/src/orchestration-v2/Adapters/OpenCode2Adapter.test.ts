@@ -6807,7 +6807,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       "orchestration-v2.opencode-prompt-suggestion-skipped",
       "stale",
     );
-    const started = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
       const generating = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
@@ -6820,6 +6819,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           out("session.generate", suggestionRequest),
           reply("session.generate", { data: { text: "Stale suggestion" } }),
           ev("session.execution.started", { sessionID: SESSION }),
+          ev("session.execution.interrupted", { sessionID: SESSION }),
+          modelSel(SESSION, "after-stale"),
         ],
         {
           promptSuggestions: Effect.succeed(true),
@@ -6833,13 +6834,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal((yield* thread.turn("first")).terminal.status, "completed");
       yield* Deferred.await(generating);
-      yield* Deferred.await(started);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after-stale",
+      );
       yield* Deferred.succeed(release, undefined);
       yield* skipped.wait;
       assert.isEmpty(harness.eventsOf("prompt_suggestion.updated"));
-    }).pipe(
-      Effect.provide(skipped.layer),
-      offerLayer(() => Deferred.succeed(started, undefined).pipe(Effect.asVoid)),
-    );
+    }).pipe(Effect.provide(skipped.layer));
   });
 });
