@@ -34,6 +34,7 @@ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuatio
 import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+import { bareThreadLinkMatches, THREAD_LINK_PROTOCOL } from "@t3tools/shared/threadLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
 
@@ -982,8 +983,29 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
+  if (!value.includes(`${THREAD_LINK_PROTOCOL}://`)) return linkFilesAndReferences(value, walk);
+  const parts: ElementContent[] = [];
+  let offset = 0;
+  const appendText = (end: number) => {
+    if (end === offset) return;
+    const text = value.slice(offset, end);
+    const linked = linkFilesAndReferences(text, walk);
+    if (linked) parts.push(...linked);
+    else parts.push({ type: "text", value: text });
+  };
+  for (const match of bareThreadLinkMatches(value)) {
+    appendText(match.index);
+    parts.push(link(match[0], match[0]));
+    offset = match.index + match[0].length;
+  }
+  if (offset === 0) return linkFilesAndReferences(value, walk);
+  appendText(value.length);
+  return parts;
+}
+
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+function linkFilesAndReferences(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);

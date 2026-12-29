@@ -69,14 +69,26 @@ const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
 const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
 // GFM autolinks drop these after a URL, so a `?` followed only by them ends a sentence.
 const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
+// A redirect target belongs to the surrounding URL. Do not shorten an unrecognized URL
+// to a thread ID just because its first characters match one.
+const bareLink = (href: string) =>
+  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?:${href})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`;
+// Custom IDs can contain colons and thread IDs can span path segments. Keep sentence punctuation out.
+const CUSTOM_SEGMENT = "[A-Za-z0-9_%-]+(?:[.:]+[A-Za-z0-9_%-]+)*";
+const CUSTOM_LINK = String.raw`(?<!\]\()${THREAD_LINK_PROTOCOL}://(?:v1/|v2/${CUSTOM_SEGMENT}/)${CUSTOM_SEGMENT}(?:/${CUSTOM_SEGMENT})*`;
+const BARE_CUSTOM_LINK = new RegExp(bareLink(CUSTOM_LINK), "g");
+
+/** Plain text nodes only. Markdown source goes through replaceThreadLinks to skip code and links. */
+export function bareThreadLinkMatches(text: string) {
+  return text.matchAll(BARE_CUSTOM_LINK);
+}
+
 const LINK_PATTERNS = [
   String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
   // A bare destination is read by readDestination, which balances nested parentheses and escapes.
   String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
-  // After a URL character the hosted link is part of a longer URL, such as a redirect target. Before
-  // one, even past trailing punctuation or an entity GFM drops, the URL runs on past the thread ID.
-  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`,
+  `(?<bare>${bareLink(`${HOSTED_LINK}|${CUSTOM_LINK}`)})`,
 ].join("|");
 const THREAD_LINK = new RegExp(`${ESCAPED_CHARACTER}|${LINK_PATTERNS}`, "gm");
 const THREAD_LINK_OUTSIDE_CODE = new RegExp(
@@ -311,13 +323,18 @@ export function guessThreadLinkRef(
 // become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
 
-function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
+export function threadLinkHref(
+  { environmentId, threadId }: ThreadLink,
+  hostedAppUrl?: string,
+): string {
   if (environmentId === null) {
     return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
   }
   // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
-  return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId })
+  return hostedAppUrl !== undefined ||
+    environmentId.includes("/") ||
+    UNSAFE_HREF.test(environmentId + threadId)
+    ? hostedThreadLink({ environmentId, threadId }, hostedAppUrl)
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 

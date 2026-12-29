@@ -34,6 +34,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
   ],
   [
+    "See t3-thread://v2/env/thread:1 and `t3-thread://v1/example`",
+    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:1">t3-thread://v2/env/thread:1</a> and <code data-inline-code="" dir="ltr">t3-thread://v1/example</code></p>',
+  ],
+  [
     "See www.example.com/a_(b), https://x.dev/path?q=1. and me@example.com!",
     '<p dir="ltr">See <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="http://www.example.com/a_(b)">www.example.com/a_(b)</a>,</span> <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://x.dev/path?q=1">https://x.dev/path?q=1</a>.</span> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="mailto:me@example.com">me@example.com</a>!</span></p>',
   ],

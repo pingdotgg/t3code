@@ -85,6 +85,31 @@ describe("thread links", () => {
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
   });
 
+  it("recognizes bare thread URIs in prose without linking code or parts of other URLs", () => {
+    const uri = "t3-thread://v2/env-1/thread:a/b.2";
+    expect(threadLinkRefs(`See (${uri}), then t3-thread://v1/task:1.`, local)).toEqual([
+      ref("env-1", "thread:a/b.2"),
+      ref("local", "task:1"),
+    ]);
+    expect(
+      threadLinkRefs(
+        [
+          "`" + uri + "`",
+          `[${uri}](https://example.org)`,
+          `https://example.org/?next=${uri}`,
+          `${uri}?next=other`,
+          "t3-thread://v2/missing",
+          "t3-thread://v2//invalid",
+          "other-t3-thread://v2/env/id",
+          "```",
+          uri,
+          "```",
+        ].join("\n"),
+        local,
+      ),
+    ).toEqual([]);
+  });
+
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
     expect(
       relabelThreadLinks(
