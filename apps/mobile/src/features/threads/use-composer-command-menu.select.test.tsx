@@ -25,7 +25,6 @@ vi.mock("../../state/queries", () => ({
     entries: [{ path: "Foreign Subsidiaries", kind: "directory" }],
     isPending: false,
   }),
-  useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
   useThreadSearch: () => ({ query: "", isPending: false, isSettled: false }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
@@ -450,5 +449,81 @@ it.each([
   if (!fork) throw new Error("Expected /fork in the slash menu");
   await act(async () => menu?.onSelect(fork));
   expect(consumed).toBe(false);
+  act(() => root.unmount());
+});
+
+it("suggests linked pull requests across project threads on # even when the project root has no repository", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const environmentId = EnvironmentId.make("env-1");
+  const projectId = ProjectId.make("proj-1");
+  const activeLink = {
+    host: "github.com",
+    repository: "org/repo-a",
+    number: 12,
+    url: "https://github.com/org/repo-a/pull/12",
+    source: "agent" as const,
+    linkedAt: "2026-12-01T00:00:00.000Z",
+    snapshot: {
+      state: "open" as const,
+      title: "Active PR",
+      headBranch: "feat-12",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      syncedAt: "2026-12-01T00:00:00.000Z",
+    },
+    stack: null,
+  };
+  const siblingLink = {
+    ...activeLink,
+    repository: "org/repo-b",
+    number: 42,
+    url: "https://github.com/org/repo-b/pull/42",
+    snapshot: {
+      ...activeLink.snapshot,
+      title: "Sibling repo PR",
+      updatedAt: "2026-12-05T00:00:00.000Z",
+      syncedAt: "2026-12-05T00:00:00.000Z",
+    },
+  };
+  const siblingShell = {
+    ...threadShell("t-sibling", "Sibling thread", 1, Date.parse("2026-12-01T00:00:00.000Z")),
+    pullRequests: [siblingLink],
+  } as unknown as EnvironmentThreadShell;
+
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe({ repository }: { readonly repository: string | null }) {
+    menu = useComposerCommandMenu({
+      draftMessage: "check #",
+      ownerKey: "draft",
+      environmentId,
+      threadShells: [siblingShell],
+      projectCwd: "/workspace",
+      pullRequestProjectId: projectId,
+      pullRequestRepository: repository,
+      threadPullRequests: [activeLink],
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe repository={null} />));
+  expect(menu?.isLoading).toBe(false);
+  expect(menu?.error).toBeNull();
+  expect(menu?.items.map((item) => [item.label, item.description])).toEqual([
+    ["#12", "open · org/repo-a · Active PR"],
+    ["#42", "open · org/repo-b · Sibling repo PR"],
+  ]);
+
+  await act(async () => root.render(<Probe repository="org/repo-a" />));
+  expect(menu?.items.map((item) => [item.label, item.description])).toEqual([
+    ["#12", "open · Active PR"],
+    ["#42", "open · org/repo-b · Sibling repo PR"],
+  ]);
   act(() => root.unmount());
 });

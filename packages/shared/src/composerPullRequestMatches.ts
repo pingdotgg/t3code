@@ -1,3 +1,4 @@
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import type {
   ThreadPullRequestKey,
   ThreadPullRequestLink,
@@ -6,111 +7,140 @@ import type {
 import { foldPullRequestCompletionSearch } from "./pullRequestComposerTrigger.ts";
 import { visibleThreadPullRequests } from "./threadPullRequests.ts";
 
-export interface ComposerPullRequestMatch extends ThreadPullRequestKey {
+export interface ComposerPullRequestThreadSource {
+  readonly environmentId: string;
   readonly projectId: string;
+  readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+}
+
+export interface ComposerPullRequestCandidate extends ThreadPullRequestKey {
+  readonly projectId: string;
+  readonly url: string;
+  readonly title: string;
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  readonly state: PullRequestState;
+  readonly isDraft: boolean;
   readonly updatedAt: string;
 }
 
-export function composerPullRequestsFromLinks(
-  links: ReadonlyArray<ThreadPullRequestLink>,
-  projectId: string,
-) {
-  return visibleThreadPullRequests(links).flatMap((link) =>
-    link.snapshot === null
-      ? []
-      : [
-          {
-            projectId,
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
-            url: link.url,
-            title: link.snapshot.title,
-            headBranch: link.snapshot.headBranch,
-            baseBranch: link.snapshot.baseBranch,
-            state: link.snapshot.state,
-            isDraft: link.snapshot.isDraft,
-            updatedAt: link.snapshot.updatedAt ?? link.linkedAt,
-          },
-        ],
-  );
+interface RankedCandidate {
+  readonly entry: ComposerPullRequestCandidate;
+  readonly isActiveThread: boolean;
+  readonly snapshotUpdatedAtMs: number;
+  readonly snapshotSyncedAtMs: number;
+  readonly linkedAtMs: number;
 }
 
-export function filterComposerPullRequestMatches<
-  Entry extends ComposerPullRequestMatch,
-  Linked extends ComposerPullRequestMatch = never,
->(input: {
-  readonly entries: ReadonlyArray<Entry>;
-  readonly linked?: ReadonlyArray<Linked>;
+function timestampMs(value: string | null | undefined): number {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function isFresherCandidate(current: RankedCandidate, incoming: RankedCandidate): boolean {
+  const merged =
+    Number(incoming.entry.state === "merged") - Number(current.entry.state === "merged");
+  if (merged !== 0) return merged > 0;
+  const updated = incoming.snapshotUpdatedAtMs - current.snapshotUpdatedAtMs;
+  if (updated !== 0) return updated > 0;
+  const synced = incoming.snapshotSyncedAtMs - current.snapshotSyncedAtMs;
+  if (synced !== 0) return synced > 0;
+  return incoming.linkedAtMs > current.linkedAtMs;
+}
+
+export function matchComposerPullRequests(input: {
+  readonly environmentId: string;
   readonly projectId: string;
-  readonly repository: string;
+  readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  readonly projectThreads?: ReadonlyArray<ComposerPullRequestThreadSource> | undefined;
   readonly query: string;
   readonly limit: number;
-  readonly keyOf: (entry: Entry | Linked) => string;
-}): ReadonlyArray<Entry | Linked> {
-  const repository = input.repository.trim().toLowerCase();
+  readonly keyOf: (entry: ThreadPullRequestKey) => string;
+}): ReadonlyArray<ComposerPullRequestCandidate> {
+  if (input.limit <= 0) return [];
   const { keyOf } = input;
-  // Compare numerically so a zero-padded query like "0042" still finds #42.
-  const queryNumber = /^\d+$/u.test(input.query) ? Number(input.query) : Number.NaN;
-  const isExactMatch = (entry: ComposerPullRequestMatch) => entry.number === queryNumber;
-  const matchesQuery = (entry: ComposerPullRequestMatch) =>
-    isExactMatch(entry) || String(entry.number).includes(input.query);
-  const linked = (input.linked ?? []).filter(matchesQuery);
-  const linkedKeys = new Set(linked.map(keyOf));
-  const matchingEntries = input.entries.filter(
-    (entry) =>
-      entry.projectId === input.projectId &&
-      entry.repository.trim().toLowerCase() === repository &&
-      matchesQuery(entry),
-  );
-  const uniqueEntries = new Map<string, Entry | Linked>();
-  for (const entry of [...matchingEntries, ...linked]) {
-    if (!uniqueEntries.has(keyOf(entry))) {
-      uniqueEntries.set(keyOf(entry), entry);
+  const activeLinks = visibleThreadPullRequests(input.threadPullRequests ?? []);
+  const activeKeys = new Set(activeLinks.map(keyOf));
+  const candidates = new Map<string, RankedCandidate>();
+
+  const addLink = (link: ThreadPullRequestLink) => {
+    if (link.snapshot === null) return;
+    const key = keyOf(link);
+    const next: RankedCandidate = {
+      entry: {
+        projectId: input.projectId,
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+        url: link.url,
+        title: link.snapshot.title,
+        headBranch: link.snapshot.headBranch,
+        baseBranch: link.snapshot.baseBranch,
+        state: link.snapshot.state,
+        isDraft: link.snapshot.isDraft,
+        updatedAt: link.snapshot.updatedAt ?? link.linkedAt,
+      },
+      isActiveThread: activeKeys.has(key),
+      snapshotUpdatedAtMs: timestampMs(link.snapshot.updatedAt),
+      snapshotSyncedAtMs: timestampMs(link.snapshot.syncedAt),
+      linkedAtMs: timestampMs(link.linkedAt),
+    };
+    const existing = candidates.get(key);
+    if (existing === undefined || isFresherCandidate(existing, next)) {
+      candidates.set(key, next);
+    }
+  };
+
+  for (const link of activeLinks) addLink(link);
+  for (const thread of input.projectThreads ?? []) {
+    if (
+      thread.environmentId !== input.environmentId ||
+      thread.projectId !== input.projectId ||
+      thread.pullRequests === undefined ||
+      thread.pullRequests.length === 0
+    ) {
+      continue;
+    }
+    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
+      addLink(link);
     }
   }
-  const isLinked = (entry: Entry | Linked) => linkedKeys.has(keyOf(entry));
-  const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
-  // Hermes has no ES2023 array methods, so sort a fresh array.
-  return [...uniqueEntries.values()]
-    .sort(
-      (left, right) =>
-        Number(isExactMatch(right)) - Number(isExactMatch(left)) ||
-        Number(isLinked(right)) - Number(isLinked(left)) ||
-        updatedAtMs(right) - updatedAtMs(left),
-    )
-    .slice(0, input.limit);
-}
 
-/** Puts the thread's linked pull requests that match a text query ahead of the searched ones. */
-export function withLinkedComposerPullRequestsFirst<
-  Entry extends ComposerPullRequestMatch,
-  Linked extends ComposerPullRequestMatch & {
-    readonly title: string;
-    readonly headBranch: string;
-    readonly baseBranch: string;
-  },
->(input: {
-  readonly matches: ReadonlyArray<Entry>;
-  readonly linked: ReadonlyArray<Linked>;
-  readonly query: string;
-  readonly limit: number;
-  readonly keyOf: (entry: Entry | Linked) => string;
-}): ReadonlyArray<Entry | Linked> {
-  const { keyOf } = input;
-  const matchesByKey = new Map(input.matches.map((entry) => [keyOf(entry), entry]));
-  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/u).filter(Boolean);
-  const linked = input.linked.flatMap((entry): Array<Entry | Linked> => {
-    const match = matchesByKey.get(keyOf(entry));
-    if (match !== undefined) return [match];
+  const query = input.query.trim();
+  const isNumeric = /^\d*$/u.test(query);
+  // Compare numerically so a zero-padded query like "0042" still finds #42.
+  const queryNumber = isNumeric && query.length > 0 ? Number(query) : Number.NaN;
+  const isExactMatch = (candidate: RankedCandidate) => candidate.entry.number === queryNumber;
+  const words = isNumeric
+    ? []
+    : foldPullRequestCompletionSearch(query).split(/\s+/u).filter(Boolean);
+
+  const matching: RankedCandidate[] = [];
+  for (const candidate of candidates.values()) {
+    if (isNumeric) {
+      if (isExactMatch(candidate) || String(candidate.entry.number).includes(query)) {
+        matching.push(candidate);
+      }
+      continue;
+    }
+    const { entry } = candidate;
     const text = foldPullRequestCompletionSearch(
       `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.baseBranch}`,
     );
-    return words.every((word) => text.includes(word)) ? [entry] : [];
-  });
-  const linkedKeys = new Set(linked.map(keyOf));
-  return [...linked, ...input.matches.filter((entry) => !linkedKeys.has(keyOf(entry)))].slice(
-    0,
-    input.limit,
-  );
+    if (words.every((word) => text.includes(word))) {
+      matching.push(candidate);
+    }
+  }
+
+  // Hermes has no ES2023 array methods, so sort a fresh array.
+  return matching
+    .sort(
+      (left, right) =>
+        (isNumeric ? Number(isExactMatch(right)) - Number(isExactMatch(left)) : 0) ||
+        Number(right.isActiveThread) - Number(left.isActiveThread) ||
+        timestampMs(right.entry.updatedAt) - timestampMs(left.entry.updatedAt),
+    )
+    .slice(0, input.limit)
+    .map((candidate) => candidate.entry);
 }

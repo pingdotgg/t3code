@@ -40,19 +40,13 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
-import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
 import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts/server";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
+import { matchComposerPullRequests } from "@t3tools/shared/composerPullRequestMatches";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -65,7 +59,6 @@ import {
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { foldSearchText } from "@t3tools/shared/path";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -105,7 +98,6 @@ import {
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -125,7 +117,7 @@ import { useComposerLocalCommands } from "./composerLocalCommands.ts";
 // apps/mobile's useComposerPathSearch.
 const PATH_SEARCH_DEBOUNCE_MS = 200;
 const PATH_SEARCH_LIMIT = 20;
-const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
+const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 20;
 const MAX_LIST_HEIGHT = 180;
 // Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
 const MAX_PLAIN_ROWS = 50;
@@ -213,7 +205,6 @@ export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) 
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
-const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
@@ -565,100 +556,6 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
   };
 }
 
-/**
- * apps/mobile's useComposerPullRequestSearch for `#`: the thread's linked pull requests first, then
- * the project's from its host, by number or by words of their title and branches.
- */
-function usePullRequestSearch(input: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | null;
-  readonly repository: string | null;
-  readonly links: ReadonlyArray<ThreadPullRequestLink>;
-  readonly query: string | null;
-  readonly resolve: MessageResolver;
-}) {
-  const [settled, setSettled] = useState(input.query);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(input.query), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [input.query]);
-  const ready =
-    settled === input.query &&
-    settled !== null &&
-    input.projectId !== null &&
-    input.repository !== null;
-  const numeric = settled !== null && /^\d*$/.test(settled);
-  const result = useAtomValue(
-    ready
-      ? pullRequests.list({
-          environmentId: input.environmentId,
-          input: {
-            projectId: input.projectId!,
-            state: "all",
-            limit: 200,
-            ...(!numeric && settled ? { query: settled.slice(0, 200) } : {}),
-          },
-        })
-      : NO_PULL_REQUESTS,
-  );
-  if (input.query === null || input.projectId === null || input.repository === null) {
-    return { entries: [], pending: false, error: null };
-  }
-  const repository = input.repository.toLowerCase();
-  const linked = composerPullRequestsFromLinks(input.links, input.projectId);
-  const list = ready ? AsyncResult.getOrElse(result, () => null) : null;
-  const listed = list?.entries ?? [];
-  const error =
-    ready && AsyncResult.isFailure(result)
-      ? formatQueryError(result.cause, input.resolve)
-      : (list?.errors[0]?.message ?? null);
-  const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
-  if (/^\d*$/.test(input.query)) {
-    return {
-      entries: filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
-        entries: listed,
-        linked,
-        projectId: input.projectId,
-        repository: input.repository,
-        query: input.query,
-        limit: 20,
-      }),
-      pending,
-      error,
-    };
-  }
-  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
-  const unique = new Map<string, (typeof listed)[number]>();
-  for (const entry of listed) {
-    if (
-      entry.projectId === input.projectId &&
-      entry.repository.toLowerCase() === repository &&
-      words.every((word) =>
-        foldPullRequestCompletionSearch(
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
-        ).includes(word),
-      )
-    ) {
-      const key = threadPullRequestKeyOf(entry);
-      if (!unique.has(key)) unique.set(key, entry);
-    }
-  }
-  return {
-    entries: withLinkedComposerPullRequestsFirst({
-      keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
-      linked,
-      query: input.query,
-      limit: 20,
-    }),
-    pending,
-    error,
-  };
-}
-
 const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
   app: "square.grid.2x2",
   repo: "folder",
@@ -872,18 +769,10 @@ function MenuPopover(props: {
       ? environmentThreadShells.threadShellAtom(props.threadRef)
       : NO_SHELL,
   );
-  const pullRequestSearch = usePullRequestSearch({
-    environmentId,
-    projectId: props.projectId,
-    repository: props.repository,
-    links: threadShell?.pullRequests ?? [],
-    query: trigger.kind === "pull-request" ? trigger.query : null,
-    resolve: m,
-  });
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
-    trigger.kind === "path" && trigger.query.trim() !== ""
+    (trigger.kind === "path" && trigger.query.trim() !== "") || trigger.kind === "pull-request"
       ? environmentThreadShells.visibleThreadShellsAtom
       : NO_SHELLS,
   );
@@ -930,25 +819,36 @@ function MenuPopover(props: {
       : trigger.kind === "skill"
         ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
         : trigger.kind === "pull-request"
-          ? pullRequestSearch.entries.map((entry): CommandItem => ({
-              id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
-              type: "pull-request",
-              pullRequest: {
-                number: entry.number,
-                title: entry.title,
-                url: entry.url,
-                headBranch: entry.headBranch,
-                baseBranch: entry.baseBranch,
-                state: entry.state,
-                isDraft: entry.isDraft,
-              },
-              label: `#${entry.number}`,
-              description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-                entry.repository.toLowerCase() === props.repository?.toLowerCase()
-                  ? ""
-                  : `${entry.repository} · `
-              }${entry.title}`,
-            }))
+          ? props.projectId === null
+            ? []
+            : matchComposerPullRequests({
+                environmentId,
+                projectId: props.projectId,
+                threadPullRequests: threadShell?.pullRequests,
+                projectThreads: shells,
+                query: trigger.query,
+                limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+                keyOf: threadPullRequestKeyOf,
+              }).map((entry): CommandItem => ({
+                id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+                type: "pull-request",
+                pullRequest: {
+                  number: entry.number,
+                  title: entry.title,
+                  url: entry.url,
+                  headBranch: entry.headBranch,
+                  baseBranch: entry.baseBranch,
+                  state: entry.state,
+                  isDraft: entry.isDraft,
+                },
+                label: `#${entry.number}`,
+                description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
+                  props.repository !== null &&
+                  entry.repository.trim().toLowerCase() === props.repository.trim().toLowerCase()
+                    ? ""
+                    : `${entry.repository} · `
+                }${entry.title}`,
+              }))
           : [
               ...matchComposerThreadItems(
                 {
@@ -1002,11 +902,9 @@ function MenuPopover(props: {
   const pullRequestNotice =
     trigger.kind !== "pull-request" || items.length > 0
       ? null
-      : props.projectId === null || props.repository === null
+      : props.projectId === null
         ? m(msg("Pull requests are unavailable for this project."))
-        : pullRequestSearch.pending
-          ? m(msg("Loading…"))
-          : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
+        : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
