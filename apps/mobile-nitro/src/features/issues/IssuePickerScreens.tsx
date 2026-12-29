@@ -12,7 +12,7 @@ import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -20,6 +20,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError, issues } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useDebouncedValue } from "../../state/threadList.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -103,7 +104,6 @@ export function IssueAssigneesScreen() {
   const params = useRoute().params as DetailRoutes["IssueAssignees"];
   const target = issueTarget(params);
   const [query, setQuery] = useState("");
-  const [settledQuery, setSettledQuery] = useState("");
   const picker = useIssuePicker({
     params,
     picksAtom: issueAssigneePicksFamily(issueParamsKey(params)),
@@ -115,17 +115,8 @@ export function IssueAssigneesScreen() {
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
   const searchable = picker.candidates?.assigneeSearch === true;
-  const trimmedQuery = query.trim();
-  if ((!searchable || trimmedQuery.length === 0) && settledQuery !== "") {
-    setSettledQuery("");
-  }
-  useEffect(() => {
-    if (!searchable || trimmedQuery.length === 0) return;
-    const timer = setTimeout(() => setSettledQuery(trimmedQuery), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [searchable, trimmedQuery]);
-  const debouncedQuery = searchable && trimmedQuery.length > 0 ? settledQuery : "";
-  const hostQuery = debouncedQuery.length > 0 ? debouncedQuery : null;
+  const debouncedQuery = useDebouncedValue(query.trim(), SEARCH_DEBOUNCE_MS);
+  const hostQuery = searchable && debouncedQuery.length > 0 ? debouncedQuery : null;
   const searchAtom =
     hostQuery === null
       ? NO_CANDIDATES
@@ -139,7 +130,7 @@ export function IssueAssigneesScreen() {
     debouncedQuery,
     search: {
       data: AsyncResult.getOrElse(searchResult, () => null),
-      isPending: hostQuery !== null && (searchResult.waiting || searchResult._tag === "Initial"),
+      isPending: searchResult.waiting || searchResult._tag === "Initial",
       error: searchResult._tag === "Failure" ? formatQueryError(searchResult.cause, m) : null,
     },
   });

@@ -174,7 +174,7 @@ const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   rows: [],
 });
 
-function useDebouncedValue<A>(value: A, delayMs: number): A {
+export function useDebouncedValue<A>(value: A, delayMs: number): A {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), delayMs);
