@@ -183,6 +183,7 @@ export function PreviewChromeRow({
                     if (event.key === "Enter") submit(event);
                     if (event.key === "Escape") {
                       event.preventDefault();
+                      event.stopPropagation();
                       setDraft(url);
                       inputRef.current?.blur();
                     }
