@@ -809,24 +809,24 @@ function parseUpstreamRefByFirstSeparator(
   };
 }
 
-function parseTrackingBranchByUpstreamRef(stdout: string, upstreamRef: string): string | null {
-  for (const line of stdout.split("\n")) {
-    const trimmedLine = trimAsciiWhitespace(line);
-    if (trimmedLine.length === 0) {
-      continue;
-    }
-    const [branchNameRaw, upstreamBranchRaw = ""] = trimmedLine.split("\t");
-    const branchName = branchNameRaw ?? "";
-    const candidateUpstreamRef = upstreamBranchRaw;
-    if (branchName.length === 0 || candidateUpstreamRef.length === 0) {
-      continue;
-    }
-    if (candidateUpstreamRef === upstreamRef) {
-      return branchName;
-    }
-  }
+// Both names GitManager gives a fork pull request's branch.
+export function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
+  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
+}
 
-  return null;
+/** Other branches can track the ref as their base, so only its own or its pull request's counts. */
+function parseLocalBranchOfRemoteRef(
+  stdout: string,
+  upstreamRef: string,
+  ownBranch: string,
+): string | null {
+  const trackingBranches = stdout.split("\n").flatMap((line) => {
+    const [branch = "", upstream = ""] = trimAsciiWhitespace(line).split("\t");
+    return upstream === upstreamRef ? [branch] : [];
+  });
+  return trackingBranches.includes(ownBranch)
+    ? ownBranch
+    : (trackingBranches.find(isPullRequestWorktreeLocalBranchName) ?? null);
 }
 
 function deriveLocalBranchNameFromRemoteRef(branchName: string): string | null {
@@ -12772,28 +12772,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { concurrency: "unbounded" },
       );
 
-      const localTrackingBranch =
-        remoteExists && !localInputExists
-          ? yield* executeGit(
-              "GitVcsDriver.switchRef.localTrackingBranch",
-              input.cwd,
-              // `:short` prefixes a name a tag shares with `heads/`, so names are unambiguous here.
-              ["for-each-ref", "--format=%(refname:lstrip=2)\t%(upstream)", "refs/heads"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-              },
-            ).pipe(
-              Effect.map((result) =>
-                result.exitCode === 0
-                  ? parseTrackingBranchByUpstreamRef(result.stdout, `refs/remotes/${input.refName}`)
-                  : null,
-              ),
-            )
-          : null;
-
       const localTrackedBranchCandidate =
-        remoteExists && !localInputExists && !localTrackingBranch
+        remoteExists && !localInputExists
           ? yield* executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
               timeoutMs: 5_000,
               allowNonZeroExit: true,
@@ -12807,8 +12787,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               }),
             )
           : null;
-      const localTrackedBranchTargetExists =
+      const localTrackingBranch =
         localTrackedBranchCandidate !== null
+          ? yield* executeGit(
+              "GitVcsDriver.switchRef.localTrackingBranch",
+              input.cwd,
+              // `:short` prefixes a name a tag shares with `heads/`, so names are unambiguous here.
+              ["for-each-ref", "--format=%(refname:lstrip=2)\t%(upstream)", "refs/heads"],
+              {
+                timeoutMs: 5_000,
+                allowNonZeroExit: true,
+              },
+            ).pipe(
+              Effect.map((result) =>
+                result.exitCode === 0
+                  ? parseLocalBranchOfRemoteRef(
+                      result.stdout,
+                      `refs/remotes/${input.refName}`,
+                      localTrackedBranchCandidate,
+                    )
+                  : null,
+              ),
+            )
+          : null;
+      const localTrackedBranchTargetExists =
+        localTrackedBranchCandidate !== null && !localTrackingBranch
           ? yield* executeGit(
               "GitVcsDriver.switchRef.localTrackedBranchTargetExists",
               input.cwd,
@@ -12821,7 +12824,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : false;
 
       const newTrackingBranch =
-        localTrackedBranchCandidate !== null && !localTrackedBranchTargetExists
+        localTrackedBranchCandidate !== null &&
+        !localTrackingBranch &&
+        !localTrackedBranchTargetExists
           ? localTrackedBranchCandidate
           : null;
 
