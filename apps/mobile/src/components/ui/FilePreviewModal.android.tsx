@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
+import { drawableUri, useConvertedImageUris } from "../../lib/tiffPreviews";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
 import type {
@@ -206,20 +207,26 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
 }
 
 // Images still resolving show the viewer's loading page, and remount by key once their URL arrives.
-function imageViewingProps(source: FilePreviewImages) {
+function useImageViewingProps(source: FilePreviewImages) {
+  const converted = useConvertedImageUris(source.images.map(({ uri }) => uri));
+  const images = source.images.map(({ uri }) => {
+    const drawn = uri ? drawableUri(converted, nativeSvgPreviewUri(uri)) : undefined;
+    return drawn ? { uri: drawn } : {};
+  });
   return {
-    images: source.images.map(({ uri }) => (uri ? { uri: nativeSvgPreviewUri(uri) } : {})),
-    keyExtractor: (_: unknown, index: number) => source.images[index]?.uri ?? `pending:${index}`,
+    images,
+    keyExtractor: (_: unknown, index: number) => images[index]?.uri ?? `pending:${index}`,
     // Stays fixed: react-native-image-viewing remounts the Modal and replays its fade when it changes.
     imageIndex: source.selectedIndex,
   };
 }
 
 function ImagePreview(props: ImagePreviewProps) {
+  const viewing = useImageViewingProps(props.source);
   return (
     <ImagePreviewContext value={props}>
       <ImageViewing
-        {...imageViewingProps(props.source)}
+        {...viewing}
         visible
         presentationStyle="fullScreen"
         onRequestClose={props.onRequestClose}
@@ -246,9 +253,14 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
         onAttachFile={props.onAttachFile}
       />
     );
+  return <PlainImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
+}
+
+function PlainImagePreview(props: Pick<ImagePreviewProps, "source" | "onRequestClose">) {
+  const viewing = useImageViewingProps(props.source);
   return (
     <ImageViewing
-      {...imageViewingProps(gallery)}
+      {...viewing}
       visible
       onRequestClose={props.onRequestClose}
       swipeToCloseEnabled={false}

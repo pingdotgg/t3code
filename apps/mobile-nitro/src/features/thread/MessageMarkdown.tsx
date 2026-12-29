@@ -83,6 +83,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { drawableImageUrl, useConvertedImageUrls } from "../../ui/tiffPreviews.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
@@ -862,9 +863,31 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
+  // The native view fetches these itself, and Android cannot decode a TIFF among them.
+  const urlByHref = useMemo(() => {
+    if (Platform.OS !== "android" || !/\.tiff?\b/i.test(props.text)) return signedByHref;
+    const urls = new Map(signedByHref);
+    // Standalone images load through an image loader and keep their own URL.
+    for (const part of markdownParts(props.text)) {
+      if (part.kind === "image") continue;
+      for (const href of extractInlineMarkdownImageUrls(part.text)) {
+        if (!urls.has(href) && /^https?:/i.test(href)) urls.set(href, href);
+      }
+    }
+    return urls;
+  }, [props.text, signedByHref]);
+  const converted = useConvertedImageUrls([...urlByHref.values()]);
   const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
+    () =>
+      rewriteInlineMarkdownImageUrls(
+        props.text,
+        converted.size === 0
+          ? urlByHref
+          : new Map(
+              [...urlByHref].map(([href, url]) => [href, drawableImageUrl(converted, url) ?? url]),
+            ),
+      ),
+    [props.text, urlByHref, converted],
   );
 
   return (

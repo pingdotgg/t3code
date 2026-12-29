@@ -90,3 +90,24 @@ export function decodeInlineSvgDataUrl(url: string): string | null {
   if (bytes === null) return null;
   return new TextDecoder().decode(new Uint8Array(bytes));
 }
+
+/** A PNG as a data URL, for native image views that take a URL and not bytes. */
+export function pngDataUrl(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  let part = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const triple = (bytes[index]! << 16) | ((bytes[index + 1] ?? 0) << 8) | (bytes[index + 2] ?? 0);
+    part +=
+      BASE64_ALPHABET[triple >> 18]! +
+      BASE64_ALPHABET[(triple >> 12) & 63]! +
+      (index + 1 < bytes.length ? BASE64_ALPHABET[(triple >> 6) & 63]! : "=") +
+      (index + 2 < bytes.length ? BASE64_ALPHABET[triple & 63]! : "=");
+    // Joined in pieces: one string grown by four characters at a time is slow on Hermes.
+    if (part.length >= 8192) {
+      parts.push(part);
+      part = "";
+    }
+  }
+  parts.push(part);
+  return `data:image/png;base64,${parts.join("")}`;
+}

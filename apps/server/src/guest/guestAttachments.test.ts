@@ -8,6 +8,7 @@ describe("guest host images", () => {
     ["![a](/w/a.png)", "/w/a.png", "image/png"],
     ["![a](</w/my shot.jpg>)", "/w/my shot.jpg", "image/jpeg"],
     ["![a](file:///w/url%20form.png)", "/w/url form.png", "image/png"],
+    ["![a](/w/a.tiff)", "/w/a.tiff", "image/tiff"],
     ["![a](C:\\w\\win.png)", "C:\\w\\win.png", "image/png"],
     // Shown as a link, in code, or not at all: the guest sees no image, so none loads.
     ["[a](/w/link.png)", "/w/link.png", null],

@@ -49,8 +49,26 @@ const IMAGE_SIGNATURES: Readonly<Record<string, (header: Uint8Array) => boolean>
     startsWith(header, ascii("RIFF")) && startsWith(header, ascii("WEBP"), 8),
 };
 
-export const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
+const isHeif = (header: Uint8Array) =>
+  startsWith(header, ascii("ftyp"), 4) &&
+  ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"].some((brand) =>
+    startsWith(header, ascii(brand), 8),
+  );
+
+/** Shown in a reply, where the page decodes them, but not taken as a guest's own upload. */
+const REPLY_IMAGE_SIGNATURES: typeof IMAGE_SIGNATURES = {
+  ...IMAGE_SIGNATURES,
+  "image/heic": isHeif,
+  "image/heif": isHeif,
+  "image/tiff": (header) =>
+    startsWith(header, [0x49, 0x49, 0x2a, 0]) || startsWith(header, [0x4d, 0x4d, 0, 0x2a]),
+};
+
+const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
   IMAGE_SIGNATURES[mimeType]?.(header) === true;
+
+export const matchesReplyImageSignature = (mimeType: string, header: Uint8Array) =>
+  REPLY_IMAGE_SIGNATURES[mimeType]?.(header) === true;
 
 const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
   ["png", "image/png"],
@@ -58,6 +76,10 @@ const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
   ["jpeg", "image/jpeg"],
   ["gif", "image/gif"],
   ["webp", "image/webp"],
+  ["heic", "image/heic"],
+  ["heif", "image/heif"],
+  ["tif", "image/tiff"],
+  ["tiff", "image/tiff"],
 ]);
 
 /**
