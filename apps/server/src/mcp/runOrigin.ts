@@ -75,12 +75,16 @@ const authorOf = (
   if (message.notification !== undefined || message.delegatedCompletion !== undefined) {
     return { kind: "continuation" };
   }
+  // An agent's answer to a question says who gave it only on the question. Without a waiting call
+  // the answer is even sent in the user's name.
+  const requestId =
+    message.creationSource === "server" || message.creationSource === "mcp"
+      ? /^async-answer:(.+)$/s.exec(message.id)?.[1]
+      : undefined;
+  const answerer = requestId === undefined ? undefined : answeredBy.get(requestId);
+  if (answerer !== undefined) return agentAuthor(answerer);
   if (message.createdBy === "user" && message.creationSource !== "mcp") {
-    // An agent's answer to a question without a waiting call is sent in the user's name.
-    const requestId = /^async-answer:(.+)$/s.exec(message.id)?.[1];
-    if (requestId === undefined || message.creationSource !== "server") return { kind: "person" };
-    const answerer = answeredBy.get(requestId);
-    return answerer === undefined ? { kind: "unattended" } : agentAuthor(answerer);
+    return requestId === undefined ? { kind: "person" } : { kind: "unattended" };
   }
   // Without a thread to name, an MCP client outside T3 Code sent it, or rewrote the user's.
   return message.creationSource === "mcp" ? { kind: "client" } : { kind: "continuation" };

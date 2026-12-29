@@ -29,6 +29,7 @@ import {
   LIVE_JPEG_QUALITY,
   LIVE_MAX_WIDTH,
   movedFailure,
+  OPAQUE_ORIGIN,
   type PageDialog,
   PageEngine,
   type PageTarget,
@@ -137,6 +138,9 @@ interface PendingRequest {
   readonly startedAt: number;
   /** Milliseconds since the epoch at `startedAt`. */
   readonly wallMs: number;
+  /** The site of the document that asked, and of the address it asked for first. */
+  readonly site: string;
+  readonly asked: string | undefined;
   /** Once a response came: the entry, so its end or failure lands on it. */
   entry?: Mutable<PreviewAutomationNetworkEntry>;
 }
@@ -146,14 +150,48 @@ type Mutable<A> = { -readonly [K in keyof A]: A[K] };
 // A page that never finishes its requests, as one that streams, does not grow this unbounded.
 const PENDING_LIMIT = 500;
 
+/** An entry with the site of the document it is of: an agent reads only those of its own site. */
+interface Sited<A> {
+  readonly site: string;
+  readonly entry: A;
+}
+
 /** What a tab's pages logged and loaded while the debugger was attached to it. */
 interface TabLog {
-  readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
-  readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  readonly consoleEntries: Array<Sited<PreviewAutomationConsoleEntry>>;
+  readonly networkEntries: Array<Sited<PreviewAutomationNetworkEntry>>;
   readonly pending: Map<string, PendingRequest>;
-  /** When the debugger last let go: what the browser replays from before then is kept already. */
-  detachedAtMs?: number;
+  /** The site of each script context, and of each recent request, by the protocol's ids. */
+  readonly contexts: Map<number, string>;
+  readonly requestSites: Map<string, string>;
+  /** The site the tab itself shows. */
+  mainSite?: string | undefined;
+  /**
+   * When the debugger last let go, or the user gave the tab back: what the browser replays
+   * from before then is kept already, or not the agent's to read.
+   */
+  keptUntilMs?: number;
 }
+
+/** The site of a document at `url`; none for one whose address does not say whose it is. */
+const siteOf = (url: unknown) => {
+  if (typeof url !== "string" || !URL.canParse(url)) return undefined;
+  const { origin } = new URL(url);
+  return origin === OPAQUE_ORIGIN ? undefined : origin;
+};
+
+const ofSite = <A extends object>(entries: ReadonlyArray<Sited<A>> | undefined, site: string) =>
+  (entries ?? []).flatMap((kept) => (kept.site === site ? [{ ...kept.entry }] : []));
+
+/** Sets a key of a map that forgets its oldest past `PENDING_LIMIT`. */
+const setBounded = <K, V>(map: Map<K, V>, key: K, value: V) => {
+  map.delete(key);
+  map.set(key, value);
+  for (const oldest of map.keys()) {
+    if (map.size <= PENDING_LIMIT) break;
+    map.delete(oldest);
+  }
+};
 
 interface RemoteObject {
   readonly type?: string;
@@ -211,10 +249,18 @@ export const layer = (
        * kept for the page, and those from before the detach are dropped as already kept.
        */
       const logs = new Map<number, TabLog>();
+      /** Tabs the user has: nothing they do there is kept. */
+      const withUser = new Set<number>();
       const logOf = (tabId: number) => {
         const known = logs.get(tabId);
         if (known !== undefined) return known;
-        const created: TabLog = { consoleEntries: [], networkEntries: [], pending: new Map() };
+        const created: TabLog = {
+          consoleEntries: [],
+          networkEntries: [],
+          pending: new Map(),
+          contexts: new Map(),
+          requestSites: new Map(),
+        };
         logs.set(tabId, created);
         return created;
       };
@@ -244,6 +290,15 @@ export const layer = (
           Effect.andThen(command(tabId, "Page.enable")),
           // Diagnostics only: a tab that cannot report them is still driven.
           Effect.andThen(
+            command(tabId, "Page.getFrameTree").pipe(
+              Effect.map((tree) => {
+                const { frameTree } = tree as { frameTree?: { frame?: { url?: string } } };
+                logOf(tabId).mainSite = siteOf(frameTree?.frame?.url);
+              }),
+              Effect.ignore,
+            ),
+          ),
+          Effect.andThen(
             Effect.forEach(
               ["Runtime.enable", "Network.enable", "Log.enable"],
               (method) => command(tabId, method).pipe(Effect.ignore),
@@ -272,7 +327,8 @@ export const layer = (
               const log = logs.get(tabId);
               if (log !== undefined) {
                 log.pending.clear();
-                log.detachedAtMs = yield* Clock.currentTimeMillis;
+                log.contexts.clear();
+                log.keptUntilMs = yield* Clock.currentTimeMillis;
               }
               yield* call("debugger.detach", () => debuggerApi.detach({ tabId }));
             }).pipe(Effect.ignore),
@@ -357,25 +413,52 @@ export const layer = (
       const collect = (tabId: number, method: string, params: unknown): void => {
         const event = (params ?? {}) as Record<string, unknown>;
         const log = logOf(tabId);
+        const keepRequest = (site: string, entry: PreviewAutomationNetworkEntry) =>
+          pushBounded(log.networkEntries, { site, entry });
         const logged = (
+          site: string | undefined,
           level: string,
           text: string,
           timestamp: unknown,
           source: string | undefined,
         ) => {
+          if (site === undefined || withUser.has(tabId)) return;
           const at = typeof timestamp === "number" ? timestamp : undefined;
-          if (at !== undefined && log.detachedAtMs !== undefined && at <= log.detachedAtMs) return;
+          if (at !== undefined && log.keptUntilMs !== undefined && at <= log.keptUntilMs) return;
           pushBounded(log.consoleEntries, {
-            level,
-            text: text.slice(0, DIAGNOSTIC_TEXT_LIMIT),
-            timestamp: isoAt(at ?? 0),
-            ...(source === undefined ? {} : { source }),
+            site,
+            entry: {
+              level,
+              text: text.slice(0, DIAGNOSTIC_TEXT_LIMIT),
+              timestamp: isoAt(at ?? 0),
+              ...(source === undefined ? {} : { source }),
+            },
           });
         };
         switch (method) {
+          case "Page.frameNavigated": {
+            const { frame } = event as { frame?: { parentId?: string; url?: string } };
+            if (frame !== undefined && frame.parentId === undefined) {
+              log.mainSite = siteOf(frame.url);
+            }
+            return;
+          }
+          case "Runtime.executionContextCreated": {
+            const { context } = event as { context?: { id?: number; origin?: string } };
+            const site = siteOf(context?.origin);
+            if (context?.id === undefined) return;
+            if (site === undefined) log.contexts.delete(context.id);
+            else log.contexts.set(context.id, site);
+            return;
+          }
+          case "Runtime.executionContextDestroyed":
+            return void log.contexts.delete(event.executionContextId as number);
+          case "Runtime.executionContextsCleared":
+            return log.contexts.clear();
           case "Runtime.consoleAPICalled": {
             const args = Array.isArray(event.args) ? (event.args as Array<RemoteObject>) : [];
             return logged(
+              log.contexts.get(event.executionContextId as number),
               typeof event.type === "string" ? event.type : "log",
               args.map(remoteText).join(" "),
               event.timestamp,
@@ -386,8 +469,10 @@ export const layer = (
             const details = (event.exceptionDetails ?? {}) as {
               readonly text?: string;
               readonly exception?: RemoteObject;
+              readonly executionContextId?: number;
             };
             return logged(
+              log.contexts.get(details.executionContextId ?? -1),
               "error",
               details.exception?.description ?? details.text ?? "Uncaught exception",
               event.timestamp,
@@ -400,10 +485,20 @@ export const layer = (
               readonly text?: string;
               readonly source?: string;
               readonly timestamp?: number;
+              readonly url?: string;
+              readonly networkRequestId?: string;
             };
             // Verbose entries are the browser's performance hints, many and seldom useful.
             if (entry.level === "verbose") return;
+            // The browser does not say which document one is of. It is told by the request it is
+            // about, or else by naming an address of the very site the tab shows.
+            const named = siteOf(entry.url);
             return logged(
+              entry.networkRequestId === undefined
+                ? named === log.mainSite
+                  ? named
+                  : undefined
+                : log.requestSites.get(entry.networkRequestId),
               entry.level ?? "info",
               withoutDataUrls(entry.text ?? ""),
               entry.timestamp,
@@ -419,9 +514,10 @@ export const layer = (
             const redirect = event.redirectResponse as { readonly status?: number } | undefined;
             const earlier = log.pending.get(requestId);
             const startedAt = typeof event.timestamp === "number" ? event.timestamp : 0;
+            const wallMs = typeof event.wallTime === "number" ? event.wallTime * 1000 : 0;
             // A redirect reuses the request's id: the hop that ended is an entry of its own.
             if (earlier !== undefined && redirect !== undefined && earlier.entry === undefined) {
-              pushBounded(log.networkEntries, {
+              keepRequest(earlier.site, {
                 url: earlier.url,
                 method: earlier.method,
                 status: redirect.status ?? null,
@@ -432,17 +528,29 @@ export const layer = (
               });
             }
             log.pending.delete(requestId);
-            log.pending.set(requestId, {
+            log.requestSites.delete(requestId);
+            if (withUser.has(tabId) || (log.keptUntilMs !== undefined && wallMs <= log.keptUntilMs))
+              return;
+            // A chain that began unseen: with the user, or on a site that is nobody's here.
+            if (redirect !== undefined && earlier === undefined) return;
+            // A page's own load is of the site it leads to, each hop of it in turn; anything
+            // else is of the document that asked.
+            const site = siteOf(event.documentURL);
+            const target = siteOf(request.url);
+            const asked = earlier === undefined ? target : earlier.asked;
+            if (site === undefined) return;
+            // Where a third site then sends a page's request is not for the page to know either.
+            if (redirect !== undefined && target !== site && target !== asked) return;
+            setBounded(log.requestSites, requestId, site);
+            setBounded(log.pending, requestId, {
+              site,
+              asked,
               url: withoutDataPayload(request.url ?? ""),
               method: request.method ?? "GET",
               resourceType: typeof event.type === "string" ? event.type.toLowerCase() : "other",
               startedAt,
-              wallMs: typeof event.wallTime === "number" ? event.wallTime * 1000 : 0,
+              wallMs,
             });
-            for (const oldest of log.pending.keys()) {
-              if (log.pending.size <= PENDING_LIMIT) break;
-              log.pending.delete(oldest);
-            }
             return;
           }
           case "Network.responseReceived": {
@@ -461,7 +569,7 @@ export const layer = (
               durationMs: Math.round((at - pending.startedAt) * 1000),
             };
             pending.entry = entry;
-            return pushBounded(log.networkEntries, entry);
+            return keepRequest(pending.site, entry);
           }
           case "Network.loadingFinished":
           case "Network.loadingFailed": {
@@ -483,7 +591,7 @@ export const layer = (
               pending.entry.durationMs = durationMs;
               return;
             }
-            return pushBounded(log.networkEntries, {
+            return keepRequest(pending.site, {
               url: pending.url,
               method: pending.method,
               status: null,
@@ -559,10 +667,16 @@ export const layer = (
       );
       // The user dismissing the browser's debugging bar detaches behind the worker's back.
       yield* listen(debuggerApi.onDetach).pipe(
-        Stream.runForEach(([source]) => {
-          const tabId = (source as DebuggerTarget).tabId;
-          return tabId === undefined ? Effect.void : forget(tabId);
-        }),
+        Stream.runForEach(
+          Effect.fnUntraced(function* ([source]) {
+            const tabId = (source as DebuggerTarget).tabId;
+            if (tabId === undefined) return;
+            const wasKept = logs.has(tabId);
+            yield* forget(tabId);
+            // Attached again, the browser replays what the page logged, whoever had it then.
+            if (wasKept) logOf(tabId).keptUntilMs = yield* Clock.currentTimeMillis;
+          }),
+        ),
         Effect.forkScoped,
       );
 
@@ -723,13 +837,22 @@ export const layer = (
         adopt: Effect.fnUntraced(function* (tabId) {
           yield* hold(tabId).pipe(Effect.scoped, Effect.ignore);
         }),
-        // The browser shows its own dialogs to whoever has the tab.
-        prepare: Effect.fnUntraced(function* () {}),
+        // The browser shows its own dialogs to whoever has the tab. What the user does there is
+        // not the agent's to read, then or once the tab comes back.
+        prepare: Effect.fnUntraced(function* (tabId, userHas) {
+          if (withUser.has(tabId) === userHas) return;
+          if (userHas) withUser.add(tabId);
+          else withUser.delete(tabId);
+          const log = logOf(tabId);
+          log.pending.clear();
+          log.requestSites.clear();
+          if (!userHas) log.keptUntilMs = yield* Clock.currentTimeMillis;
+        }),
         diagnostics: Effect.fnUntraced(function* (page) {
           const log = yield* Effect.sync(() => logs.get(page.tabId));
           return {
-            consoleEntries: log?.consoleEntries.slice() ?? [],
-            networkEntries: log?.networkEntries.map((entry) => ({ ...entry })) ?? [],
+            consoleEntries: ofSite(log?.consoleEntries, page.origin),
+            networkEntries: ofSite(log?.networkEntries, page.origin),
           };
         }),
         dialog: Effect.fn("PageEngine.dialog")((tabId) =>
@@ -787,7 +910,10 @@ export const layer = (
           };
         }),
         untilDialog,
-        release: forget,
+        release: Effect.fnUntraced(function* (tabId) {
+          withUser.delete(tabId);
+          yield* forget(tabId);
+        }),
       });
     }),
   );

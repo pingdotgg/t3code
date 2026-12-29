@@ -166,6 +166,7 @@ const TAKES_TURNS: ReadonlySet<PreviewAutomationOperation> = new Set([
   "type",
   "press",
   "select",
+  "scroll",
   "setColorScheme",
   "resize",
 ]);

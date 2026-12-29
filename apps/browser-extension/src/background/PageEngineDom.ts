@@ -2,6 +2,7 @@ import {
   PreviewAutomationConsoleEntry,
   PreviewAutomationNetworkEntry,
 } from "@t3tools/contracts/previewAutomation";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -287,7 +288,14 @@ export const layer = (api: WebExtensionApi) => {
 
   // Each frame gets its own, so no frame of an agent tab blocks on a dialog either.
   const install = (tabId: number, native: boolean) =>
-    shim(tabId, { kind: "install", native }, true).pipe(Effect.ignore);
+    Effect.suspend(() =>
+      shim(tabId, { kind: "install", native, sinceMs: givenBackAtMs.get(tabId) ?? 0 }, true).pipe(
+        Effect.ignore,
+      ),
+    );
+  /** Tabs the user has, and when they gave back those they had. */
+  const withUser = new Set<number>();
+  const givenBackAtMs = new Map<number, number>();
 
   return Layer.succeed(PageEngine)(
     PageEngine.of({
@@ -368,6 +376,8 @@ export const layer = (api: WebExtensionApi) => {
         yield* install(tabId, false);
       }),
       prepare: Effect.fnUntraced(function* (tabId, userHas) {
+        if (userHas) withUser.add(tabId);
+        else if (withUser.delete(tabId)) givenBackAtMs.set(tabId, yield* Clock.currentTimeMillis);
         yield* install(tabId, userHas);
       }),
       diagnostics: Effect.fnUntraced(function* (page) {
@@ -405,6 +415,8 @@ export const layer = (api: WebExtensionApi) => {
       }),
       // The tab stays open as the user's own, and their page is theirs again.
       release: Effect.fnUntraced(function* (tabId) {
+        withUser.delete(tabId);
+        givenBackAtMs.delete(tabId);
         yield* shim(tabId, { kind: "remove" }, true).pipe(Effect.ignore);
       }),
     }),

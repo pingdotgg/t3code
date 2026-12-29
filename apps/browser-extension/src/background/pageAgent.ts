@@ -842,14 +842,16 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       }
       if (found.matches(":disabled")) return fail("not-editable", "The <select> is disabled.");
       const options = Array.from(found.options);
-      const matches = (option: HTMLOptionElement, value: string) =>
-        option.value === value || option.text.trim() === value.trim();
       const usable = options.filter(
         (option) => !option.disabled && option.closest("optgroup:disabled") === null,
       );
-      const missing = command.values.find(
-        (value) => !usable.some((option) => matches(option, value)),
+      // By its label only when it is no option's value: one can be labelled as another's value.
+      const chosen = command.values.map(
+        (value) =>
+          usable.find((option) => option.value === value) ??
+          usable.find((option) => option.text.trim() === value.trim()),
       );
+      const missing = command.values[chosen.indexOf(undefined)];
       if (missing !== undefined) {
         const names = usable.slice(0, 30).map((option) => JSON.stringify(clean(option.text, 60)));
         return fail(
@@ -858,8 +860,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         );
       }
       for (const option of options) {
-        option.selected =
-          usable.includes(option) && command.values.some((value) => matches(option, value));
+        option.selected = chosen.includes(option);
       }
       // A single select picks an option again once none is selected.
       if (command.values.length === 0) found.selectedIndex = -1;
