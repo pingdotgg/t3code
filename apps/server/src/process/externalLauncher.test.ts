@@ -603,16 +603,22 @@ it.effect.skipIf(windowsHost)("the systemd service in WSL opens VS Code installe
     const drive = path.join(mounts, "c");
     const bin = path.join(drive, "Users/Zoë/AppData/Local/Programs/Microsoft VS Code/bin");
     yield* fs.makeDirectory(bin, { recursive: true });
-    yield* fs.writeFileString(path.join(bin, "code"), "#!/bin/sh\n");
-    yield* fs.chmod(path.join(bin, "code"), 0o755);
+    const linuxBin = path.join(mounts, "linux-bin");
+    yield* fs.makeDirectory(linuxBin);
+    for (const file of [`${bin}/code`, `${bin}/kiro`, `${linuxBin}/codium`]) {
+      yield* fs.writeFileString(file, "#!/bin/sh\n");
+      yield* fs.chmod(file, 0o755);
+    }
     const windowsPath = String.raw`C:\Users\Zoë\AppData\Local\Programs\Microsoft VS Code\bin`;
-    const env = { PATH: path.join(mounts, "linux-bin"), T3_BOOT_SERVICE_UNIT: "t3code.service" };
+    const env = { PATH: linuxBin, T3_BOOT_SERVICE_UNIT: "t3code.service" };
 
     const spawned: ChildProcess.StandardCommand[] = [];
     yield* Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       assert.include(yield* launcher.resolveAvailableEditors(), "vscode");
-      yield* launcher.launchEditor({ editor: "vscode", cwd: "/home/zoe/project" });
+      for (const editor of ["vscode", "kiro", "vscodium"] as const) {
+        yield* launcher.launchEditor({ editor, cwd: "./project" });
+      }
     }).pipe(
       Effect.provide(
         layerTest({
@@ -635,12 +641,27 @@ it.effect.skipIf(windowsHost)("the systemd service in WSL opens VS Code installe
       Effect.provideService(HostProcess.KernelRelease, "6.18.58.1-microsoft-standard-WSL2"),
     );
 
-    const launch = spawned.find((command) => command.args.includes("/home/zoe/project"));
-    assert.equal(launch?.command, "code");
     // Windows programs do not start from a Linux folder here, and the launcher needs the distro.
-    assert.equal(launch?.options.cwd, drive);
-    assert.equal(launch?.options.env?.WSL_DISTRO_NAME, "Ubuntu");
-    assert.include(launch?.options.env?.PATH, bin);
+    // A Linux editor keeps the service's folder, and a relative target names the same project.
+    const windows = { cwd: drive, distro: "Ubuntu" };
+    assert.deepEqual(
+      spawned
+        .filter((command) => command.args.includes(path.resolve("project")))
+        .map(({ command, options }) => ({
+          command,
+          cwd: options.cwd,
+          distro: options.env?.WSL_DISTRO_NAME,
+        })),
+      [
+        { command: "code", ...windows },
+        { command: path.join(bin, "kiro"), ...windows },
+        { command: "codium", cwd: undefined, distro: undefined },
+      ],
+    );
+    assert.lengthOf(
+      spawned.filter(({ command }) => command.endsWith("/cmd.exe")),
+      1,
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

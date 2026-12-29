@@ -19,8 +19,8 @@ import {
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
+import { isCommandAvailable, resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -513,38 +513,49 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
   return { launch: buildBrowserLaunch(target, platform, env), env };
 });
 
-interface DesktopSession {
-  readonly env: NodeJS.ProcessEnv;
-  readonly cwd?: string;
+/** What a WSL service lacks from a WSL shell; undefined everywhere else. */
+interface WslServiceSession {
+  readonly distro: string;
+  readonly systemDrive: string;
+  readonly windowsPath: ReadonlyArray<string>;
 }
 
-// What a boot-started server lacks from the desktop session: its display, or under WSL its
-// Windows host.
-const readDesktopSession = Effect.fn("externalLauncher.readDesktopSession")(function* () {
-  const [display, windowsHost] = yield* Effect.all(
-    [readGraphicalSessionEnv(), readWslServiceSession()],
-    { concurrency: "unbounded" },
-  );
-  return { ...windowsHost, env: { ...display, ...windowsHost.env } };
-});
+const withWslSession = (
+  env: NodeJS.ProcessEnv,
+  wsl: WslServiceSession | undefined,
+): NodeJS.ProcessEnv =>
+  wsl === undefined
+    ? env
+    : {
+        ...env,
+        WSL_DISTRO_NAME: wsl.distro,
+        PATH: [...(env.PATH ? [env.PATH] : []), ...wsl.windowsPath].join(":"),
+      };
 
+// Editors and the file manager open on the desktop session, so a boot-started
+// server discovers and launches them with that session's display.
 const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* (
-  session?: DesktopSession,
+  wsl: WslServiceSession | undefined,
 ) {
-  const env = { ...(yield* readBrowserLaunchEnv), ...(yield* readCommandLookupEnv) };
-  return { ...env, ...(session ?? (yield* readDesktopSession())).env };
+  const env = withWslSession(
+    { ...(yield* readBrowserLaunchEnv), ...(yield* readCommandLookupEnv) },
+    wsl,
+  );
+  return hasGraphicalLinuxSession(env) ? env : { ...env, ...(yield* readGraphicalSessionEnv()) };
 });
 
-const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
+const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* (
+  wslSession: Effect.Effect<WslServiceSession | undefined>,
+) {
   const platform = yield* HostProcess.Platform;
-  const env = yield* readEditorEnv();
+  const env = yield* readEditorEnv(yield* wslSession);
   return yield* buildAvailableEditors(platform, env);
 });
 
 const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileManagerRevealKind")(
-  function* () {
+  function* (wslSession: Effect.Effect<WslServiceSession | undefined>) {
     const platform = yield* HostProcess.Platform;
-    const env = yield* readEditorEnv();
+    const env = yield* readEditorEnv(yield* wslSession);
     return yield* fileManagerRevealKindForPlatform(platform, env);
   },
 );
@@ -569,14 +580,14 @@ export class ExternalLauncher extends Context.Service<
 
 const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   input: LaunchEditorInput,
-  session: DesktopSession,
+  wsl: WslServiceSession | undefined,
 ): Effect.fn.Return<
   EditorLaunch,
   ExternalLauncherError,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   const platform = yield* HostProcess.Platform;
-  const env = yield* readEditorEnv(session);
+  const env = yield* readEditorEnv(wsl);
   yield* Effect.annotateCurrentSpan({
     "externalLauncher.editor": input.editor,
     "externalLauncher.cwd": input.cwd,
@@ -1153,14 +1164,27 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   serviceSession: Effect.Effect<boolean>,
   revealInDesktopApp: (path: string) => Effect.Effect<boolean>,
   openFolder: WindowsShellOpen.WindowsFolderOpener,
+  wslSession: Effect.Effect<WslServiceSession | undefined>,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
-  const cwd = expandHomePath(input.cwd, home);
-  const projectRoot =
-    input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
-  const session = yield* readDesktopSession();
-  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot }, session);
+  const wsl = yield* wslSession;
+  const { isAbsolute, resolve } = yield* Path.Path;
+  // Windows launchers start in another folder, where a relative path would name something else.
+  const toTarget = (raw: string) => {
+    const target = expandHomePath(raw, home);
+    return wsl === undefined || isAbsolute(target) || isWindowsAbsolutePath(target)
+      ? target
+      : resolve(target);
+  };
+  const launch = yield* resolveEditorLaunch(
+    {
+      ...input,
+      cwd: toTarget(input.cwd),
+      projectRoot: input.projectRoot === undefined ? undefined : toTarget(input.projectRoot),
+    },
+    wsl,
+  );
   if (input.editor === "file-manager" && input.reveal === true) {
     const platform = yield* HostProcess.Platform;
     if (
@@ -1203,7 +1227,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
       }
     }
   }
-  yield* launchEditorProcess(launch, session);
+  yield* launchEditorProcess(launch, wsl);
 });
 
 const GRAPHICAL_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
@@ -1259,7 +1283,7 @@ const readGraphicalSessionEnv = Effect.fn("externalLauncher.readGraphicalSession
 // Services started by systemd in WSL lack the distro name and Windows PATH that a WSL shell gets.
 const readWslServiceSession = Effect.fn("externalLauncher.readWslServiceSession")(
   function* (): Effect.fn.Return<
-    DesktopSession,
+    WslServiceSession | undefined,
     PlatformError.PlatformError,
     ChildProcessSpawner.ChildProcessSpawner | Path.Path
   > {
@@ -1270,7 +1294,7 @@ const readWslServiceSession = Effect.fn("externalLauncher.readWslServiceSession"
       env.WSL_DISTRO_NAME !== undefined ||
       !(yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft")
     ) {
-      return { env: {} };
+      return undefined;
     }
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const path = yield* Path.Path;
@@ -1285,7 +1309,7 @@ const readWslServiceSession = Effect.fn("externalLauncher.readWslServiceSession"
     );
     // `\\wsl.localhost\Ubuntu\`, or `\\wsl$\Ubuntu\` on older builds.
     const distro = root.trim().split("\\")[3];
-    if (!distro || !systemDrive.startsWith("/")) return { env: {} };
+    if (!distro || !systemDrive.startsWith("/")) return undefined;
     // `set` prints values without expanding them, and /u keeps non-ASCII user folders intact.
     const output = yield* spawner
       .spawn(
@@ -1301,26 +1325,23 @@ const readWslServiceSession = Effect.fn("externalLauncher.readWslServiceSession"
         ),
         Effect.scoped,
       );
-    const windowsPath = output.split("\r\n").find((line) => /^path=/i.test(line)) ?? "";
+    const pathLine = output.split("\r\n").find((line) => /^path=/i.test(line)) ?? "";
     const mounts = path.dirname(systemDrive);
-    const entries = windowsPath
+    const windowsPath = pathLine
       .slice("path=".length)
       .split(";")
       .filter(isWindowsDrivePath)
       .map((entry) =>
-        path.join(mounts, entry.charAt(0).toLowerCase(), entry.slice(2).replaceAll("\\", "/")),
+        path.resolve(
+          mounts,
+          entry.charAt(0).toLowerCase(),
+          `.${entry.slice(2).replaceAll("\\", "/")}`,
+        ),
       );
-    return {
-      // Outside a WSL session, Windows programs fail to start from a folder on the Linux disk.
-      cwd: systemDrive,
-      env: {
-        WSL_DISTRO_NAME: distro,
-        PATH: [...(env.PATH ? [env.PATH] : []), ...entries].join(":"),
-      },
-    };
+    return { distro, systemDrive, windowsPath };
   },
-  Effect.timeout("2 seconds"),
-  Effect.orElseSucceed((): DesktopSession => ({ env: {} })),
+  // Usually well under a second, but slow while WSL and the server are both still starting.
+  Effect.timeout("10 seconds"),
 );
 
 // Stopping the systemd service SIGKILLs its whole cgroup, detached apps included; a scope leaves it.
@@ -1424,14 +1445,15 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (
   launch: EditorLaunch,
-  session: DesktopSession,
+  wsl: WslServiceSession | undefined,
 ): Effect.fn.Return<
   void,
   ExternalLauncherError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
-  const env = { ...(yield* readCommandLookupEnv), ...session.env };
-  if (!(yield* isCommandAvailable(launch.command, { env }))) {
+  const env = withWslSession(yield* readCommandLookupEnv, wsl);
+  const resolved = yield* resolveCommandPath(launch.command, { env });
+  if (resolved === null) {
     return yield* new ExternalLauncherCommandNotFoundError({
       editor: launch.editor,
       command: launch.command,
@@ -1442,6 +1464,9 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   if (spawnCommand.shell && launch.args.some((arg) => WINDOWS_SHIM_UNSAFE_ARG_PATTERN.test(arg))) {
     return yield* new ExternalLauncherUnsupportedTargetError({ editor: launch.editor });
   }
+  // A Linux editor starts exactly as it would without the Windows host.
+  const path = yield* Path.Path;
+  const windowsHost = wsl?.windowsPath.includes(path.dirname(resolved)) ? wsl : undefined;
   yield* launchProcess(
     {
       command: spawnCommand.command,
@@ -1450,7 +1475,12 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
       options: {
         detached: launch.detached ?? true,
         shell: spawnCommand.shell,
-        ...session,
+        // Outside a WSL session, Windows programs fail to start from a folder on the Linux disk.
+        ...(windowsHost && { cwd: windowsHost.systemDrive }),
+        env: {
+          ...(yield* readGraphicalSessionEnv()),
+          ...(windowsHost && { WSL_DISTRO_NAME: windowsHost.distro, PATH: env.PATH }),
+        },
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
@@ -1481,14 +1511,27 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
+  // Shared by both scans and every launch, so opening an editor does not wait for Windows.
+  const cachedWslSession = yield* makeStaleWhileRevalidate(
+    provideCommandResolutionServices(readWslServiceSession()).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      // The cache keeps only successes, so a defect makes the next caller try again.
+      Effect.orDie,
+    ),
+    EDITOR_DISCOVERY_CACHE_TTL,
+  );
+  const wslServiceSession = {
+    read: cachedWslSession.read.pipe(Effect.catchDefect(() => Effect.undefined)),
+    settled: cachedWslSession.settled.pipe(Effect.catchDefect(() => Effect.undefined)),
+  };
   const cachedAvailableEditors = yield* makeStaleWhileRevalidate(
-    provideCommandResolutionServices(resolveAvailableEditors()).pipe(
+    provideCommandResolutionServices(resolveAvailableEditors(wslServiceSession.settled)).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
   const cachedFileManagerRevealKind = yield* makeStaleWhileRevalidate(
-    provideCommandResolutionServices(resolveFileManagerRevealKind()).pipe(
+    provideCommandResolutionServices(resolveFileManagerRevealKind(wslServiceSession.settled)).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
@@ -1557,6 +1600,7 @@ export const make = Effect.gen(function* () {
             cachedWindowsServiceSession,
             revealInDesktopApp,
             openFolder,
+            wslServiceSession.read,
           ),
         );
       },
