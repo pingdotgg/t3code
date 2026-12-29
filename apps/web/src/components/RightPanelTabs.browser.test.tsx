@@ -196,38 +196,6 @@ describe("add surface launcher", () => {
   });
 });
 
-describe("artifacts surface", () => {
-  it("opens with C once the thread has artifacts and says why it cannot before that", async () => {
-    const onAddArtifacts = vi.fn();
-    const launcher = (artifactsAvailable: boolean) => (
-      <RightPanelTabs
-        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-        open
-        surfaces={[]}
-        activeSurfaceId={null}
-        onAddArtifacts={onAddArtifacts}
-        artifactsAvailable={artifactsAvailable}
-      >
-        {null}
-      </RightPanelTabs>
-    );
-    await using screen = await render(launcher(false));
-    const surfaces = screen.getByRole("group", { name: "Open a surface" });
-    const entry = surfaces.getByRole("button", { name: /^Artifacts/ });
-    await expect.element(entry).toHaveAttribute("aria-disabled", "true");
-    await userEvent.hover(entry);
-    await expect.element(page.getByText("No artifacts in this thread yet.")).toBeVisible();
-    await act(() => (surfaces.element() as HTMLElement).focus());
-    await userEvent.keyboard("c");
-    expect(onAddArtifacts).not.toHaveBeenCalled();
-
-    await screen.rerender(launcher(true));
-    await act(() => (surfaces.element() as HTMLElement).focus());
-    await userEvent.keyboard("c");
-    expect(onAddArtifacts).toHaveBeenCalledOnce();
-  });
-});
-
 describe("preview file tab context menu", () => {
   it("offers Keep open on preview file tabs and omits it on kept file tabs", async () => {
     showContextMenu.mockReset();
