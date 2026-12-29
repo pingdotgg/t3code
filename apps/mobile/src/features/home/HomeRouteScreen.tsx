@@ -51,6 +51,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { openSettings } from "../settings/settings-navigation";
+import { useOpenEnvironments } from "../layout/workspace/useOpenEnvironments";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
@@ -92,6 +93,7 @@ export function HomeRouteScreen() {
   );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
+  const openEnvironments = useOpenEnvironments();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
@@ -213,7 +215,7 @@ export function HomeRouteScreen() {
     <>
       <WorkspaceListHeader
         accessibilityLabel={gt`T3 Code, Threads`}
-        onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+        onOpenEnvironments={openEnvironments}
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
