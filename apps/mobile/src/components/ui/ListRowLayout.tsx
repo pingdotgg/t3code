@@ -124,7 +124,7 @@ export function ListRowLayout({
       {detail && !stackDetail ? (
         <AppText
           textRole="footnote"
-          className={cn("max-w-[50%] shrink text-right", ROW_TONE_CLASS_NAMES[detailTone])}
+          className={cn("max-w-[40%] shrink text-right", ROW_TONE_CLASS_NAMES[detailTone])}
           numberOfLines={1}
           ellipsizeMode="middle"
         >

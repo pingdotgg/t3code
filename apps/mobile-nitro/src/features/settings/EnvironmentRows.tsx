@@ -50,7 +50,7 @@ function StatusDot(props: { readonly phase: EnvironmentConnectionPhase; readonly
   );
 }
 
-function PillButton(props: {
+export function PillButton(props: {
   readonly icon?: string;
   readonly title: string;
   readonly tone: "primary" | "secondary";
