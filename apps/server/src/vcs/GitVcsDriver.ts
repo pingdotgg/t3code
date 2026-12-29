@@ -3247,7 +3247,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           located: execute({
             operation,
             cwd,
-            args: ["rev-parse", "--path-format=absolute", "--show-prefix", "--git-path", "modules"],
+            args: ["rev-parse", "--show-prefix", "--absolute-git-dir"],
           }),
           listed: execute({
             operation,
@@ -3257,7 +3257,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         },
         { concurrency: "unbounded" },
       );
-      const [prefix = "", modulesDir = ""] = located.stdout.split("\n");
+      const [prefix = "", gitDir = ""] = located.stdout.split("\n");
       for (const record of listed.stdout.split("\0")) {
         const fullPath = record.slice(record.indexOf("\t") + 1);
         const name = names.get(fullPath);
@@ -3278,7 +3278,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             return;
           }
           // Without a local clone, Git would fail and leave a broken .git file behind.
-          if (!(yield* fileSystem.exists(path.join(modulesDir, name)))) return;
+          if (!(yield* fileSystem.exists(path.join(gitDir, "modules", name)))) return;
           yield* execute({
             operation,
             cwd,
