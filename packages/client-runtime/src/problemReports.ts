@@ -1,0 +1,37 @@
+import type { ProblemReportSubmitResult } from "@t3tools/contracts/problemReports";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+export const PROBLEM_REPORT_COPY = {
+  settingTitle: msg("Problem reports"),
+  settingDescription: msg(
+    "Send crash and problem reports to TruSphere Work, where they are fixed.",
+  ),
+  reportTitle: msg("Report a problem"),
+  turnOnHint: msg("Turn on Problem reports to send one."),
+  notePlaceholder: msg("What went wrong? What were you doing?"),
+  send: msg("Send"),
+  openItem: msg("Open in TruSphere"),
+};
+
+/** "hidden" on servers too old to take reports. */
+export function problemReportRowState(
+  capability: boolean | undefined,
+  enabled: boolean,
+): "hidden" | "off" | "ready" {
+  if (capability !== true) return "hidden";
+  return enabled ? "ready" : "off";
+}
+
+export function problemReportSentMessage(
+  result: Pick<ProblemReportSubmitResult, "itemKey">,
+  resolve: M = mSource,
+): string {
+  return resolve(msg`Sent as ${{ itemKey: result.itemKey }}`);
+}
+
+export function problemReportFailureMessage(failure: unknown, resolve: M = mSource): string {
+  return failure instanceof Error
+    ? failure.message
+    : resolve(msg("The report could not be sent. Try again."));
+}

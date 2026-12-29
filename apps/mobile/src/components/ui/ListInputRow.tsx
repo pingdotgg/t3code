@@ -25,6 +25,8 @@ type ListInputRowProps = {
   /** The form is saving, after which a value that can be secret leaves the screen. */
   readonly saving?: boolean;
   readonly multiline?: boolean;
+  /** The most characters the field takes. */
+  readonly maxLength?: number;
   /** Puts the cursor here as the row appears. Not for a value that can be secret. */
   readonly autoFocus?: boolean;
   /** Adds a remove button at the end of the row, for one of a list of values. */
@@ -89,6 +91,7 @@ export function ListInputRow(props: ListInputRowProps) {
             autoFocus={props.autoFocus}
             editable={!disabled}
             multiline={multiline}
+            maxLength={props.maxLength}
             // The row grows with its text and the form scrolls.
             scrollEnabled={!multiline}
             returnKeyType={props.returnKeyType}

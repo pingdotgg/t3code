@@ -10,6 +10,7 @@ import {
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
+import { dismissProblem, listPendingProblems } from "./methods/problemReports.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -181,6 +182,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
   yield* ipc.handle(takeWslImagePaste);
+  yield* ipc.handle(listPendingProblems);
+  yield* ipc.handle(dismissProblem);
   yield* ipc.handle(writeClipboardPng);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);

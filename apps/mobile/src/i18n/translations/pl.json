@@ -1988,6 +1988,7 @@
   "90e1ef609e516583": "powiązane środowiska",
   "ff10e831e3611536": "szybki checkout worktree",
   "fcac476519a8afec": "feedback agentów",
+  "80034b7be01536f8": "report a problem",
   "b9048fe222bb7936": "O aplikacji",
   "45f8a509e1694a73": "wersja",
   "6242a11a71a13faf": "pamięć klienta",
@@ -3314,6 +3315,14 @@
   "7b421fa00833aeca": "Podaj nazwę.",
   "d9fa5c9ce5143da4": ["T3 Code używa nazwy ", ["name"], " dla samego dostawcy. Wybierz inną dla tego konta."],
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
+  "3476b13adb767aa7": "Problem reports",
+  "8f5ae3298810803a": "Send crash and problem reports to TruSphere Work, where they are fixed.",
+  "f918736d05ad5db0": "Report a problem",
+  "101196fed8b4af83": "Turn on Problem reports to send one.",
+  "6e49f0f4b669a4cb": "What went wrong? What were you doing?",
+  "8f575a8e03c37509": "Open in TruSphere",
+  "cfbc61912661312f": ["Sent as ", ["itemKey"]],
+  "dca690ebc58d9074": "The report could not be sent. Try again.",
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " ", ["version"], " lub nowszego, ale beczka Homebrew claude-code ma tylko ", ["latestVersion"], ". Przejdź na beczkę claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [

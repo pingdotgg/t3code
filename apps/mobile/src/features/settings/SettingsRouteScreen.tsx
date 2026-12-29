@@ -318,13 +318,20 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         {
           ...serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
-          terms:
-            selectedProjectKey === null &&
+          terms: [
+            ...(selectedProjectKey === null &&
             selectedTargets.some(
               (target) => target.serverConfig.environment.capabilities.agentFeedback,
             )
               ? [msg({ context: "settings search keyword" })`agent feedback`]
-              : [],
+              : []),
+            ...(selectedProjectKey === null &&
+            selectedTargets.some(
+              (target) => target.serverConfig.environment.capabilities.problemReports,
+            )
+              ? [msg({ context: "settings search keyword" })`report a problem`]
+              : []),
+          ],
         },
         page("SettingsLabs", "flask", gt`Labs`),
         page("SettingsAbout", "info.circle", gt`About`),

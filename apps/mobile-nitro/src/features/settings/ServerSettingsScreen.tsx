@@ -71,6 +71,7 @@ import {
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import { type KeepsSetting, ModelSettingRow } from "./ModelSettingRow.tsx";
+import { ProblemReportsSections } from "./ProblemReportsSections.tsx";
 import {
   clampAutoSettleDays,
   managedSettingReason,
@@ -1196,6 +1197,7 @@ function MaintenanceSections(props: {
         )}
       </GroupedSection>
       {props.memoryMonitor}
+      {props.projectSelected ? null : <ProblemReportsSections targets={props.targets} />}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}

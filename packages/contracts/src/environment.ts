@@ -285,6 +285,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
+  /** Serves `problemReports.submit` and honors `problemReportsEnabled`; hide both where absent. */
+  problemReports: Schema.optionalKey(Schema.Boolean),
   /** Honors the `agentFeedback` setting; older servers drop it, so hide its switch where absent. */
   agentFeedback: Schema.optionalKey(Schema.Boolean),
   /** Honors the saved `telemetryTier` and serves `server.setTelemetryTier`. */

@@ -288,6 +288,11 @@ export interface BackendInstanceSpec {
   /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
+  /** A run that exited without being asked to stop, before it is restarted. */
+  readonly onUnexpectedExit?: (exit: {
+    readonly exitCode: number | undefined;
+    readonly signal: string | undefined;
+  }) => Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
   /** Receives the refused run's WSL fields: a WSL backend's home is the distro's, not the desktop's. */
   readonly onStateDirOwned?: (
@@ -1122,6 +1127,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     }
                     return;
                   }
+                  yield* (
+                    spec.onUnexpectedExit?.({
+                      exitCode,
+                      signal: /^killed by (SIG[A-Z0-9]+)$/.exec(reason)?.[1],
+                    }) ?? Effect.void
+                  ).pipe(Effect.ignore);
                   yield* scheduleRestart(reason, exitCode);
                 }
               }),

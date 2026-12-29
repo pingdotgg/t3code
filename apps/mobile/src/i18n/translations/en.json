@@ -1983,6 +1983,7 @@
   "90e1ef609e516583": "linked environments",
   "ff10e831e3611536": "fast worktree checkout",
   "fcac476519a8afec": "agent feedback",
+  "80034b7be01536f8": "report a problem",
   "b9048fe222bb7936": "About",
   "45f8a509e1694a73": "version",
   "6242a11a71a13faf": "client storage",
@@ -3299,6 +3300,14 @@
   "7b421fa00833aeca": "Enter a name.",
   "d9fa5c9ce5143da4": ["T3 Code uses the name ", ["name"], " for the provider itself. Choose another one for this account."],
   "964bf1f1730cb384": [["provider"], " isn't installed"],
+  "3476b13adb767aa7": "Problem reports",
+  "8f5ae3298810803a": "Send crash and problem reports to TruSphere Work, where they are fixed.",
+  "f918736d05ad5db0": "Report a problem",
+  "101196fed8b4af83": "Turn on Problem reports to send one.",
+  "6e49f0f4b669a4cb": "What went wrong? What were you doing?",
+  "8f575a8e03c37509": "Open in TruSphere",
+  "cfbc61912661312f": ["Sent as ", ["itemKey"]],
+  "dca690ebc58d9074": "The report could not be sent. Try again.",
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [

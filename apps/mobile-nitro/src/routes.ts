@@ -412,6 +412,8 @@ export type SettingsRoutes = {
   ServerSettings: { readonly page: ServerSettingsPage };
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };
+  /** The form that sends a problem report to one environment's server. */
+  ReportProblem: { readonly environmentId: EnvironmentId };
   /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
   TextSetting: {
     readonly setting: TextSettingKey;

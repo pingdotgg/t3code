@@ -74,6 +74,7 @@ import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
 import * as DesktopLowPowerMode from "./telemetry/DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
+import * as DesktopProblemSpool from "./app/DesktopProblemSpool.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
 import * as DesktopTheHubBridge from "./updates/DesktopTheHubBridge.ts";
 import * as DesktopTheHubRelease from "./updates/DesktopTheHubRelease.ts";
@@ -181,6 +182,7 @@ const layerDesktopFoundation = Layer.mergeAll(
   DesktopClockFormat.layer,
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
+  DesktopProblemSpool.layer,
   AppleSpeech.layer,
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 

@@ -31,6 +31,7 @@ import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopProblemSpool from "../app/DesktopProblemSpool.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
@@ -151,6 +152,7 @@ export const layer = Layer.effect(
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronDialog = yield* ElectronDialog.ElectronDialog;
+    const problemSpool = yield* DesktopProblemSpool.DesktopProblemSpool;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
@@ -280,6 +282,18 @@ export const layer = Layer.effect(
       onStartupFailure: (failure) =>
         SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
       onMigrationProgress: (progress) => Ref.set(databaseMigrationProgress, progress),
+      onUnexpectedExit: ({ exitCode, signal }) =>
+        problemSpool
+          .record({
+            kind: "backend-exit",
+            crash: {
+              process: "backend",
+              reason: signal ?? null,
+              exitCode: exitCode ?? null,
+              frames: [],
+            },
+          })
+          .pipe(Effect.asVoid),
       onShutdown: () =>
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),

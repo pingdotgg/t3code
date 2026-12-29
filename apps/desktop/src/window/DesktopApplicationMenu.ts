@@ -502,6 +502,10 @@ export const make = Effect.gen(function* () {
             label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,
           },
+          {
+            label: m(msg("Report a Problem...")),
+            click: () => runMenuEffect("report-problem", dispatchMenuAction("report-problem")),
+          },
         ],
       },
     );

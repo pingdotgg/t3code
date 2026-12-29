@@ -189,6 +189,7 @@ import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
 import * as StudioPacks from "./studio/StudioPacks.ts";
 import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
+import * as ProblemReportService from "./problemReports/ProblemReportService.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -3618,6 +3619,7 @@ const layerWsRpc = (
         const studioPacks = yield* StudioPacks.StudioPacks;
         const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
         const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
+        const problemReports = yield* ProblemReportService.ProblemReportService;
         const bots = yield* Bots.BotService;
         const routineImport = yield* RoutineImportService.RoutineImportService;
         const botRoutines = yield* BotRoutines.BotRoutines;
@@ -4397,6 +4399,7 @@ const layerWsRpc = (
               Effect.map((file) => ({ file })),
             ),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
+          [WS_METHODS.problemReportsSubmit]: (input) => problemReports.submit(input),
           [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),
@@ -5632,6 +5635,7 @@ export const layer = Layer.unwrap(
     const studioPacks = yield* StudioPacks.StudioPacks;
     const studioAutomation = yield* StudioAutomationBroker.StudioAutomationBroker;
     const studioFigcraft = yield* StudioFigcraftSession.StudioFigcraftSession;
+    const problemReports = yield* ProblemReportService.ProblemReportService;
     // server.ts provides it; tests that serve this layer alone run without an extension.
     const extensionHost = Option.getOrElse(
       yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
@@ -5693,6 +5697,7 @@ export const layer = Layer.unwrap(
                     Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                     Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
                     Layer.succeed(StudioFigcraftSession.StudioFigcraftSession, studioFigcraft),
+                    Layer.succeed(ProblemReportService.ProblemReportService, problemReports),
                     Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                     Layer.succeed(TeamRelayThreadInvites.TeamRelayThreadInvites, teamRelayInvites),
                     Layer.succeed(RoutineImportService.RoutineImportService, routineImport),

@@ -1,4 +1,6 @@
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
+import { PROBLEM_REPORT_COPY } from "@t3tools/client-runtime/problem-reports";
+import { openProblemReportDialog } from "../problemReports/problemReportDialogStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -2686,6 +2688,53 @@ function AgentFeedbackRow() {
   );
 }
 
+function ProblemReportRows() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.problemReports !== true,
+    )
+  )
+    return null;
+  return (
+    <>
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("problem-reports")}
+        settingKeys={["problemReportsEnabled"]}
+        description={m(PROBLEM_REPORT_COPY.settingDescription)}
+        control={
+          <ScopedSwitch
+            settingKeys={["problemReportsEnabled"]}
+            checked={settings.problemReportsEnabled}
+            onCheckedChange={(checked) =>
+              updateSettings({ problemReportsEnabled: Boolean(checked) })
+            }
+            aria-label={gt`Problem reports`}
+          />
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("report-problem")}
+        description={gt`Tell us what went wrong. A report goes to TruSphere Work with recent, filtered logs.`}
+        control={
+          <Button size="sm" variant="outline" onClick={openProblemReportDialog}>
+            {m(PROBLEM_REPORT_COPY.reportTitle)}
+          </Button>
+        }
+      />
+    </>
+  );
+}
+
 export function MaintenanceSettingsPanel() {
   const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
@@ -2834,6 +2883,7 @@ export function MaintenanceSettingsPanel() {
 
       <SettingsSection {...subsection("diagnostics-section")}>
         <AgentFeedbackRow />
+        <ProblemReportRows />
         <SettingsRow
           {...setting("diagnostics")}
           description={

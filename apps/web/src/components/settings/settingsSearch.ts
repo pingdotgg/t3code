@@ -1526,6 +1526,20 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "problem-reports",
+    title: msg("Problem reports"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("crash report bug trusphere work logs send problem")],
+  },
+  {
+    id: "report-problem",
+    title: msg("Report a problem"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("crash bug broken feedback trusphere help send logs")],
+  },
+  {
     id: "agent-feedback",
     title: msg("Agent feedback"),
     to: "/settings/maintenance",
@@ -2282,7 +2296,10 @@ const SETTINGS_SUBSECTIONS = {
       "git-fetch-interval",
     ],
   },
-  "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
+  "diagnostics-section": {
+    title: msg("Diagnostics"),
+    rows: ["agent-feedback", "problem-reports", "report-problem", "diagnostics"],
+  },
   browser: {
     title: msg("Browsing"),
     rows: [

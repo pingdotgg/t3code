@@ -2342,6 +2342,15 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,
     }),
+    /** Sends a problem report to TruSphere Work; one send per report id at a time. */
+    submitProblemReport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:problem-reports:submit",
+      tag: WS_METHODS.problemReportsSubmit,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.reportId]),
+      },
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

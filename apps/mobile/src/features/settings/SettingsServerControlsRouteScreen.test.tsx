@@ -145,6 +145,7 @@ vi.mock("../../components/ui/ScopedSwitchRow", () => ({
   ),
 }));
 vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
+vi.mock("./ProblemReportsSections", () => ({ ProblemReportsSections: () => null }));
 vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));
 vi.mock("./WorktreeSettings", () => ({
   BRANCH_NAMING_CHOICES: [{ mode: "custom", label: "Custom", description: "" }],

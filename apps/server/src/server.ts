@@ -88,6 +88,7 @@ import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
 import * as StudioPacks from "./studio/StudioPacks.ts";
 import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
+import * as ProblemReportService from "./problemReports/ProblemReportService.ts";
 import * as StudioHttp from "./studio/StudioHttp.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
@@ -1288,6 +1289,8 @@ const layerMakeRoutes = Layer.mergeAll(
                   TeamRelayHost.layer,
                   // FigCraft's sign-in, minted by TruSphere with the same binding.
                   StudioFigcraftSession.layerLive,
+                  // Problem reports to TruSphere Work, signed with the same binding.
+                  ProblemReportService.layerLive,
                 ),
               ),
             ),

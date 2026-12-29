@@ -1,3 +1,4 @@
+import { PROBLEM_REPORT_COPY } from "@t3tools/client-runtime/problem-reports";
 import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
 import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { BotsScreen } from "../bots/BotsScreen.tsx";
@@ -82,6 +83,7 @@ import {
 } from "./SourceControlScreens.tsx";
 import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
+import { ReportProblemScreen } from "./ReportProblemScreen.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
@@ -395,6 +397,11 @@ export function SettingsTab() {
         name="WritingInstructions"
         component={WritingInstructionsScreen}
         options={{ title: m(msg("Instructions")) }}
+      />
+      <SettingsStack.Screen
+        name="ReportProblem"
+        component={ReportProblemScreen}
+        options={{ title: m(PROBLEM_REPORT_COPY.reportTitle) }}
       />
       <SettingsStack.Screen
         name="TextSetting"

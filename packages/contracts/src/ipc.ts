@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { DetectedProblem } from "./problemReports.ts";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
@@ -1255,6 +1256,9 @@ export interface DesktopBridge {
    * `threadPopoutName`. Does nothing when another window has the keyboard by then.
    */
   pasteAsText: (threadPopoutName?: string) => Promise<void>;
+  /** Problems the desktop detected and has not sent or dismissed, newest first; absent in older versions. */
+  listPendingProblems?: () => Promise<readonly DetectedProblem[]>;
+  dismissProblem?: (id: string) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;

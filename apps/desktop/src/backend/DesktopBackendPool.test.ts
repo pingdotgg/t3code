@@ -31,6 +31,8 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
+import * as DesktopProblemSpool from "../app/DesktopProblemSpool.ts";
+import { inertProblemSpool } from "../app/DesktopProblemSpool.testing.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
 
 // These backends use synthetic PIDs; never spawn the native recovery worker against them.
@@ -138,6 +140,7 @@ function layerPool(
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
+        Layer.succeed(DesktopProblemSpool.DesktopProblemSpool, inertProblemSpool),
         DesktopEnvironment.layer({
           dirname: "/repo/apps/desktop/src",
           homeDirectory: "/test-home",

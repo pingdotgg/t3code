@@ -56,6 +56,8 @@ import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as DesktopProblemSpool from "./DesktopProblemSpool.ts";
+import { inertProblemSpool } from "./DesktopProblemSpool.testing.ts";
 import * as DesktopTheHubBridge from "../updates/DesktopTheHubBridge.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
@@ -116,6 +118,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           setPath: () => Effect.void,
           whenReady: stub.record("ready"),
           quit: stub.record("quit"),
+          on: () => Effect.void,
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
@@ -223,7 +226,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as unknown as DesktopAppActivation.DesktopAppActivation["Service"]),
         Effect.provideService(DesktopRendererHistory.DesktopRendererHistory, {
           shutdown: stub.flushRendererHistory ?? Effect.void,
-        } as DesktopRendererHistory.DesktopRendererHistory["Service"]),
+          mainRendererGone: Stream.empty,
+        } as unknown as DesktopRendererHistory.DesktopRendererHistory["Service"]),
+        Effect.provideService(DesktopProblemSpool.DesktopProblemSpool, inertProblemSpool),
       );
     return yield* runApp.pipe(
       Effect.provide(

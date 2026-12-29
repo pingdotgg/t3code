@@ -428,6 +428,8 @@ export function FieldRow(props: {
   readonly stored?: boolean;
   /** Puts the cursor here as the row appears. */
   readonly autoFocus?: boolean;
+  /** The most characters the field takes. */
+  readonly maxLength?: number;
   /** Adds a remove button at the end of a row without a label, for one of a list of values. */
   readonly onRemove?: () => void;
   /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
@@ -467,12 +469,18 @@ export function FieldRow(props: {
         multiline={multiline}
         verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(disabled || props.verbatim === true
+        {...(disabled || props.verbatim === true || props.maxLength !== undefined
           ? {
-              onBeforeTextChange: (edit) =>
-                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
-                  ? edit.text
-                  : plainTypedText(edit.text, edit.proposedText),
+              onBeforeTextChange: (edit) => {
+                if (disabled || props.takesEdit?.(edit.text, edit.proposedText) === true) {
+                  return edit.text;
+                }
+                const next =
+                  props.verbatim === true
+                    ? plainTypedText(edit.text, edit.proposedText)
+                    : edit.proposedText;
+                return next.slice(0, props.maxLength);
+              },
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}

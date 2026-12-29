@@ -59,6 +59,7 @@ import {
 import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
+import { ProblemReportsSections } from "./ProblemReportsSections";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import {
   BRANCH_NAMING_CHOICES,
@@ -951,6 +952,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 ) : null}
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
+                ) : null}
+                {!projectSelected ? (
+                  <ProblemReportsSections
+                    targets={selectedTargets}
+                    writable={writableEnvironments}
+                  />
                 ) : null}
               </>
             ) : null}

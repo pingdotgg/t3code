@@ -1,6 +1,6 @@
 # Problem reports and the software factory
 
-Status: phase 0 design (2026-12-29). Phase 1 (pop-up, menu item, TruSphere intake) is built behind
+Status: phase 1 (pop-up, menu item, TruSphere intake) is built behind
 settings that are off by default. Phases 2–3 (trigger, factory) wait on the [open decisions](#open-decisions).
 
 Why it exists: the only blocking release check for The Hub is that auto-update installs and works
@@ -106,7 +106,7 @@ The report carries no name or email.
 `kind | process | reason | top 5 app frames without line numbers`. Two choices, stated on purpose:
 
 - Frames drop line numbers, so the same crash in two versions groups into one item (a comment
-  says which versions). Different functions still split.
+  says which versions). Frames are `file:line`, so crashes in different files split; two in one file group.
 - A renderer `oom` or `crashed` with no JS stack has no frames, so all of them group by reason into
   one item per reason. The factory treats that item as "many causes" and reads each comment's logs.
 

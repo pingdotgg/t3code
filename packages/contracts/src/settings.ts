@@ -1682,6 +1682,8 @@ export const ServerSettings = Schema.Struct({
   responseStreamingMode: ResponseStreamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
+  /** Off until turned on: crash pop-ups and Report a problem send to TruSphere Work. */
+  problemReportsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   agentFeedback: Schema.Struct({
     mode: AgentFeedbackMode.pipe(
       Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
@@ -2630,6 +2632,7 @@ export const ServerSettingsPatch = Schema.Struct({
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
+  problemReportsEnabled: Schema.optionalKey(Schema.Boolean),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
   telemetryTier: Schema.optionalKey(TelemetryTier),
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),

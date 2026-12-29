@@ -10,6 +10,7 @@
     "./acpRegistry": "./src/acpRegistry.ts",
     "./addon": "./src/addon.ts",
     "./agentFeedback": "./src/agentFeedback.ts",
+    "./problemReports": "./src/problemReports.ts",
     "./agentSessions": "./src/agentSessions.ts",
     "./agentTools": "./src/agentTools.ts",
     "./applicationEvent": "./src/applicationEvent.ts",

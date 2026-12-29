@@ -175,6 +175,7 @@ export function useSettingsEnvironmentMenu({
   readonly scope: string | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasProblemReports: boolean;
 } {
   const m = useMessages();
   const {
@@ -263,6 +264,11 @@ export function useSettingsEnvironmentMenu({
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
+    hasProblemReports:
+      selectedProjectKey === null &&
+      selectedTargets.some(
+        (target) => target.serverConfig.environment.capabilities.problemReports === true,
+      ),
     filters:
       items.length === 0
         ? null

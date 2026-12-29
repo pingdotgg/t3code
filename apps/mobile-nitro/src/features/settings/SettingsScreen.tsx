@@ -136,6 +136,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "providers";
     case "TextSetting":
       return "threads";
+    case "ReportProblem":
+      return "maintenance";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -210,6 +212,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasProblemReports: boolean;
   readonly hasTandemEnabled: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
@@ -669,6 +672,9 @@ function settingsSections(input: {
             ...(input.hasAgentFeedback
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : []),
+            ...(input.hasProblemReports
+              ? [msg({ context: "settings search keyword" })`report a problem`]
+              : []),
             msg({ context: "settings search keyword" })`keep awake`,
             msg({ context: "settings search keyword" })`memory monitor`,
             msg({ context: "settings search keyword" })`queue heavy runs`,
@@ -764,7 +770,7 @@ export function SettingsScreen() {
     (presentation) =>
       presentation.connection.phase === "connected" && isTandemEnabled(presentation.serverConfig),
   );
-  const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasProblemReports } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -774,6 +780,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hasProblemReports,
         hasTandemEnabled,
         m,
       }),
@@ -784,6 +791,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hasProblemReports,
       hasTandemEnabled,
       m,
     ],
