@@ -48,3 +48,24 @@ export const decryptSecret = (
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 };
+
+/** `usedFallback` says that a previous secret read it. Throws as `decryptSecret` when none does. */
+export const decryptSecretWithFallback = (
+  currentSecret: Redacted.Redacted<string>,
+  previousSecrets: ReadonlyArray<Redacted.Redacted<string>>,
+  use: SecretUse,
+  encrypted: string,
+): { readonly plaintext: string; readonly usedFallback: boolean } => {
+  try {
+    return { plaintext: decryptSecret(currentSecret, use, encrypted), usedFallback: false };
+  } catch (cause) {
+    for (const secret of previousSecrets) {
+      try {
+        return { plaintext: decryptSecret(secret, use, encrypted), usedFallback: true };
+      } catch {
+        // The next one may have encrypted it.
+      }
+    }
+    throw cause;
+  }
+};

@@ -37,7 +37,7 @@ Edit `.env`:
 - **Three secrets**: `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, and `CABRICODE_BOOTSTRAP_SECRET`. Run `openssl rand -hex 32` once for each.
 - **The DNS token**: `CADDY_DNS_TOKEN`, which must be able to edit the records of the tunnel domain. For a provider other than Cloudflare, set `CADDY_DNS_PROVIDER` to the name of its [Caddy module](https://github.com/caddy-dns).
 
-> Keep a copy of `BETTER_AUTH_SECRET` somewhere safe, and don't change it later. See [Backups](#backups).
+> Keep a copy of `BETTER_AUTH_SECRET` somewhere safe, and don't replace it in place. See [Backups](#backups) and [Change the secrets](#change-the-secrets).
 
 ## 3. Start it
 
@@ -190,6 +190,8 @@ A machine belongs to whoever linked it, and stops working in the organization wh
 - A machine can take an hour to notice that you turned it on. It reports every 15 minutes while it is connected.
 - Costs are estimates at list prices, not what your provider bills you.
 
+Under **Seat adoption** you can search for someone and open what they did in the audit log.
+
 Turning it off stops new reports and keeps what is there. **Export CSV** and **Export JSON** download the period you see.
 
 ### Set budgets
@@ -303,7 +305,50 @@ docker compose exec -T postgres pg_restore -U cabricode -d cabricode --clean --i
 docker compose up -d --build
 ```
 
-**Don't change `BETTER_AUTH_SECRET`.** It encrypts the key that your linked machines trust, the client secrets of single sign-on, the keys that sign policies, and the signing secrets of webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, every policy's signing key rotated, with its new bootstrap file installed, and every webhook added again.
+**Don't replace `BETTER_AUTH_SECRET` in place.** Follow [Change the secrets](#change-the-secrets) instead. It encrypts the key that your linked machines trust, the client secrets of single sign-on, the keys that sign policies, and the signing secrets of webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, every policy's signing key rotated, with its new bootstrap file installed, and every webhook added again.
+
+## Change the secrets
+
+Do this on a schedule, when someone with access to the server leaves, or when a secret may have leaked. Nobody is signed out and no machine has to be linked again.
+
+### Change `BETTER_AUTH_SECRET`
+
+1. [Make a backup](#backups).
+2. In `deploy/.env`, move the current value to `BETTER_AUTH_PREVIOUS_SECRETS`, and put a new one from `openssl rand -hex 32` in `BETTER_AUTH_SECRET`:
+
+   ```bash
+   BETTER_AUTH_SECRET=<the new value>
+   BETTER_AUTH_PREVIOUS_SECRETS=<the old value>
+   ```
+
+3. Restart the cloud. Machines reconnect within seconds. From now on it encrypts with the new value, and still reads what the old one encrypted.
+
+   ```bash
+   docker compose up -d
+   ```
+
+4. Encrypt what is stored with the new value:
+
+   ```bash
+   docker compose run --rm --no-deps cloud reencrypt-secrets
+   ```
+
+   It prints how many entries of each table it changed, and never a secret. Either all of them change or none does, and you can run it again.
+
+5. Wait 7 days, so that everyone who is signed in gets a session signed with the new value. Then remove `BETTER_AUTH_PREVIOUS_SECRETS` and run `docker compose up -d` again. If you do this earlier, some people have to sign in again.
+
+Keep the old value with the backups you made before step 4: they can't be read without it.
+
+If the old value leaked, don't wait in step 5, and rotate the mint key too. Whoever has the value and a copy of the database can read everything it encrypted, so also replace the client secrets of single sign-on, rotate the signing keys under **Policies**, and add your webhooks again.
+
+### Rotate the mint key
+
+The cloud signs what it asks of your machines with its mint key. A superadmin can replace it at any time:
+
+1. In the dashboard, open **Integrations → Mint keys** and choose **Rotate mint key**. Machines now trust both keys. The cloud starts to sign with the new one after two minutes.
+2. After those two minutes, choose **Revoke** next to the key marked **Retiring**. Connected machines stop trusting it within a day, and offline ones after they are back.
+
+If the key leaked, revoke it right after you rotate. Machines can then refuse connections for up to two minutes.
 
 ## Upgrade
 

@@ -1247,6 +1247,43 @@ export const CabriCodeAdminBudgetUpdateInput = Schema.Struct({
 });
 export type CabriCodeAdminBudgetUpdateInput = typeof CabriCodeAdminBudgetUpdateInput.Type;
 
+/** A page of who the summary calls its members, in one order whatever the filters. */
+export const CabriCodeAnalyticsSeatsQuery = Schema.Struct({
+  ...CabriCodeAnalyticsQuery.fields,
+  /** Part of a name or an email address. */
+  query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+  status: Schema.optional(Schema.Literals(["active", "dormant"])),
+  ...PageQuery,
+});
+export type CabriCodeAnalyticsSeatsQuery = typeof CabriCodeAnalyticsSeatsQuery.Type;
+
+export const CabriCodeAnalyticsSeatPage = Schema.Struct({
+  /** The most expensive first, as in the summary. */
+  items: CabriCodeAnalyticsSummary.fields.members,
+  nextCursor: NextCursor,
+});
+export type CabriCodeAnalyticsSeatPage = typeof CabriCodeAnalyticsSeatPage.Type;
+
+// Instance keys
+
+/** Signs what the cloud asks of machines. The status is as an org's policy key has it. */
+export const CabriCodeMintKey = Schema.Struct({
+  /** The RFC 7638 thumbprint of the public key. */
+  keyId: TrimmedNonEmptyString,
+  status: CabriCodeOrgPolicyKeyStatus,
+  publicKeyPem: TrimmedNonEmptyString,
+  /** The start of the SHA-256 of the DER key, in hex. */
+  keyFingerprint: TrimmedNonEmptyString,
+  createdAt: IsoDateTime,
+  retiredAt: Schema.NullOr(IsoDateTime),
+  revokedAt: Schema.NullOr(IsoDateTime),
+});
+export type CabriCodeMintKey = typeof CabriCodeMintKey.Type;
+
+/** The active key first, then the newest. */
+export const CabriCodeMintKeyList = Schema.Struct({ keys: Schema.Array(CabriCodeMintKey) });
+export type CabriCodeMintKeyList = typeof CabriCodeMintKeyList.Type;
+
 // Endpoints
 
 const OrgParams = { orgId: CabriCodeOrgId };
@@ -1547,6 +1584,13 @@ const AnalyticsGroup = HttpApiGroup.make("analytics").add(
   })
     .annotate(CabriCodeAdminTokenAccess, "usage:read")
     .middleware(CabriCodeAdminReadAuth),
+  HttpApiEndpoint.get("seats", "/v1/admin/analytics/seats", {
+    query: CabriCodeAnalyticsSeatsQuery,
+    success: CabriCodeAnalyticsSeatPage,
+    error: Errors,
+  })
+    .annotate(CabriCodeAdminTokenAccess, "usage:read")
+    .middleware(CabriCodeAdminReadAuth),
   // A download of the same summary.
   HttpApiEndpoint.get("export", "/v1/admin/analytics/export", {
     query: CabriCodeAnalyticsExportQuery,
@@ -1559,6 +1603,26 @@ const AnalyticsGroup = HttpApiGroup.make("analytics").add(
     .annotate(CabriCodeAdminTokenAccess, "usage:read")
     .middleware(CabriCodeAdminReadAuth),
 );
+
+/** For superadmins, and session only: these keys open every linked machine. */
+const InstanceKeysGroup = HttpApiGroup.make("instanceKeysAdmin")
+  .add(
+    HttpApiEndpoint.get("listMintKeys", "/v1/admin/instance/mint-keys", {
+      success: CabriCodeMintKeyList,
+      error: Errors,
+    }),
+    HttpApiEndpoint.post("rotateMintKey", "/v1/admin/instance/mint-keys/rotate", {
+      success: CabriCodeMintKeyList,
+      // When too many are still trusted.
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("revokeMintKey", "/v1/admin/instance/mint-keys/:keyId", {
+      params: { keyId: TrimmedNonEmptyString },
+      success: CabriCodeMintKeyList,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth);
 
 /** Session only: a compliance token must not send the log elsewhere. */
 const WebhooksGroup = HttpApiGroup.make("webhooks")
@@ -1909,5 +1973,6 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   WebhooksGroup,
   AdminTokensGroup,
   ScimTokensGroup,
+  InstanceKeysGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

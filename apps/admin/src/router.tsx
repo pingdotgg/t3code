@@ -69,8 +69,11 @@ const overviewRoute = createRoute({
 const analyticsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/analytics",
-  validateSearch: (search): { days?: CabriCodeAnalyticsDays | undefined } => ({
+  validateSearch: (
+    search,
+  ): { days?: CabriCodeAnalyticsDays | undefined; query?: string | undefined } => ({
     days: ANALYTICS_DAYS.find((days) => days === search.days),
+    query: text(search.query),
   }),
   component: AnalyticsPage,
 });

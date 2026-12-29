@@ -118,7 +118,7 @@ describe("a compliance token", () => {
         );
       }
     }
-    expect(read).toBe(12);
+    expect(read).toBe(13);
     expect(
       await instance.rows(
         `select count(*) from cabricode_audit_logs where action not like 'session%'`,
@@ -136,6 +136,7 @@ describe("a compliance token", () => {
       `audit-logs?orgId=${outsider.orgId}`,
       `audit-logs/export?format=json&orgId=${outsider.orgId}`,
       `analytics/summary?orgId=${outsider.orgId}`,
+      `analytics/seats?orgId=${outsider.orgId}`,
       `analytics/export?format=csv&orgId=${outsider.orgId}`,
       `environments?orgId=${outsider.orgId}`,
       `orgs/${outsider.orgId}/members`,

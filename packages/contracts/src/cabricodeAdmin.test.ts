@@ -74,6 +74,7 @@ describe("CabriCodeAdminApi", () => {
     expect(forTokens).toEqual({
       "GET /v1/admin/analytics/export": "usage:read",
       "GET /v1/admin/analytics/summary": "usage:read",
+      "GET /v1/admin/analytics/seats": "usage:read",
       "GET /v1/admin/audit-logs": "audit:read",
       "GET /v1/admin/audit-logs/export": "audit:read",
       "GET /v1/admin/environments": "environments:read",

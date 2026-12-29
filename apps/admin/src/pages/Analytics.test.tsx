@@ -3,6 +3,7 @@ import { asOrgAdmin, asSuperadmin, fakeCloud, openPage, refusal } from "../testk
 import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import { describe, expect, it } from "vite-plus/test";
 
+import { seatsQuery } from "../lib/queries";
 import { axisTicks, formatUsd, METRICS } from "../lib/usageFormat";
 import { AnalyticsPage, exportAnalytics } from "./Analytics";
 
@@ -67,19 +68,35 @@ const used = {
 const unused = {
   ...used,
   reportingEnabledOrgs: 0,
-  totals: Object.fromEntries(Object.keys(used.totals).map((name) => [name, 0])),
+  totals: Object.fromEntries(
+    Object.keys(used.totals).map((name) => [name, 0]),
+  ) as typeof used.totals,
   daily: used.daily.map(({ date }) => ({ date, ...quiet })),
   byProviderModel: [],
   members: [],
 };
-const open = async (summary: object, url: string, admin = asOrgAdmin) => {
+const SEATS = "GET /v1/admin/analytics/seats";
+const open = async (summary: typeof used, url: string, admin = asOrgAdmin) => {
   const cloud = fakeCloud({
     ...admin,
     "GET /v1/admin/analytics/summary": () => Response.json(summary),
+    [SEATS]: ({ query }) =>
+      Response.json(
+        query.cursor === "next"
+          ? { items: summary.members.slice(1), nextCursor: null }
+          : { items: summary.members.slice(0, 1), nextCursor: summary.members[1] ? "next" : null },
+      ),
   });
-  const html = await (await openPage(url, AnalyticsPage)).html();
+  const page = await openPage(url, AnalyticsPage);
+  const html = await page.html();
   const text = html.replaceAll(/<[^>]+>/gu, " ").replaceAll(/\s+/gu, " ");
-  return { html, text, queries: cloud.to("GET /v1/admin/analytics/summary").map((c) => c.query) };
+  return {
+    page,
+    cloud,
+    html,
+    text,
+    queries: cloud.to("GET /v1/admin/analytics/summary").map((c) => c.query),
+  };
 };
 
 describe("the analytics page", () => {
@@ -94,13 +111,43 @@ describe("the analytics page", () => {
       "Estimated cost $142.80",
       "claude claude-opus-5-6 1 1,234 400K 1M 9M 2M $142.80",
       "Grace grace@example.test Active 1,234 12.4M $142.80 2026-12-29",
-      "Dora dora@example.test Dormant 0 0 $0.00 Never",
     ]) {
       expect(text).toContain(shown);
     }
     expect(html).toContain('aria-valuetext="Dec 29: 1,234"');
     expect(html.match(/fill-primary/gu)).toHaveLength(1);
     expect(html).not.toContain("Organizations → Settings");
+  });
+
+  it("reads seats a page at a time, with the search in the address", async () => {
+    const url = `/analytics?org=${orgId}&days=7&query=example`;
+    const { page, cloud, html } = await open(used, url);
+    const filters = { orgId, days: 7, query: "example" } as const;
+    const sent = { orgId, days: "7", query: "example", limit: "50" };
+    expect(cloud.to(SEATS).map(({ query }) => query)).toEqual([sent]);
+    expect(html).not.toContain("dora@example.test");
+    expect(html).toContain("Load more");
+
+    await page.queryClient.fetchInfiniteQuery({
+      ...seatsQuery({ ...filters, status: undefined }),
+      pages: 2,
+    });
+    expect(cloud.to(SEATS).at(-1)?.query).toEqual({ ...sent, cursor: "next" });
+    const both = await page.html();
+    expect(both).toContain("dora@example.test");
+    expect(both).toContain("Never");
+    expect(both).not.toContain("Load more");
+  });
+
+  it("leads from a seat to what they did, and a superadmin to their account", async () => {
+    const audit = 'href="/audit-logs?actorUserId=user_grace"';
+    const account = 'href="/users?query=grace%40example.test"';
+    const admins = (await open(used, "/analytics")).html;
+    expect(admins).toContain(audit);
+    expect(admins).not.toContain('href="/users');
+    const superadmins = (await open(used, "/analytics", asSuperadmin)).html;
+    expect(superadmins).toContain(audit);
+    expect(superadmins).toContain(account);
   });
 
   it("says how to opt in, and what stays on the machine, while no org has", async () => {

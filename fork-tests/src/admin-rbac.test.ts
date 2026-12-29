@@ -135,6 +135,7 @@ interface Target {
   readonly deliveryId: string;
   readonly tokenId: string;
   readonly scimTokenId: string;
+  readonly mintKeyId: string;
 }
 
 /** The issuer is known once the provider runs. */
@@ -270,6 +271,7 @@ const SCOPED_ROUTES = [
   "GET /v1/admin/audit-logs",
   "GET /v1/admin/audit-logs/export?format=csv",
   "GET /v1/admin/analytics/summary",
+  "GET /v1/admin/analytics/seats",
   "GET /v1/admin/analytics/export?format=csv",
   "GET /v1/admin/shared-threads",
   "GET /v1/admin/webhooks",
@@ -293,6 +295,9 @@ const SUPERADMIN_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/sso-providers": ssoProvider,
   "PATCH /v1/admin/sso-providers/:providerId": { enabled: false },
   "DELETE /v1/admin/sso-providers/:providerId": undefined,
+  "GET /v1/admin/instance/mint-keys": undefined,
+  "POST /v1/admin/instance/mint-keys/rotate": undefined,
+  "DELETE /v1/admin/instance/mint-keys/:keyId": undefined,
 };
 const ORG_LIST = "GET /v1/admin/orgs";
 const everyRoute = (): ReadonlyArray<readonly [string, object | undefined]> => [
@@ -312,6 +317,7 @@ const statusesOf = async (
     const [method, template] = route.split(" ") as [string, string];
     const path = template
       .replace("scim-tokens/:tokenId", "scim-tokens/:scimTokenId")
+      .replace("mint-keys/:keyId", "mint-keys/:mintKeyId")
       .replace(/:(\w+)/gu, (_, name) => target[name as keyof Target]);
     const sent =
       body &&
@@ -357,6 +363,9 @@ const newRetiringKey = async (by: CloudUser, orgId: string): Promise<string> => 
   await done(by.api("PUT", path, { document: POLICY }));
   return (await done(by.api("POST", `${path}/keys/rotate`))).json.keys[1].id;
 };
+/** The key that signed for the cloud until now. */
+const newRetiringMintKey = async (): Promise<string> =>
+  (await done(root.api("POST", "/v1/admin/instance/mint-keys/rotate"))).json.keys[1].keyId;
 let servers = 0;
 const newMcpServer = async (by: CloudUser, orgId: string): Promise<string> =>
   (
@@ -439,6 +448,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     serverId: await newMcpServer(by, orgId),
     budgetId: await newBudget(by, orgId),
     ...(await newIntegrations(by, orgId)),
+    mintKeyId: await newRetiringMintKey(),
   };
 };
 /** What a refused call must not have changed. */
@@ -482,6 +492,7 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   passwords: await rows(`select id, password from account where user_id = '${userId}' order by id`),
   sessions: await rows(`select id from session where user_id = '${userId}' order by id`),
   orgs: await rows(`select id, suspended_at from organization order by id`),
+  mintKeys: await rows("select * from cabricode_mint_keys order by key_id"),
 });
 
 describe("the admin API", () => {
@@ -750,7 +761,12 @@ describe("the admin API", () => {
       "policies:read",
     ]);
     const everywhere = await reader(root, null, ["usage:read"]);
-    for (const path of ["summary?days=7", "export?format=csv", "export?format=json"]) {
+    for (const path of [
+      "summary?days=7",
+      "seats?days=7",
+      "export?format=csv",
+      "export?format=json",
+    ]) {
       const at = `/v1/admin/analytics/${path}`;
       const named = (orgId: string) => `${at}&orgId=${orgId}`;
       expect((await usage("GET", at)).status, path).toBe(200);

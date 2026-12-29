@@ -4,13 +4,14 @@ import type {
   CabriCodePolicyCompliance,
 } from "@t3tools/contracts/cabricodeAdmin";
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ConfirmButton } from "../components/ConfirmButton";
 import { FormDialog } from "../components/FormDialog";
 import { GrantsPanel } from "../components/GrantsPanel";
+import { TEXT_LINK, UserLink } from "../components/links";
 import { Page } from "../components/Page";
 import { QueryState } from "../components/QueryState";
 import { Timestamp } from "../components/Timestamp";
@@ -219,8 +220,20 @@ function Row({ environment }: { readonly environment: CabriCodeAdminEnvironment 
         <Policy environment={environment} />
       </Cell>
       <Cell>
-        <div className="max-w-52 truncate">{environment.ownerEmail}</div>
-        <Badge>{labelOf(OWNERSHIP_MODES, environment.ownershipMode)}</Badge>
+        <div className="max-w-52 truncate">
+          <UserLink email={environment.ownerEmail} />
+        </div>
+        <div className="mt-1 flex items-center gap-2 text-xs whitespace-nowrap">
+          <Badge>{labelOf(OWNERSHIP_MODES, environment.ownershipMode)}</Badge>
+          <Link
+            to="/audit-logs"
+            search={{ org: environment.orgId, targetType: "environment" }}
+            aria-label={`Audit logs of the environments of ${environment.orgName}`}
+            className={TEXT_LINK}
+          >
+            Audit logs
+          </Link>
+        </div>
       </Cell>
       <Cell className="tabular-nums">{environment.activeGrantCount}</Cell>
       <Cell>

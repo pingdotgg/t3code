@@ -10,6 +10,7 @@ import * as AnalyticsAdminService from "../admin/AnalyticsAdminService.ts";
 import { analyticsDownload } from "../admin/analyticsExport.ts";
 import { auditLogsDownload } from "../admin/auditExport.ts";
 import type { AdminCaller } from "../admin/guards.ts";
+import * as InstanceKeysAdminService from "../admin/InstanceKeysAdminService.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
 import * as McpCatalogService from "../admin/McpCatalogService.ts";
 import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
@@ -226,6 +227,7 @@ const layerAnalytics = HttpApiBuilder.group(
     const analytics = yield* AnalyticsAdminService.AnalyticsAdminService;
     return handlers
       .handle("summary", ({ query }) => asAdmin((caller) => analytics.summary(caller, query)))
+      .handle("seats", ({ query }) => asAdmin((caller) => analytics.seats(caller, query)))
       .handle("export", ({ query }) =>
         asAdmin((caller) => analytics.summary(caller, query)).pipe(
           Effect.map(analyticsDownload(query.format)),
@@ -428,6 +430,20 @@ const layerScimTokens = HttpApiBuilder.group(
   }),
 );
 
+const layerInstanceKeys = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "instanceKeysAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const keys = yield* InstanceKeysAdminService.InstanceKeysAdminService;
+    return handlers
+      .handle("listMintKeys", () => asAdmin(keys.listMintKeys))
+      .handle("rotateMintKey", () => asAdmin(keys.rotateMintKey))
+      .handle("revokeMintKey", ({ params }) =>
+        asAdmin((caller) => keys.revokeMintKey(caller, params.keyId)),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -447,6 +463,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerWebhooks,
     layerAdminTokens,
     layerScimTokens,
+    layerInstanceKeys,
   ]),
   Layer.provide(AdminAuth.layer),
 );

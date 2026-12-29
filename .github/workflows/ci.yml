@@ -983,6 +983,19 @@ jobs:
     env:
       # The baseline documented in FORK.md. Update both in the same upstream sync.
       UPSTREAM_BASELINE: cbaa5325c4a4d3519fa77bb5fe35cce6767de4e6
+    # The version that deploy/docker-compose.yml runs. PGlite cannot show deadlocks.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: cabricode_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       # Full history: the Red Zone check fails without the baseline commit.
       - name: Checkout
@@ -1006,6 +1019,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Test
+        env:
+          CABRICODE_TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:5432/cabricode_test
         run: vp run --filter @cabricode/fork-tests test
 
       # Its tests run in Test with the other packages; no other job builds it.

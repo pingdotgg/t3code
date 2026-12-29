@@ -254,6 +254,8 @@ it("offers no action on a revoked environment", async () => {
   expect(buttonTag(html, "Force unlink live")).toBeDefined();
   expect(buttonTag(html, "Force unlink gone")).toBeUndefined();
   expect(buttonTag(html, "Access grants of gone")).toBeUndefined();
+  expect(html).toContain('href="/users?query=ada%40example.test"');
+  expect(html).toContain('href="/audit-logs?org=org_acme&amp;targetType=environment"');
 });
 
 it("lists an org's shared threads and revokes one", async () => {
@@ -524,6 +526,9 @@ describe("suspending an organization", () => {
       "GET /v1/admin/orgs": () => Response.json({ orgs: [org("Unpaid invoice", AT)] }),
     });
     const html = await (await openPage("/organizations?org=org_acme", OrganizationsPage)).html();
+    for (const page of ["environments", "policies", "analytics", "audit-logs"]) {
+      expect(html).toContain(`href="/${page}?org=org_acme"`);
+    }
     expect(html).toContain("Reason: Unpaid invoice");
     expect(buttonTag(html, "Unsuspend Acme")).toBeUndefined();
   });
@@ -662,6 +667,40 @@ it("filters audit logs by the address, and follows the cursor with the same filt
   const queries = cloud.to("GET /v1/admin/audit-logs").map((call) => call.query);
   expect(queries.at(-1)).toEqual({ orgId, ...filters, limit: "50", cursor: "next" });
   expect(queries[0]).toEqual({ orgId, ...filters, limit: "50" });
+});
+
+it("leads from an actor to their account, or to what else they did", async () => {
+  const actors = [
+    { actorUserId: ADA.id, actorEmail: ADA.email },
+    { actorUserId: "user_gone", actorEmail: null },
+    { actorUserId: null, actorEmail: null },
+  ];
+  const linksFor = async (admin: typeof asOrgAdmin) => {
+    fakeCloud({
+      ...admin,
+      "GET /v1/admin/audit-logs": () =>
+        Response.json({
+          items: actors.map((actor, index) => ({
+            id: `log_${index}`,
+            orgId,
+            ...actor,
+            action: "session.created",
+            targetType: null,
+            targetId: null,
+            ipAddress: null,
+            userAgent: null,
+            metadata: {},
+            createdAt: AT,
+          })),
+          nextCursor: null,
+        }),
+    });
+    const html = await (await openPage("/audit-logs", AuditLogsPage)).html();
+    return html.match(/href="[^"]*\?[^"]*"/gu);
+  };
+  const gone = 'href="/audit-logs?actorUserId=user_gone"';
+  expect(await linksFor(asSuperadmin)).toEqual(['href="/users?query=ada%40example.test"', gone]);
+  expect(await linksFor(asOrgAdmin)).toEqual(['href="/audit-logs?actorUserId=user_ada"', gone]);
 });
 
 it("narrows audit logs to a period, shown in the reader's own time", async () => {

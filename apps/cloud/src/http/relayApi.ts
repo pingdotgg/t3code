@@ -396,35 +396,41 @@ const layerMetadata = HttpApiBuilder.group(
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const { publicOrigin: issuer } = yield* CloudConfig.CloudConfig;
+    const mint = yield* CloudMintSigner.CloudMintSigner;
     const scopes = [
       RelayEnvironmentConnectScope,
       RelayEnvironmentStatusScope,
       RelayMobileRegistrationScope,
     ] as const;
-    return (
-      handlers
-        // The mint key does not rotate yet. Hosts read 404 as "this relay publishes no manifests".
-        .handle("cloudMintKeys", () => Effect.succeed(HttpServerResponse.empty({ status: 404 })))
-        .handle("authorizationServer", () =>
-          Effect.succeed({
-            issuer,
-            token_endpoint: `${issuer}/v1/client/dpop-token`,
-            grant_types_supported: ["urn:ietf:params:oauth:grant-type:token-exchange"],
-            token_endpoint_auth_methods_supported: ["none"],
-            dpop_signing_alg_values_supported: ["ES256"],
-            scopes_supported: scopes,
-          }),
-        )
-        .handle("protectedResource", () =>
-          Effect.succeed({
-            resource: issuer,
-            authorization_servers: [issuer],
-            scopes_supported: scopes,
-            dpop_bound_access_tokens_required: true,
-            dpop_signing_alg_values_supported: ["ES256"],
-          }),
-        )
-    );
+    return handlers
+      .handle(
+        "cloudMintKeys",
+        Effect.fn("RelayApi.cloudMintKeys")(function* ({ query }) {
+          // A cached answer could hide a new key until after it signs.
+          yield* neverCache;
+          const after = /^\d{1,9}$/u.test(query.after ?? "") ? Number(query.after) : 0;
+          return { manifests: yield* mint.manifests(after) };
+        }, CloudDb.dieOnDatabaseError),
+      )
+      .handle("authorizationServer", () =>
+        Effect.succeed({
+          issuer,
+          token_endpoint: `${issuer}/v1/client/dpop-token`,
+          grant_types_supported: ["urn:ietf:params:oauth:grant-type:token-exchange"],
+          token_endpoint_auth_methods_supported: ["none"],
+          dpop_signing_alg_values_supported: ["ES256"],
+          scopes_supported: scopes,
+        }),
+      )
+      .handle("protectedResource", () =>
+        Effect.succeed({
+          resource: issuer,
+          authorization_servers: [issuer],
+          scopes_supported: scopes,
+          dpop_bound_access_tokens_required: true,
+          dpop_signing_alg_values_supported: ["ES256"],
+        }),
+      );
   }),
 );
 
@@ -506,7 +512,7 @@ const layerClient = HttpApiBuilder.group(
                 })
                 .pipe(Effect.catchTags(linkErrors))),
               relayIssuer: config.publicOrigin,
-              cloudMintPublicKey: mint.publicKey,
+              cloudMintPublicKey: yield* mint.publicKey,
             };
           }, mapCommonErrors("not_authorized")),
         )
@@ -694,6 +700,7 @@ const layerServer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const config = yield* CloudConfig.CloudConfig;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const mint = yield* CloudMintSigner.CloudMintSigner;
     const signature = yield* Signature.Signature;
 
     const requireOwnEnvironment = Effect.fn("RelayApi.requireOwnEnvironment")(function* (
@@ -793,7 +800,15 @@ const layerServer = HttpApiBuilder.group(
         .handle("updateLiveActivityPreference", ({ params }) =>
           accept(params.environmentId, { ok: true }),
         )
-        .handle("mintKeyReadiness", ({ params }) => accept(params.environmentId, { manifests: [] }))
+        // The cloud waits for no machine before it revokes a key, so this only saves the next look.
+        .handle(
+          "mintKeyReadiness",
+          Effect.fn("RelayApi.mintKeyReadiness")(function* ({ params, payload }) {
+            yield* neverCache;
+            yield* requireOwnEnvironment(params.environmentId);
+            return { manifests: yield* mint.manifests(payload.generation) };
+          }, mapCommonErrors("not_authorized")),
+        )
         .handle("wakeHeldHooks", ({ params }) => accept(params.environmentId, { pending: false }))
     );
   }),
@@ -852,7 +867,7 @@ const layerHostEnrollment = HttpApiBuilder.group(
             ok: true,
             ...linked,
             relayIssuer: config.publicOrigin,
-            cloudMintPublicKey: mint.publicKey,
+            cloudMintPublicKey: yield* mint.publicKey,
           };
         }, mapCommonErrors("not_authorized")),
       );

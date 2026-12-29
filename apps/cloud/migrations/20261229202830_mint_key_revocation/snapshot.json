@@ -1,0 +1,179 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "5420a48a-7098-485c-b79f-f0a484c3dcbe",
+  "prevIds": ["f83544e5-659d-43ad-8744-b6edb4bec436"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_mint_key_manifests"],
+      "writes": [
+        "s|tbl|public.cabricode_mint_key_manifests",
+        "n|tbl|public.cabricode_mint_key_manifests",
+        "e|tbl|public.cabricode_mint_key_manifests",
+        "n|rel|public.cabricode_mint_key_manifests",
+        "n|type|public.cabricode_mint_key_manifests",
+        "n|rel|public.cabricode_mint_key_manifests_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_mint_keys", "revoked_at"],
+      "writes": [
+        "s|col|public.cabricode_mint_keys.revoked_at",
+        "n|col|public.cabricode_mint_keys.revoked_at",
+        "e|col|public.cabricode_mint_keys.revoked_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_mint_keys", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "cabricode_mint_keys", "cabricode_mint_keys_active"],
+      "writes": [
+        "s|idx|public.cabricode_mint_keys_active",
+        "n|idx|public.cabricode_mint_keys_active",
+        "e|idx|public.cabricode_mint_keys_active",
+        "n|rel|public.cabricode_mint_keys_active"
+      ],
+      "reads": ["n|tbl|public.cabricode_mint_keys", "n|sch|public"]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_mint_keys"],
+      "writes": [
+        "s|ck|public.cabricode_mint_keys.cabricode_mint_keys_revoked",
+        "n|ck|public.cabricode_mint_keys.cabricode_mint_keys_revoked",
+        "e|ck|public.cabricode_mint_keys.cabricode_mint_keys_revoked",
+        "n|con|public.cabricode_mint_keys.cabricode_mint_keys_revoked"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_mint_keys",
+        "n|sch|public",
+        "n|col|public.cabricode_mint_keys.revoked_at",
+        "n|col|public.cabricode_mint_keys.retired_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_mint_key_manifests",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_key_manifests",
+        "name": "generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_key_manifests",
+        "name": "manifest",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_key_manifests",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_keys",
+        "name": "revoked_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_keys",
+        "name": "cabricode_mint_keys_active",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(\"retired_at\" is null)",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"retired_at\" is null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_key_manifests",
+        "name": "cabricode_mint_key_manifests_pkey",
+        "columns": ["generation"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mint_keys",
+        "name": "cabricode_mint_keys_revoked",
+        "value": "\"revoked_at\" is null or \"retired_at\" is not null",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

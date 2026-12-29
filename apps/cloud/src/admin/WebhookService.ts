@@ -26,7 +26,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { recordAudit } from "../auth/audit.ts";
-import { decryptSecret, encryptSecret } from "../auth/secretCrypto.ts";
+import { decryptSecretWithFallback, encryptSecret, type SecretUse } from "../auth/secretCrypto.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { placeOf } from "../outboundAddress.ts";
@@ -128,7 +128,7 @@ const isUuid = Schema.is(Uuid);
 const encodeDeliveryCursor = encodeCursor(InstantCursor);
 
 /** Bound to its webhook: a secret copied to another webhook's row does not decrypt. */
-const useBy = (webhookId: string) => ({
+export const webhookSecretUse = (webhookId: string): SecretUse => ({
   purpose: "cabricode:webhook-secret:v1",
   rowId: webhookId,
 });
@@ -177,7 +177,7 @@ export const layer = Layer.effect(
   WebhookService,
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
-    const { authSecret, publicOrigin } = yield* CloudConfig.CloudConfig;
+    const { authSecret, previousAuthSecrets, publicOrigin } = yield* CloudConfig.CloudConfig;
     const transaction = makeTransaction(db);
     const requireOrg = makeRequireOrg(db);
     const resolveScope = makeResolveScope(db);
@@ -308,7 +308,13 @@ export const layer = Layer.effect(
 
     const attempt = (claimed: Claimed) =>
       Effect.try({
-        try: () => decryptSecret(authSecret, useBy(claimed.webhookId), claimed.secretEncrypted),
+        try: () =>
+          decryptSecretWithFallback(
+            authSecret,
+            previousAuthSecrets,
+            webhookSecretUse(claimed.webhookId),
+            claimed.secretEncrypted,
+          ).plaintext,
         catch: (): Attempt => ({ status: null, error: "The signing secret cannot be read." }),
       }).pipe(
         Effect.flatMap((secret) =>
@@ -393,7 +399,11 @@ export const layer = Layer.effect(
               orgId,
               name,
               url,
-              secretEncrypted: encryptSecret(authSecret, useBy(id), Redacted.make(secret)),
+              secretEncrypted: encryptSecret(
+                authSecret,
+                webhookSecretUse(id),
+                Redacted.make(secret),
+              ),
               events,
               enabled,
               createdByUserId: caller.principal.userId,

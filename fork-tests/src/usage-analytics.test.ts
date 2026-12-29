@@ -156,6 +156,98 @@ describe("reporting usage", () => {
   });
 });
 
+describe("the seats of an org, a page at a time", () => {
+  const PEOPLE = 65;
+  const SEATS = "/v1/admin/analytics/seats";
+  interface Seat {
+    readonly email: string;
+    readonly name: string;
+    readonly active: boolean;
+    readonly estimatedCostUsdMicros: number;
+    readonly lastActiveDate: string | null;
+  }
+  let instance: Instance;
+  let owner: CloudUser;
+  const page = async (query: string) =>
+    (await done(owner.api("GET", `${SEATS}?${query}`))).json as {
+      readonly items: ReadonlyArray<Seat>;
+      readonly nextCursor: string | null;
+    };
+  /** Follows the cursors to the end. */
+  const pages = async (query: string) => {
+    const read = [await page(query)];
+    for (let next = read[0]!.nextCursor; next !== null; next = read.at(-1)!.nextCursor) {
+      expect(read.length).toBeLessThan(20);
+      read.push(await page(`${query}&cursor=${encodeURIComponent(next)}`));
+    }
+    return read.map(({ items }) => items);
+  };
+
+  beforeAll(async () => {
+    instance = await startInstance();
+    const { cloud } = instance;
+    owner = await cloud.signUp("Olive");
+    await cloud.signUp("Oscar");
+    // Ten at a time spend the same, so that pages end in the middle of a tie; the last 25 nothing.
+    await cloud.db.execute(`
+      insert into "user" (id, name, email, email_verified)
+      select 'seat-' || n, 'Person ' || n, 'p' || lpad(n::text, 3, '0') || '@example.com', true
+      from generate_series(1, ${PEOPLE}) n`);
+    await cloud.db.execute(`
+      insert into member (id, organization_id, user_id, role, created_at)
+      select 'seat-' || n, '${owner.orgId}', 'seat-' || n, 'member', now()
+      from generate_series(1, ${PEOPLE}) n`);
+    await cloud.db.execute(`
+      insert into cabricode_usage_rollups
+        (org_id, environment_id, user_id, bucket_date, provider, model, turn_count, estimated_cost_usd_micros)
+      select '${owner.orgId}', 'laptop', 'seat-' || n, '${today()}', 'claude', 'm', 1, (n / 10 + 1) * 100
+      from generate_series(1, 40) n`);
+  });
+  afterAll(() => instance.cloud.stop());
+
+  it("shows everyone once, in the order of the summary, whatever the size of a page", async () => {
+    const { members } = (await done(owner.api("GET", "/v1/admin/analytics/summary?days=7"))).json;
+    expect(members).toHaveLength(PEOPLE + 1);
+    for (const [query, sizes] of [
+      ["days=7", [50, 16]],
+      ["days=7&limit=7", [7, 7, 7, 7, 7, 7, 7, 7, 7, 3]],
+      ["days=7&limit=66", [66]],
+      ["days=7&limit=200", [66]],
+    ] as const) {
+      const read = await pages(`${query}&orgId=${owner.orgId}`);
+      expect(
+        read.map((items) => items.length),
+        query,
+      ).toEqual(sizes);
+      expect(read.flat(), query).toEqual(members);
+    }
+  });
+
+  it("finds people by a part of their name or email address, on every page", async () => {
+    const found = (await pages("query=PERSON%201&limit=4")).flat();
+    expect(found.map(({ name }) => name).toSorted()).toEqual(
+      [1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((n) => `Person ${n}`),
+    );
+    expect((await page("query=p065%40example")).items).toMatchObject([
+      { name: "Person 65", active: false, estimatedCostUsdMicros: 0, lastActiveDate: null },
+    ]);
+    // Neither is a pattern, and someone of another org is not there to be found.
+    for (const query of ["%", "_", "Oscar"]) {
+      expect((await page(`query=${encodeURIComponent(query)}`)).items).toEqual([]);
+    }
+    const dormant = (await pages("status=dormant&limit=10")).flat();
+    expect(dormant).toHaveLength(PEOPLE - 40 + 1);
+    expect((await pages("status=active&limit=10")).flat()).toHaveLength(40);
+    expect(dormant.some(({ active }) => active)).toBe(false);
+  });
+
+  it("refuses what is no page", async () => {
+    for (const query of ["limit=0", "limit=201", "cursor=nonsense", "days=8", "status=other"]) {
+      expect((await owner.api("GET", `${SEATS}?${query}`)).status, query).toBe(400);
+    }
+  });
+});
+
 it(
   "is what a real machine counted in its transcripts, without a word of them",
   async () => {

@@ -76,7 +76,7 @@ const PAGES = [
     to: "/integrations",
     label: "Integrations",
     icon: PlugIcon,
-    keywords: "webhooks siem compliance api tokens deliveries",
+    keywords: "webhooks siem compliance api tokens deliveries mint keys rotate",
   },
 ] as const;
 
