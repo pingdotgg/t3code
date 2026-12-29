@@ -22,7 +22,10 @@ function SecondaryModelRow(props: {
   readonly target: ScopedMobileSettingsTarget<SettingsTarget>;
   readonly label: string;
   readonly disabled: boolean;
-  readonly onChange: (environmentId: EnvironmentId, selection: ModelSelection | null) => void;
+  readonly onChange: (
+    environmentId: EnvironmentId,
+    selection: ModelSelection | null,
+  ) => Promise<boolean>;
 }) {
   const m = useMessages();
   const { environmentId } = props.target.environment;
@@ -53,7 +56,7 @@ function SecondaryModelRow(props: {
           ]}
           onSelect={(id) => {
             if (id === "default") {
-              if (saved !== null) save(null);
+              if (saved !== null) void save(null);
               return;
             }
             openModelPickerForDraft({
@@ -116,7 +119,10 @@ export function SecondaryThreadSection(props: {
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
   readonly disabledFor: (target: ScopedMobileSettingsTarget<SettingsTarget>) => boolean;
   readonly managedReason: string | undefined;
-  readonly onChange: (environmentId: EnvironmentId, selection: ModelSelection | null) => void;
+  readonly onChange: (
+    environmentId: EnvironmentId,
+    selection: ModelSelection | null,
+  ) => Promise<boolean>;
 }) {
   const m = useMessages();
   const hasMachines = useAtomValue(

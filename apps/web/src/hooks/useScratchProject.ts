@@ -93,9 +93,13 @@ export function createScratchProjectActions(input: {
     const project = await openScratchProject(environmentId);
     // A slow machine's answer must not replace the thread a later shortcut opened.
     if (project && start === latestStart && page === input.currentPage?.()) {
-      await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id), options)
-        .then(onOpened, (error: unknown) => reportScratchFailure(error));
+      await input.handleNewThread(scopeProjectRef(project.environmentId, project.id), options).then(
+        // Opening it changed the page, so only a later start can make this stale.
+        () => {
+          if (start === latestStart) onOpened?.();
+        },
+        (error: unknown) => reportScratchFailure(error),
+      );
     }
   };
 

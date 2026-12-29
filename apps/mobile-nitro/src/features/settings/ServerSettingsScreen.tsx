@@ -484,13 +484,13 @@ export function ServerSettingsScreen() {
       readonly patch: ServerSettingsPatch;
     }>,
     after?: () => void,
-  ) => {
-    if (writes.length === 0) return;
+  ): Promise<boolean> => {
+    if (writes.length === 0) return Promise.resolve(true);
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
     setError(null);
-    void Promise.all(
+    return Promise.all(
       writes.map((entry) =>
         runAtomCommand(
           appAtomRegistry,
@@ -506,6 +506,7 @@ export function ServerSettingsScreen() {
           const cause = squashAtomCommandFailure(failed);
           setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
         }
+        return failed === undefined;
       })
       .finally(() => {
         writeInFlight.current = false;
@@ -533,7 +534,7 @@ export function ServerSettingsScreen() {
       return;
     }
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    executeWrites(writes, () => {
+    void executeWrites(writes, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
@@ -543,7 +544,7 @@ export function ServerSettingsScreen() {
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
     const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
-    executeWrites(writes, () => {
+    void executeWrites(writes, () => {
       queuedPatch.current = null;
     });
   };

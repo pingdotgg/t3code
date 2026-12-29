@@ -96,7 +96,8 @@ export type DraftModelPickerTarget = {
   readonly selection: ModelSelection | null;
   /** Absent for a saved model, which carries no permissions. */
   readonly runtimeMode?: RuntimeMode;
-  readonly onSelectModel: (selection: ModelSelection) => void;
+  /** Resolves false when the pick could not be saved, which puts the previous one back. */
+  readonly onSelectModel: (selection: ModelSelection) => void | Promise<boolean>;
   readonly onUpdateRuntimeMode?: (runtimeMode: RuntimeMode) => void;
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
@@ -812,8 +813,13 @@ function ModelPickerContent() {
     const applySelection = (next: ModelSelection) => {
       if (target === null) return;
       if (isDraftTarget(target)) {
-        appAtomRegistry.set(targetAtom, { ...target, selection: next });
-        target.onSelectModel(next);
+        const picked = { ...target, selection: next };
+        appAtomRegistry.set(targetAtom, picked);
+        void Promise.resolve(target.onSelectModel(next)).then((saved) => {
+          if (saved === false && appAtomRegistry.get(targetAtom) === picked) {
+            appAtomRegistry.set(targetAtom, target);
+          }
+        });
       } else {
         rememberModelPick(target.threadId, next);
         selectThreadModel(target, next);
