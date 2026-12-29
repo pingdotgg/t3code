@@ -164,7 +164,7 @@ describe("fallbackTextGenerationModelSelection", () => {
         { defaultModelSelection: codexDefault },
       ),
     ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
-    // Redacted custom endpoint env vars also count; explicit first-party URLs do not.
+    // Materialized sensitive URLs are inspected by value (even with valueRedacted set); empty redacted entries never guess.
     expect(
       fallbackTextGenerationModelSelection(
         {
@@ -173,7 +173,7 @@ describe("fallbackTextGenerationModelSelection", () => {
             environment: [
               {
                 name: "ANTHROPIC_BASE_URL",
-                value: "",
+                value: "https://gateway.example/anthropic",
                 sensitive: true,
                 valueRedacted: true,
               },
@@ -194,7 +194,28 @@ describe("fallbackTextGenerationModelSelection", () => {
               {
                 name: "ANTHROPIC_BASE_URL",
                 value: "https://api.anthropic.com",
-                sensitive: false,
+                sensitive: true,
+                valueRedacted: true,
+              },
+            ],
+            config: { customModels: ["mimo-v2.6-pro"] },
+          },
+        },
+        (instanceId) => instanceId === claude,
+        { defaultModelSelection: codexDefault },
+      ),
+    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
+    expect(
+      fallbackTextGenerationModelSelection(
+        {
+          [claude]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              {
+                name: "ANTHROPIC_BASE_URL",
+                value: "",
+                sensitive: true,
+                valueRedacted: true,
               },
             ],
             config: { customModels: ["mimo-v2.6-pro"] },

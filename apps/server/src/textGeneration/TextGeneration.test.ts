@@ -275,6 +275,8 @@ it.effect(
       const runWith = (options: {
         readonly claudeModels: ServerProvider["models"];
         readonly hideHaiku: boolean;
+        readonly modelSelection?: ModelSelection;
+        readonly codexExhausted?: boolean;
       }) =>
         Effect.gen(function* () {
           const instances: ProviderInstance[] = [
@@ -290,10 +292,16 @@ it.effect(
               models: [],
               slashCommands: [],
               skills: [],
-              usageLimits: {
-                checkedAt: "1970-01-01T00:00:00Z",
-                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
-              },
+              ...(options.codexExhausted === false
+                ? {}
+                : {
+                    usageLimits: {
+                      checkedAt: "1970-01-01T00:00:00Z",
+                      windows: [
+                        { id: "session", kind: "session", label: "Session", usedPercent: 100 },
+                      ],
+                    },
+                  }),
             }),
             makeInstance({
               instanceId: claude,
@@ -371,7 +379,7 @@ it.effect(
             cwd: "/tmp",
             message: "hello",
             linkedContext: "",
-            modelSelection: { instanceId: codex, model: "gpt-6-luna" },
+            modelSelection: options.modelSelection ?? { instanceId: codex, model: "gpt-6-luna" },
           });
         });
 
@@ -436,6 +444,23 @@ it.effect(
         hideHaiku: true,
       });
 
+      // Snapshot-only custom endpoint (e.g. ~/.claude/settings.json) receiving the built-in default
+      // from a settings-only fallback swaps to its custom model without switching providers.
+      yield* runWith({
+        claudeModels: [
+          {
+            slug: "claude-haiku-5-5",
+            name: "Claude Haiku 5.5",
+            isCustom: false,
+            capabilities: null,
+          },
+          { slug: "mimo-v2.6-pro", name: "mimo-v2.6-pro", isCustom: true, capabilities: null },
+        ],
+        hideHaiku: false,
+        codexExhausted: false,
+        modelSelection: { instanceId: claude, model: "claude-haiku-5-5" },
+      });
+
       expect(calls).toEqual([
         { instanceId: claude, model: "mimo-v2.6-pro" },
         { instanceId: claude, model: "mimo-v2.6-flash" },
@@ -443,6 +468,7 @@ it.effect(
           instanceId: antigravity,
           model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("antigravity")],
         },
+        { instanceId: claude, model: "mimo-v2.6-pro" },
       ]);
     }),
 );

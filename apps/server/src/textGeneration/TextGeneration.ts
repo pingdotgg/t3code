@@ -6,11 +6,19 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
+import { readCustomModelEntries } from "@t3tools/shared/model";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import {
+  defaultTextGenerationModel,
+  fallbackTextGenerationModelSelection,
+} from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 
@@ -115,7 +123,17 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const isCustomEndpoint = (provider: ServerProvider | undefined) =>
+      provider?.auth.type === "customEndpoint" || provider?.auth.endpoint !== undefined;
+    const exhausted = exhaustedUsageWindow(selected, now, selection.model);
+    // Settings-only fallbacks cannot see endpoints configured outside settings (e.g. ~/.claude/settings.json).
+    const customEndpointDefault =
+      !unusable &&
+      !exhausted &&
+      selected !== undefined &&
+      isCustomEndpoint(selected) &&
+      selection.model === defaultTextGenerationModel(selected.driver);
+    if (unusable || exhausted || customEndpointDefault) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -127,13 +145,17 @@ export const make = Effect.gen(function* () {
         ),
       );
       const rejected = selection;
-      const fallbackWhere = (sameInstance: boolean) =>
+      const fallbackWhere = (scope: "other" | "any" | "same") =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
           (instanceId, _driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
-              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
+              (scope === "other"
+                ? instanceId !== rejected.instanceId
+                : scope === "same"
+                  ? instanceId === rejected.instanceId && model !== rejected.model
+                  : model !== rejected.model) &&
               provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
               provider.installed &&
@@ -150,16 +172,25 @@ export const make = Effect.gen(function* () {
           {
             defaultModelSelection: settings.defaultModelSelection,
             providerModelPreferences: settings.providerModelPreferences,
-            preferCustomModels: (instanceId) => {
-              const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-              return (
-                provider?.auth.type === "customEndpoint" || provider?.auth.endpoint !== undefined
-              );
-            },
+            preferCustomModels: (instanceId) =>
+              isCustomEndpoint(snapshots.find((candidate) => candidate.instanceId === instanceId)),
           },
         );
-      // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      if (unusable || exhausted) {
+        // Another instance first; the rejected instance's other models only when none qualifies.
+        selection = fallbackWhere("other") ?? fallbackWhere("any") ?? selection;
+      } else {
+        const instanceConfig = settings.providerInstances[rejected.instanceId]?.config as
+          | { customModels?: unknown }
+          | undefined;
+        const customEntries = readCustomModelEntries(instanceConfig?.customModels);
+        if (
+          customEntries.length > 0 &&
+          !customEntries.some((entry) => entry.slug === rejected.model)
+        ) {
+          selection = fallbackWhere("same") ?? selection;
+        }
+      }
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({

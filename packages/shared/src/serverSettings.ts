@@ -93,14 +93,13 @@ function hasConfiguredCustomEndpoint(
   for (const candidate of instance.environment) {
     if (candidate.name === spec.variable) entry = candidate;
   }
-  if (!entry) return false;
-  if (typeof entry.value !== "string" || entry.valueRedacted === true) return true;
+  if (!entry || typeof entry.value !== "string") return false;
   const parsed = URL.parse(entry.value.trim());
   return (
     parsed !== null &&
     (parsed.protocol === "http:" || parsed.protocol === "https:") &&
     parsed.hostname !== "" &&
-    parsed.hostname !== spec.firstPartyHost
+    parsed.hostname.replace(/\.$/, "") !== spec.firstPartyHost
   );
 }
 
@@ -167,7 +166,7 @@ export function fallbackTextGenerationModelSelection(
   return null;
 }
 
-function defaultTextGenerationModel(driver: ProviderDriverKind): string {
+export function defaultTextGenerationModel(driver: ProviderDriverKind): string {
   return (
     DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver] ??
     DEFAULT_MODEL_BY_PROVIDER[driver] ??
