@@ -238,12 +238,13 @@ export function useEnvironmentMcpUrl({ entry }: EnvironmentPresentation, connect
     relayEnvironmentDiscovery.stateValueAtom,
     ({ environments }) => environments.get(environmentId)?.environment.endpoint.httpBaseUrl,
   );
-  // Discovery empties its map on every refresh, so the last address stays until a new one arrives.
+  // Discovery empties its map on every refresh, so the last address stays until a new one arrives or
+  // the account no longer lists the machine, which takes its T3 Connect route away.
   const [last, setLast] = useState(discovered);
   if (discovered !== undefined && discovered !== last) setLast(discovered);
   return environmentMcpUrl({
     entry,
-    relayHttpBaseUrl: discovered ?? last,
+    relayHttpBaseUrl: discovered ?? (hasRelayRoute(entry) ? last : undefined),
     connectedTarget: connected && Option.isSome(prepared) ? prepared.value.target : null,
   });
 }
