@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
+import { createBotDirectory, createBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
 import { createTeamRelayEnvironmentAtoms } from "@t3tools/client-runtime/state/team-relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -32,16 +32,19 @@ export const hasMessagingAccessAtom = Atom.map(connectedEnvironmentsAtom, (envir
   environments.some((environment) => environment.messaging),
 ).pipe(Atom.keepAlive, Atom.withLabel("nitro:has-messaging-access"));
 
-/** True when at least one connected machine exposes personal or team bots this user can use. */
-export const hasBotsAccessAtom = Atom.make<boolean>((get) => {
-  for (const environment of get(connectedEnvironmentsAtom)) {
-    const result = get(
-      botsEnvironment.list({ environmentId: environment.environmentId, input: {} }),
-    );
-    if (AsyncResult.isSuccess(result) && result.value.bots.length > 0) return true;
-  }
-  return false;
-}).pipe(Atom.keepAlive, Atom.withLabel("nitro:has-bots-access"));
+export const botDirectoryAtom = createBotDirectory(
+  Atom.map(connectedEnvironmentsAtom, (rows) => rows.map((row) => row.environmentId)),
+  Atom.map(
+    connectedEnvironmentsAtom,
+    (rows) => rows.find((row) => row.messaging)?.environmentId ?? null,
+  ),
+  botsEnvironment,
+  teamRelayEnvironment,
+);
+export const hasBotsAccessAtom = Atom.map(
+  botDirectoryAtom,
+  (directory) => !directory.groups("").empty,
+).pipe(Atom.keepAlive);
 
 /** As on web and apps/mobile: the first connected server with a relay URL carries chat. */
 export function useMessagingEnvironmentId(): EnvironmentId | null {

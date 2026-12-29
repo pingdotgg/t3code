@@ -1,7 +1,12 @@
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { otherPeople } from "./teamRelayMessaging.ts";
+import type { createTeamRelayEnvironmentAtoms } from "./teamRelay.ts";
 import {
   BOT_KILL_SWITCH_SYSTEMS,
   BotError,
   type Bot,
+  type BotAuditEntry,
   type BotKillSwitchResult,
   type BotKillSwitchStep,
 } from "@t3tools/contracts/bots";
@@ -18,6 +23,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { resolveThreadListRowStatus } from "./threadStatus.ts";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {
@@ -454,4 +461,150 @@ export function botSecretRequestFailure(failure: unknown, resolve: M = mSource):
     return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
   return resolve(msg("Could not save the secret. Try again."));
+}
+
+// Audit subjects and outcomes can contain secret names, private paths and tool arguments.
+// Only display recognized actions and public numeric pull request references.
+export function botActivityLabel(
+  entry: Pick<BotAuditEntry, "kind" | "subject" | "outcome">,
+  resolve: M = mSource,
+): string {
+  const { kind, subject, outcome } = entry;
+  if (outcome.startsWith("refused") || outcome === "denied")
+    return resolve(msg`Access was declined`);
+  if (outcome === "failed")
+    return resolve(kind === "reply" ? msg`Could not send a reply` : msg`An action failed`);
+  switch (kind) {
+    case "tool": {
+      if (outcome !== "completed") return resolve(msg`Tool activity`);
+      const pr = /^(?:pull_request_create|open_pr|create_pull_request)[:# ]+#?(\d+)$/.exec(subject);
+      if (pr) return resolve(msg`Opened PR #${{ number: pr[1] }}`);
+      if (/(?:^|__|:)sync_upstream$/.test(subject)) return resolve(msg`Synced with upstream`);
+      if (/(?:^|__|:)pull_request_create$/.test(subject))
+        return resolve(msg`Opened a pull request`);
+      if (/(?:^|__|:)unwatch_pull_request$/.test(subject))
+        return resolve(msg`Stopped watching a pull request`);
+      if (/(?:^|__|:)watch_pull_request$/.test(subject))
+        return resolve(msg`Started watching a pull request`);
+      return resolve(msg`Finished using a tool`);
+    }
+    case "admin":
+      if (subject.startsWith("secret:")) return resolve(msg`Accessed a saved credential`);
+      if (subject === "enable") return resolve(msg`Turned on`);
+      if (subject === "disable") return resolve(msg`Turned off`);
+      if (outcome === "stopped") return resolve(msg`Stopped a conversation`);
+      return resolve(msg`Updated bot settings`);
+    case "wake":
+      return resolve(
+        outcome.startsWith("secret-removed")
+          ? msg`Removed sensitive information`
+          : msg`Started working`,
+      );
+    case "approval":
+      if (outcome === "asked") return resolve(msg`Asked for approval`);
+      if (outcome === "timed-out") return resolve(msg`Approval request expired`);
+      return resolve(msg`Updated an approval request`);
+    case "reply":
+      return resolve(outcome === "suppressed" ? msg`Skipped a reply` : msg`Sent a reply`);
+    case "kill_switch":
+      return resolve(msg`Emergency stop activity`);
+    case "config":
+      return resolve(msg`Changed configuration`);
+    case "gate":
+    case "gateway":
+      return resolve(msg`Checked access`);
+    default:
+      return resolve(msg`Other bot activity`);
+  }
+}
+
+export function botConversationStatus(
+  bot: Bot | undefined,
+  thread: EnvironmentThreadShell | null,
+  m: M = mSource,
+) {
+  const status = thread ? resolveThreadListRowStatus(thread) : null;
+  const waiting =
+    status === "approval" || status === "input" || status === "action" || status === "request";
+  const label = () => {
+    if (!bot) return msg`Unavailable`;
+    if (!bot.enabled) return msg`Off`;
+    if (status === "approval") return msg`Needs approval`;
+    if (waiting) return msg`Waiting for you`;
+    if (status === "offline") return msg`Offline`;
+    if (status === "connecting" || status === "reconnecting") return msg`Connecting`;
+    if (status === "failed") return msg`Last run failed`;
+    if (status === "working" || status === "preparing") return msg`Working`;
+    if (status === "waiting") return msg`Waiting`;
+    return thread?.latestRun?.status === "completed" ? msg`Finished a task` : msg`Ready`;
+  };
+  return {
+    label: m(label()),
+    waiting: Boolean(bot?.enabled && waiting),
+    at:
+      bot?.enabled &&
+      !waiting &&
+      (status === "failed" || (status === "ready" && thread?.latestRun?.status === "completed"))
+        ? thread?.latestRun?.completedAt
+        : null,
+  };
+}
+
+export function botGroups<T extends Pick<Bot, "id" | "name">>(
+  lists: readonly { environmentId: EnvironmentId; bots: readonly T[] }[],
+  overview: Pick<TeamRelayChatOverview, "me" | "people"> | null,
+  query: string,
+) {
+  const needle = query.trim().toLowerCase();
+  const matches = (name: string) => name.toLowerCase().includes(needle);
+  const own = lists.flatMap(({ environmentId, bots }) => {
+    const rows = bots.filter((bot) => matches(bot.name));
+    return rows.length ? [{ environmentId, rows }] : [];
+  });
+  // The host's bot id and the relay's public key are unrelated. Only names appear in both lists.
+  const names = new Set(
+    lists.flatMap((list) => list.bots.map((bot) => bot.name.trim().toLowerCase())),
+  );
+  const seen = new Set<string>();
+  const team = (overview ? otherPeople(overview) : [])
+    .filter((person) => {
+      if (
+        !person.bot ||
+        person.botCanJoinChannels === false ||
+        names.has(person.displayName.trim().toLowerCase()) ||
+        seen.has(person.pubkey) ||
+        !matches(person.displayName)
+      )
+        return false;
+      seen.add(person.pubkey);
+      return true;
+    })
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return { own, team, empty: !own.length && !team.length };
+}
+
+export function createBotDirectory(
+  connected: Atom.Atom<readonly EnvironmentId[]>,
+  messaging: Atom.Atom<EnvironmentId | null>,
+  bots: ReturnType<typeof createBotsEnvironmentAtoms>,
+  relay: ReturnType<typeof createTeamRelayEnvironmentAtoms>,
+) {
+  return Atom.make((get) => {
+    const lists = get(connected).map((environmentId) => {
+      const result = get(bots.list({ environmentId, input: {} }));
+      return { environmentId, result, bots: AsyncResult.getOrElse(result, () => null)?.bots ?? [] };
+    });
+    const environmentId = get(messaging);
+    const request = environmentId ? { environmentId, input: {} } : null;
+    const overview = request ? get(relay.chatOverview(request)) : null;
+    const data = overview ? AsyncResult.getOrElse(overview, () => null) : null;
+    const pending =
+      lists.some((list) => list.result._tag === "Initial") || overview?._tag === "Initial";
+    return {
+      lists,
+      environmentId,
+      pending,
+      groups: (query: string) => botGroups(lists, pending ? null : data, query),
+    };
+  });
 }

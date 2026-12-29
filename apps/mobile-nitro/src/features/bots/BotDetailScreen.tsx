@@ -1,6 +1,7 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  botActivityLabel,
   botFailure,
   botKillSwitchRows,
   botKillSwitchSettled,
@@ -14,11 +15,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -53,9 +56,9 @@ const STATUS_LABELS = {
   not_applicable: msg({ context: "kill switch system status, nothing to stop there" })`Not used`,
 } as const;
 
-/** apps/mobile's BotDetail: on/off, chat, routines (read-only), kill switch and audit log. */
 export function BotDetailScreen() {
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["BotDetail"];
   const list = AsyncResult.getOrElse(
     useAtomValue(botsEnvironment.list({ environmentId: params.environmentId, input: {} })),
@@ -64,20 +67,116 @@ export function BotDetailScreen() {
   const bot = list?.bots.find((candidate) => candidate.id === params.botId);
   return (
     <>
-      <NavigationBar title={{ text: bot?.name ?? m(msg("Bot")) }} />
-      {bot === undefined ? null : <BotDetail environmentId={params.environmentId} bot={bot} />}
+      <NavigationBar
+        title={{ text: params.page === "raw" ? m(msg`Raw log`) : (bot?.name ?? m(msg("Bot"))) }}
+        {...(params.page === "chat"
+          ? {
+              actions: {
+                items: [{ id: "settings", title: m(msg`Bot settings`), systemImage: "gearshape" }],
+                onSelect: () =>
+                  navigation.push("BotDetail", {
+                    environmentId: params.environmentId,
+                    botId: params.botId,
+                  }),
+              },
+            }
+          : {})}
+      />
+      {bot === undefined ? null : params.page === "chat" ? (
+        <NewChat environmentId={params.environmentId} bot={bot} />
+      ) : (
+        <BotDetail raw={params.page === "raw"} environmentId={params.environmentId} bot={bot} />
+      )}
     </>
   );
 }
 
-function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
+function focusOnMount(input: TextInputRef | null) {
+  input?.focus();
+}
+
+function NewChat(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
   const { environmentId, bot } = props;
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [draft, setDraft] = useState("");
-  const [composerKey, setComposerKey] = useState(0);
+  const bottom = useBottomInset();
+  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const on = botRunState(bot) === "on";
+  const openThread = (threadId: NonNullable<Bot["latestThreadId"]>) =>
+    navigation.replace("Thread", {
+      environmentId,
+      threadId,
+      title: bot.name,
+      subtitle: "",
+      botId: bot.id,
+    });
+
+  const send = async () => {
+    if (busy || !on || !draft.trim()) return;
+    setBusy(true);
+    setFailure(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      botsEnvironment.message,
+      { environmentId, input: { botId: bot.id, text: draft.trim() } },
+      { reportFailure: false },
+    );
+    setBusy(false);
+    if (result._tag === "Failure") {
+      setFailure(botFailure(Cause.squash(result.cause)) ?? m(msg("Couldn't reach the bot.")));
+      return;
+    }
+    setDraft("");
+
+    if (navigation.isFocused()) openThread(result.value.threadId);
+  };
+
+  return (
+    <KeyboardInset anchorsToEnd layout={{ flex: 1 }}>
+      <View layout={{ flex: 1 }} />
+      <View layout={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 + bottom }}>
+        <View
+          layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
+          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+        >
+          <TextInput
+            ref={on ? focusOnMount : null}
+            multiline
+            placeholder={
+              on ? m(msg`Message ${{ name: bot.name }}`) : m(msg("Turn the bot on to chat"))
+            }
+            onTextChanged={(change) => setDraft(change.text)}
+            layout={{ flex: 1, minHeight: 40 }}
+          />
+          <Button
+            compact
+            tone="primary"
+            label={m(msg("Send"))}
+            disabled={busy || !on || draft.trim().length === 0}
+            onPress={() => void send()}
+          />
+        </View>
+        {failure === null ? null : (
+          <Text fontSize={14} color={theme.danger} numberOfLines={0}>
+            {failure}
+          </Text>
+        )}
+      </View>
+    </KeyboardInset>
+  );
+}
+
+function BotDetail(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly raw: boolean;
+}) {
+  const { bot, environmentId } = props;
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const on = botRunState(bot) === "on";
   const routines = AsyncResult.getOrElse(
     useAtomValue(botsEnvironment.routines({ environmentId, input: { botId: bot.id } })),
@@ -88,26 +187,20 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
     () => null,
   );
 
-  const openThread = (threadId: NonNullable<Bot["latestThreadId"]>) =>
-    navigation.navigate("Thread", { environmentId, threadId, title: bot.name, subtitle: "" });
-
-  const send = async () => {
-    setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      botsEnvironment.message,
-      { environmentId, input: { botId: bot.id, text: draft.trim() } },
-      { reportFailure: false },
+  if (props.raw)
+    return (
+      <ScrollPage paddingHorizontal={16} paddingBottom={48}>
+        <GroupedSection title={m(msg`Raw log`)}>
+          {audit?.entries.map((entry) => (
+            <GroupedRow
+              key={entry.id}
+              title={`${entry.kind} · ${entry.outcome}`}
+              subtitle={`${entry.subject} · ${formatRelativeTimeLabel(entry.at, m)}`}
+            />
+          ))}
+        </GroupedSection>
+      </ScrollPage>
     );
-    if (result._tag === "Failure") {
-      setFailure(botFailure(Cause.squash(result.cause)) ?? m(msg("Couldn't reach the bot.")));
-      return;
-    }
-    setDraft("");
-    setComposerKey((key) => key + 1);
-    openThread(result.value.threadId);
-  };
-
   return (
     <ScrollPage gap={20} paddingTop={12} paddingBottom={48} paddingHorizontal={16}>
       <GroupedSection key="state">
@@ -125,41 +218,6 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
           }
         />
       </GroupedSection>
-      <View key="chat" layout={{ gap: 8 }}>
-        {bot.latestThreadId === undefined ? null : (
-          <Button
-            compact
-            label={m(msg("Open last conversation"))}
-            onPress={() => {
-              if (bot.latestThreadId !== undefined) openThread(bot.latestThreadId);
-            }}
-          />
-        )}
-        <View
-          layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
-          style={{ background: theme.groupedCard, cornerRadius: 20 }}
-        >
-          <TextInput
-            key={composerKey}
-            multiline
-            placeholder={on ? m(msg("Ask the bot something")) : m(msg("Turn the bot on to chat"))}
-            onTextChanged={(change) => setDraft(change.text)}
-            layout={{ flex: 1, minHeight: 40 }}
-          />
-          <Button
-            compact
-            tone="primary"
-            label={m(msg("Send"))}
-            disabled={!on || draft.trim().length === 0}
-            onPress={() => void send()}
-          />
-        </View>
-        {failure === null ? null : (
-          <Text fontSize={14} color={theme.danger} numberOfLines={0}>
-            {failure}
-          </Text>
-        )}
-      </View>
       {routines === null ? null : (
         <GroupedSection
           key="routines"
@@ -193,10 +251,17 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
           {audit.entries.map((entry) => (
             <GroupedRow
               key={entry.id}
-              title={`${entry.kind} · ${entry.outcome}`}
-              subtitle={`${entry.subject} · ${formatRelativeTimeLabel(entry.at, m)}`}
+              title={botActivityLabel(entry, m)}
+              subtitle={formatRelativeTimeLabel(entry.at, m)}
             />
           ))}
+          <GroupedRow
+            title={m(msg`Show raw log`)}
+            chevron
+            onPress={() =>
+              navigation.push("BotDetail", { environmentId, botId: bot.id, page: "raw" })
+            }
+          />
         </GroupedSection>
       )}
     </ScrollPage>

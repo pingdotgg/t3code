@@ -171,6 +171,7 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { NewMessageScreen } from "./features/messaging/MessagingScreen";
 import { MessagingConversationRouteScreen } from "./features/messaging/MessagingConversationScreen";
+import { NewBotChatScreen } from "./features/bots/BotChat";
 import { BotDetailRouteScreen } from "./features/bots/BotDetailRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -201,6 +202,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   MessagingConversation: msg({ context: "screen title, a Messaging conversation" })`Conversation`,
+  NewBotChat: msg`Bot chat`,
   BotDetail: msg({ context: "screen title, one bot" })`Bot`,
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
@@ -916,6 +918,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: { path: "messaging/:environmentId/:conversationKey" },
       options: pageRoute(),
     }),
+    NewBotChat: createNativeStackScreen({ screen: NewBotChatScreen, options: pageRoute() }),
     BotDetail: createNativeStackScreen({
       screen: BotDetailRouteScreen,
       linking: { path: "bots/:environmentId/:botId" },

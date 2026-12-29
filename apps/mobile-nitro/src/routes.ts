@@ -70,8 +70,11 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly conversationKey: string;
     readonly thread?: string;
   };
-  /** apps/mobile's BotDetail: status, chat, routines (read-only), kill switch and audit log. */
-  BotDetail: { readonly environmentId: EnvironmentId; readonly botId: string };
+  BotDetail: {
+    readonly page?: "chat" | "raw";
+    readonly environmentId: EnvironmentId;
+    readonly botId: string;
+  };
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -82,6 +85,7 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
   Thread: {
+    readonly botId?: string;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly title: string;
