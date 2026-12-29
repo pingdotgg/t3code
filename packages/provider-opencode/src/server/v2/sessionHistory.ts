@@ -31,6 +31,10 @@ const SESSIONS_WITH_PROJECT = `session_v2 AS s LEFT JOIN project AS p
 // SQLite does not enforce column types. A value outside this range cannot become a date.
 const isDate = (column: string) => `${column} BETWEEN 0 AND 8640000000000000`;
 
+// OpenCode marks a `/btw` side thread only here, and leaves it out of its own session list.
+const IS_SIDE_THREAD = `CASE WHEN json_valid(s.metadata)
+  THEN json_type(s.metadata, '$."$opencode_experimental_side"') END IS 'true'`;
+
 // Large databases and long sessions take long enough to read to stall the server's own thread.
 const readOnlyWorkerLayer = (filename: string) =>
   NodeSqliteClient.layer({ filename, readonly: true, writerWorker: true }).pipe(
@@ -76,6 +80,7 @@ export const listOpenCodeSessions = Effect.fn("listOpenCodeSessions")(function* 
        FROM ${SESSIONS_WITH_PROJECT}
        WHERE s.parent_id IS NULL AND s.time_archived IS NULL
          AND typeof(s.directory) = 'text' AND ${isDate("s.time_updated")}
+         AND NOT (${IS_SIDE_THREAD})
        ORDER BY s.time_updated DESC LIMIT ?`,
       [limit],
     );

@@ -22,7 +22,7 @@ The [Welcome page](./welcome-page.md#projects-and-conversation-import) can impor
 
 - Leave **Server URL** empty. If you keep OpenCode's database elsewhere, set `XDG_DATA_HOME` or `OPENCODE_DB` in the provider's environment.
 - OpenCode 1 sessions can be imported once OpenCode 2 has converted them.
-- Archived sessions and undone messages are left out. Undoing a message in OpenCode after the import does not remove it from the thread.
+- Archived sessions, `/btw` side threads and undone messages are left out. Undoing a message in OpenCode after the import does not remove it from the thread.
 - Claude Code sessions that only OpenCode ran are left out while the project has OpenCode sessions to import.
 - If a session's worktree is gone, T3 Code asks you to [choose a folder](./thread-sidebar.md#move-a-thread-on-the-same-machine) when you send a message.
 

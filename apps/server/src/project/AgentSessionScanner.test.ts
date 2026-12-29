@@ -258,7 +258,7 @@ const writeOpenCodeDatabase = Effect.fn("AgentSessionScanner.test.writeOpenCodeD
         `CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, vcs TEXT);
          CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT,
            directory TEXT, title TEXT, model TEXT, revert TEXT, time_updated INTEGER,
-           time_archived INTEGER);
+           time_archived INTEGER, metadata TEXT);
          CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
            seq INTEGER, time_created INTEGER, data TEXT);`,
         ...sessions.map(
@@ -266,7 +266,7 @@ const writeOpenCodeDatabase = Effect.fn("AgentSessionScanner.test.writeOpenCodeD
             `INSERT INTO project VALUES ('${id}', ${value(mainCheckout)}, 'git');
              INSERT INTO session_v2 VALUES ('${id}', '${id}', ${value(parentId)}, '${directory}',
                'Title of ${id}', '{"id":"glm-5.4","providerID":"zai"}', NULL,
-               ${Date.parse("2026-08-24T11:00:00.000Z")}, ${value(archivedAt)});
+               ${Date.parse("2026-08-24T11:00:00.000Z")}, ${value(archivedAt)}, NULL);
              ${openCodeMessageSql(id, 1, "user", { text: `Prompt of ${id}` })}`,
         ),
       ].join("\n"),
@@ -2163,13 +2163,17 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { id, directory: workspace },
           { id: "ses_subagent", directory: workspace, parentId: id },
           { id: "ses_archived", directory: workspace, archivedAt: 1 },
+          { id: "ses_side", directory: workspace },
           { id: "ses_no_time", directory: workspace },
           { id: "ses_bad_time", directory: workspace },
           { id: "ses_no_folder", directory: workspace },
         ]);
         yield* runOpenCodeSql(
           dataHome,
-          `UPDATE session_v2 SET time_updated = NULL WHERE id = 'ses_no_time';
+          `UPDATE session_v2 SET metadata = '{"$opencode_experimental_side":true}'
+             WHERE id = 'ses_side';
+           UPDATE session_v2 SET metadata = '{"Damag' WHERE id = '${id}';
+           UPDATE session_v2 SET time_updated = NULL WHERE id = 'ses_no_time';
            UPDATE session_v2 SET time_updated = 9e15 WHERE id = 'ses_bad_time';
            UPDATE session_v2 SET directory = NULL WHERE id = 'ses_no_folder';` +
             openCodeMessageSql(id, 2, "assistant", {
