@@ -156,7 +156,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
-  resolveMergeBackState,
+  hasPendingMergeBack,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -3097,7 +3097,7 @@ export default function ChatView(props: ChatViewProps) {
   // A send in flight is already taking the merged context along.
   const mergeBackPending =
     !isSendBusy &&
-    resolveMergeBackState(serverProjection?.thread.id, serverProjection) === "pending";
+    hasPendingMergeBack(serverProjection?.thread.id, serverProjection?.contextTransfers);
   const compactThreadUnavailable =
     !canOperateThread ||
     !activeThread ||

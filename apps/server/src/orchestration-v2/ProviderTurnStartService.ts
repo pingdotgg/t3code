@@ -151,6 +151,16 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
   }
 }
 
+/** A handoff update that keeps the stored body, which a turn start can have read with parts cut. */
+const withoutHandoffBody = ({
+  history: _history,
+  ...record
+}: OrchestrationV2ContextHandoff): OrchestrationV2ContextHandoff => ({
+  ...record,
+  summaryText: "",
+  bodyOmitted: true,
+});
+
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "failed",
@@ -1181,72 +1191,54 @@ export const layer: Layer.Layer<
             source.status === "rolled_back" &&
             source.ordinal >= contextBoundary,
         );
-      // Editing the message that used a merge-back moves it to this run, so a second edit finds
-      // it too. Rewinding past that message, or moving on without it, drops it.
-      const currentMergeBacks = projection.contextHandoffs.filter(
-        (handoff) =>
-          handoff.strategy === "fork_delta_summary" &&
-          handoff.status === "ready" &&
-          handoff.targetRunId === run.id,
-      );
-      const supersededMergeBacks = projection.contextHandoffs.filter((handoff) => {
-        if (
-          handoff.strategy !== "fork_delta_summary" ||
-          handoff.status !== "ready" ||
-          currentMergeBacks.some((current) => current.id === handoff.id)
-        ) {
-          return false;
-        }
-        const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
-        return source?.status === "rolled_back" && currentMergeBacks.length > 0;
-      });
-      const supersededMergeBackIds = new Set(supersededMergeBacks.map((handoff) => handoff.id));
-      const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
-        const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
-        const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
-        const runAlreadyOwnsAnotherMergeBack = projection.contextHandoffs.some(
-          (candidate) =>
-            candidate.id !== handoff.id &&
-            candidate.strategy === "fork_delta_summary" &&
-            candidate.status === "ready" &&
-            candidate.targetRunId === run.id,
+      // Editing the message that used a merge-back rolls its run back, so the edited run takes the
+      // handoff over. A rewind past the merge itself, or a later turn that ran without it, drops it.
+      const mergeBackOfRewoundRun = () => {
+        if (run.freshContext === true) return undefined;
+        const mergeBacks = projection.contextHandoffs.filter(
+          (handoff) => handoff.strategy === "fork_delta_summary" && handoff.status === "ready",
         );
-        return handoff.strategy === "fork_delta_summary" &&
-          handoff.status === "ready" &&
-          run.freshContext !== true &&
-          !supersededMergeBackIds.has(handoff.id) &&
-          !runAlreadyOwnsAnotherMergeBack &&
-          source !== undefined &&
-          source.status === "rolled_back" &&
-          rewoundAt !== null &&
-          source.ordinal >= contextBoundary &&
-          !projection.runs.some(
+        if (mergeBacks.some((handoff) => handoff.targetRunId === run.id)) return undefined;
+        for (const handoff of mergeBacks.toReversed()) {
+          const holder = projection.runs.find((source) => source.id === handoff.targetRunId);
+          if (holder?.status !== "rolled_back" || holder.ordinal < contextBoundary) continue;
+          // The transfer keeps naming the run that first used the merge, however often it is edited.
+          const mergedInto = projection.contextTransfers.find(
+            (transfer) => transfer.id === handoff.transferId,
+          )?.targetRunId;
+          const firstUse = projection.runs.find((source) => source.id === mergedInto);
+          if (firstUse === undefined) continue;
+          const dropped = projection.runs.some(
             (other) =>
-              (other.ordinal < source.ordinal &&
-                other.status === "rolled_back" &&
-                other.completedAt !== null &&
-                other.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds &&
-                !projection.runs.some(
-                  (between) =>
-                    between.ordinal > other.ordinal &&
-                    between.ordinal < source.ordinal &&
-                    between.status !== "rolled_back",
-                )) ||
-              (other.ordinal > source.ordinal &&
-                other.ordinal < run.ordinal &&
-                other.status !== "rolled_back" &&
-                other.startedAt !== null),
-          )
-          ? [
-              {
-                ...handoff,
-                targetRunId: run.id,
-                toProviderThreadId: run.providerThreadId ?? handoff.toProviderThreadId,
-              },
-            ]
-          : [];
-      });
-      const movedMergeBackIds = new Set(movedMergeBacks.map((handoff) => handoff.id));
+              other.startedAt !== null &&
+              (other.status === "rolled_back"
+                ? other.ordinal < firstUse.ordinal &&
+                  other.completedAt !== null &&
+                  DateTime.isGreaterThan(other.completedAt, handoff.createdAt)
+                : other.ordinal > holder.ordinal && other.ordinal < run.ordinal),
+          );
+          if (dropped) continue;
+          // The rewind also took back what an earlier delivery put into the native session.
+          const { delivery: _discarded, ...undelivered } = handoff;
+          const moved: OrchestrationV2ContextHandoff = {
+            ...undelivered,
+            targetRunId: run.id,
+            toProviderThreadId: run.providerThreadId ?? handoff.toProviderThreadId,
+          };
+          return { handoff: moved, firstUseRunId: firstUse.id };
+        }
+        return undefined;
+      };
+      const movedMergeBack = mergeBackOfRewoundRun();
+      if (movedMergeBack !== undefined) {
+        const { handoff: moved } = movedMergeBack;
+        projection = {
+          ...projection,
+          contextHandoffs: projection.contextHandoffs.map((handoff) =>
+            handoff.id === moved.id ? moved : handoff,
+          ),
+        };
+      }
       const deliveredAttemptIds = new Set<RunAttemptId | null>();
       const deferredAttemptIds = new Set<RunAttemptId | null>();
       for (const turn of projection.providerTurns) {
@@ -1345,13 +1337,7 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
-      const handoffs = [
-        ...projection.contextHandoffs.filter(
-          (handoff) =>
-            !movedMergeBackIds.has(handoff.id) && !supersededMergeBackIds.has(handoff.id),
-        ),
-        ...movedMergeBacks,
-      ].filter(
+      const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
@@ -3412,12 +3398,16 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
-      const movedContextHandoff = rewoundHandoff ?? movedMergeBacks[0];
+      // The run shows one handoff row; a provider handoff made for this run already has it.
+      const shownHandoff =
+        rewoundHandoff !== undefined
+          ? { handoff: rewoundHandoff, firstUseRunId: rewoundHandoff.targetRunId }
+          : run.contextHandoffId === null
+            ? movedMergeBack
+            : undefined;
       const runningRun: OrchestrationV2Run = {
         ...run,
-        ...(run.contextHandoffId == null && movedContextHandoff !== undefined
-          ? { contextHandoffId: movedContextHandoff.id }
-          : {}),
+        ...(shownHandoff === undefined ? {} : { contextHandoffId: shownHandoff.handoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
       };
@@ -3533,12 +3523,23 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
-      if (rewoundHandoff !== undefined) {
+      if (movedMergeBack !== undefined) {
+        events.push({
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "context-handoff.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          providerInstanceId: run.providerInstanceId,
+          payload: withoutHandoffBody({ ...movedMergeBack.handoff, updatedAt: now }),
+        });
+      }
+      if (shownHandoff !== undefined) {
         const prior = yield* projectionStore.getTurnItem({
           threadId,
           itemId: idAllocator.derive.runSignalTurnItem({
-            runId: rewoundHandoff.targetRunId,
-            signal: `context-handoff:${rewoundHandoff.id}`,
+            runId: shownHandoff.firstUseRunId,
+            signal: `context-handoff:${shownHandoff.handoff.id}`,
           }),
         });
         if (prior?.type === "handoff") {
@@ -3580,32 +3581,6 @@ export const layer: Layer.Layer<
           }
         }
       }
-      // A merge-back revived after rollback belongs to this run. Store that ownership with the
-      // starting-to-running transition so a concurrent rollback cannot leave an unpersisted or
-      // duplicate handoff behind.
-      const supersededMergeBackEvents = yield* Effect.forEach(supersededMergeBacks, (handoff) =>
-        Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
-          id,
-          type: "context-handoff.updated" as const,
-          threadId,
-          runId,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...handoff, status: "superseded" as const, updatedAt: now },
-        })),
-      );
-      const movedMergeBackEvents = yield* Effect.forEach(movedMergeBacks, (handoff) =>
-        Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
-          id,
-          type: "context-handoff.updated" as const,
-          threadId,
-          runId,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...handoff, updatedAt: now },
-        })),
-      );
-      events.push(...supersededMergeBackEvents, ...movedMergeBackEvents);
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,
@@ -3628,7 +3603,6 @@ export const layer: Layer.Layer<
         firstWrite = false,
       ) {
         const updatedAt = yield* DateTime.now;
-        const { history: _history, ...record } = handoff;
         yield* eventSink.write({
           events: [
             {
@@ -3642,7 +3616,7 @@ export const layer: Layer.Layer<
               occurredAt: updatedAt,
               payload: firstWrite
                 ? { ...handoff, updatedAt }
-                : { ...record, summaryText: "", bodyOmitted: true, updatedAt },
+                : withoutHandoffBody({ ...handoff, updatedAt }),
             },
           ],
         });

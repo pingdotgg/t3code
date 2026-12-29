@@ -46,7 +46,7 @@ import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/sta
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
-import { resolveMergeBackState } from "@t3tools/client-runtime/state/thread-workflows";
+import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
@@ -540,7 +540,7 @@ function ThreadTimelineFeed(
   const mergeBackPending =
     feedProps.queuedMessages.length === 0 &&
     pendingAcknowledgments.length === 0 &&
-    resolveMergeBackState(feedProps.threadId, structure?.projection) === "pending";
+    hasPendingMergeBack(feedProps.threadId, structure?.projection.contextTransfers);
   return (
     <ThreadFeed
       {...feedProps}

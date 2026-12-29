@@ -50,6 +50,8 @@ export interface StoryProviderConfig {
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
+  /** Sessions take history natively, as Codex does, and report each injection here. */
+  readonly onInjectHistory?: (history: ProviderAdapter.ProviderAdapterHistoricalContext) => void;
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
 }
@@ -347,6 +349,15 @@ export const make = (input: {
             .suspend("unloadThread", { ...threadOf(providerThread), archive })
             .pipe(Effect.asVoid),
         readThreadSnapshot: () => Effect.die("readThreadSnapshot is not stubbed"),
+        ...(input.config.onInjectHistory === undefined
+          ? {}
+          : {
+              injectHistory: (history) =>
+                Effect.sync(() => {
+                  input.config.onInjectHistory?.(history);
+                  return true;
+                }),
+            }),
         rollbackThread: (rollback) =>
           calls
             .suspend("rollbackThread", {

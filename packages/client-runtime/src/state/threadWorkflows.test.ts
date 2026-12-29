@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import * as DateTime from "effect/DateTime";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
-  resolveMergeBackState,
   queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
@@ -509,137 +507,6 @@ describe("thread workflows", () => {
       expect(resolveLatestMergeBackRun(projection)).toBeNull();
     },
   );
-
-  it("distinguishes a pending merge-back from the handoff attached to its run", () => {
-    const target = ThreadId.make("target");
-    const baseRunId = RunId.make("base-run");
-    const rolledBackBaseRunId = RunId.make("rolled-back-base");
-    const pending = {
-      thread: { id: "target" },
-      runs: [
-        {
-          id: baseRunId,
-          status: "completed",
-          completedAt: DateTime.makeUnsafe("2026-12-28T00:00:00.000Z"),
-        },
-      ],
-      contextHandoffs: [],
-      contextTransfers: [
-        {
-          id: "merge-transfer",
-          type: "merge_back",
-          sourceThreadId: "side-1",
-          targetThreadId: "target",
-          basePoint: { threadId: "target", runId: baseRunId },
-          status: "pending",
-          error: null,
-          createdAt: DateTime.makeUnsafe("2026-12-28T00:00:01.000Z"),
-          updatedAt: DateTime.makeUnsafe("2026-12-28T00:00:01.000Z"),
-        },
-      ],
-    } as never;
-    expect(resolveMergeBackState(target, pending)).toBe("pending");
-    expect(resolveMergeBackState(target, { ...(pending as object), runs: [] } as never)).toBe(
-      "pending",
-    );
-    expect(
-      resolveMergeBackState(target, {
-        ...(pending as object),
-        runs: [
-          {
-            id: baseRunId,
-            status: "rolled_back",
-            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:00.000Z"),
-          },
-        ],
-      } as never),
-    ).toBe("pending");
-    expect(
-      resolveMergeBackState(target, {
-        ...(pending as object),
-        runs: [
-          {
-            id: baseRunId,
-            status: "rolled_back",
-            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
-          },
-        ],
-      } as never),
-    ).toBe("none");
-    expect(
-      resolveMergeBackState(target, {
-        ...(pending as object),
-        runs: [
-          {
-            id: baseRunId,
-            status: "completed",
-            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:00.000Z"),
-          },
-          {
-            id: rolledBackBaseRunId,
-            status: "rolled_back",
-            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:03.000Z"),
-          },
-        ],
-        contextTransfers: [
-          ...(pending as { contextTransfers: ReadonlyArray<unknown> }).contextTransfers,
-          {
-            id: "newer-merge-transfer",
-            type: "merge_back",
-            sourceThreadId: "side-1",
-            targetThreadId: "target",
-            basePoint: { threadId: "target", runId: rolledBackBaseRunId },
-            status: "pending",
-            error: null,
-            createdAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
-            updatedAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
-          },
-        ],
-      } as never),
-    ).toBe("none");
-
-    const attached = {
-      thread: { id: "target" },
-      runs: [{ id: "run", status: "completed", contextHandoffId: "merge-handoff" }],
-      contextTransfers: [],
-      contextHandoffs: [
-        {
-          id: "merge-handoff",
-          targetRunId: "run",
-          strategy: "fork_delta_summary",
-          status: "ready",
-        },
-      ],
-    } as unknown as OrchestrationV2ThreadProjection;
-    expect(resolveMergeBackState(target, attached)).toBe("attached");
-    expect(
-      resolveMergeBackState(target, {
-        ...attached,
-        runs: [{ ...attached.runs[0]!, contextHandoffId: "provider-handoff" }],
-        contextHandoffs: [
-          ...attached.contextHandoffs,
-          {
-            id: "provider-handoff",
-            targetRunId: "run",
-            strategy: "delta_since_target_last_seen",
-            status: "ready",
-          },
-        ],
-      } as unknown as OrchestrationV2ThreadProjection),
-    ).toBe("attached");
-    expect(
-      resolveMergeBackState(target, {
-        ...attached,
-        runs: [{ ...attached.runs[0]!, contextHandoffId: null }],
-      }),
-    ).toBe("none");
-    expect(
-      resolveMergeBackState(target, {
-        ...attached,
-        runs: [{ ...attached.runs[0]!, status: "rolled_back" }],
-      }),
-    ).toBe("none");
-  });
 
   it("resolves queued run reorder targets for move up and move down", () => {
     const a = RunId.make("run-a");

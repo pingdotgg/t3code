@@ -1877,31 +1877,6 @@ function forkTransferSupersededEvent(
   };
 }
 
-function mergeBackTransferSupersededEvent(
-  transfer: OrchestrationV2ContextTransfer,
-  runId: RunId,
-  providerInstanceId: ProviderInstanceId,
-  now: DateTime.Utc,
-  supersededBy: OrchestrationV2ContextTransfer | undefined,
-): Omit<OrchestrationV2DomainEvent, "id"> {
-  return {
-    type: "context-transfer.updated",
-    threadId: transfer.targetThreadId,
-    runId,
-    providerInstanceId,
-    occurredAt: now,
-    payload: {
-      ...transfer,
-      status: "superseded",
-      error:
-        supersededBy === undefined
-          ? "Superseded while consuming merge-back transfer."
-          : `Superseded by merge-back transfer ${supersededBy.id}.`,
-      updatedAt: now,
-    },
-  };
-}
-
 function pendingMergeBackTransfersForThread(
   projection: Pick<OrchestrationV2ThreadProjection, "contextTransfers" | "thread">,
 ): ReadonlyArray<OrchestrationV2ContextTransfer> {
@@ -1924,21 +1899,6 @@ function latestContextTransfer(
       ? transfer
       : latest;
   }, undefined);
-}
-
-function isMergeBackInvalidatedByRollback(
-  transfer: Pick<OrchestrationV2ContextTransfer, "basePoint" | "createdAt">,
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "completedAt">>,
-): boolean {
-  const baseRunId = transfer.basePoint?.runId;
-  if (baseRunId === undefined) return false;
-  const baseRun = runs.find((run) => run.id === baseRunId);
-  return (
-    baseRun !== undefined &&
-    baseRun.status === "rolled_back" &&
-    baseRun.completedAt !== null &&
-    DateTime.toEpochMillis(baseRun.completedAt) > DateTime.toEpochMillis(transfer.createdAt)
-  );
 }
 
 function shouldPrepareLegacyImportHandoff(input: {
@@ -8071,8 +8031,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         transfer.type === "merge_back" &&
         transfer.status === "pending" &&
         transfer.targetThreadId === command.targetThreadId &&
-        transfer.sourceThreadId !== command.sourceThreadId &&
-        !isMergeBackInvalidatedByRollback(transfer, targetProjection.runs),
+        transfer.sourceThreadId !== command.sourceThreadId,
     );
     if (otherPendingMergeBack) {
       return yield* new OrchestratorDispatchError({
@@ -8113,8 +8072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const sourceProviderThread = providerThreadForRun(sourceProjection, sourceRun);
-    // Rollback stamps completedAt on the server clock, so keep merge-back creation on it too.
-    const now = yield* DateTime.now;
+    const now = command.createdAt ?? (yield* DateTime.now);
     const emitEvent = emit(events, command);
     const transferId = yield* mapDispatchError(command)(
       idAllocator.allocate.contextTransfer({
@@ -8123,13 +8081,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "merge_back",
       }),
     );
-    const pendingMergeBackTransfersToSupersede = targetProjection.contextTransfers.filter(
+    const pendingMergeBackTransfersForPair = targetProjection.contextTransfers.filter(
       (transfer) =>
         transfer.type === "merge_back" &&
         transfer.status === "pending" &&
-        transfer.targetThreadId === command.targetThreadId &&
-        (transfer.sourceThreadId === command.sourceThreadId ||
-          isMergeBackInvalidatedByRollback(transfer, targetProjection.runs)),
+        transfer.sourceThreadId === command.sourceThreadId &&
+        transfer.targetThreadId === command.targetThreadId,
     );
     const transfer: OrchestrationV2ContextTransfer = {
       id: transferId,
@@ -8151,7 +8108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       consumedAt: null,
     };
 
-    for (const pendingTransfer of pendingMergeBackTransfersToSupersede) {
+    for (const pendingTransfer of pendingMergeBackTransfersForPair) {
       yield* emitEvent({
         type: "context-transfer.updated",
         threadId: command.targetThreadId,
@@ -10709,19 +10666,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} has pending merge-back transfers from multiple forks.`,
       });
     }
-    const pendingMergeBackTransferCandidate = latestContextTransfer(pendingMergeBackTransfers);
-    // A rollback after the merge-back discards its base context; merging after a rewind stays pending.
-    const pendingMergeBackTransfer =
-      pendingMergeBackTransferCandidate !== undefined &&
-      isMergeBackInvalidatedByRollback(pendingMergeBackTransferCandidate, projection.runs)
-        ? undefined
-        : pendingMergeBackTransferCandidate;
+    const pendingMergeBackTransfer = latestContextTransfer(pendingMergeBackTransfers);
     const supersededMergeBackTransfers = pendingMergeBackTransfers.filter(
-      (transfer) => transfer.id !== pendingMergeBackTransferCandidate?.id,
+      (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
-    if (pendingMergeBackTransferCandidate !== undefined && pendingMergeBackTransfer === undefined) {
-      supersededMergeBackTransfers.push(pendingMergeBackTransferCandidate);
-    }
     const now = yield* DateTime.now;
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
@@ -11106,17 +11054,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId,
             modelSelection.instanceId,
             now,
-          ),
-        );
-      }
-      for (const supersededTransfer of supersededMergeBackTransfers) {
-        yield* emitEvent(
-          mergeBackTransferSupersededEvent(
-            supersededTransfer,
-            runId,
-            modelSelection.instanceId,
-            now,
-            pendingMergeBackTransfer,
           ),
         );
       }
@@ -12170,15 +12107,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     for (const supersededTransfer of supersededMergeBackTransfers) {
-      yield* emitEvent(
-        mergeBackTransferSupersededEvent(
-          supersededTransfer,
-          runId,
-          modelSelection.instanceId,
-          now,
-          pendingMergeBackTransfer,
-        ),
-      );
+      yield* emitEvent({
+        type: "context-transfer.updated",
+        threadId: command.threadId,
+        runId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          ...supersededTransfer,
+          status: "superseded",
+          error:
+            pendingMergeBackTransfer === undefined
+              ? "Superseded while consuming merge-back transfer."
+              : `Superseded by merge-back transfer ${pendingMergeBackTransfer.id}.`,
+          updatedAt: now,
+        },
+      });
     }
     if (pendingMergeBackTransfer !== undefined && mergeBackResolution !== null) {
       yield* emitEvent({

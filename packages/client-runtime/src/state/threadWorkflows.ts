@@ -6,7 +6,6 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -89,84 +88,21 @@ export function resolveLatestMergeBackRun(projection: Pick<Projection, "runs">):
   return hasNewerActiveRun ? null : latestProviderFinishedRun;
 }
 
-type ContextTransfer = Projection["contextTransfers"][number];
-
-function latestPendingMergeBackTransfer(
-  transfers: ReadonlyArray<ContextTransfer>,
-): ContextTransfer | undefined {
-  return transfers.reduce<ContextTransfer | undefined>((latest, transfer) => {
-    if (latest === undefined) return transfer;
-    return DateTime.toEpochMillis(transfer.updatedAt) >= DateTime.toEpochMillis(latest.updatedAt)
-      ? transfer
-      : latest;
-  }, undefined);
-}
-
-function isMergeBackInvalidatedByRollback(
-  transfer: Pick<ContextTransfer, "basePoint" | "createdAt">,
-  runs: ReadonlyArray<Pick<Run, "id" | "status" | "completedAt">> | undefined,
-): boolean {
-  const baseRunId = transfer.basePoint?.runId;
-  if (baseRunId === undefined || runs === undefined) return false;
-  const baseRun = runs.find((run) => run.id === baseRunId);
-  return (
-    baseRun !== undefined &&
-    baseRun.status === "rolled_back" &&
-    baseRun.completedAt != null &&
-    DateTime.toEpochMillis(baseRun.completedAt) > DateTime.toEpochMillis(transfer.createdAt)
-  );
-}
-
 /** A fork was merged into this thread and the next message sent here will deliver its context. */
 export function hasPendingMergeBack(
   threadId: ThreadId | undefined,
   contextTransfers: Projection["contextTransfers"] | undefined,
-  runs?: Projection["runs"],
 ): boolean {
-  if (threadId === undefined || contextTransfers === undefined) return false;
-  const pending = contextTransfers.filter(
-    (transfer) =>
-      transfer.type === "merge_back" &&
-      transfer.status === "pending" &&
-      transfer.targetThreadId === threadId,
+  return (
+    contextTransfers?.some(
+      (transfer) =>
+        transfer.type === "merge_back" &&
+        transfer.status === "pending" &&
+        transfer.targetThreadId === threadId &&
+        // The server records an error on a transfer the next message cannot deliver.
+        transfer.error === null,
+    ) ?? false
   );
-  if (pending.length === 0) return false;
-  if (new Set(pending.map((transfer) => transfer.sourceThreadId)).size > 1) return false;
-  const candidate = latestPendingMergeBackTransfer(pending);
-  // The server records an error on a transfer the next message cannot deliver.
-  if (candidate === undefined || candidate.error !== null) return false;
-  return !isMergeBackInvalidatedByRollback(candidate, runs);
-}
-
-export type MergeBackState = "none" | "pending" | "attached";
-
-/** The merge-back state shared by the web, mobile, and Nitro thread surfaces. */
-export function resolveMergeBackState(
-  threadId: ThreadId | undefined,
-  projection: Pick<Projection, "contextTransfers" | "contextHandoffs" | "runs"> | null | undefined,
-): MergeBackState {
-  if (threadId === undefined || projection === null || projection === undefined) return "none";
-  if (hasPendingMergeBack(threadId, projection.contextTransfers, projection.runs)) return "pending";
-  return projection.contextHandoffs.some(
-    (handoff) =>
-      handoff.strategy === "fork_delta_summary" &&
-      handoff.status === "ready" &&
-      projection.runs.some(
-        (run) =>
-          run.id === handoff.targetRunId &&
-          run.status !== "rolled_back" &&
-          (run.contextHandoffId === handoff.id ||
-            (run.contextHandoffId !== null &&
-              projection.contextHandoffs.some(
-                (linked) =>
-                  linked.id === run.contextHandoffId &&
-                  linked.targetRunId === run.id &&
-                  linked.status === "ready",
-              ))),
-      ),
-  )
-    ? "attached"
-    : "none";
 }
 
 function resolveThreadProviderSession(

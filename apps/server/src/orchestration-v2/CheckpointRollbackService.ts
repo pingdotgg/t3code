@@ -671,6 +671,23 @@ export const layer: Layer.Layer<
               }),
             );
           }
+          // Its base is gone, so the next message must not bring the discarded context back.
+          for (const transfer of freshContext.discardedMergeBacks ?? []) {
+            events.push(
+              yield* makeEvent({
+                type: "context-transfer.updated",
+                threadId: input.threadId,
+                providerInstanceId: providerThread.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...transfer,
+                  status: "superseded",
+                  error: "Superseded by a rewind past the merge's base.",
+                  updatedAt: now,
+                },
+              }),
+            );
+          }
           const rootNodesById = new Map(freshContext.rootNodes.map((node) => [node.id, node]));
           for (const run of freshContext.runsToRollback) {
             const rootNode =
