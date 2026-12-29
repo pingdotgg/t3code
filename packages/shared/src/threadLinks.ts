@@ -325,7 +325,7 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
 // markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
 // Renderers keep escapes inside a drive path literally (`remarkKeepWindowsPaths`), so there
 // characters are written as character references instead.
-const linkLabel = (label: string | undefined) =>
+export const escapeThreadLinkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
     .trim()
@@ -363,7 +363,7 @@ export function threadLinkLabelText(label: string): string {
 
 /** Without a label, an autolink: clients show the thread's current title. */
 export function formatThreadLink(ref: ThreadLink, label?: string): string {
-  const cleaned = linkLabel(label);
+  const cleaned = escapeThreadLinkLabel(label);
   const href = threadLinkHref(ref);
   const destination = /[()]/.test(href) ? `<${href}>` : href;
   return cleaned ? `[${cleaned}](${destination})` : `<${href}>`;
@@ -376,7 +376,7 @@ export function formatHostedThreadLink(
   origin?: string,
 ): string {
   const href = hostedThreadLink(ref, origin);
-  const cleaned = linkLabel(label);
+  const cleaned = escapeThreadLinkLabel(label);
   return cleaned ? `[${cleaned}](${href})` : href;
 }
 

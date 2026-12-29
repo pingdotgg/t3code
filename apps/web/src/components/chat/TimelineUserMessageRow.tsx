@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -23,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
+import { threadMentionTitles } from "../../state/threadMentionTitles";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -756,6 +758,12 @@ function UserTimelineRow({
   const senderTitle =
     useThreadTitle(folded && canOpenThreads ? senderRef : null, ctx.activeThreadEnvironmentId) ||
     sender?.title?.trim();
+  const foldedMentionTitles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(
+      ctx.activeThreadEnvironmentId,
+      folded ? row.message.context?.records : undefined,
+    ),
+  );
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
@@ -874,7 +882,10 @@ function UserTimelineRow({
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
-        plainText
+        replaceComposerContextReferences(
+          resolvedContext.text,
+          (reference) => foldedMentionTitles.get(reference.contextId) ?? reference.label,
+        )
           .split(/\r?\n/)
           .find((line) => line.trim().length > 0)
           ?.trim() ?? "",

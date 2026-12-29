@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -12,6 +13,7 @@ import {
   COMPOSER_CONTEXT_KINDS,
   type ComposerContextId,
   type KnownComposerContextRecord,
+  type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
@@ -25,6 +27,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { threadMentionTitles } from "~/state/threadMentionTitles";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
@@ -373,6 +376,18 @@ interface UserMessageContextRenderContext {
   locale: string | undefined;
 }
 
+function UserMessageThreadChip(props: { record: ThreadContextRecord; copyMarkdown: string }) {
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { environmentId, threadId } = props.record;
+  const linkedTitle = useAtomValue(
+    threadMentionTitles.linkedTitleAtom({
+      via: activeThreadEnvironmentId,
+      ref: { environmentId, threadId },
+    }),
+  );
+  return <ThreadContextChip {...props} linkedTitle={linkedTitle} />;
+}
+
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
   return (
     <UnresolvedChip
@@ -415,7 +430,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "thread",
       render: (record, context) =>
         record.kind === "thread" ? (
-          <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+          <UserMessageThreadChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),
