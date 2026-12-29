@@ -33,7 +33,9 @@ import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import { linkDraftAtom } from "../../state/linkDraft";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
+import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { SharedThreadsSection } from "./SharedThreadsSection";
@@ -271,6 +273,16 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
+            {connected ? (
+              <LinkedEnvironmentsSection
+                environmentId={environmentId}
+                environmentLabel={environment.environmentLabel}
+                onLink={(draft) => {
+                  if (draft !== null) appAtomRegistry.set(linkDraftAtom(environmentId), draft);
+                  navigation.navigate("SettingsLinkEnvironment", { environmentId });
+                }}
+              />
+            ) : null}
             {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
             {outdated ? (
               <OutdatedServerUpdateSection

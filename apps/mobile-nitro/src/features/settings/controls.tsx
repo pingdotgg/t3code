@@ -673,7 +673,8 @@ export function ValueRow(props: {
   readonly value: string;
   /** One line under the label, such as why the value has no effect. */
   readonly line?: string;
-  readonly chevron: "menu" | "right";
+  /** Left out for a row that acts in place. */
+  readonly chevron?: "menu" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
@@ -721,7 +722,7 @@ export function ValueRow(props: {
       </Text>
       {props.chevron === "menu" ? (
         <MenuChevron />
-      ) : (
+      ) : props.chevron === undefined ? null : (
         <Icon name="chevron.right" size={14} color={theme.chevron} />
       )}
       {disabled ? null : props.menu}

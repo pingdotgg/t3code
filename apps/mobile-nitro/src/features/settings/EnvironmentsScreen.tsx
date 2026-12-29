@@ -17,6 +17,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { PullRequestRoutingSection } from "./PullRequestRoutingSection.tsx";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's Environments page: this device's environments, then T3 Connect's. */
@@ -159,6 +160,7 @@ export function EnvironmentsScreen() {
           )
         ) : null}
         <CloudEnvironmentRows key="cloud" connected={cloud} onOpenEnvironment={open} />
+        <PullRequestRoutingSection key="pull-request-routing" />
       </ScrollPage>
     </View>
   );
