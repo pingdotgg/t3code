@@ -68,6 +68,17 @@ import {
   systemSettingsDenyReason,
   systemSettingsPaneArgs,
 } from "./SystemSettingsPane.ts";
+import {
+  isUnknownStoreWindow,
+  knowsSettings,
+  STORE_APP_UNKNOWN,
+  STORE_APP_UNVERIFIED,
+  type StoreApps,
+  storeAppsOf,
+  storeWindowArgs,
+  storeWindowDenyReason,
+  withStoreApp,
+} from "./WindowsStoreApps.ts";
 
 export const COMPUTER_MEDIA_STREAM_ID = "computer:local";
 const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Settings → Control.";
@@ -261,10 +272,19 @@ const baseHardDenyReasonForWindow = (win: ComputerWindow): string | null =>
     windowTitle: win.title,
   });
 
-// System Settings stays protected wherever its open pane has not just been checked.
+// System Settings, and a Store app T3 Code cannot name, stay protected wherever the open pane or
+// the app has not just been checked.
 const hardDenyReasonForWindow = (win: ComputerWindow): string | null =>
   baseHardDenyReasonForWindow(win) ??
-  (isSystemSettingsWindow(win) ? SYSTEM_SETTINGS_UNVERIFIED : null);
+  (isSystemSettingsWindow(win)
+    ? SYSTEM_SETTINGS_UNVERIFIED
+    : isUnknownStoreWindow(win)
+      ? STORE_APP_UNVERIFIED
+      : null);
+
+/** What a grant for this window covers. Store apps share a process, so its name is not enough. */
+const grantTargetOf = (win: ComputerWindow): string =>
+  win.bundleId ?? (isUnknownStoreWindow(win) ? `${win.appName}: ${win.title}` : win.appName);
 
 const isHardDeniedWindow = (win: ComputerWindow): boolean => hardDenyReasonForWindow(win) !== null;
 const isListedWindow = (win: ComputerWindow): boolean => baseHardDenyReasonForWindow(win) === null;
@@ -464,7 +484,8 @@ export const filterUserFacingApps = (
     if (app.pid !== undefined) seenPids.add(app.pid);
     out.push({
       ...app,
-      running: app.running ?? app.pid !== undefined,
+      // A Store app's window belongs to a shared process, so only the window shows that it runs.
+      running: count > 0 || (app.running ?? app.pid !== undefined),
       windowCount: count,
     });
   }
@@ -1444,7 +1465,14 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   // The driver lists windows without bundle IDs; its app list has them, keyed by pid.
   const bundleIdByPid = new Map<number, string>();
   const lookedUpPids = new Set<number>();
+  let storeApps: StoreApps = new Map();
+  /** Processes that show several Store apps' windows. */
+  const storeHostPids = new Set<number>();
   const rememberBundleIds = (apps: ReadonlyArray<CuaApplication>) => {
+    if (platform === "win32") {
+      const listed = storeAppsOf(apps);
+      if (listed.size > 0) storeApps = listed;
+    }
     for (const app of apps) {
       if (app.pid !== undefined && app.bundleId !== undefined)
         bundleIdByPid.set(app.pid, app.bundleId);
@@ -1452,10 +1480,14 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   };
   const withBundleIds = (windows: ReadonlyArray<ComputerWindow>): ReadonlyArray<ComputerWindow> =>
     windows.map((win) => {
+      if (isUnknownStoreWindow(win) && win.pid !== undefined) storeHostPids.add(win.pid);
       const bundleId = win.pid !== undefined ? bundleIdByPid.get(win.pid) : undefined;
-      if (win.bundleId !== undefined || bundleId === undefined) return win;
+      const enriched =
+        win.bundleId === undefined && bundleId !== undefined
+          ? { ...win, bundleId }
+          : withStoreApp(win, storeApps);
+      if (enriched === win) return win;
       const meta = getWindowStackMeta(win);
-      const enriched = { ...win, bundleId };
       return meta !== undefined ? setWindowStackMeta(enriched, meta) : enriched;
     });
   const idempotencyCache = new Map<
@@ -1642,7 +1674,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       const unseenPids = listed.flatMap((win) =>
         win.pid !== undefined && !lookedUpPids.has(win.pid) ? [win.pid] : [],
       );
-      if (unseenPids.length > 0) {
+      if (
+        unseenPids.length > 0 ||
+        (!knowsSettings(storeApps) && listed.some((win) => isUnknownStoreWindow(win)))
+      ) {
         yield* withDriverClient((client) => client.listApps()).pipe(
           Effect.tap((apps) =>
             Effect.sync(() => {
@@ -1839,6 +1874,20 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       Effect.orElseSucceed(() => systemSettingsDenyReason(undefined)),
     );
 
+  const readStoreWindowDenyReason = (win: ComputerWindow) =>
+    knowsSettings(storeApps)
+      ? withDriverClient(
+          (client) => client.callTool("get_window_state", storeWindowArgs(win)),
+          undefined,
+          "viewer",
+        ).pipe(
+          Effect.map((result) =>
+            storeWindowDenyReason(result.isError ? undefined : result.structuredJson),
+          ),
+          Effect.orElseSucceed(() => STORE_APP_UNKNOWN),
+        )
+      : Effect.succeed(STORE_APP_UNKNOWN);
+
   const verifyLiveTargetSafety = Effect.fn("ComputerControlService.verifyLiveTargetSafety")(
     function* (
       win: ComputerWindow | undefined,
@@ -1872,7 +1921,9 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           baseHardDenyReasonForWindow(liveWin) ??
           (isSystemSettingsWindow(liveWin) && options?.skipSettingsPane !== true
             ? yield* readSystemSettingsDenyReason(liveWin)
-            : null);
+            : isUnknownStoreWindow(liveWin)
+              ? yield* readStoreWindowDenyReason(liveWin)
+              : null);
         if (liveDeny !== null) {
           return yield* new ComputerControlError({
             code: "policy-denied",
@@ -2546,7 +2597,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               activeWindow.bounds?.height !== undefined && activeWindow.bounds.height > 0
                 ? Math.round(activeWindow.bounds.height)
                 : undefined,
-            appName: state.appName ? formatCleanAppName(state.appName) : activeWindow.appName,
+            appName:
+              state.appName && platform !== "win32"
+                ? formatCleanAppName(state.appName)
+                : activeWindow.appName,
             windowTitle: state.windowTitle ?? activeWindow.title,
           };
         }
@@ -2923,7 +2977,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       });
     }
 
-    const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+    const targetName = win !== undefined ? grantTargetOf(win) : "desktop";
     const targetLabel = win !== undefined ? win.appName : "Desktop";
 
     yield* ensurePolicyAndApproval(
@@ -3069,7 +3123,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       const treeMarkdown = truncateTreeMarkdown(state.treeMarkdown);
       return {
         target: targetName,
-        appName: state.appName ?? win.appName,
+        // Windows names a Store app's host process here.
+        appName: platform === "win32" ? win.appName : (state.appName ?? win.appName),
         windowId: win.windowId,
         windowTitle: state.windowTitle ?? win.title,
         generation,
@@ -3206,7 +3261,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         });
       }
 
-      const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+      const targetName = win !== undefined ? grantTargetOf(win) : "desktop";
       const targetLabel = win !== undefined ? win.appName : "Desktop";
       const deliveryMode =
         options.dispatch ?? (resolved.kind === "window" ? "background" : "foreground");
@@ -3281,7 +3336,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         }
         yield* ensurePolicyAndApproval(
           caller,
-          drop.window.bundleId ?? drop.window.appName,
+          grantTargetOf(drop.window),
           drop.window.appName,
           tier,
           `drop into ${drop.window.appName}`,
@@ -3632,7 +3687,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               const authErrBefore = checkAgentMayOperateSync(caller, startGen);
               if (authErrBefore !== null) return authErrBefore.detail;
               try {
-                const windowsNow = await client.listWindows();
+                const windowsNow = withBundleIds(await client.listWindows());
                 if (signal.aborted) return "Cua Driver operation timed out.";
                 // Recheck authority/generation after awaiting listWindows() so takeover or remote
                 // disable occurring during enumeration still cancels the pending continuation.
@@ -3960,7 +4015,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         });
       }
       resolvedWindow = match;
-      resolvedTarget = match.bundleId ?? match.appName;
+      resolvedTarget = grantTargetOf(match);
       resolvedLabel = match.appName;
       resolvedBundleId = match.bundleId;
       resolvedPid = match.pid;
@@ -4028,7 +4083,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         );
       if (matchedWin !== undefined) {
         resolvedWindow = matchedWin;
-        resolvedTarget = matchedWin.bundleId ?? matchedWin.appName;
+        resolvedTarget = grantTargetOf(matchedWin);
         resolvedLabel = matchedWin.appName;
         resolvedBundleId = matchedWin.bundleId ?? matchedApp?.bundleId;
         resolvedLaunchPath = matchedApp?.launchPath;
@@ -4041,6 +4096,13 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         resolvedLaunchPath = matchedApp.launchPath;
         resolvedPid = matchedApp.pid;
       }
+    }
+
+    if (options.action === "quit" && resolvedPid !== undefined && storeHostPids.has(resolvedPid)) {
+      return yield* new ComputerControlError({
+        code: "invalid-input",
+        detail: `${resolvedLabel} shares its process with other Store apps, so quitting it would close them too. Nothing was quit. Close its window with its Close button instead.`,
+      });
     }
 
     // Launching or focusing a pre-approved app falls under the "view" ("Start & watch only") tier;
@@ -4453,7 +4515,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         options?.windowId ?? controlState.activeWindowId,
       );
       const win = resolved.kind === "window" ? resolved.window : undefined;
-      const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+      const targetName = win !== undefined ? grantTargetOf(win) : "desktop";
       const targetLabel = win !== undefined ? win.appName : "Desktop";
 
       yield* ensurePolicyAndApproval(

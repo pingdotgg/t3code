@@ -24,6 +24,7 @@ import {
   evaluateSurfacePolicy,
   checkHardDeny,
   layer as SurfacePolicyLayer,
+  SurfacePolicyService,
 } from "../surface/SurfacePolicy.ts";
 import { systemSettingsDenyReason } from "./SystemSettingsPane.ts";
 import {
@@ -241,6 +242,8 @@ describe("SurfacePolicy", () => {
     expect(deniedTitle("ApplicationFrameHost", "Windows Security")).toBe(true);
     expect(deniedTitle("com.hnc.Discord", "#1password | Work - Discord")).toBe(false);
     expect(deniedTitle("com.apple.Notes", "Windows Security checklist")).toBe(false);
+    expect(checkHardDeny({ surface: "computer", target: "LogonUI.exe" })).not.toBeNull();
+    expect(checkHardDeny({ surface: "computer", target: "org.kde.systemsettings" })).toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "onepassword" })).not.toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "SecurityAgent" })).not.toBeNull();
     expect(
@@ -1010,6 +1013,7 @@ describe("ComputerControlService with a fake driver", () => {
       readonly reply?: (name: string, calls: ReadonlyArray<Call>) => object | undefined;
       readonly onCall?: (name: string) => unknown;
       readonly runtimeMode?: ComputerCallerContext["runtimeMode"];
+      readonly platform?: NodeJS.Platform;
     } = {},
   ) {
     const calls: Array<Call> = [];
@@ -1040,7 +1044,7 @@ describe("ComputerControlService with a fake driver", () => {
       close: async () => {},
     } as unknown as ComputerDriverClient;
     const service = yield* make({
-      platform: "darwin",
+      platform: options.platform ?? "darwin",
       connectClient: () => Effect.succeed(client),
     });
     const caller = {
@@ -1199,6 +1203,70 @@ describe("ComputerControlService with a fake driver", () => {
         yield* TestClock.adjust("2 seconds");
         expect((yield* t.service.act(t.caller, key)).ok).toBe(true);
       }
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("Windows Settings stays off limits in any language, and other Store apps do not", () =>
+    Effect.gen(function* () {
+      const policy = yield* SurfacePolicyService;
+      const storeApp = (name: string, bundleId: string) => ({
+        name,
+        bundleId,
+        launchPath: `shell:appsFolder\\${bundleId}!App`,
+        running: false,
+      });
+      const apps = [
+        storeApp("Einstellungen", "windows.immersivecontrolpanel_cw5n1h2txyewy"),
+        storeApp("Rechner", "Microsoft.WindowsCalculator_8wekyb3d8bbwe"),
+        storeApp("Fotos", "Microsoft.Windows.Photos_8wekyb3d8bbwe"),
+      ];
+      const frame = (windowId: string, title: string) =>
+        window(windowId, "ApplicationFrameHost", 7, { title });
+      const windows = [
+        frame("1", "Einstellungen"),
+        frame("2", "Rechner"),
+        frame("3", "a.png - Fotos"),
+        frame("4", "Unnamed"),
+      ];
+      const options = { platform: "win32", runtimeMode: "approval-required" } as const;
+      let tree = "- [3] ComboBox [id=SystemSettings_Personalize_Color_ColorMode_ComboBox]";
+      const t = yield* start(windows, {
+        ...options,
+        apps,
+        reply: () => ({ structuredJson: JSON.stringify({ tree_markdown: tree }) }),
+      });
+      const click = (windowId: string) =>
+        t.service.act(t.caller, { windowId, actions: [{ kind: "click", x: 5, y: 5 }] });
+      const denied = "Windows Settings is always protected";
+      expect((yield* click("1").pipe(Effect.flip)).detail).toContain(denied);
+      for (const app of ["Einstellungen", "ms-settings:privacy", "SystemSettings.exe"]) {
+        const launch = t.service.appOperation(t.caller, { action: "launch", app });
+        expect((yield* launch.pipe(Effect.flip)).detail, app).toContain(denied);
+      }
+
+      yield* policy.grant({
+        surface: "computer",
+        target: "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+        tier: "full",
+        scope: "always",
+      });
+      expect((yield* click("2")).ok).toBe(true);
+      expect((yield* click("3")).ok).toBe(true);
+      expect(t.asked).toEqual(["act: click in Fotos"]);
+      const quit = t.service.appOperation(t.caller, { action: "quit", app: "Rechner" });
+      expect((yield* quit.pipe(Effect.flip)).detail).toContain("Nothing was quit");
+
+      // An app Windows does not name is told from Settings by its controls.
+      expect((yield* click("4")).error).toContain(denied);
+      tree = "- [3] Button [id=Play]";
+      expect((yield* click("4")).ok).toBe(true);
+      const unlisted = yield* start([frame("4", "Rechner")], options);
+      const unknown = yield* unlisted.service.act(unlisted.caller, {
+        windowId: "4",
+        actions: [{ kind: "click", x: 5, y: 5 }],
+      });
+      expect(unknown.error).toContain("could not tell which Store app");
+      expect(unlisted.calls).toEqual([]);
     }).pipe(Effect.provide(layerDriver)),
   );
 
