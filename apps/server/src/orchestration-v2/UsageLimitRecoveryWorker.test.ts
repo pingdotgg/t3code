@@ -214,6 +214,7 @@ describe("limitRecoveryCommand arming", () => {
     { cancel: "by settling its parent", cancelStatus: null, resumed: false },
     { cancel: "by settling its grandparent", cancelStatus: null, resumed: false },
     { cancel: "until its parent reopens", cancelStatus: null, resumed: true },
+    { cancel: "by its parent until someone resumes it", cancelStatus: null, resumed: true },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
@@ -463,6 +464,16 @@ describe("limitRecoveryCommand arming", () => {
             });
           }
           if (cancel === "until its parent reopens") yield* reopen;
+          if (cancel === "by its parent until someone resumes it") {
+            const { thread } = yield* orchestrator.getThreadProjection(childThreadId);
+            const { runId, resetAt } = thread.limitRecovery!;
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("resume-at-reset"),
+              threadId: childThreadId,
+              limitRecovery: { runId, resetAt, autoResume: true },
+            });
+          }
           if (cancel === "never") {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
@@ -508,20 +519,6 @@ describe("limitRecoveryCommand arming", () => {
             yield* reopen;
             yield* sweep;
             assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).runs, 1);
-            yield* orchestrator.dispatch({
-              type: "thread.settle",
-              commandId: CommandId.make("settle-again"),
-              threadId: settledThreadId,
-            });
-            const { runId, resetAt } = childAfter.thread.limitRecovery!;
-            yield* orchestrator.dispatch({
-              type: "thread.metadata.update",
-              commandId: CommandId.make("resume-now"),
-              threadId: childThreadId,
-              limitRecovery: { runId, resetAt, autoResume: true },
-            });
-            yield* sweep;
-            assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).runs, 2);
           }
         }).pipe(Effect.provide(layerTest));
       }),

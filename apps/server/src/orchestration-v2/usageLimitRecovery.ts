@@ -1,9 +1,16 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2LimitRecovery,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+/** Recoveries armed before `automatic` existed still carry the sweep's command id. */
+export const isAutomaticRecovery = (recovery: OrchestrationV2LimitRecovery | null | undefined) =>
+  recovery?.automatic ?? recovery?.requestId?.startsWith("limit-arm:") ?? false;
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -36,9 +43,9 @@ export function limitRecoveryCommand(
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // A per-thread resume of the run a refused continuation retries still applies.
-    const resumes =
-      autoResume ||
-      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    const carriesOver =
+      recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId;
+    const resumes = autoResume || carriesOver;
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
@@ -49,6 +56,7 @@ export function limitRecoveryCommand(
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
         snooze: snooze && resetMs > nowMs,
+        automatic: !carriesOver || isAutomaticRecovery(recovery),
       },
     };
   }

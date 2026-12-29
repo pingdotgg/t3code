@@ -30,7 +30,6 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type ThreadGroup,
   type OrchestrationV2InternalCommand,
-  type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
@@ -317,7 +316,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { isAutomaticRecovery, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -2565,20 +2564,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parent = yield* findDelegatingThread(parent);
     }
     return false;
-  });
-
-  /** "Resume now" arms a recovery whose reset has passed; a scheduled resume is armed before it. */
-  const wasArmedAfterReset = Effect.fn("Orchestrator.wasArmedAfterReset")(function* ({
-    requestId,
-    resetAt,
-  }: OrchestrationV2LimitRecovery) {
-    if (requestId === undefined) return false;
-    const receipt = yield* commandReceipts.getByCommandId(requestId);
-    return (
-      Option.isSome(receipt) &&
-      receipt.value.commandType === "thread.metadata.update" &&
-      DateTime.toEpochMillis(receipt.value.acceptedAt) >= Date.parse(resetAt)
-    );
   });
 
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
@@ -6764,6 +6749,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                    automatic:
+                      command.limitRecovery.autoResume === undefined
+                        ? isAutomaticRecovery(previousRecovery)
+                        : command.limitRecovery.automatic === true,
                     requestId: command.commandId,
                   };
           return {
@@ -9354,11 +9343,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery?.autoResume === true &&
         recovery.requestId === command.usageLimitRecoveryRequestId &&
         recovery.runId === command.usageLimitContinuationOfRunId;
-      // Nobody waits for this work any more, unless someone asked for it after the reset.
+      // Nobody waits for this work any more. A resume someone chose on the task still runs.
       const isAbandoned =
-        isArmed &&
-        (yield* isAbandonedSubagent(projection.thread)) &&
-        !(yield* wasArmedAfterReset(recovery).pipe(mapDispatchError(command)));
+        isArmed && isAutomaticRecovery(recovery) && (yield* isAbandonedSubagent(projection.thread));
       if (
         isAbandoned ||
         run?.id !== command.usageLimitContinuationOfRunId ||
@@ -20629,6 +20616,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             resetAt: recovery.resetAt,
             autoResume: true,
             snooze: false,
+            automatic: isAutomaticRecovery(recovery),
           },
         }).pipe(Effect.ignore);
       }
@@ -22169,12 +22157,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // A Stop that reached the run before its limit failure landed had nothing to disarm.
           const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
-          // Armed late, it would pass for a "Resume now" once it is dispatched.
-          const abandoned =
-            Date.parse(input.limitRecovery.resetAt) <=
-              DateTime.toEpochMillis(yield* DateTime.now) && (yield* isAbandonedSubagent(thread));
           yield* dispatchWithReceiptEffect(
-            stopped || abandoned
+            stopped
               ? {
                   ...command,
                   limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },
