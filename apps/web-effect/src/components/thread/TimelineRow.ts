@@ -3113,6 +3113,7 @@ function renderWorkGroupBody(
         h.div
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
+          .attr("aria-keyshortcuts", "Space Shift+Space")
           .class(
             "scrollbar-gutter-stable flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto ps-4",
           )
@@ -3332,6 +3333,7 @@ function renderLiveWorkGroup(
         h.div
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
+          .attr("aria-keyshortcuts", "Space Shift+Space")
           .class(
             "scrollbar-gutter-stable flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto ps-4",
           )
@@ -3486,6 +3488,7 @@ function approvalText(h: H, m: M, text: string, label: string, className?: strin
       .attr("aria-label", name)
       .attr("tabindex", "0")
       .attr("data-approval-detail", detail)
+      .attr("aria-keyshortcuts", "Space Shift+Space")
       .class(
         mergeClasses(
           "block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

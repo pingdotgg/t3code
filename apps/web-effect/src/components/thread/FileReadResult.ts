@@ -87,6 +87,7 @@ export function FileReadResult<Msg>(
       h.div
         .attr("role", "region")
         .attr("aria-label", m(msg("File contents")))
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .attr("tabindex", "0")
         .attr("dir", "ltr")
         .class(
