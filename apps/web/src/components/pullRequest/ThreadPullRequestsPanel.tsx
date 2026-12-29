@@ -415,8 +415,9 @@ function LinkRowImpl({
           "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
           // Hidden controls would intercept link taps, so touch screens always show them.
           "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
-          // The fade also cuts the button's touch area; the date is padded clear of the button.
-          "pointer-coarse:bg-transparent pointer-coarse:[mask-image:none]",
+          // The fade also cuts the button's touch area, and its padding would take taps meant for the
+          // link; the date is padded clear of the button.
+          "pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
