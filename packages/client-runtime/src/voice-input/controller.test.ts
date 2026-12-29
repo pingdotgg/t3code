@@ -87,12 +87,11 @@ describe("environment voice input", () => {
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
-    const exportFile = vi.fn<(uri: string, signal: AbortSignal) => Promise<void>>();
     const getTranscriber = vi.fn(() => null);
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
       getRecordingHandler: () => attach,
-      exportRejectedRecording: exportFile,
+      keepRejectedRecording: true,
       recordingDurationMillis: () => 1234,
       getTranscriber,
       postProcess,
@@ -110,13 +109,6 @@ describe("environment voice input", () => {
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.phase).toBe("idle");
 
-    expect(exportFile).not.toHaveBeenCalled();
-    const exporting = deferred<void>();
-    const started = deferred<void>();
-    exportFile.mockImplementationOnce(() => {
-      started.resolve();
-      return exporting.promise;
-    });
     attach.mockRejectedValueOnce(
       new VoiceTranscriptionError({
         code: "transcription-failed",
@@ -124,60 +116,17 @@ describe("environment voice input", () => {
       }),
     );
     await harness.controller.start();
-    const stopped = harness.controller.stop();
-    await started.promise;
-    expect(harness.deleted).toHaveLength(1);
-    exporting.reject(new Error("Share dismissed"));
-    await stopped;
-    expect(exportFile).toHaveBeenCalledExactlyOnceWith(
-      "file:///voice.m4a",
-      expect.any(AbortSignal),
-    );
-    expect(harness.deleted).toHaveLength(2);
+    await harness.controller.stop();
     expect(harness.controller.currentState).toMatchObject({
       phase: "error",
       error: "Attachment limit reached.",
       errorAction: "retry",
+      rejectedRecordingUri: "file:///voice.m4a",
     });
-  });
-
-  it("aborts an export on cancel and signals why a restart is waiting", async () => {
-    const preparing = deferred<AbortSignal>();
-    const ready = deferred<void>();
-    const { controller, deleted } = createHarness({
-      getRecordingHandler: () => async () => {
-        throw new Error("Attachment rejected");
-      },
-      exportRejectedRecording: async (_, signal) => {
-        preparing.resolve(signal);
-        await ready.promise;
-      },
-    });
-    await controller.start();
-    const stopped = controller.stop();
-    const signal = await preparing.promise;
-    expect(signal.aborted).toBe(false);
-    controller.cancel();
-    expect(signal.aborted).toBe(true);
-    expect(controller.currentState.phase).toBe("idle");
-    const cancelled = controller.start();
-    expect(controller.currentState.waitingForExport).toBe(true);
-    controller.cancel();
-    const next = createHarness();
-    const restarting = next.controller.start();
-    expect(next.controller.currentState).toMatchObject({
-      phase: "preparing",
-      waitingForExport: true,
-    });
-    expect(next.recorder.record).not.toHaveBeenCalled();
-    expect(deleted).toEqual([]);
-    ready.resolve();
-    await Promise.all([stopped, cancelled, restarting]);
-    expect(controller.currentState.phase).toBe("idle");
-    expect(deleted).toEqual(["file:///voice.m4a"]);
-    expect(next.controller.currentState.waitingForExport).toBeUndefined();
-    expect(next.controller.currentState.phase).toBe("recording");
-    await next.controller.stop();
+    expect(harness.deleted).toHaveLength(1);
+    harness.controller.cancel();
+    expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///voice.m4a"]);
+    expect(harness.controller.currentState.rejectedRecordingUri).toBeUndefined();
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {
@@ -199,7 +148,6 @@ describe("environment voice input", () => {
     const next = createHarness();
     const restarting = next.controller.start();
     expect(next.controller.currentState.phase).toBe("preparing");
-    expect(next.controller.currentState.waitingForExport).toBeUndefined();
     releasing.resolve();
     await stopped;
     expect(deleted).toEqual(["file:///voice.m4a"]);

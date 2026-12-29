@@ -27,6 +27,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { ShareRecordingButton } from "./ShareRecordingButton";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
 const WAVEFORM_BAR_HEIGHT = 32;
@@ -237,6 +238,7 @@ export function ComposerDictationError(props: {
   readonly error: string | null;
   readonly code?: VoiceInputErrorCode | undefined;
   readonly floating?: boolean;
+  readonly rejectedRecordingUri?: string | undefined;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
@@ -267,6 +269,9 @@ export function ComposerDictationError(props: {
       >
         {props.error}
       </Text>
+      {props.rejectedRecordingUri ? (
+        <ShareRecordingButton uri={props.rejectedRecordingUri} />
+      ) : null}
       {heardNothing ? null : (
         <Pressable
           accessibilityLabel={gt`Dismiss voice input error`}

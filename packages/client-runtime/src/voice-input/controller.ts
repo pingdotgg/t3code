@@ -63,7 +63,8 @@ export type VoiceInputErrorCode =
 
 export type VoiceInputState = {
   readonly phase: VoiceInputPhase;
-  readonly waitingForExport?: boolean;
+  /** A recording its draft refused, kept until the error is dismissed or a new recording starts. */
+  readonly rejectedRecordingUri?: string;
   readonly error: string | null;
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
@@ -119,7 +120,7 @@ export type VoiceInputControllerDependencies = {
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
-  readonly exportRejectedRecording?: (uri: string, signal: AbortSignal) => Promise<void>;
+  readonly keepRejectedRecording?: boolean;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
@@ -302,7 +303,6 @@ export function resolveTranscriptCommit(
 
 type VoiceInputSession = {
   abandoned: boolean;
-  exporting?: boolean;
   readonly released: Promise<void>;
   readonly release: () => void;
 };
@@ -405,6 +405,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private rejectedRecordingUri: string | null = null;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -426,14 +427,13 @@ export class VoiceInputController {
       this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
       return;
     }
+    if (this.rejectedRecordingUri) {
+      this.rejectedRecordingUri = null;
+      this.deleteOwnedRecordings();
+    }
     let sessionToken: VoiceInputSession | null = null;
     const operationToken = ++this.operationToken;
-    const preparing = { phase: "preparing", error: null, errorAction: null } as const;
-    this.setState(
-      activeSession?.abandoned && activeSession.exporting
-        ? { ...preparing, waitingForExport: true }
-        : preparing,
-    );
+    this.setState({ phase: "preparing", error: null, errorAction: null });
 
     try {
       for (
@@ -442,10 +442,6 @@ export class VoiceInputController {
         previousSession = activeSession
       ) {
         await previousSession.released;
-        if (!this.isCurrent(operationToken)) return;
-      }
-      if (this.state.waitingForExport) {
-        this.setState(preparing);
         if (!this.isCurrent(operationToken)) return;
       }
       sessionToken = acquireSession();
@@ -571,6 +567,7 @@ export class VoiceInputController {
         return;
       case "error":
         this.retryRecording = null;
+        this.rejectedRecordingUri = null;
         this.deleteOwnedRecordings();
         this.setState(IDLE_STATE);
         return;
@@ -688,32 +685,14 @@ export class VoiceInputController {
       const recordingUri = this.recordingUri;
       if (this.recordingHandler && recordingUri && this.transcriptionAbortController) {
         if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
+          this.keepRejectedRecording();
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
           return;
         }
-        const { signal } = this.transcriptionAbortController;
-        let result: void | "cancelled";
-        try {
-          result = await this.recordingHandler(recordingUri, {
-            ...(durationMillis === undefined ? {} : { durationMillis }),
-            signal,
-          });
-        } catch (error) {
-          const session = this.sessionToken;
-          if (
-            session &&
-            this.dependencies.exportRejectedRecording &&
-            this.isCurrent(operationToken) &&
-            !signal.aborted
-          ) {
-            session.exporting = true;
-            try {
-              await this.dependencies.exportRejectedRecording(recordingUri, signal);
-            } catch {}
-            session.exporting = false;
-          }
-          throw error;
-        }
+        const result = await this.recordingHandler(recordingUri, {
+          ...(durationMillis === undefined ? {} : { durationMillis }),
+          signal: this.transcriptionAbortController.signal,
+        });
         if (!this.isCurrent(operationToken)) return;
         if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
         this.setState(IDLE_STATE);
@@ -831,6 +810,7 @@ export class VoiceInputController {
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
+        if (this.recordingHandler) this.keepRejectedRecording();
         if (this.recordingHandler && isVoiceTranscriptionError(error)) {
           this.setFailure(transcriptionFailure(error), "retry");
           return;
@@ -881,13 +861,18 @@ export class VoiceInputController {
 
   private deleteOwnedRecordings(): void {
     for (const uri of this.ownedRecordingUris) {
-      if (uri === this.retryRecording?.uri) continue;
+      if (uri === this.retryRecording?.uri || uri === this.rejectedRecordingUri) continue;
       try {
         this.dependencies.deleteRecording(uri);
       } catch {}
     }
     this.ownedRecordingUris.clear();
     if (this.retryRecording) this.ownedRecordingUris.add(this.retryRecording.uri);
+    this.rememberRecordingUri(this.rejectedRecordingUri);
+  }
+
+  private keepRejectedRecording(): void {
+    if (this.dependencies.keepRejectedRecording) this.rejectedRecordingUri = this.recordingUri;
   }
 
   private rememberRecordingUri(uri: string | null): void {
@@ -926,6 +911,7 @@ export class VoiceInputController {
       phase: "error",
       error: failure.message,
       errorAction,
+      ...(this.rejectedRecordingUri ? { rejectedRecordingUri: this.rejectedRecordingUri } : {}),
       ...(failure.code === undefined ? {} : { errorCode: failure.code }),
       ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
     });

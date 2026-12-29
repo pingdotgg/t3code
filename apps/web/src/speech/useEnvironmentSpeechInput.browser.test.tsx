@@ -19,6 +19,7 @@ import type {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { toastManager } from "../components/ui/toast";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import {
@@ -910,6 +911,32 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("offers the recording as a WAV download when its draft rejects it", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  vi.mocked(toastManager.add).mockClear();
+  try {
+    await using _screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    const samples = Float32Array.of(0.5, -0.5);
+    using _fetch = stubGlobal("fetch", async () => new Response(samples.buffer));
+    mocks.committed.mockRejectedValueOnce(new Error("File too large"));
+    await act(() => mocks.voice.stop());
+    expect(mocks.voice.state.phase).toBe("error");
+    const notice = vi.mocked(toastManager.add).mock.calls[0]?.[0];
+    expect(notice?.timeout).toBe(0);
+    using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    using create = vi.spyOn(URL, "createObjectURL");
+    notice?.actionProps?.onClick?.({} as never);
+    const file = create.mock.calls[0]?.[0] as File;
+    expect(file.name).toMatch(/^recording-\d+\.wav$/);
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(encodeSpeechWav(samples));
   } finally {
     localStorage.removeItem(key);
   }

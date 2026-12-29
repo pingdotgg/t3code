@@ -485,6 +485,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onShare?: (() => void) | undefined;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -511,6 +512,15 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.onShare ? (
+        <Pressable
+          onPress={props.onShare}
+          accessibilityTitle={m(msg("Save or share"))}
+          layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="square.and.arrow.up" size={15} color={theme.secondary} />
+        </Pressable>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -2072,6 +2082,11 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            onShare={
+              dictation.state.rejectedRecordingUri
+                ? () => void globalVoiceSession.shareRejectedRecording()
+                : undefined
+            }
             onDismiss={dictation.cancel}
           />
         )

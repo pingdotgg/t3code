@@ -429,9 +429,11 @@ export function showVoicePill(input: {
   readonly statusLabel: string;
   readonly elapsedText: string;
   readonly retryable: boolean;
+  readonly shareLabel: string;
   readonly onCancel: () => void;
   readonly onStop: () => void;
   readonly onRetry: () => void;
+  readonly onShare: () => void;
 }): void {
   native ??= new T3UIKit();
   native.showVoicePill(
@@ -440,9 +442,11 @@ export function showVoicePill(input: {
     input.statusLabel,
     input.elapsedText,
     input.retryable,
+    input.shareLabel,
     input.onCancel,
     input.onStop,
     input.onRetry,
+    input.onShare,
   );
 }
 

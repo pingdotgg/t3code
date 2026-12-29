@@ -128,11 +128,8 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       ...dependencies,
       retryFailedRecording: true,
+      keepRejectedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
-      exportRejectedRecording: async (uri, signal) => {
-        const { shareVoiceRecording } = await import("../../lib/attachmentDownload");
-        if (!signal.aborted) await shareVoiceRecording(uri, signal);
-      },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),

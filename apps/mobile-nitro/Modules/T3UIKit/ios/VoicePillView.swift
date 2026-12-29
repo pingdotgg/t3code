@@ -10,6 +10,7 @@ final class VoicePillView: UIVisualEffectView {
   private var onCancel: (any Callback<(), Void>)?
   private var onStop: (any Callback<(), Void>)?
   private var onRetry: (any Callback<(), Void>)?
+  private var onShare: (any Callback<(), Void>)?
   private var expanded = false
   private var phase = "idle"
   private var retryable = false
@@ -28,6 +29,7 @@ final class VoicePillView: UIVisualEffectView {
   private let expandedTimeLabel = UILabel()
   private let stopButton = UIButton(type: .system)
   private let retryButton = UIButton(type: .system)
+  private let shareButton = UIButton(type: .system)
   private let expandedSpinner = UIActivityIndicatorView(style: .medium)
 
   static func show(
@@ -37,9 +39,11 @@ final class VoicePillView: UIVisualEffectView {
     statusLabel: String,
     elapsedText: String,
     retryable: Bool,
+    shareLabel: String,
     onCancel: any Callback<(), Void>,
     onStop: any Callback<(), Void>,
-    onRetry: any Callback<(), Void>
+    onRetry: any Callback<(), Void>,
+    onShare: any Callback<(), Void>
   ) {
     let pill: VoicePillView
     if let existing = current, existing.superview === host {
@@ -66,9 +70,11 @@ final class VoicePillView: UIVisualEffectView {
       statusLabel: statusLabel,
       elapsedText: elapsedText,
       retryable: retryable,
+      shareLabel: shareLabel,
       onCancel: onCancel,
       onStop: onStop,
-      onRetry: onRetry)
+      onRetry: onRetry,
+      onShare: onShare)
   }
 
   static func hide() {
@@ -201,9 +207,21 @@ final class VoicePillView: UIVisualEffectView {
       self?.onRetry?.callAndForget(())
     }, for: .touchUpInside)
 
+    shareButton.setImage(
+      UIImage(
+        systemName: "square.and.arrow.up",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)),
+      for: .normal)
+    shareButton.tintColor = .label
+    shareButton.addAction(UIAction { [weak self] _ in
+      self?.onShare?.callAndForget(())
+    }, for: .touchUpInside)
+
     expandedSpinner.transform = CGAffineTransform(scaleX: 0.75, y: 0.75)
 
-    for view in [cancelButton, titleButton, expandedTimeLabel, stopButton, retryButton, expandedSpinner] {
+    for view in [
+      cancelButton, titleButton, expandedTimeLabel, stopButton, retryButton, shareButton, expandedSpinner,
+    ] {
       expandedStack.addArrangedSubview(view)
     }
     contentView.addSubview(expandedStack)
@@ -212,6 +230,8 @@ final class VoicePillView: UIVisualEffectView {
       cancelButton.heightAnchor.constraint(equalToConstant: 28),
       retryButton.widthAnchor.constraint(equalToConstant: 28),
       retryButton.heightAnchor.constraint(equalToConstant: 28),
+      shareButton.widthAnchor.constraint(equalToConstant: 28),
+      shareButton.heightAnchor.constraint(equalToConstant: 28),
       expandedStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
       expandedStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
       expandedStack.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -225,15 +245,18 @@ final class VoicePillView: UIVisualEffectView {
     statusLabel: String,
     elapsedText: String,
     retryable: Bool,
+    shareLabel: String,
     onCancel: any Callback<(), Void>,
     onStop: any Callback<(), Void>,
-    onRetry: any Callback<(), Void>
+    onRetry: any Callback<(), Void>,
+    onShare: any Callback<(), Void>
   ) {
     self.phase = phase
     self.retryable = retryable
     self.onCancel = onCancel
     self.onStop = onStop
     self.onRetry = onRetry
+    self.onShare = onShare
 
     let isRecording = phase == "recording"
     let isError = phase == "error"
@@ -252,6 +275,8 @@ final class VoicePillView: UIVisualEffectView {
     expandedTimeLabel.isHidden = !isRecording
     stopButton.isHidden = !isRecording
     retryButton.isHidden = !(isError && retryable)
+    shareButton.isHidden = !isError || shareLabel.isEmpty
+    shareButton.accessibilityLabel = shareLabel
     expandedSpinner.isHidden = !isBusy
     if isBusy { expandedSpinner.startAnimating() } else { expandedSpinner.stopAnimating() }
 

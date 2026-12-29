@@ -226,7 +226,11 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {
     const { rawAudio, state } = session.getSnapshot();
-    if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+    if (
+      !enabled &&
+      rawAudio &&
+      (state.phase === "preparing" || (state.phase === "error" && !state.rejectedRecordingUri))
+    ) {
       session.controller.cancel();
     }
   });

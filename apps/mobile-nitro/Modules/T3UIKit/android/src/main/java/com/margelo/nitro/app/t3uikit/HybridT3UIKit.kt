@@ -1492,9 +1492,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     statusLabel: String,
     elapsedText: String,
     retryable: Boolean,
+    shareLabel: String,
     onCancel: Callback<() -> Unit>,
     onStop: Callback<() -> Unit>,
     onRetry: Callback<() -> Unit>,
+    onShare: Callback<() -> Unit>,
   ) {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
@@ -1562,6 +1564,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       if (isRecording) {
         pill.addView(pillButton("ic_pierre_check", fg, activity.getString(android.R.string.ok)) { onStop.callAndForget() })
+      } else if (isError && shareLabel.isNotEmpty()) {
+        pill.addView(pillButton("ic_pierre_share", fg, shareLabel) { onShare.callAndForget() })
       } else if (isError && retryable) {
         pill.addView(pillButton("ic_pierre_arrows_clockwise", fg, statusLabel) { onRetry.callAndForget() })
       }

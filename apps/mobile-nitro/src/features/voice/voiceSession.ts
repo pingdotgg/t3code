@@ -21,7 +21,7 @@ import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { useMessages } from "../../i18n/messages.ts";
+import { m, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
@@ -33,7 +33,7 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
-import { shareFile } from "../../ui/uikit.ts";
+import { shareFile, showAlert } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
@@ -176,6 +176,7 @@ function canStartVoice(rawAudio: boolean): boolean {
  */
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
+  private sharing = false;
   private target: VoiceInputTarget | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
@@ -281,6 +282,27 @@ class GlobalVoiceSession {
     return this.start(this.target);
   }
 
+  /** The recording stays until its error is dismissed, so a closed share sheet loses nothing. */
+  async shareRejectedRecording(): Promise<void> {
+    const path = this.snapshot.state.rejectedRecordingUri;
+    if (!path || this.sharing) return;
+    this.sharing = true;
+    try {
+      const bytes = new Uint8Array(await getNativeVoice().readRecording(path));
+      const pcm = path.endsWith(".pcm");
+      const shared = await shareFile(
+        pcm ? encodeSpeechWav({ s16le: bytes }) : bytes,
+        `recording-${Date.now()}.${pcm ? "wav" : "m4a"}`,
+      );
+      // iOS also reports a sheet the user closed as not shared.
+      if (!shared && Platform.OS === "android") throw new Error("The share sheet did not open.");
+    } catch {
+      void showAlert(m(msg("Could not share file")), m(msg("Try again.")));
+    } finally {
+      this.sharing = false;
+    }
+  }
+
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
     this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
@@ -288,7 +310,11 @@ class GlobalVoiceSession {
     });
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
-      if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+      if (
+        !enabled &&
+        rawAudio &&
+        (state.phase === "preparing" || (state.phase === "error" && !state.rejectedRecordingUri))
+      ) {
         this.controller?.cancel();
       }
     });
@@ -307,18 +333,10 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
+      keepRejectedRecording: true,
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
-      exportRejectedRecording: async (path, signal) => {
-        const bytes = new Uint8Array(await getNativeVoice().readRecording(path));
-        if (signal.aborted) return;
-        const pcm = path.endsWith(".pcm");
-        await shareFile(
-          pcm ? encodeSpeechWav({ s16le: bytes }) : bytes,
-          `recording-${Date.now()}.${pcm ? "wav" : "m4a"}`,
-        );
-      },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);

@@ -356,7 +356,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Shows or updates the floating edge-docked dictation pill above navigation bars and sheets
-   * while recording/transcribing continues away from its composer.
+   * while recording/transcribing continues away from its composer. A `shareLabel` names a share
+   * button on an error; an empty one hides it.
    */
   showVoicePill(
     phase: string,
@@ -364,9 +365,11 @@ export declare class T3UIKit extends HybridObject {
     statusLabel: string,
     elapsedText: string,
     retryable: boolean,
+    shareLabel: string,
     onCancel: () => void,
     onStop: () => void,
     onRetry: () => void,
+    onShare: () => void,
   ): void;
 
   /** Removes the floating dictation pill, if shown. */

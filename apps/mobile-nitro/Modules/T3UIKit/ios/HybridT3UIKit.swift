@@ -547,9 +547,11 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     statusLabel: String,
     elapsedText: String,
     retryable: Bool,
+    shareLabel: String,
     onCancel: any Callback<(), Void>,
     onStop: any Callback<(), Void>,
-    onRetry: any Callback<(), Void>
+    onRetry: any Callback<(), Void>,
+    onShare: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
@@ -564,9 +566,11 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
           statusLabel: statusLabel,
           elapsedText: elapsedText,
           retryable: retryable,
+          shareLabel: shareLabel,
           onCancel: onCancel,
           onStop: onStop,
-          onRetry: onRetry)
+          onRetry: onRetry,
+          onShare: onShare)
       }
     }
   }
