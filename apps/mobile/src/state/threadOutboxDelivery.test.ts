@@ -88,6 +88,8 @@ vi.mock("./composer-attachment-uploads", () => ({ uploadComposerAttachmentShared
 
 vi.mock("./projects", () => ({ environmentProjects: {} }));
 
+vi.mock("./shell", () => ({ environmentShell: {} }));
+
 vi.mock("./workspace", () => ({ workspaceConnections: {} }));
 
 vi.mock("./server", async () => {

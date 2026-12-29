@@ -8,6 +8,7 @@ import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
+  shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
 import {
   type AtomCommand,
@@ -34,8 +35,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, getMessages, msg, select } from "gt-react-native";
 
 import { createDebugLogger } from "../lib/debugLog";
@@ -65,6 +68,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentShell } from "./shell";
 import {
   confirmThreadOutboxMessageQueued,
   threadOutboxManager,
@@ -948,6 +952,7 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
 
+    let modeSequence: number | undefined;
     if (settings.runtimeMode !== thread.runtimeMode) {
       if (!hasAccess()) return;
       const runtimeResult = yield* deliveryCommand(threadEnvironment.setRuntimeMode, {
@@ -972,6 +977,7 @@ export function createThreadOutboxDelivery(): {
         }
         return yield* retryDelivery;
       }
+      modeSequence = deliveredSequence(runtimeResult);
     }
 
     if (settings.interactionMode !== thread.interactionMode) {
@@ -997,7 +1003,7 @@ export function createThreadOutboxDelivery(): {
     }
 
     if (!hasAccess()) return;
-    // Waiting on the shared upload is the one part of a send that may be cut short.
+    // Stop waiting for a shared upload without interrupting the upload itself.
     const preparedExit = yield* Effect.exit(
       Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
     );
@@ -1018,6 +1024,22 @@ export function createThreadOutboxDelivery(): {
     }
     if (preparedExit.value.status === "abandoned") return;
     const { prepared, persistedMessage, deliveryRevision } = preparedExit.value;
+    // A fast upload can finish before the shell reflects our acknowledged mode change.
+    if (modeSequence !== undefined) {
+      yield* AtomRegistry.toStream(
+        appAtomRegistry,
+        environmentShell.stateValueAtom(queuedMessage.environmentId),
+      ).pipe(
+        Stream.filter(
+          (shell) =>
+            shell.status === "live" && (shellSnapshotSequence(shell) ?? -1) >= modeSequence,
+        ),
+        Stream.runHead,
+        Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => retryDelivery }),
+        Effect.interruptible,
+      );
+      if (!hasAccess()) return;
+    }
     if (isEditingQueuedMessage(queuedMessage.messageId)) {
       yield* preserveUploadedAttachmentsForEditor(queuedMessage, persistedMessage);
       return;
