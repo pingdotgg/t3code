@@ -403,6 +403,26 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         "la-card-only: Side question",
         "push-first-result: Side question",
       ]),
+
+      Story.External.clearRecorded("apns"),
+      Story.External.setApnsResponder((req) =>
+        req.url.endsWith("/push-first-result")
+          ? new Response('{"reason":"Unregistered"}', { status: 410 })
+          : new Response("{}", { status: 200, headers: { "apns-id": "ok-id" } }),
+      ),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "completed",
+        threadTitle: "Which color?",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.setApnsResponder(undefined),
+      expectAlerts("the card rings when APNs rejects the notification token", [
+        "la-first-result: Which color?",
+        "push-first-result: Which color?",
+        "push-late: Which color?",
+      ]),
     );
   });
 

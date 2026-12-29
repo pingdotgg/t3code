@@ -768,7 +768,13 @@ const make = Effect.gen(function* () {
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
       apns,
-      { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
+      {
+        ...input,
+        aggregate,
+        alert,
+        // APNs rejecting the notification clears its token, so the card has to ring instead.
+        ...(currentTarget.push_token === null ? { notificationRings: false } : {}),
+      } as SendLiveActivityDeliveryInput,
       now,
     );
     const result = yield* apns
