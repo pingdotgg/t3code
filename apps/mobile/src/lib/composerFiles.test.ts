@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import * as Clock from "@t3tools/client-runtime/clock";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
@@ -238,6 +240,88 @@ describe("composer file attachments", () => {
         });
       },
     );
+
+    it.each([
+      ["photo", "photo"],
+      ["a".repeat(251), "a".repeat(250)],
+      ["a".repeat(249) + "📷", "a".repeat(249)],
+    ])(
+      "keeps a valid WebP name on a slow link unless resizing is off (case %#)",
+      async (stem, expected) => {
+        const name = stem + ".jpg";
+        native.saved = { uri: "file:///cache/photo.webp", base64: "UklGRg==" };
+        mocks.pickMedia.mockResolvedValue({
+          canceled: false,
+          assets: [{ ...photo, fileName: name, mimeType: "image/jpeg" }],
+        });
+        using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+        const shrunk = await pickComposerImages({ existingCount: 0 });
+        const kept = await pickComposerImages({ existingCount: 0, resizeImages: false });
+        expect(shrunk.images).toMatchObject([{ name: expected + ".webp", mimeType: "image/webp" }]);
+        expect(kept.images).toMatchObject([{ name, mimeType: "image/jpeg" }]);
+      },
+    );
+
+    it("keeps animated WebP bytes and converts still WebP over a slow link", async () => {
+      const header = Buffer.alloc(30);
+      header.write("RIFF", 0);
+      header.write("WEBPVP8X", 8);
+      header.writeUInt32LE(10, 16);
+      header[20] = 2;
+      imageFiles.set(photo.uri, header.toString("base64"));
+      native.saved = { uri: "file:///cache/photo.webp", base64: "UklGRg==" };
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [{ ...photo, fileName: "photo.webp", mimeType: "image/webp" }],
+      });
+      const environmentId = EnvironmentId.make("phone");
+      const local = EnvironmentId.make("local");
+      const fast = Clock.recordRoundTrip(local, 5);
+      const slow = Clock.recordRoundTrip(environmentId, 650);
+      try {
+        const kept = await pickComposerImages({ existingCount: 0, environmentId });
+        expect(kept.images[0]?.sizeBytes).toBe(header.length);
+        expect(mocks.copy).toHaveBeenCalledWith(photo.uri, expect.any(String));
+        header[20] = 0;
+        imageFiles.set(photo.uri, header.toString("base64"));
+        const shrunk = await pickComposerImages({ existingCount: 0, environmentId });
+        expect(shrunk.images[0]?.sizeBytes).toBe(4);
+        const original = await pickComposerImages({ existingCount: 0, environmentId: local });
+        expect(original.images[0]?.sizeBytes).toBe(header.length);
+      } finally {
+        slow();
+        fast();
+      }
+    });
+
+    it("fits large static PNGs but keeps animation after long metadata on a slow link", async () => {
+      using _slow = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+      const png = Buffer.from(ONE_PIXEL_PNG, "base64");
+      png.writeUInt32BE(3000, 16);
+      const metadata = Buffer.alloc(256 * 1024);
+      metadata.writeUInt32BE(metadata.length - 12);
+      metadata.write("tEXt", 4);
+      const bytes = Buffer.concat([png.subarray(0, 33), metadata, png.subarray(33)]);
+      native.size = { width: 3000, height: 1000 };
+      native.saved = { uri: "file:///cache/photo.webp", base64: "UklGRg==" };
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [{ ...photo, fileName: "large.png", mimeType: "image/png" }],
+      });
+      imageFiles.set(photo.uri, bytes.toString("base64"));
+      const still = await pickComposerImages({ existingCount: 0 });
+      expect(still.images[0]?.mimeType).toBe("image/webp");
+      expect(native.resizes).toEqual([{ width: 2000, height: 667 }]);
+      const control = Buffer.alloc(20);
+      control.writeUInt32BE(8);
+      control.write("acTL", 4);
+      control.writeUInt32BE(2, 8);
+      const apng = Buffer.concat([png.subarray(0, 33), metadata, control, png.subarray(33)]);
+      imageFiles.set(photo.uri, apng.toString("base64"));
+      const animated = await pickComposerImages({ existingCount: 0 });
+      expect(animated.images[0]?.mimeType).toBe("image/png");
+      expect(imageFiles.get(`${STORED}-large.png`)).toBe(apng.toString("base64"));
+    });
 
     it.each([{ extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG }])(
       "keeps original $extension bytes from the picker file",

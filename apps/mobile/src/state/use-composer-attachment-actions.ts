@@ -117,6 +117,7 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (operation) => {
       const result = await pickComposerMedia({
+        environmentId: props.serverConfig?.environment.environmentId,
         acceptSelection: importOnSelection(operation),
         existingCount: countAfterSelection(key, insertion),
         source,

@@ -60,7 +60,9 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "./config.ts";
+import type { ResolvedAsset } from "./assets/AssetAccess.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import { previewPng } from "./assets/previewPng.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -867,19 +869,22 @@ export const layerAssetRoute = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    const asset = yield* resolveAsset(
+    let asset: ResolvedAsset | null = yield* resolveAsset(
       suffix.slice(0, separatorIndex),
       suffix.slice(separatorIndex + 1),
     );
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    const mutable = asset.kind === "file" && asset.renderIntent === "file-preview";
+    if (url.value.searchParams.has("preview") && /\.png$/i.test(suffix))
+      asset = yield* previewPng(asset);
     if (asset.kind === "bytes") {
       const digest = yield* Digest.Digest;
       const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
       const etag = `W/"b-${hash.slice(0, 32)}"`;
       const headers = {
-        "cache-control": "private, max-age=3600",
+        "cache-control": mutable ? "private, no-cache" : "private, max-age=3600",
         "x-content-type-options": "nosniff",
         etag,
       };

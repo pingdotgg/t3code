@@ -1,4 +1,5 @@
 import * as NodeZlib from "node:zlib";
+import * as Clock from "@t3tools/client-runtime/clock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -217,6 +218,22 @@ describe("compressImageForStash", () => {
   });
 });
 
+it("compresses still WebP on a slow link without flattening animated WebP", async () => {
+  stubCanvasPipeline(() => 120_000);
+  const bytes = new Uint8Array(500_000);
+  bytes.set(new TextEncoder().encode("RIFF"));
+  bytes.set(new TextEncoder().encode("WEBPVP8X"), 8);
+  bytes[16] = 10;
+  const webp = () => new File([bytes], "photo.webp", { type: "image/webp" });
+  using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+  const still = await prepareImageForAttachment(webp(), 10_000_000);
+  expect(still.ok && still.file.size).toBe(120_000);
+  bytes[20] = 2;
+  const animated = webp();
+  const kept = await prepareImageForAttachment(animated, 10_000_000);
+  expect(kept.ok && kept.file).toBe(animated);
+});
+
 describe("HEIC attachment preparation", () => {
   it("converts a HEIC photo with a missing MIME type into a named JPEG", async () => {
     const original = makeHeicFile({
@@ -308,6 +325,26 @@ describe("attachment max edge", () => {
     );
     return { decode, canvases, encodes, fillRect };
   }
+
+  it("keeps animated PNGs and transparent PNGs without a WebP encoder on slow links", async () => {
+    using _slowLink = vi.spyOn(Clock, "linkLooksSlow").mockReturnValue(true);
+    const png = (chunk: string) =>
+      new File(
+        [new Uint8Array(pngHeader(256, 256)), new Uint8Array(8), chunk, new Uint8Array(300_000)],
+        "plot.png",
+        { type: "image/png" },
+      );
+    stubCanvasPipeline(() => 120_000);
+    const animated = png("acTL");
+    const kept = await prepareImageForAttachment(animated, 10_000_000);
+    expect(kept.ok && kept.file).toBe(animated);
+    const still = png("IDAT");
+    const small = await prepareImageForAttachment(still, 10_000_000);
+    expect(small.ok && small.file.type).toBe("image/webp");
+    stubCanvasPipeline(() => 120_000, { supportsWebp: false });
+    const fallback = await prepareImageForAttachment(still, 10_000_000);
+    expect(fallback.ok && fallback.file).toBe(still);
+  });
 
   it("scales a large PNG screenshot under the byte cap to 2000px and keeps it a PNG", async () => {
     const { decode, canvases, encodes, fillRect } = stubDecoder({ width: 3024, height: 1964 });

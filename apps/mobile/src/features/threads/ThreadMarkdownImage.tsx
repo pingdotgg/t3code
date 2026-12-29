@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import { assetImageCacheKey, pngQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -345,13 +345,15 @@ export function ThreadMarkdownImage(props: {
     assetUrl._tag === "Success" && assetUrl.fileRevision !== undefined
       ? `${resourceKey}@${assetUrl.fileRevision}`
       : resourceKey;
+  const { environmentId, resource } = props;
+  const query = assetUrl._tag === "Success" ? pngQuery(environmentId, assetUrl.url) : "";
 
   return (
     <ThreadMarkdownImageView
-      uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : null}
+      uri={assetUrl._tag === "Success" ? assetUrl.url + query + (props.srcFragment ?? "") : null}
       cacheKey={
         assetUrl._tag === "Success"
-          ? assetImageCacheKey(props.environmentId, props.resource, assetUrl.fileRevision)
+          ? assetImageCacheKey(environmentId, resource, assetUrl.fileRevision)?.concat(query)
           : undefined
       }
       sourceKey={sourceKey}

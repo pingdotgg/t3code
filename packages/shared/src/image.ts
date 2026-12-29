@@ -1,3 +1,5 @@
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   ["gif", "image/gif"],
@@ -62,6 +64,26 @@ export function imageMimeType(attachment: {
           .trim()
           .toLowerCase(),
       ) ?? null);
+}
+
+export async function canShrinkPhoto(type: string, get: (n: number) => Promise<Uint8Array | null>) {
+  if (type !== "image/webp" && type !== "image/png") return type !== "image/gif";
+  for (const limit of [256 * 1024, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES]) {
+    const bytes = await get(type === "image/webp" ? 21 : limit).catch(() => null);
+    if (!bytes || bytes.length < 21) return false;
+    if (type === "image/webp") {
+      const chunk = String.fromCharCode(...bytes.subarray(12, 16));
+      return chunk === "VP8 " || chunk === "VP8L" || (chunk === "VP8X" && !(bytes[20]! & 2));
+    }
+    // APNG declares acTL before IDAT. Only long metadata needs a second read.
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    for (let i = 8; i + 8 <= bytes.length; i += 12 + view.getUint32(i)) {
+      const chunk = String.fromCharCode(...bytes.subarray(i + 4, i + 8));
+      if (chunk === "acTL" || chunk === "IDAT") return chunk === "IDAT";
+    }
+    if (bytes.length < limit) break;
+  }
+  return false;
 }
 
 // Providers reject an image whose declared type disagrees with its bytes, and the image stays in thread history.

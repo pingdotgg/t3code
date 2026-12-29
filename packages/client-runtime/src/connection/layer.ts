@@ -129,6 +129,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+    const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
     let asked = false;
     const scope = yield* Effect.scope;
     yield* SubscriptionRef.changes(discovery.state).pipe(
@@ -158,6 +159,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             ) {
               continue;
             }
+            const warm = remote.warmHost(environment.endpoint.httpBaseUrl);
             yield* registry
               .register(
                 new RelayConnectionRegistration({
@@ -166,6 +168,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
                 { adopt: generation },
               )
               .pipe(
+                Effect.tap((added) => (added ? warm : Effect.void)),
                 Effect.catch((error) =>
                   Effect.logWarning("Could not save a discovered T3 Connect environment.", {
                     environmentId,
@@ -246,7 +249,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+        options.directWebSocketHeaders || options.warmWebSocketHost ? options : {},
       ),
     ),
   );

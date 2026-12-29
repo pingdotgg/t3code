@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { linkLooksSlow } from "@t3tools/client-runtime/clock";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
@@ -630,14 +631,15 @@ let picker: T3UIKit | undefined;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
 
-function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
+function pickerOptions(selectionLimit: number, id?: EnvironmentId, maxVideoBytes = 0) {
   const includeVideos = maxVideoBytes > 0;
+  const maxEdge = linkLooksSlow(id) ? 1_000 : IMAGE_ATTACHMENT_MAX_EDGE;
   return {
     selectionLimit,
     includeVideos,
     maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
     maxImageEdge: readPreferences().resizeImageAttachments
-      ? IMAGE_ATTACHMENT_MAX_EDGE
+      ? maxEdge
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
     maxVideoBytes,
@@ -808,7 +810,8 @@ async function importPastedImages(
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     picker ??= new T3UIKit();
-    result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
+    const options = pickerOptions(remaining, input.environmentId);
+    result = await picker.importAttachmentFiles(files, options);
   } catch {
     if (readTarget()) fail(mNow(msg("Try again.")));
     return;
@@ -1028,6 +1031,7 @@ async function importPickedAttachments(
   // an oversized file doesn't hide a later valid pick.
   const options = pickerOptions(
     source === "files" ? draftSlots : remaining,
+    environmentId,
     clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
   );
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
@@ -1122,7 +1126,7 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, fileLimit),
+      pickerOptions(remaining, input.environmentId, fileLimit),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };

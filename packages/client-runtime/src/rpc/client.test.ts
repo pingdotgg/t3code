@@ -418,7 +418,7 @@ describe("environment RPC", () => {
     }),
   );
 
-  it.effect("keeps handled domain failures dormant until a replacement session arrives", () =>
+  it.effect("reports errors only for the active route and waits for a replacement", () =>
     Effect.gen(function* () {
       const domainError = new Error("terminal subscription rejected");
       const subscriptions: string[] = [];
@@ -441,11 +441,18 @@ describe("environment RPC", () => {
       } as unknown as WsRpcProtocolClient;
       const { activeSession, retryCount, supervisor } = yield* makeHarness();
 
-      yield* SubscriptionRef.set(activeSession, Option.some(session(firstClient)));
+      const rejected = session({
+        [WS_METHODS.subscribeTerminalMetadata]: () => {
+          Queue.offerUnsafe(subscriptionChanges, undefined);
+          return Stream.fail(new Error("discarded route"));
+        },
+      } as unknown as WsRpcProtocolClient);
+      const openingSession = yield* SubscriptionRef.make(Option.some(rejected));
       const subscriptionFiber = yield* subscribe(
         WS_METHODS.subscribeTerminalMetadata,
         {},
         {
+          includeOpeningSession: true,
           onExpectedFailure: (cause) =>
             Effect.sync(() => {
               observedFailures.push(Cause.squash(cause) as Error);
@@ -454,9 +461,19 @@ describe("environment RPC", () => {
         },
       ).pipe(
         Stream.runDrain,
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+          ...supervisor,
+          openingSession,
+        }),
         Effect.forkChild,
       );
+      yield* Queue.take(subscriptionChanges);
+      const first = session(firstClient);
+      yield* SubscriptionRef.set(openingSession, Option.some(first));
+      yield* Queue.take(subscriptionChanges);
+      yield* TestClock.adjust(0);
+      expect(observedFailures).toEqual([]);
+      yield* SubscriptionRef.set(activeSession, Option.some(first));
       yield* Deferred.await(failureObserved);
 
       expect(subscriptions).toEqual(["first"]);

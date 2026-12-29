@@ -1,3 +1,4 @@
+import { linkLooksSlow } from "@t3tools/client-runtime/clock";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
@@ -24,10 +25,11 @@ import {
   resolveOwnedComposerAttachmentFileUri,
   isPickerCacheFile,
 } from "./composerAttachmentFiles";
-import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { canShrinkPhoto, imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
+  readLocalImageHeaderBytes,
   fitComposerImage,
   fitComposerImageFile,
   removePhotoRender,
@@ -499,6 +501,7 @@ export async function removeTemporaryCapture(uri: string) {
 }
 
 export async function pickComposerImages(input: {
+  readonly environmentId?: EnvironmentId;
   readonly existingCount: number;
   readonly source?: ComposerMediaSource;
   readonly resizeImages?: boolean;
@@ -514,6 +517,7 @@ export async function pickComposerImages(input: {
 }
 
 export async function pickComposerMedia(input: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
   readonly maxVideoBytes?: number;
@@ -573,6 +577,7 @@ export async function pickComposerMedia(input: {
       remainingSlots,
       input.maxVideoBytes,
       input.resizeImages,
+      input.environmentId,
     );
   } finally {
     if (source !== "library") {
@@ -588,10 +593,12 @@ async function prepareComposerMedia(
   remainingSlots: number,
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
+  environmentId?: EnvironmentId,
 ) {
   const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
+  const format = resizeImages !== false && linkLooksSlow(environmentId) ? "webp" : "jpeg";
 
   for (const asset of assets) {
     if (attachments.length >= remainingSlots) {
@@ -640,11 +647,13 @@ async function prepareComposerMedia(
       sourceBytes = null;
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
+    const read = (n: number) => readLocalImageHeaderBytes(asset.uri, Math.min(n, sourceBytes ?? 0));
     const originalMimeType =
       mimeType !== undefined &&
       isProviderSendTurnSupportedImageMimeType(mimeType) &&
       sourceBytes !== null &&
       sourceBytes > 0 &&
+      (format === "jpeg" || !(await canShrinkPhoto(mimeType, read))) &&
       sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
         ? mimeType
         : null;
@@ -655,7 +664,7 @@ async function prepareComposerMedia(
         const fitted = await fitComposerImageFile({
           uri: asset.uri,
           mimeType: originalMimeType,
-          resize: resizeImages,
+          resize: format === "webp" ? false : resizeImages,
         });
         image = {
           sizeBytes: fitted?.sizeBytes ?? sourceBytes!,
@@ -664,13 +673,15 @@ async function prepareComposerMedia(
           uri: fitted?.uri ?? asset.uri,
         };
       } else {
-        const rendered = await renderPhotoFile(asset.uri, "jpeg", {
+        const rendered = await renderPhotoFile(asset.uri, format, {
           resize: resizeImages,
         });
+        const extension = format === "webp" ? ".webp" : ".jpg";
+        const stem = name.replace(/\.[^.]+$/, "").slice(0, 255 - extension.length);
         image = {
           sizeBytes: rendered.sizeBytes,
-          mimeType: "image/jpeg",
-          name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
+          mimeType: `image/${format}`,
+          name: stem.replace(/\p{Surrogate}$/u, "") + extension,
           uri: rendered.uri,
         };
       }

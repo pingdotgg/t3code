@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   pickComposerFiles,
   pickComposerMedia,
@@ -114,6 +115,7 @@ export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
     readonly kind: ComposerMediaSource | "files";
+    readonly environmentId: EnvironmentId;
     readonly maxUploadBytes?: number | undefined;
     readonly resizeImages?: boolean;
   },
@@ -131,6 +133,7 @@ export async function pickQuestionAttachments(
             resizeImages: input.resizeImages,
           })
         : await pickComposerMedia({
+            environmentId: input.environmentId,
             existingCount,
             source: input.kind,
             maxVideoBytes: input.maxUploadBytes,

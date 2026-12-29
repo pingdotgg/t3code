@@ -284,6 +284,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
+import { deflateSocketFrames } from "./socketDeflate.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -372,6 +373,7 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketAckWindow,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_DEFLATE_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
@@ -5223,6 +5225,9 @@ export const makeWsRoute = <E, R>(
           failEnvironmentInternal("internal_error", error),
         ),
       );
+      const deflate =
+        url.value.searchParams.has(SOCKET_DEFLATE_QUERY_PARAM) &&
+        request.headers["sec-websocket-extensions"] === undefined;
       // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
       if (session.subject === "desktop-bootstrap") {
         delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
@@ -5274,6 +5279,7 @@ export const makeWsRoute = <E, R>(
         return httpEffect;
       }).pipe(Effect.provide(RpcSerialization.layerJson));
       const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
+      const upgrade = deflate ? Effect.map(request.upgrade, deflateSocketFrames) : request.upgrade;
       const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
@@ -5281,7 +5287,7 @@ export const makeWsRoute = <E, R>(
           // wrapped through the request it reads.
           Object.create(request, {
             upgrade: {
-              value: Effect.map(request.upgrade, (socket) =>
+              value: Effect.map(upgrade, (socket) =>
                 withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
               ),
             },

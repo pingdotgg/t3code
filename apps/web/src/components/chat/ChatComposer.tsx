@@ -1858,6 +1858,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const saveComposerImageEdit = async (imageId: string, file: File) => {
     if (questionAttachmentTarget && activePendingIsResponding) return null;
     const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+      environmentId,
       resize: readResizeImageAttachments(),
     }).catch(() => null);
     if (!prepared?.ok) return null;
@@ -3958,6 +3959,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
+      environmentId,
       activeThreadId,
       activePendingProgress,
       activePendingIsResponding,

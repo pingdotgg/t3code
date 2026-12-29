@@ -19,6 +19,7 @@ import {
   joinSocketFrameParts,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_BYTE_WINDOWED_STREAMS,
+  SOCKET_DEFLATE_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
 import * as Cause from "effect/Cause";
@@ -64,7 +65,7 @@ import {
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
-import { recordServerClock } from "../clock.ts";
+import { recordRoundTrip, recordServerClock } from "../clock.ts";
 import * as Persistence from "../platform/persistence.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
@@ -107,8 +108,11 @@ function withIdleOnlyClientPings(
   const minCoalescedIdleNanos = minBigInt(intervalNanos / 4n, MIN_COALESCED_PING_IDLE_NANOS);
   return Socket.make({
     reader: Effect.gen(function* () {
-      const reader = yield* socket.reader;
+      const [opening, reader] = yield* Effect.timed(socket.reader);
       const writer = yield* socket.writer;
+      // A pong can queue behind a download for 20 seconds on a link that is slow to open a socket.
+      const slowTimeout = Duration.min(Duration.times(opening, 20), Duration.seconds(30));
+      const establishedTimeout = Duration.max(options.pingTimeout, slowTimeout);
       type PullResult = Effect.Success<typeof reader.pull>;
       type PullError = Effect.Error<typeof reader.pull>;
       let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
@@ -198,7 +202,7 @@ function withIdleOnlyClientPings(
           }
           if (closed) return;
           lastInboundNanos = clock.monotonicTimeNanosUnsafe();
-          silenceLimit = options.pingTimeout;
+          silenceLimit = establishedTimeout;
           firstPingSentNanos = undefined;
           lastPingSentNanos = undefined;
           if (consumerWaiter !== undefined) {
@@ -565,8 +569,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
+    const started = yield* Clock.currentTimeMillis;
+    let opened = started;
+    let linkEnded: (() => void) | undefined;
     const hooks = RpcClient.ConnectionHooks.of({
-      onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
+      onConnect: Effect.gen(function* () {
+        opened = yield* Clock.currentTimeMillis;
+        yield* Deferred.succeed(connected, undefined);
+      }),
       onDisconnect: Effect.suspend(() => {
         byteWindowedRequests.clear();
         ackedChunksByRequest.clear();
@@ -587,12 +597,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    socketUrl.searchParams.set(SOCKET_DEFLATE_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
         const clock = yield* Clock.Clock;
-        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
+        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket), "deflate");
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout,
@@ -944,13 +955,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           if (event.type === "snapshot") {
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
-            if (isInitialConfig) {
+            const host = event.config.environment;
+            if (isInitialConfig && host.environmentId === connection.environmentId) {
               const { serverTime } = event.config;
+              const receivedAtMs = yield* Clock.currentTimeMillis;
+              configRequestedAtMs = Math.max(configRequestedAtMs, opened);
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),
                 requestedAtMs: configRequestedAtMs,
-                receivedAtMs: yield* Clock.currentTimeMillis,
+                receivedAtMs,
               });
+              // A busy host may delay one response. A slow link delays both.
+              const roundTrip = Math.min(opened - started, receivedAtMs - configRequestedAtMs);
+              linkEnded = recordRoundTrip(connection.environmentId, roundTrip);
             }
             yield* Deferred.succeed(initialConfigDeferred, event.config);
           }
@@ -990,6 +1007,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           : Effect.die(defect),
       ),
       Effect.onExit((exit) => {
+        linkEnded?.();
         if (Exit.isSuccess(exit) || (Cause.hasInterruptsOnly(exit.cause) && !closingSession)) {
           return Effect.all([
             Deferred.succeed(serverConfigExit, undefined),

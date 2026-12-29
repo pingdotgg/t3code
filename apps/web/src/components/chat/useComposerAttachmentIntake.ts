@@ -85,6 +85,7 @@ export interface LocalFilePathFallbackEntry {
  * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
  */
 export function useComposerAttachmentIntake(input: {
+  readonly environmentId?: ChatComposerProps["environmentId"];
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly activePendingIsResponding: boolean;
@@ -583,6 +584,8 @@ export function useComposerAttachmentIntake(input: {
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
       const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+        environmentId:
+          typeof movedThread === "object" ? movedThread.environmentId : input.environmentId,
         resize: readResizeImageAttachments(),
       }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
       if (!result.ok) {

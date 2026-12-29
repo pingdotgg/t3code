@@ -1,9 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { linkLooksSlow } from "@t3tools/client-runtime/clock";
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
-import { isHeicImage } from "@t3tools/shared/image";
+import { canShrinkPhoto, imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
@@ -31,6 +33,7 @@ const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
 /** Attachment contracts cap names at 255 characters. */
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
 export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
+const SLOW_LINK_IMAGE_BYTES = 250_000; // 20 s at 100 kbit/s
 /** Bound source decoding: enormous ImageBitmaps can OOM the tab before resizing. */
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
@@ -676,9 +679,19 @@ async function convertHeicImage(
 export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
-  options?: { resize?: boolean },
+  options?: { resize?: boolean; environmentId?: EnvironmentId | undefined },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
+  if (resize && maxBytes > SLOW_LINK_IMAGE_BYTES && linkLooksSlow(options?.environmentId)) {
+    const type = imageMimeType({ name: file.name, mimeType: file.type });
+    const header = async (n: number) => new Uint8Array(await file.slice(0, n).arrayBuffer());
+    if (!(await canShrinkPhoto(type ?? file.type, header))) {
+      return compressImageToByteLimit(file, maxBytes, { resize: false });
+    }
+    const small = await prepareImageForAttachment(file, SLOW_LINK_IMAGE_BYTES, options);
+    const keepAlpha = type === "image/png" || type === "image/webp";
+    if (small.ok && (!keepAlpha || small.file.type !== "image/jpeg")) return small;
+  }
   if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;

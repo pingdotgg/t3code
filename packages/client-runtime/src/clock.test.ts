@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   deadlineStore,
   durationClock,
+  linkLooksSlow,
+  recordRoundTrip,
   recordServerClock,
   secondTick,
   toServerClock,
@@ -111,5 +113,21 @@ describe("server clock", () => {
       receivedAtMs: HOUR + 1_050,
     });
     expect(toServerClock(environmentId, HOUR + 1_900)).toBe(2_000);
+  });
+});
+
+describe("link speed", () => {
+  it("follows the connection that stays when two were open", () => {
+    const environmentId = EnvironmentId.make("replaced");
+    const original = recordRoundTrip(environmentId, 10);
+    const discarded = recordRoundTrip(environmentId, 700);
+    discarded();
+    expect(linkLooksSlow(environmentId)).toBe(false);
+
+    const adopted = recordRoundTrip(environmentId, 700);
+    original();
+    expect(linkLooksSlow(environmentId)).toBe(true);
+    adopted();
+    expect(linkLooksSlow(environmentId)).toBe(true);
   });
 });

@@ -26,13 +26,13 @@ function decodeBase64HeaderBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+export async function readLocalImageHeaderBytes(uri: string, limit?: number) {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
     const reader = new File(uri).open(FileMode.ReadOnly);
     try {
-      const bytes = new Uint8Array(IMAGE_DIMENSIONS_HEADER_READ_BYTES);
+      const bytes = new Uint8Array(limit ?? IMAGE_DIMENSIONS_HEADER_READ_BYTES);
       let total = 0;
       while (total < bytes.byteLength) {
         const chunk = await reader.readBytes(bytes.byteLength - total);
@@ -85,7 +85,7 @@ export async function removePhotoRender(uri: string): Promise<void> {
 
 async function renderPhotoLoop(
   uri: string,
-  format: "jpeg" | "png",
+  format: "jpeg" | "png" | "webp",
   includeBase64: boolean,
   options?: { readonly resize?: boolean },
 ): Promise<{ base64: string | undefined; sizeBytes: number; uri: string }> {
@@ -102,8 +102,8 @@ async function renderPhotoLoop(
         image = resized;
       }
       const saved = await image.saveAsync({
-        format: format === "png" ? SaveFormat.PNG : SaveFormat.JPEG,
-        compress: PHOTO_JPEG_QUALITY,
+        format: { jpeg: SaveFormat.JPEG, png: SaveFormat.PNG, webp: SaveFormat.WEBP }[format],
+        compress: format === "webp" ? 0.5 : PHOTO_JPEG_QUALITY,
         base64: includeBase64,
       });
       let returned = false;
@@ -142,7 +142,7 @@ export async function renderPhoto(
 
 export async function renderPhotoFile(
   uri: string,
-  format: "jpeg" | "png" = "jpeg",
+  format: "jpeg" | "png" | "webp" = "jpeg",
   options?: { readonly resize?: boolean },
 ): Promise<{ sizeBytes: number; uri: string }> {
   const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, false, options));

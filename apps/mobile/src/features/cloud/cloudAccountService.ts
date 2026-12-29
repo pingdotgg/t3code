@@ -8,6 +8,7 @@ import {
   reportAtomCommandResult,
   runAtomCommand,
   settleAsyncResult,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
@@ -106,3 +107,26 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
 });
+
+/** Use Clerk's offline startup only while a saved session can cover the first requests. */
+export function attachCloudAccount(clerk: ClerkInstance): void {
+  const resources = clerk as ClerkInstance & {
+    __internal_onBeforeRequest?(hook: (request: RequestInit & { path?: string }) => unknown): void;
+  };
+  const saved = getComposerCloudAccountId()
+    .then(async (id) => {
+      const reload = resources.__internal_reloadInitialResources?.bind(resources);
+      if (id === null || !reload || !resources.__internal_onBeforeRequest) return false;
+      const cached = await clerk.__internal_getCachedResources?.();
+      // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's cached client is not an RPC client.
+      if (!cached?.client?.last_active_session_id) return false;
+      setTimeout(() => void settlePromise(reload), 30_000);
+      return true;
+    })
+    .catch(() => false);
+  const launch = new Set(["/environment", "/client"]);
+  resources.__internal_onBeforeRequest?.(async ({ method, path = "" }) => {
+    if (method === "GET" && launch.delete(path) && (await saved)) throw new Error("Offline launch");
+  });
+  cloudAccountService.attach(clerk);
+}

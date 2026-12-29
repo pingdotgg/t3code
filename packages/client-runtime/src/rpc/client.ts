@@ -380,6 +380,10 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 EnvironmentRpcStreamValue<TTag>,
                 EnvironmentRpcStreamFailure<TTag>
               >;
+              // Hold replies and errors until this socket wins. switchMap cancels a rejected route.
+              const live = SubscriptionRef.changes(supervisor.session);
+              const adopted = Stream.takeUntil(live, (s) => Option.getOrNull(s) === session);
+              const awaitActive = openingSession ? Stream.runDrain(adopted) : Effect.void;
               let expectedFailureRetries = 0;
               // Not reset by a first value: a stream can emit before every chunk failure.
               let streamFailureRetries = 0;
@@ -399,7 +403,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         Stream.suspend(() => method(input)),
                       ).pipe(
                         Stream.onFirst(() =>
-                          Effect.sync(() => {
+                          Effect.map(awaitActive, () => {
                             expectedFailureRetries = 0;
                           }),
                         ),
@@ -414,6 +418,9 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       return completedStream.pipe(Stream.ensuring(completeObservation));
                     }),
                   ).pipe(
+                    Stream.tapCause((cause) =>
+                      Cause.hasInterruptsOnly(cause) ? Effect.void : awaitActive,
+                    ),
                     Stream.tapCause((cause) =>
                       options?.onDefect !== undefined &&
                       cause.reasons.some(

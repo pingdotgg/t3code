@@ -254,7 +254,7 @@ private enum AttachmentPicker {
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes
     let downscalable = mimeType == "image/png" || mimeType == "image/jpeg"
-    if fitsBytes && (!downscalable || longest <= maxEdge) {
+    if fitsBytes && (!downscalable || longest <= maxEdge || CGImageSourceGetCount(source) > 1) {
       return FittedImage(
         url: file, name: name, mimeType: mimeType, width: size.width, height: size.height)
     }

@@ -44,6 +44,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import okio.buffer
+import okio.source
 
 internal object AttachmentImporter {
   private const val ATTACHMENTS_REL_DIR = "composer-attachments"
@@ -214,8 +216,7 @@ internal object AttachmentImporter {
 
     val sourceBytes = source.length()
     val longest = max(bounds.outWidth, bounds.outHeight)
-    val canKeepOriginal = !needsRotation &&
-      longest <= maxEdge &&
+    val canKeepOriginal = ((!needsRotation && longest <= maxEdge) || isAnimated(source, bounds.outMimeType)) &&
       sourceBytes <= maxBytes &&
       (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes)
 
@@ -261,7 +262,14 @@ internal object AttachmentImporter {
     }
 
     val outStream = ByteArrayOutputStream()
-    var encoded = encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+    val png = bitmap.hasAlpha() && (allowedImageMimes.isEmpty() || "image/png" in allowedImageMimes)
+    fun encode(): ByteArray {
+      if (!png) return encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+      outStream.reset()
+      check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, outStream))
+      return outStream.toByteArray()
+    }
+    var encoded = encode()
     var shrinks = 0
     while (encoded.size > maxBytes && shrinks < 3) {
       val scale = sqrt(maxBytes.toDouble() / encoded.size.toDouble()) * 0.9
@@ -271,7 +279,7 @@ internal object AttachmentImporter {
       val scaled = Bitmap.createScaledBitmap(bitmap, nextW, nextH, true)
       if (scaled !== bitmap) bitmap.recycle()
       bitmap = scaled
-      encoded = encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+      encoded = encode()
       shrinks += 1
     }
     if (encoded.size > maxBytes) {
@@ -279,7 +287,7 @@ internal object AttachmentImporter {
       return null
     }
 
-    val fileName = "${UUID.randomUUID()}.jpg"
+    val fileName = "${UUID.randomUUID()}.${if (png) "png" else "jpg"}"
     val dest = File(outDir, fileName)
     dest.writeBytes(encoded)
     val thumbRel = writeThumbnail(bitmap, outDir)
@@ -287,6 +295,7 @@ internal object AttachmentImporter {
     val finalH = bitmap.height
     bitmap.recycle()
 
+    val stem = displayName.substringBeforeLast('.').take(251).trimEnd(Char::isHighSurrogate)
     val jpegName = if (displayName.endsWith(".jpg", true) || displayName.endsWith(".jpeg", true)) {
       displayName
     } else {
@@ -294,14 +303,34 @@ internal object AttachmentImporter {
     }
     return PickedAttachment(
       path = "$ATTACHMENTS_REL_DIR/$fileName",
-      name = jpegName,
-      mimeType = "image/jpeg",
+      name = if (png) "$stem.png" else jpegName,
+      mimeType = if (png) "image/png" else "image/jpeg",
       sizeBytes = encoded.size.toDouble(),
       kind = "image",
       width = finalW.toDouble(),
       height = finalH.toDouble(),
       thumbnailPath = thumbRel,
     )
+  }
+
+  private fun isAnimated(file: File, mime: String?): Boolean {
+    if (mime != "image/png" && mime != "image/webp") return mime == "image/gif"
+    file.source().buffer().use { input ->
+      if (mime == "image/webp") {
+        input.skip(12)
+        return input.readUtf8(4) == "VP8X" && input.readIntLe() == 10 && input.readByte().toInt() and 2 != 0
+      }
+      input.skip(8)
+      while (input.request(8)) {
+        val size = input.readInt()
+        when (input.readUtf8(4)) {
+          "acTL" -> return true
+          "IDAT" -> return false
+        }
+        input.skip(size + 4L)
+      }
+      return true
+    }
   }
 
   private fun encodeJpegWithinBytes(

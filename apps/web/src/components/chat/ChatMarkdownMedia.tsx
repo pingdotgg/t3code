@@ -1,4 +1,6 @@
+import { subscribeLinks } from "@t3tools/client-runtime/clock";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { pngQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type {
   AssetImageDimensions,
@@ -19,6 +21,7 @@ import {
   memo,
   use,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -257,15 +260,19 @@ export function ChatMarkdownImage(props: {
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src = props.src ?? loadedSrc;
+  const url = props.src ?? loadedSrc;
+  const id = props.actionsSource.asset?.environmentId;
+  const src = useSyncExternalStore(subscribeLinks, () =>
+    id && url ? url.replace(/^[^#]+/, (base) => base + pngQuery(id, base)) : url,
+  );
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
-    if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
+    if (image.complete && image.naturalWidth > 0) setLoadedSrc(url);
     markdownImageItems.set(image, {
-      src,
+      src: url,
       name: props.alt.trim() || "image",
       actionsSource: props.actionsSource,
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
@@ -274,7 +281,7 @@ export function ChatMarkdownImage(props: {
   };
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
-      setLoadedSrc(loadingSrc);
+      setLoadedSrc(url);
       setFailedSrc(null);
     },
     onError: () => {

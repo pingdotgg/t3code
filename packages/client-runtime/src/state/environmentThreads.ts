@@ -1833,7 +1833,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
+        const resumeDuringOpen =
+          Option.isSome(current.data) &&
+          Option.isNone(yield* SubscriptionRef.get(supervisor.session));
+        // A rejected opening session must not fall through to an HTTP snapshot.
+        const config = resumeDuringOpen
+          ? undefined
+          : yield* session.initialConfig.pipe(Effect.catch(() => Effect.never));
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing(session);
         yield* Ref.set(resumingLive, false);
@@ -1844,7 +1850,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           !recheckDeletion &&
           Option.isNone(current.data) &&
           canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
+          config?.threadSnapshotPagination === true &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
@@ -1974,6 +1980,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
+        includeOpeningSession: true,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
       },
     ).pipe(
