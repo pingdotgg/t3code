@@ -53,6 +53,7 @@ export {
 } from "@t3tools/contracts/editor";
 export type { LaunchEditorInput };
 interface EditorLaunch {
+  readonly env?: NodeJS.ProcessEnv;
   readonly editor: EditorId;
   readonly target: string;
   readonly command: string;
@@ -415,6 +416,23 @@ function wslUncFallbackPath(target: string, distroName: string): string {
   return `\\\\wsl.localhost\\${distroName}${relativePath.length > 0 ? `\\${relativePath}` : ""}`;
 }
 
+const readWslOutput = Effect.fn("externalLauncher.readWslOutput")(
+  function* (command: string, args: string[], encoding = "utf-8") {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore" }),
+    );
+    const [output, code] = yield* Effect.all(
+      [handle.stdout.pipe(Stream.decodeText({ encoding }), Stream.mkString), handle.exitCode],
+      { concurrency: "unbounded" },
+    );
+    return code === 0 ? output.trim() : "";
+  },
+  Effect.scoped,
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => ""),
+);
+
 // wslpath -w is mount-aware, so a drive remapped in /etc/wsl.conf resolves to the
 // real letter and a Linux path resolves to the \\wsl.localhost UNC path. Fall back
 // to the UNC form by hand when wslpath is missing or fails.
@@ -423,25 +441,9 @@ export const resolveWslFileManagerPath = Effect.fn("externalLauncher.resolveWslF
     target: string,
     distroName: string,
   ): Effect.fn.Return<string, never, ChildProcessSpawner.ChildProcessSpawner> {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    return yield* spawner
-      .spawn(ChildProcess.make("wslpath", ["-w", target], { stdin: "ignore", stderr: "ignore" }))
-      .pipe(
-        Effect.flatMap((handle) =>
-          Effect.all([handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode], {
-            concurrency: "unbounded",
-          }),
-        ),
-        Effect.map(([stdout, exitCode]) => {
-          const translated = stdout.trim();
-          return exitCode === 0 && translated.length > 0
-            ? translated
-            : wslUncFallbackPath(target, distroName);
-        }),
-        Effect.scoped,
-        Effect.timeout("2 seconds"),
-        Effect.orElseSucceed(() => wslUncFallbackPath(target, distroName)),
-      );
+    return (
+      (yield* readWslOutput("wslpath", ["-w", target])) || wslUncFallbackPath(target, distroName)
+    );
   },
 );
 
@@ -477,6 +479,53 @@ function buildBrowserLaunch(
   };
 }
 
+// systemd can drop both the Windows PATH and WSL_DISTRO_NAME. Only the Windows
+// bin/code script needs the distro restored, and only after normal lookup fails.
+const resolveServerEditor = Effect.fn("externalLauncher.resolveServerEditor")(function* (
+  editor: (typeof EDITORS)[number],
+  env: NodeJS.ProcessEnv,
+) {
+  const resolved = yield* resolveEditorCommand(editor, env);
+  if (Option.isSome(resolved)) return { ...resolved.value, env: {} };
+  if (
+    editor.id !== "vscode" ||
+    (yield* HostProcess.Platform) !== "linux" ||
+    !(yield* HostProcess.Environment)[SERVICE_UNIT_ENV]?.trim() ||
+    !/microsoft/i.test(yield* HostProcess.KernelRelease)
+  )
+    return undefined;
+
+  const wslpath = "/usr/bin/wslpath";
+  const distro =
+    env.WSL_DISTRO_NAME?.trim() ||
+    /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\?$/i.exec(
+      yield* readWslOutput(wslpath, ["-w", "/"]),
+    )?.[1];
+  if (!distro) return undefined;
+
+  const drive = yield* readWslOutput(wslpath, ["-u", "C:\\"]);
+  if (!drive.startsWith("/")) return undefined;
+  const path = yield* Path.Path;
+  const local = yield* readWslOutput(
+    path.join(drive, "Windows/System32/cmd.exe"),
+    ["/d", "/u", "/c", "set", "LOCALAPPDATA"],
+    "utf-16le",
+  );
+  const profile = /^LOCALAPPDATA=([a-z]:\\[^\r\n]+)$/im.exec(local)?.[1];
+  const roots = [path.join(drive, "Program Files")];
+  if (profile) {
+    const appData = yield* readWslOutput(wslpath, ["-u", profile]);
+    if (appData.startsWith("/")) roots.unshift(path.join(appData, "Programs"));
+  }
+  for (const root of roots) {
+    const command = path.join(root, "Microsoft VS Code/bin/code");
+    if (yield* isCommandAvailable(command, { env })) {
+      return { command, baseArgs: [], env: { WSL_DISTRO_NAME: distro } };
+    }
+  }
+  return undefined;
+});
+
 const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors")(function* (
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
@@ -495,8 +544,7 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
       continue;
     }
 
-    const command = yield* resolveEditorCommand(editor, env);
-    if (Option.isSome(command)) {
+    if (yield* resolveServerEditor(editor, env)) {
       available.push(editor.id);
     }
   }
@@ -583,14 +631,14 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   }
 
   if (editorDef.commands) {
-    const resolved = yield* resolveEditorCommand(editorDef, env);
-    if (Option.isNone(resolved)) {
+    const resolved = yield* resolveServerEditor(editorDef, env);
+    if (!resolved) {
       return yield* new ExternalLauncherCommandNotFoundError({
         editor: editorDef.id,
         command: editorDef.commands[0],
       });
     }
-    const { command, baseArgs } = resolved.value;
+    const { command, baseArgs } = resolved;
     const isDirectory =
       editorDef.launchStyle === "goto" &&
       (yield* (yield* FileSystem.FileSystem).stat(target).pipe(
@@ -601,6 +649,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
       editor: editorDef.id,
       target: input.cwd,
       command,
+      env: resolved.env,
       args: [
         ...baseArgs,
         ...resolveCommandEditorArgs(editorDef, target, isDirectory, input.projectRoot, position),
@@ -1364,7 +1413,7 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
       options: {
         detached: launch.detached ?? true,
         shell: spawnCommand.shell,
-        env: yield* readGraphicalSessionEnv(),
+        env: { ...(yield* readGraphicalSessionEnv()), ...launch.env },
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
