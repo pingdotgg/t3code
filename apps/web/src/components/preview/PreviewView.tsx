@@ -1203,7 +1203,7 @@ export function PreviewView({
               className="absolute inset-0 h-full w-full"
             >
               {pageOverlays}
-              {desktopOverlay?.dialog ? (
+              {visible && !isUnreachable && desktopOverlay?.dialog ? (
                 <DesktopPageDialog
                   key={desktopOverlay.dialog.id}
                   tabId={runtimeTabId}

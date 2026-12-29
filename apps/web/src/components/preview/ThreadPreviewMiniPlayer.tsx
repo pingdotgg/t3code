@@ -263,11 +263,12 @@ function BrowserMiniPlayer({
               layoutVersion={`${frame.x}:${frame.y}`}
               className="absolute inset-0"
             >
-              {desktopOverlay?.dialog ? (
+              {!loadFailed && desktopOverlay?.hasWebContents && desktopOverlay.dialog ? (
                 <DesktopPageDialog
                   key={desktopOverlay.dialog.id}
                   tabId={runtimeTabId}
                   dialog={desktopOverlay.dialog}
+                  floating
                 />
               ) : null}
             </BrowserSurfaceSlot>
