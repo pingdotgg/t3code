@@ -57,8 +57,7 @@ const noteInteraction = () => {
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
-function watchInteraction(doc: Document, resume: () => void): () => void {
-  if (interactionWatchers.size === 0) lastInteractedAt = Date.now();
+function listenForInteraction(doc: Document): () => void {
   const count = interactionDocumentRefs.get(doc) ?? 0;
   if (count === 0) {
     for (const event of INTERACTION_EVENTS) {
@@ -66,9 +65,7 @@ function watchInteraction(doc: Document, resume: () => void): () => void {
     }
   }
   interactionDocumentRefs.set(doc, count + 1);
-  interactionWatchers.add(resume);
   return () => {
-    if (!interactionWatchers.delete(resume)) return;
     const remaining = (interactionDocumentRefs.get(doc) ?? 0) - 1;
     if (remaining > 0) {
       interactionDocumentRefs.set(doc, remaining);
@@ -78,6 +75,17 @@ function watchInteraction(doc: Document, resume: () => void): () => void {
     for (const event of INTERACTION_EVENTS) {
       doc.removeEventListener(event, noteInteraction);
     }
+  };
+}
+
+function watchInteraction(doc: Document, resume: () => void): () => void {
+  if (interactionWatchers.size === 0) lastInteractedAt = Date.now();
+  // A pop-out stays in view beside the main window, so work in either one counts.
+  const stopListening = [...new Set([document, doc])].map(listenForInteraction);
+  interactionWatchers.add(resume);
+  return () => {
+    interactionWatchers.delete(resume);
+    for (const stop of stopListening) stop();
   };
 }
 

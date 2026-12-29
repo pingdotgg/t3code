@@ -88,6 +88,11 @@ describe("useLiveRefresh", () => {
       await act(() => void popout.document.dispatchEvent(new Event("pointermove")));
       await act(() => vi.advanceTimersByTime(5 * 60_000));
       expect(refresh).toHaveBeenCalledTimes(3);
+
+      // Work in the main window keeps the pop-out beside it refreshing.
+      await act(() => void document.dispatchEvent(new Event("pointermove")));
+      await act(() => vi.advanceTimersByTime(5 * 60_000));
+      expect(refresh).toHaveBeenCalledTimes(4);
     } finally {
       popout.close();
     }
