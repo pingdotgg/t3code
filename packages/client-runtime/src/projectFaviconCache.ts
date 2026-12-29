@@ -136,13 +136,10 @@ export function createProjectFaviconCache(input: {
 }) {
   const entries = new Map<string, ProjectFaviconEntry>();
   const environmentRevisions = new Map<EnvironmentId, number>();
-  const localEnvironmentRevisions = new Map<EnvironmentId, number>();
-  const pendingClearEnvironments = new Map<EnvironmentId, number>();
+  const pendingClears: Array<EnvironmentId | undefined> = [];
   const keyRevisions = new Map<string, number>();
   const writes = new Map<string, Promise<void>>();
   let generation = 0;
-  let localGeneration = 0;
-  let pendingClearAll = 0;
   let hydration: Promise<void> | undefined;
   let clearing: Promise<void> | undefined;
 
@@ -151,25 +148,17 @@ export function createProjectFaviconCache(input: {
     entries.set(key, entry);
   };
 
-  const bumpRevisions = (environmentId?: EnvironmentId, local = false) => {
+  const bumpRevisions = (environmentId?: EnvironmentId) => {
     if (environmentId === undefined) {
       generation += 1;
-      if (local) localGeneration += 1;
       keyRevisions.clear();
     } else {
       environmentRevisions.set(environmentId, (environmentRevisions.get(environmentId) ?? 0) + 1);
-      if (local) {
-        localEnvironmentRevisions.set(
-          environmentId,
-          (localEnvironmentRevisions.get(environmentId) ?? 0) + 1,
-        );
-      }
     }
   };
 
   const persist = (key: string, operation: () => Promise<void>) => {
-    const previous = writes.get(key) ?? Promise.resolve();
-    const task: Promise<void> = previous
+    const task: Promise<void> = (writes.get(key) ?? Promise.resolve())
       .then(operation)
       .catch(() => {})
       .finally(() => {
@@ -211,7 +200,7 @@ export function createProjectFaviconCache(input: {
   };
 
   input.storage.subscribeClears?.((environmentId) => {
-    bumpRevisions(environmentId, false);
+    bumpRevisions(environmentId);
     takeEntries(environmentId);
   });
 
@@ -219,8 +208,6 @@ export function createProjectFaviconCache(input: {
     (hydration ??= (async () => {
       const startGeneration = generation;
       const startRevisions = new Map(environmentRevisions);
-      const startLocalGeneration = localGeneration;
-      const startLocalRevisions = new Map(localEnvironmentRevisions);
       const records = await input.storage.list();
       const loaded = [...entries];
       for (const record of records) {
@@ -229,20 +216,14 @@ export function createProjectFaviconCache(input: {
         const { environmentId } = entry.value;
         const key = keyFor(entry.value);
         const pendingClear =
-          pendingClearAll > 0 || (pendingClearEnvironments.get(environmentId) ?? 0) > 0;
-        const invalidated =
+          pendingClears.includes(undefined) || pendingClears.includes(environmentId);
+        if (
           pendingClear ||
           generation !== startGeneration ||
           (environmentRevisions.get(environmentId) ?? 0) !==
-            (startRevisions.get(environmentId) ?? 0);
-        if (invalidated) {
-          if (
-            !input.storage.clear &&
-            (pendingClear ||
-              localGeneration !== startLocalGeneration ||
-              (localEnvironmentRevisions.get(environmentId) ?? 0) !==
-                (startLocalRevisions.get(environmentId) ?? 0))
-          ) {
+            (startRevisions.get(environmentId) ?? 0)
+        ) {
+          if (!input.storage.clear && pendingClear) {
             persist(key, () => input.storage.remove(key, entry.value));
           }
           continue;
@@ -262,24 +243,24 @@ export function createProjectFaviconCache(input: {
     signal: AbortSignal,
   ): Promise<string | null> => {
     while (clearing) {
-      await clearing;
       if (signal.aborted) return peek(target);
+      await clearing;
     }
+    if (signal.aborted) return peek(target);
     const startGeneration = generation;
     const startRevision = environmentRevisions.get(target.environmentId) ?? 0;
     const isCleared = () =>
       startGeneration !== generation ||
       startRevision !== (environmentRevisions.get(target.environmentId) ?? 0);
-    if (signal.aborted) return peek(target);
+    const staleResult = () => (isCleared() ? null : peek(target));
     if (url === null) {
       await hydrate();
-      return isCleared() ? null : peek(target);
+      return staleResult();
     }
     const key = keyFor(target);
     const startVersion = (keyRevisions.get(key) ?? 0) + 1;
     keyRevisions.set(key, startVersion);
     const isStale = () => signal.aborted || isCleared() || keyRevisions.get(key) !== startVersion;
-    const staleResult = () => (isCleared() ? null : peek(target));
     await hydrate();
     if (isStale()) return staleResult();
     if (isProjectFaviconFallbackUrl(url)) {
@@ -293,13 +274,10 @@ export function createProjectFaviconCache(input: {
       if (cached.revision === revision) return cached.dataUrl;
     }
     let clearToken: ProjectFaviconClearToken | undefined;
-    let canPersist = true;
     if (input.storage.readClearToken) {
       try {
         clearToken = await input.storage.readClearToken(target.environmentId);
-      } catch {
-        canPersist = false;
-      }
+      } catch {}
       if (isStale()) return staleResult();
     }
     try {
@@ -314,10 +292,14 @@ export function createProjectFaviconCache(input: {
           dataUrl,
         };
         setEntry(key, entry);
-        if (canPersist) {
+        if (!input.storage.readClearToken || clearToken) {
           persist(key, async () => {
-            const written = await input.storage.put(key, entry, clearToken);
-            if (written === false && entries.get(key) === entry) entries.delete(key);
+            if (
+              (await input.storage.put(key, entry, clearToken)) === false &&
+              entries.get(key) === entry
+            ) {
+              entries.delete(key);
+            }
           });
         }
         trim();
@@ -337,13 +319,8 @@ export function createProjectFaviconCache(input: {
   // A download that started before the clear sees the revision change and is discarded;
   // one that starts during the clear waits for it, so it cannot repopulate storage.
   const clear = async (environmentId?: EnvironmentId) => {
-    bumpRevisions(environmentId, true);
-    if (environmentId === undefined) pendingClearAll += 1;
-    else
-      pendingClearEnvironments.set(
-        environmentId,
-        (pendingClearEnvironments.get(environmentId) ?? 0) + 1,
-      );
+    bumpRevisions(environmentId);
+    pendingClears.push(environmentId);
     const evicted = takeEntries(environmentId);
     const previous = clearing;
     const task = (async () => {
@@ -352,24 +329,13 @@ export function createProjectFaviconCache(input: {
         await flush();
         await input.storage.clear(environmentId).catch(() => {});
         await hydration;
-        takeEntries(environmentId);
       } else {
-        for (const [key, entry] of evicted) {
-          persist(key, () => input.storage.remove(key, entry));
-        }
+        for (const [key, entry] of evicted) persist(key, () => input.storage.remove(key, entry));
         await hydrate();
-        for (const [key, entry] of takeEntries(environmentId)) {
-          persist(key, () => input.storage.remove(key, entry));
-        }
         await flush();
       }
     })().finally(() => {
-      if (environmentId === undefined) pendingClearAll -= 1;
-      else {
-        const remaining = (pendingClearEnvironments.get(environmentId) ?? 1) - 1;
-        if (remaining <= 0) pendingClearEnvironments.delete(environmentId);
-        else pendingClearEnvironments.set(environmentId, remaining);
-      }
+      pendingClears.splice(pendingClears.indexOf(environmentId), 1);
       if (clearing === task) clearing = undefined;
     });
     clearing = task;

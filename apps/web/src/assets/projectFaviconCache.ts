@@ -11,37 +11,54 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 const DATABASE_NAME = "t3code:project-favicons";
 const DATABASE_VERSION = 2;
 const STORE_NAME = "images";
-const CLEAR_STATE_KEY = "meta:clear-state";
+const CLEAR_GEN_KEY = "meta:clear-generation";
+const CLEAR_ENV_PREFIX = "meta:clear-env:";
 
-interface ClearState {
-  readonly generation: number;
-  readonly environments: Readonly<Record<string, number>>;
+interface DbState {
+  database?: Promise<IDBDatabase> | undefined;
+  connection?: IDBDatabase | undefined;
 }
 
-function decodeClearState(value: unknown): ClearState {
-  if (typeof value !== "object" || value === null) {
-    return { generation: 0, environments: {} };
-  }
-  const record = value as { readonly generation?: unknown; readonly environments?: unknown };
-  const generation =
-    typeof record.generation === "number" &&
-    Number.isSafeInteger(record.generation) &&
-    record.generation >= 0
-      ? record.generation
-      : 0;
-  const environments: Record<string, number> = {};
-  if (
-    typeof record.environments === "object" &&
-    record.environments !== null &&
-    !Array.isArray(record.environments)
-  ) {
-    for (const [key, revision] of Object.entries(record.environments)) {
-      if (typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0) {
-        environments[key] = revision;
+const asCount = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
+function forget(state: DbState, db: IDBDatabase) {
+  if (state.connection !== db) return;
+  state.connection = undefined;
+  state.database = undefined;
+}
+
+function openDatabase(state: DbState) {
+  return (state.database ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    request.addEventListener("upgradeneeded", () => {
+      for (const name of request.result.objectStoreNames) {
+        if (name !== STORE_NAME) request.result.deleteObjectStore(name);
       }
-    }
-  }
-  return { generation, environments };
+      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+        request.result.createObjectStore(STORE_NAME);
+      }
+    });
+    request.addEventListener("success", () => {
+      const db = request.result;
+      db.addEventListener("close", () => forget(state, db));
+      // Another tab upgrading or deleting the cache waits on this connection.
+      db.addEventListener("versionchange", () => {
+        forget(state, db);
+        db.close();
+      });
+      state.connection = db;
+      state.database = Promise.resolve(db);
+      resolve(db);
+    });
+    request.addEventListener("error", () => {
+      state.database = undefined;
+      reject(request.error);
+    });
+    // A blocked open stays pending until other tabs close their connections, and a new open
+    // would queue behind it. Fail fast meanwhile; its eventual success replaces the rejection.
+    request.addEventListener("blocked", () => reject(new Error("Project icon cache is blocked.")));
+  }));
 }
 
 function completed(transaction: IDBTransaction) {
@@ -52,183 +69,113 @@ function completed(transaction: IDBTransaction) {
   });
 }
 
-export function createIndexedDbProjectFaviconStorage(): ProjectFaviconStorage {
-  let database: Promise<IDBDatabase> | undefined;
-  let connection: IDBDatabase | undefined;
-  let channel: BroadcastChannel | undefined;
-
-  const forget = (db: IDBDatabase) => {
-    if (connection !== db) return;
-    connection = undefined;
-    database = undefined;
-  };
-
-  const openDatabase = () =>
-    (database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-      request.addEventListener("upgradeneeded", () => {
-        for (const name of request.result.objectStoreNames) {
-          if (name !== STORE_NAME) request.result.deleteObjectStore(name);
-        }
-        if (!request.result.objectStoreNames.contains(STORE_NAME)) {
-          request.result.createObjectStore(STORE_NAME);
-        }
-      });
-      request.addEventListener("success", () => {
-        const db = request.result;
-        db.addEventListener("close", () => forget(db));
-        // Another tab upgrading or deleting the cache waits on this connection.
-        db.addEventListener("versionchange", () => {
-          forget(db);
-          db.close();
-        });
-        connection = db;
-        database = Promise.resolve(db);
-        resolve(db);
-      });
-      request.addEventListener("error", () => {
-        database = undefined;
-        reject(request.error);
-      });
-      // A blocked open stays pending until other tabs close their connections, and a new open
-      // would queue behind it. Fail fast meanwhile; its eventual success replaces the rejection.
-      request.addEventListener("blocked", () =>
-        reject(new Error("Project icon cache is blocked.")),
-      );
-    }));
-
-  const withStore = async <A>(
-    mode: IDBTransactionMode,
-    use: (store: IDBObjectStore) => IDBRequest<A> | void,
-    retry = true,
-  ): Promise<A | undefined> => {
-    const db = await openDatabase();
-    let transaction: IDBTransaction;
-    try {
-      transaction = db.transaction(STORE_NAME, mode);
-    } catch (error) {
-      // Browsers can close a connection without a close event.
-      if (error instanceof DOMException && error.name === "InvalidStateError") {
-        forget(db);
-        if (retry) return withStore(mode, use, false);
-      }
-      throw error;
+async function withStore<A>(
+  state: DbState,
+  mode: IDBTransactionMode,
+  use: (store: IDBObjectStore) => IDBRequest<A> | void,
+  retry = true,
+): Promise<A | undefined> {
+  const db = await openDatabase(state);
+  let transaction: IDBTransaction;
+  try {
+    transaction = db.transaction(STORE_NAME, mode);
+  } catch (error) {
+    // Browsers can close a connection without a close event.
+    if (error instanceof DOMException && error.name === "InvalidStateError") {
+      forget(state, db);
+      if (retry) return withStore(state, mode, use, false);
     }
-    const request = use(transaction.objectStore(STORE_NAME));
-    await completed(transaction);
-    return request?.result;
-  };
+    throw error;
+  }
+  const request = use(transaction.objectStore(STORE_NAME));
+  await completed(transaction);
+  return request?.result;
+}
 
-  const getChannel = () => {
-    if (channel || typeof BroadcastChannel === "undefined") return channel;
+function readToken(
+  store: IDBObjectStore,
+  environmentId: EnvironmentId,
+  onToken: (token: ProjectFaviconClearToken) => void,
+) {
+  const gen = store.get(CLEAR_GEN_KEY);
+  const env = store.get(`${CLEAR_ENV_PREFIX}${environmentId}`);
+  env.addEventListener("success", () =>
+    onToken({ generation: asCount(gen.result), environmentRevision: asCount(env.result) }),
+  );
+}
+
+export function createIndexedDbProjectFaviconStorage(): ProjectFaviconStorage {
+  const db: DbState = {};
+  let channel: BroadcastChannel | undefined;
+  if (typeof BroadcastChannel !== "undefined") {
     try {
       channel = new BroadcastChannel(DATABASE_NAME);
-    } catch {
-      return undefined;
-    }
-    return channel;
-  };
-
-  const postClear = (environmentId?: EnvironmentId) => {
-    const broadcast = getChannel();
-    if (!broadcast) return;
-    try {
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
-      broadcast.postMessage({ type: "clear", environmentId: environmentId ?? null });
     } catch {}
-  };
+  }
 
   return {
-    list: async () => (await withStore("readonly", (store) => store.getAll())) ?? [],
-    readClearToken: async (environmentId): Promise<ProjectFaviconClearToken> => {
-      const state = decodeClearState(
-        await withStore("readonly", (store) => store.get(CLEAR_STATE_KEY)),
+    list: async () => (await withStore(db, "readonly", (store) => store.getAll())) ?? [],
+    readClearToken: async (environmentId) => {
+      let token: ProjectFaviconClearToken = { generation: 0, environmentRevision: 0 };
+      await withStore(db, "readonly", (store) =>
+        readToken(store, environmentId, (next) => (token = next)),
       );
-      return {
-        generation: state.generation,
-        environmentRevision: state.environments[environmentId] ?? 0,
-      };
+      return token;
     },
     put: async (key, entry, clearToken) => {
       let written = false;
-      await withStore("readwrite", (store) => {
-        if (clearToken === undefined) {
+      await withStore(db, "readwrite", (store) => {
+        const write = () => {
           written = true;
           store.put(entry, key);
-          return;
-        }
-        const getState = store.get(CLEAR_STATE_KEY);
-        getState.addEventListener("success", () => {
-          const state = decodeClearState(getState.result);
+        };
+        if (!clearToken) return write();
+        readToken(store, entry.environmentId, (token) => {
           if (
-            state.generation !== clearToken.generation ||
-            (state.environments[entry.environmentId] ?? 0) !== clearToken.environmentRevision
+            token.generation === clearToken.generation &&
+            token.environmentRevision === clearToken.environmentRevision
           ) {
-            return;
+            write();
           }
-          written = true;
-          store.put(entry, key);
         });
       });
       return written;
     },
     remove: async (key) => {
-      if (key === CLEAR_STATE_KEY) return;
-      await withStore("readwrite", (store) => store.delete(key));
+      if (key !== CLEAR_GEN_KEY && !key.startsWith(CLEAR_ENV_PREFIX)) {
+        await withStore(db, "readwrite", (store) => store.delete(key));
+      }
     },
     clear: async (environmentId) => {
-      await withStore("readwrite", (store) => {
-        const getState = store.get(CLEAR_STATE_KEY);
-        getState.addEventListener("success", () => {
-          const state = decodeClearState(getState.result);
-          if (environmentId === undefined) {
+      await withStore(db, "readwrite", (store) => {
+        if (environmentId === undefined) {
+          const gen = store.get(CLEAR_GEN_KEY);
+          gen.addEventListener("success", () => {
             store.clear();
-            store.put(
-              { generation: state.generation + 1, environments: {} } satisfies ClearState,
-              CLEAR_STATE_KEY,
-            );
-            return;
-          }
-          store.put(
-            {
-              generation: state.generation,
-              environments: {
-                ...state.environments,
-                [environmentId]: (state.environments[environmentId] ?? 0) + 1,
-              },
-            } satisfies ClearState,
-            CLEAR_STATE_KEY,
-          );
-          const cursorRequest = store.openCursor();
-          cursorRequest.addEventListener("success", () => {
-            const cursor = cursorRequest.result;
-            if (!cursor) return;
-            if (
-              cursor.key !== CLEAR_STATE_KEY &&
-              typeof cursor.value === "object" &&
-              cursor.value !== null &&
-              "environmentId" in cursor.value &&
-              cursor.value.environmentId === environmentId
-            ) {
-              cursor.delete();
-            }
-            cursor.continue();
+            store.put(asCount(gen.result) + 1, CLEAR_GEN_KEY);
           });
+          return;
+        }
+        const envKey = `${CLEAR_ENV_PREFIX}${environmentId}`;
+        const env = store.get(envKey);
+        env.addEventListener("success", () => store.put(asCount(env.result) + 1, envKey));
+        const cursorRequest = store.openCursor();
+        cursorRequest.addEventListener("success", () => {
+          const cursor = cursorRequest.result;
+          if (!cursor) return;
+          if (cursor.value?.environmentId === environmentId) cursor.delete();
+          cursor.continue();
         });
       });
-      postClear(environmentId);
+      try {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+        channel?.postMessage(environmentId ?? null);
+      } catch {}
     },
     subscribeClears: (listener) => {
-      getChannel()?.addEventListener("message", (event: MessageEvent<unknown>) => {
-        const data = event.data;
-        if (typeof data !== "object" || data === null) return;
-        const message = data as { readonly type?: unknown; readonly environmentId?: unknown };
-        if (message.type !== "clear") return;
-        if (message.environmentId === null || message.environmentId === undefined) {
-          listener(undefined);
-        } else if (typeof message.environmentId === "string" && message.environmentId.length > 0) {
-          listener(EnvironmentId.make(message.environmentId));
-        }
+      channel?.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+        if (data === null) listener(undefined);
+        else if (typeof data === "string" && data.length > 0) listener(EnvironmentId.make(data));
       });
     },
   };
