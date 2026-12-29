@@ -226,6 +226,10 @@ describe("add project shared logic", () => {
     for (const page of [
       "?at=main#usage",
       "src",
+      "raw/main/README.md",
+      "annotate/main/README.md",
+      "history-node/main/README.md",
+      "diff/README.md?diff1=aaaaaaa&diff2=bbbbbbb",
       "branches/",
       "branch/feature/login",
       "pull-requests/?state=MERGED",
