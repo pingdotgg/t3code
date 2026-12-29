@@ -290,31 +290,59 @@ query PullRequestOverview(
   $mergeQueue: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
-    ...RepositoryMergeMethods
-    autoMergeAllowed
-    viewerPermission
-    # A stacked pull request lands on the stack's base, which is nearly always this branch.
-    defaultBranchRef {
-      name
+    ...OverviewRepository
+  }
+}
+
+# Scheduled watches request the same fields in one document to spend one GraphQL point.
+query PullRequestWatchDetail(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $headRef: String!
+  $requestedReviewers: Int!
+  $mergeQueue: Boolean!
+  $required: Boolean!
+  $after: String
+  $mergeAfter: String
+  $mergeChecks: Boolean!
+  $workflowRuns: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    ...OverviewRepository
+    pullRequest(number: $number) {
+      mergeStateStatus
+      viewerCanUpdateBranch
+      ...HeadChecks
+    }
+  }
+}
+
+fragment OverviewRepository on Repository {
+  ...RepositoryMergeMethods
+  autoMergeAllowed
+  viewerPermission
+  # A stacked pull request lands on the stack's base, which is nearly always this branch.
+  defaultBranchRef {
+    name
+    rules(first: 100) {
+      ...PullRequestMergeRules
+    }
+    ...PullRequestRefUpdateRule
+  }
+  pullRequest(number: $number) {
+    ...PullRequestOverviewFields
+    stack {
+      baseRefName
+    }
+    baseRef {
+      compare(headRef: $headRef) {
+        behindBy
+      }
       rules(first: 100) {
         ...PullRequestMergeRules
       }
       ...PullRequestRefUpdateRule
-    }
-    pullRequest(number: $number) {
-      ...PullRequestOverviewFields
-      stack {
-        baseRefName
-      }
-      baseRef {
-        compare(headRef: $headRef) {
-          behindBy
-        }
-        rules(first: 100) {
-          ...PullRequestMergeRules
-        }
-        ...PullRequestRefUpdateRule
-      }
     }
   }
 }

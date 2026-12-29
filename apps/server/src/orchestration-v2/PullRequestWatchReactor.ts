@@ -45,6 +45,7 @@ import {
   type ProviderChangeRequestWatchFingerprint,
   type ProviderRemarkCursor,
   PullRequestProviderError,
+  PullRequestWatchSweep,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -1111,6 +1112,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   }, runPass);
 
   const sweepPass = pass("sweep").pipe(
+    Effect.provideService(PullRequestWatchSweep, true),
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
   );

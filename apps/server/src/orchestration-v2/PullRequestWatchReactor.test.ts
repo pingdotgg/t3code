@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestWatchSweep } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -515,7 +516,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
         link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
       });
-      const observedLanes: Array<readonly [boolean, boolean]> = [];
+      const observedLanes: Array<readonly [boolean, boolean, boolean]> = [];
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -527,6 +528,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   observedLanes.push([
                     yield* VcsProcess.Background,
                     yield* VcsProcess.BackgroundGitWork,
+                    yield* PullRequestWatchSweep,
                   ]);
                   return {
                     ...watchedPullRequestDetail({
@@ -557,7 +559,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* reactor.sweep;
 
       assert.isAtLeast(observedLanes.length, 1);
-      assert.isTrue(observedLanes.every(([bg, bgGit]) => bg && bgGit));
+      assert.isTrue(observedLanes.every(([bg, bgGit, sweep]) => bg && bgGit && sweep));
       assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
       const wakes = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.filter(
         (message) => message.notification != null,

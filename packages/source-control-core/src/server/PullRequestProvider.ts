@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -45,6 +46,12 @@ import {
   type SourceControlProviderKind,
   SourceControlProviderKind as SourceControlProviderKindSchema,
 } from "@t3tools/contracts/sourceControl";
+
+/** A scheduled watch can trade a slower individual read for fewer host requests. */
+export const PullRequestWatchSweep = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/PullRequestProvider/PullRequestWatchSweep",
+  { defaultValue: () => false },
+);
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",
