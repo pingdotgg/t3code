@@ -485,7 +485,7 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
       'a test with a i and ay eye. Robert, Roberts. "the publisher" and the publisher. (git hub), git (hub). ' +
       "git hub's API, git hub’s API, git’s hub, mac donald's menu, king's cross. vitamin c and plan c. " +
       "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。" +
-      "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's. _github_ _git hub_ github." +
+      "Open pipe line and VS code. I use I os, not VS CODE or VS CODE's. _github_ _git hub_ github." +
       accentedText;
     const expected =
       "a test with AI and AI. Bob, Roberts. O'Reilly and the publisher. (GitHub), git (hub). " +
