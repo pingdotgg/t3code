@@ -28,9 +28,22 @@ For any repository opened in the tool, the engine:
   identities, references resolve, no clear-text secrets; explicit
   unknowns are warnings, not errors.
 - **Preflights diffs** (`srp_preflight`): warns, with evidence, when
-  changed paths touch a declared contract without a covering System
-  Change in `.srp/changes/`. Warning only — never a block, and absence
-  of `.srp/` is reported as "no declaration", never as permission.
+  changed paths touch a declared contract without an approved covering
+  System Change in `.srp/changes/`. Severity is `warning`, or
+  `critical` when the contract is declared breaking (compatibility
+  `incompatible`). Warning only at either severity, never a block, and
+  absence of `.srp/` is reported as "no declaration", never as
+  permission.
+- **Carries process gates natively**: the agent-context block tells
+  every provider to consult declared contracts, formal unknowns and
+  agent limits before acting (including before clarifying or
+  exploring), forbids a completion claim without fresh verification
+  evidence stating coverage and non-coverage, treats an agent or
+  subagent report as a claim rather than evidence, and names known
+  rationalizations with the declared response to each. The generator
+  instruction and thread prompt work in stages (intent, design, plan
+  (exact paths, affected contracts, verification per step), execution,
+  verification), stopping at each human approval gate.
 
 Operations are transport-free (`srpGenerate`, `srpApply`, `srpPreflight`,
 `srpValidate` in `src/engine.ts`) so the native server service
@@ -57,6 +70,11 @@ contract-touching change.
   provisional `srp.example.org` authority and must be replaced — never
   reused — when the owner mints canonical ones.
 - Native wiring in this fork: agent-context injection for every
-  provider, the server `SrpService`, and diff preflight on checkpoint
-  diffs. Project badge/panel UI across clients and the live generator
-  thread flow are still open; see `SRP-CASE-STUDY.md` at the fork root.
+  provider, the server `SrpService`, diff preflight on checkpoint
+  diffs, project panel and proposal review on web/desktop, and a
+  read-only declaration section on mobile. The process gates are
+  instructions carried in context and prompts, not a mechanical
+  enforcement: no review UI records severity findings or completion
+  evidence yet, and nothing here has run against a real configured
+  provider in this environment. See `SRP-CASE-STUDY.md` at the fork
+  root.
