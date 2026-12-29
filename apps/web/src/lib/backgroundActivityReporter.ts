@@ -126,7 +126,8 @@ function createActivityReport(
   environmentId: EnvironmentId,
   lastInteractionAtMs: number,
   observedAtMs: number,
-  views: ReadonlyArray<Window>,
+  visible: boolean,
+  focused: boolean,
 ): ClientActivityReportInput {
   const scopes = [...BASELINE_SCOPES];
   const matchedKeys: string[] = [];
@@ -142,13 +143,12 @@ function createActivityReport(
       scopes.push(entry.scope);
     }
   }
-  const visible = views.some((view) => !view.closed && isWindowInView(view));
   return {
     environmentId,
     clientId: getClientId(),
     clientKind: resolveClientKind(),
     visible,
-    focused: views.some((view) => !view.closed && view.document.hasFocus()),
+    focused,
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
     appState: visible ? "active" : "background",
     scopes,
@@ -255,8 +255,8 @@ export const layer = Layer.effectDiscard(
     let nextAttemptSeq = 0;
     let disposed = false;
 
-    const isAnyViewInView = () =>
-      [...views.keys()].some((view) => !view.closed && isWindowInView(view));
+    const isAnyViewInView = () => [...views.keys()].some(isWindowInView);
+    const isAnyViewFocused = () => [...views.keys()].some((view) => view.document.hasFocus());
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -341,11 +341,8 @@ export const layer = Layer.effectDiscard(
     const watchView = (view: Window) => {
       const controller = new AbortController();
       const { signal } = controller;
-      const stopWindowInView =
-        view === window ? subscribeWindowInView(handleVisibilityChange, view) : undefined;
-      if (view !== window) {
-        view.document.addEventListener("visibilitychange", handleVisibilityChange, { signal });
-      }
+      // Subscriptions are keyed by listener, so each window needs its own.
+      const stopWatchingView = subscribeWindowInView(() => handleVisibilityChange(), view);
       view.addEventListener("focus", requestReport, { signal });
       view.addEventListener("blur", requestReport, { signal });
       view.addEventListener("pointermove", recordInteraction, { signal });
@@ -353,29 +350,25 @@ export const layer = Layer.effectDiscard(
       view.addEventListener("wheel", recordInteraction, { passive: true, signal });
       view.addEventListener("touchstart", recordInteraction, { passive: true, signal });
       return () => {
-        stopWindowInView?.();
+        stopWatchingView();
         controller.abort();
       };
     };
 
     const syncViews = () => {
-      const next = new Set<Window>([window]);
-      for (const popout of useThreadPopoutStore.getState().popouts) {
-        if (!popout.window.closed) next.add(popout.window);
-      }
-      let changed = false;
+      const next = new Set<Window>([
+        window,
+        ...useThreadPopoutStore.getState().popouts.map((popout) => popout.window),
+      ]);
       for (const [view, stop] of views) {
         if (next.has(view)) continue;
         views.delete(view);
         stop();
-        changed = true;
       }
       for (const view of next) {
-        if (views.has(view)) continue;
-        views.set(view, watchView(view));
-        changed = true;
+        if (!views.has(view)) views.set(view, watchView(view));
       }
-      if (changed) handleVisibilityChange();
+      handleVisibilityChange();
     };
 
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
@@ -529,9 +522,13 @@ export const layer = Layer.effectDiscard(
           const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
           const observedAtMs = yield* Clock.currentTimeMillis;
           const observedAtNanos = yield* Clock.monotonicTimeNanos;
-          const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs, [
-            ...views.keys(),
-          ]);
+          const payload = createActivityReport(
+            environmentId,
+            lastInteractionAtMs,
+            observedAtMs,
+            isAnyViewInView(),
+            isAnyViewFocused(),
+          );
           if (attemptIsRetry && !payload.visible) {
             return;
           }
