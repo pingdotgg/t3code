@@ -46,16 +46,18 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { THREAD_CONTEXT_DROP_EVENT, threadContextDropTargetProps } from "./chat/threadContextDrag";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -871,6 +873,105 @@ describe("sidebar settle sweep", () => {
     });
 
     expect(settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("sidebar thread drag onto a pop-out", () => {
+  it("attaches a thread that first moved within the list", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
+      ...threadShell(activeProject.id, index),
+      activeOrderKey,
+    }));
+    const keys = threads.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    const connected = [activeProject.environmentId];
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set(connected));
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue(connected);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useEnvironmentScope).mockRestore();
+    });
+
+    // A frame has its own document and clock, like a pop-out window.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const view = frame.contentWindow as Window & typeof globalThis;
+    const composer = view.document.createElement("div");
+    Object.assign(composer.style, { position: "fixed", inset: "0" });
+    for (const [name, value] of Object.entries(threadContextDropTargetProps())) {
+      composer.setAttribute(name, value);
+    }
+    view.document.body.append(composer);
+    const drops: Array<unknown> = [];
+    composer.addEventListener(THREAD_CONTEXT_DROP_EVENT, (event) =>
+      drops.push((event as CustomEvent).detail),
+    );
+    useThreadPopoutStore.setState({
+      popouts: [
+        {
+          key: "popout",
+          name: "t3-thread-popout:1",
+          threadRef: scopeThreadRef(threads[3]!.environmentId, threads[3]!.id),
+          window: view,
+          chat: view.document.body,
+          popups: view.document.body,
+          ChatView: (() => null) as unknown as ThreadPopout["ChatView"],
+          stopMirroringStyles: () => {},
+        },
+      ],
+    });
+    stack.defer(() => {
+      useThreadPopoutStore.setState({ popouts: [] });
+      frame.remove();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/" },
+    );
+    const row = () =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[0]}"]`)!;
+    await expect.element(page.elementLocator(row())).toBeInTheDocument();
+    const start = row().getBoundingClientRect();
+    const x = start.x + start.width / 2;
+    const y = start.y + start.height / 2;
+    const pointer = (type: string, clientX: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX,
+        clientY: y,
+      });
+
+    await act(() => {
+      row().dispatchEvent(pointer("pointerdown", x, 1));
+      document.dispatchEvent(pointer("pointermove", x + 10, 1));
+      document.dispatchEvent(pointer("pointermove", x + 20, 1));
+    });
+    await act(() => {
+      document.dispatchEvent(pointer("pointermove", start.right + 400, 1));
+      document.dispatchEvent(pointer("pointerup", start.right + 400, 0));
+      view.document.dispatchEvent(
+        new view.PointerEvent("pointermove", { clientX: 5, clientY: 5, bubbles: true }),
+      );
+    });
+
+    expect(drops).toEqual([[scopeThreadRef(threads[0]!.environmentId, threads[0]!.id)]]);
   });
 });
 

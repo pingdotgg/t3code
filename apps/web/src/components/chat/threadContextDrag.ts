@@ -192,10 +192,15 @@ export function moveThreadContextDrag(point: Point, label: { title: string; coun
   );
 }
 
-export function endThreadContextDrag() {
+/** Hides the highlight and label while the drag goes on, as over the thread list. */
+export function clearThreadContextDragPreview() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
   setGhost(null);
+}
+
+export function endThreadContextDrag() {
+  clearThreadContextDragPreview();
   // A release that a pop-out may still take keeps listening until that is settled.
   if (popoutWatch?.onHeard === null) popoutWatch.stop();
 }

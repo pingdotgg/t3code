@@ -9,6 +9,7 @@ import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   beginThreadContextDrag,
+  clearThreadContextDragPreview,
   dropOnThreadPopout,
   dropThreadContext,
   endThreadContextDrag,
@@ -2247,7 +2248,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
       }
       if (folderMove === null) {
-        endThreadContextDrag();
+        clearThreadContextDragPreview();
         return false;
       }
       moveThreadContextDragGhost(point, {
