@@ -230,16 +230,22 @@ describe("environment voice input", () => {
   it.each([
     ["cancelled", (controller: VoiceInputController) => controller.cancel()],
     ["backgrounded", (controller: VoiceInputController) => controller.appMovedToBackground()],
-  ])("turns the microphone off without waiting when %s right after stop", async (_, interrupt) => {
-    const harness = createHarness();
-    await harness.controller.start();
-    vi.setTimerTickMode("manual");
-    const stopping = harness.controller.stop();
-    expect(harness.recorder.stop).not.toHaveBeenCalled();
-    void interrupt(harness.controller);
-    await stopping;
-    expect(harness.recorder.stop).toHaveBeenCalled();
-  });
+  ])(
+    "turns the microphone off without waiting when %s on entering transcription",
+    async (_, interrupt) => {
+      const harness = createHarness({
+        onStateChange: ({ phase }) => {
+          if (phase === "transcribing") void interrupt(harness.controller);
+        },
+      });
+      await harness.controller.start();
+      vi.setTimerTickMode("manual");
+      const stopping = harness.controller.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.recorder.stop).toHaveBeenCalledTimes(1);
+      await stopping;
+    },
+  );
 
   it("commits the raw transcript once when cleanup is skipped", async () => {
     const started = deferred<void>();

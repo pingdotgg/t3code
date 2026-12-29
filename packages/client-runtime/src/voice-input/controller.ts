@@ -664,11 +664,15 @@ export class VoiceInputController {
       return;
     this.finishing = true;
     const operationToken = this.operationToken;
+    const stopTail = alreadyStopped ? null : this.recordStopTail();
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
     let pendingRelease: Promise<void> | undefined;
     try {
-      if (!alreadyStopped) await this.recordStopTail();
+      if (stopTail) {
+        await stopTail;
+        this.endStopTail = null;
+      }
       let durationMillis: number | undefined;
       if (this.recordingHandler && !alreadyStopped) {
         // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.

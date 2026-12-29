@@ -162,7 +162,7 @@ export function createSpeechAudio(config: {
         let lastKept = streamAt;
         for (let i = Math.floor(streamAt / frame); i < probs.length; i++)
           if (!config.filterSilence || keep[i]) lastKept = Math.min(samples, (i + 1) * frame);
-        streamAt = Math.max(lastKept, Math.max(0, samples - ending * frame));
+        streamAt = Math.max(lastKept, samples - (ending + prefill) * frame);
         return output.length ? [output] : [];
       }
       const chunks: Float32Array[] = [];

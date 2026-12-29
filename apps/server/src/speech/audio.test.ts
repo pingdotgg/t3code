@@ -18,25 +18,20 @@ const seconds = (n: number) => Math.floor((n * 16000) / frame);
 it("retains pre-roll, onset and offline/streaming tails without duplicating edges", () => {
   for (const nativeStreaming of [false, true]) {
     const audio = make({ nativeStreaming });
-    const pcm = frames(100);
+    // A short final word at frame 100 followed by the quiet recorded past Stop.
+    const pcm = frames(117);
     const chunks: Float32Array[] = [];
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < pcm.length / frame; i++) {
       audio.append(pcm.subarray(i * frame, (i + 1) * frame));
-      audio.score(i, [i >= 20 && i < 24 ? 0.9 : 0]);
+      audio.score(i, [(i >= 20 && i < 24) || i === 100 ? 0.9 : 0]);
       chunks.push(...audio.take());
     }
     chunks.push(...audio.take(true));
     const retained = chunks.flatMap((chunk) => [...chunk]);
     expect(retained).toEqual([
       ...pcm.subarray(6 * frame, (24 + (nativeStreaming ? 52 : 15)) * frame),
+      ...pcm.subarray(85 * frame),
     ]);
-
-    // One voiced frame after a pause, then the quiet 450 ms clients record past Stop.
-    const ending = frames(17);
-    audio.append(ending);
-    audio.score(100, [0.9, ...Array.from({ length: 16 }, () => 0)]);
-    const last = [...audio.take(), ...audio.take(true)].flatMap((chunk) => [...chunk]);
-    expect(last.slice(-ending.length)).toEqual([...ending]);
   }
 });
 
