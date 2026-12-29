@@ -22,7 +22,12 @@ const NAME = "nightly-review.ts";
 const app = makePlayApp({ primary: { workflows: { state: defaultWorkflowsState } } });
 
 // TestHost runs no mounts: Pierre's editor is stood in for by the edits it reports.
-const edited = (contents: string) => ({ _tag: "Edited" as const, contents, lines: [] });
+const edited = (contents: string) => ({
+  _tag: "Edited" as const,
+  contents,
+  lines: [],
+  edits: [],
+});
 
 const open = (source?: string) =>
   Effect.gen(function* () {

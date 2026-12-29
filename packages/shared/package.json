@@ -91,6 +91,7 @@
     "./dpopCommon": "./src/dpopCommon.ts",
     "./telemetryId": "./src/telemetryId.ts",
     "./fileContentRevision": "./src/fileContentRevision.ts",
+    "./fileCommentRanges": "./src/fileCommentRanges.ts",
     "./telemetryScrub": "./src/telemetryScrub.ts",
     "./telemetryTierWrite": "./src/telemetryTierWrite.ts",
     "./relayAuth": "./src/relayAuth.ts",

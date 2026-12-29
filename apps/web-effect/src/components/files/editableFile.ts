@@ -22,6 +22,7 @@ import {
   toLineRange,
 } from "../../lib/pierreDiff.ts";
 import { fileRows, SourceSelection } from "@t3tools/client-runtime/source-selection";
+import { lineEdits, type LineEdit } from "@t3tools/shared/fileCommentRanges";
 import { countLineBreaks } from "./lineBreaks.ts";
 import { markLongLineNotes } from "../../lib/longLineNotes.ts";
 import { keepFileScroll } from "../../lib/fileScroll.ts";
@@ -84,6 +85,8 @@ export type EditableFileOutput =
       readonly contents: string;
       /** Where each comment's line went, as the editor moved it with the text. */
       readonly lines: ReadonlyArray<{ readonly id: string; readonly lineNumber: number }>;
+      /** The edit's changes, which move comment ranges; empty when the editor reports none. */
+      readonly edits: ReadonlyArray<LineEdit>;
     }
   | { readonly _tag: "SelectedLines"; readonly start: number; readonly end: number }
   /** apps/web's FileSelectionToolbar: text selected across these lines, and where its toolbar goes. */
@@ -365,7 +368,21 @@ export const RenderEditableFile = Mount.makeStream(
               const lines = (event.lineAnnotations ?? []).flatMap((annotation) =>
                 annotation.metadata.ids.map((id) => ({ id, lineNumber: annotation.lineNumber })),
               );
-              Queue.offerUnsafe(queue, { _tag: "Edited", contents, lines });
+              const document = event.editor.getEditState()?.document;
+              const edits =
+                document === undefined
+                  ? []
+                  : lineEdits(event.changes, document).map(
+                      ({ range, text, start, end, lineDelta, reachesLineEnd }) => ({
+                        range,
+                        text,
+                        start,
+                        end,
+                        lineDelta,
+                        reachesLineEnd,
+                      }),
+                    );
+              Queue.offerUnsafe(queue, { _tag: "Edited", contents, lines, edits });
             },
             onPostRender: (fileNode: HTMLElement) => {
               markLongLineNotes(fileNode);

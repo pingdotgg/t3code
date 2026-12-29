@@ -138,6 +138,16 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
         { id: "saved-1", lineNumber: 3 },
         { id: "draft", lineNumber: 4 },
       ],
+      edits: [
+        {
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+          text: "// header\n",
+          start: 0,
+          end: 0,
+          lineDelta: 1,
+          reachesLineEnd: false,
+        },
+      ],
     });
     const moved = { ...saved, startIndex: 2, endIndex: 2, rangeLabel: "L3" };
     assert.deepStrictEqual(argsOf(AddReviewComment.name), { key, comment: moved });
@@ -152,6 +162,72 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
     assert.deepStrictEqual(argsOf(RemoveReviewComment.name), { key, id: "saved-1" });
     s.resolve(RemoveReviewComment, Component.noop);
   }),
+);
+
+it.effect(
+  "a file comment keeps its whole range through a line added inside it, as apps/web (#67794)",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-files");
+      const key = threadReviewCommentsKey(props.environmentId, threadId);
+      const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+      const saved = buildFileReviewComment({
+        id: "saved-1",
+        filePath: props.relativePath,
+        startLine: 2,
+        endLine: 3,
+        text: "Keep these together",
+        contents,
+      });
+      const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
+      s.shared(DraftReviewComments, [saved])
+        .loaded("config", serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .loaded("file", {
+          relativePath: props.relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          binary: false,
+        });
+
+      // Enter at the end of line 2: the editor moves the comment's line to 4, and its range grows.
+      const edited = "const a = 1;\nconst b = 2;\n\nconst c = 3;\n";
+      s.mounted(RenderEditableFile, {
+        _tag: "Edited",
+        contents: edited,
+        lines: [{ id: "saved-1", lineNumber: 4 }],
+        edits: [
+          {
+            range: { start: { line: 1, character: 12 }, end: { line: 1, character: 12 } },
+            text: "\n",
+            start: 25,
+            end: 25,
+            lineDelta: 1,
+            reachesLineEnd: true,
+          },
+        ],
+      });
+      const added = s.pending.find(
+        ({ command }) => command.name === AddReviewComment.name,
+      )?.command;
+      assert.deepStrictEqual(added !== undefined && "args" in added ? added.args : undefined, {
+        key,
+        comment: buildFileReviewComment({
+          id: "saved-1",
+          filePath: props.relativePath,
+          startLine: 2,
+          endLine: 4,
+          text: "Keep these together",
+          contents: edited,
+        }),
+      });
+      s.emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
+        .resolve(RecordFileEdit, Component.noop)
+        .resolve(AddReviewComment, Component.noop);
+    }),
 );
 
 it.effect(

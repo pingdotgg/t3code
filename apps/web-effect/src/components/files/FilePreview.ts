@@ -19,6 +19,7 @@ import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { binaryPreviewKind, filePreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { mapRangeThroughEdits, type LineEdit } from "@t3tools/shared/fileCommentRanges";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -237,6 +238,16 @@ export const FilePreviewModel = Schema.Struct({
 });
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
+const EditPosition = Schema.Struct({ line: Schema.Number, character: Schema.Number });
+const LineEditSchema = Schema.Struct({
+  range: Schema.Struct({ start: EditPosition, end: EditPosition }),
+  text: Schema.String,
+  start: Schema.Number,
+  end: Schema.Number,
+  lineDelta: Schema.Number,
+  reachesLineEnd: Schema.Boolean,
+});
+
 export const FilePreviewMessage = UiSchema.TaggedEnum({
   ReadFileContents: {},
   ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
@@ -280,6 +291,8 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
     contents: Schema.String,
     /** Where the editor moved each comment's line; DRAFT_COMMENT_ID is the open draft. */
     lines: Schema.Array(Schema.Struct({ id: Schema.String, lineNumber: Schema.Number })),
+    /** The edit's changes, which move each comment's whole range. */
+    edits: Schema.Array(LineEditSchema),
   },
   ToggledMarkdownTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
   ChangedSaveStatus: { status: FileSaveStatus },
@@ -711,7 +724,7 @@ const DRAFT_COMMENT_ID = "draft";
 
 const fileSectionOf = (path: string) => `file:${path}`;
 
-/** apps/web's remapFileCommentAnnotations: a comment keeps its span and ends on its moved line. */
+/** The open draft keeps its span and ends on the line the editor moved it to. */
 const movedLines = (start: number, end: number, lineNumber: number | undefined) =>
   lineNumber === undefined || lineNumber === end
     ? { start, end }
@@ -723,26 +736,30 @@ const showsFileComment = (comment: ReviewCommentContext, path: string, contents:
   comment.text.length > 0 &&
   fileReviewCommentMatches(comment, contents);
 
-/** This file's shown comments, rebuilt from the edited text at their moved lines, where they changed. */
+/**
+ * apps/web's remapFileCommentAnnotations: this file's shown comments, rebuilt from the edited text
+ * at their ranges moved through `edits`, where they changed. A comment whose lines the edit removed
+ * keeps its range, so it hides until an undo brings its code back.
+ */
 const remappedFileComments = (
   comments: ReadonlyArray<ReviewCommentContext>,
   path: string,
   previous: string,
   contents: string,
-  lines: ReadonlyMap<string, number>,
+  edits: ReadonlyArray<LineEdit>,
 ) =>
   comments.flatMap((comment) => {
     if (!showsFileComment(comment, path, previous)) return [];
-    const { start, end } = movedLines(
-      comment.startIndex + 1,
-      comment.endIndex + 1,
-      lines.get(comment.id),
+    const { startLine, endLine, deleted } = mapRangeThroughEdits(
+      { startLine: comment.startIndex + 1, endLine: comment.endIndex + 1 },
+      edits,
     );
+    if (deleted) return [];
     const next = buildFileReviewComment({
       id: comment.id,
       filePath: path,
-      startLine: start,
-      endLine: end,
+      startLine,
+      endLine,
       text: comment.text,
       contents,
     });
@@ -1315,7 +1332,7 @@ export const FilePreviewNoDeps = Html.component({
     },
     PressedRemoveComment: ($, { id }) =>
       $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),
-    EditedFile: ($, { contents, lines }) => {
+    EditedFile: ($, { contents, lines, edits }) => {
       const previous = fileOf($.queries.file);
       if (previous === null) return $;
       // apps/web's handleEditChange: comments follow their lines and quote the edited text.
@@ -1329,7 +1346,7 @@ export const FilePreviewNoDeps = Html.component({
               $.props.relativePath,
               $.model.edited ?? previous.contents,
               contents,
-              moved,
+              edits,
             );
       const step = $.evolve({
         edited: contents,
@@ -2179,6 +2196,7 @@ export const FilePreviewNoDeps = Html.component({
                                                 return FilePreviewMessage.EditedFile({
                                                   contents: output.contents,
                                                   lines: output.lines,
+                                                  edits: output.edits,
                                                 });
                                               case "SelectedLines":
                                                 return FilePreviewMessage.SelectedCommentLines({
