@@ -4164,6 +4164,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                               m(msg("No results found.")),
                       )
                   : ContentSearchResults(h, {
+                      label: m(msg("Search project contents")),
                       matches: contentMatches,
                       ids: items.map((item) => item.id),
                       activeIndex,
