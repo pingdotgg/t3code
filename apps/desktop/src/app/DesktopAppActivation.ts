@@ -119,7 +119,10 @@ export async function startDesktopAppControlServer(input: {
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
-  readonly handle: (request: DesktopAppControlRequest) => Promise<DesktopAppControlResponse>;
+  readonly handle: (
+    request: DesktopAppControlRequest,
+    disconnected: AbortSignal,
+  ) => Promise<DesktopAppControlResponse>;
   readonly cancel: (requestId: string) => void;
   readonly onReclaimError: (error: unknown) => void;
 }): Promise<RunningControlServer> {
@@ -131,6 +134,7 @@ export async function startDesktopAppControlServer(input: {
     let handled = false;
     let responseSent = false;
     let activeRequestId: string | null = null;
+    const disconnected = new AbortController();
 
     socket.setTimeout(5_000, () => socket.destroy());
 
@@ -170,7 +174,7 @@ export async function startDesktopAppControlServer(input: {
         return;
       }
       activeRequestId = parsed.requestId;
-      void input.handle(parsed).then(finish, () => {
+      void input.handle(parsed, disconnected.signal).then(finish, () => {
         finish(
           invalidResponse(parsed.requestId, "T3 Code could not process the desktop app request."),
         );
@@ -179,6 +183,7 @@ export async function startDesktopAppControlServer(input: {
     socket.on("error", () => socket.destroy());
     socket.on("close", () => {
       sockets.delete(socket);
+      disconnected.abort();
       if (!responseSent && activeRequestId !== null) input.cancel(activeRequestId);
     });
   };
@@ -416,9 +421,9 @@ export const make = Effect.gen(function* () {
             ...address,
             platform: desktopEnvironment.platform,
             userId,
-            handle: (request) =>
+            handle: (request, disconnected) =>
               request.type === "frontend"
-                ? runPromise(handleFrontend(request))
+                ? runPromise(handleFrontend(request), { signal: disconnected })
                 : broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),
             onReclaimError: (cause) =>
