@@ -87,6 +87,8 @@ internal class T3Menu private constructor(
   private var heightAnimator: ValueAnimator? = null
 
   private fun show(sections: List<T3MenuSection>) {
+    // Otherwise the keyboard returns to a page's field as the menu closes. A composer keeps it.
+    anchor.rootView.findFocus()?.let(KeyboardInsetHostView::pageAround)?.releaseKeyboard()
     val display = Rect()
     anchor.getWindowVisibleDisplayFrame(display)
     val location = IntArray(2)

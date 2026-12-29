@@ -410,7 +410,7 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
   }
 
   companion object {
-    /** The page a row is on, when its fields and not a composer hold the keyboard. */
+    /** The page a view is on, or null on a screen with a composer. */
     fun pageAround(view: View): KeyboardInsetHostView? =
       generateSequence(view.parent) { it.parent }
         .filterIsInstance<KeyboardInsetHostView>()
