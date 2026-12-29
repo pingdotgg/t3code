@@ -4827,6 +4827,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly latest: number | null;
         readonly run_count: number;
         readonly can_fold: number;
+        readonly live_run_id: string | null;
         readonly item_count: number;
       }>`
                 ${eligible}, run_starts AS (
@@ -4906,7 +4907,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT 1 FROM run_sizes WHERE run_key <> ''
                       AND item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
                       AND ${runCanFold(sql`run_sizes.run_key`)}
-                  ) END AS can_fold
+                  ) END AS can_fold,
+                  CASE WHEN item_count > ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems} THEN (
+                    -- The oldest live run is the one at work; queued runs follow it.
+                    SELECT live.run_id FROM orchestration_v2_projection_runs AS live
+                    WHERE live.thread_id = ${threadId}
+                      AND live.status IN ('queued','preparing','starting','running','waiting')
+                      AND ${window.requiredRunId ?? null} IS NULL
+                      AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_run_attempts
+                        WHERE run_id = live.run_id AND status = 'superseded'
+                      )
+                    ORDER BY +live.ordinal ASC LIMIT 1
+                  ) END AS live_run_id
                 FROM boundary CROSS JOIN totals
               `;
       const boundary = anchors[0]!;
@@ -4934,18 +4947,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly ordinal: number | null;
         readonly long_turn: number;
       }>`
-                ${eligible}, live_run AS (
-                  -- The oldest live run is the one at work; queued runs follow it.
-                  SELECT live.run_id FROM orchestration_v2_projection_runs AS live
-                  WHERE live.thread_id = ${threadId}
-                    AND live.status IN ('queued','preparing','starting','running','waiting')
-                    AND ${window.requiredRunId ?? null} IS NULL
-                    AND NOT EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_run_attempts
-                      WHERE run_id = live.run_id AND status = 'superseded'
-                    )
-                  ORDER BY +live.ordinal ASC LIMIT 1
-                ), visible_tail AS (
+                ${eligible}, visible_tail AS (
                   SELECT ordinal FROM (
                     SELECT ordinal FROM eligible
                     WHERE ordinal >= ${boundary.ordinal}
@@ -4980,7 +4982,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     FROM orchestration_v2_projection_turn_items AS live_item
                     -- The unary plus keeps this on the run index, whose ordinal order ends
                     -- the walk at the limit.
-                    WHERE live_item.run_id = (SELECT run_id FROM live_run)
+                    WHERE live_item.run_id = ${boundary.live_run_id}
                       AND +live_item.thread_id = ${threadId}
                       AND live_item.ordinal >= ${boundary.ordinal}
                       AND live_item.ordinal <= COALESCE(
@@ -5064,10 +5066,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 END, tail.ordinal)) AS ordinal, (SELECT long_turn FROM turn) AS long_turn
                 FROM tail LEFT JOIN tail_runs
               `;
-      // Live rows can still affect the page size when nothing folds. Keep the tail check
-      // for large windows unless a negative or fractional LIMIT would disagree with tailRows.
+      // Without folds or a live run, visible_tail is a subset of window_items. The final
+      // query already counts the latest turn and limits rows in descending order.
       const tail =
         boundary.item_count > THREAD_HISTORY_PAGE_POLICY.maxTurnItems &&
+        (canFold || boundary.live_run_id !== null) &&
         Number.isSafeInteger(window.rowLimit) &&
         window.rowLimit >= 0
           ? (yield* tailWorkStart)[0]

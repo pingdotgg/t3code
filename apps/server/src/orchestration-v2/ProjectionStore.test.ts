@@ -6495,6 +6495,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         using copy = new NodeSqlite.DatabaseSync(copyPath);
         yield* sql`VACUUM INTO ${copyPath}`;
         assert.isNotEmpty(windowStatements);
+        assert.isFalse(windowStatements.some(([query]) => query.includes("visible_tail")));
         const windowSteps = () =>
           windowStatements.reduce((steps, [query, params]) => {
             const statement = copy.prepare(query);
