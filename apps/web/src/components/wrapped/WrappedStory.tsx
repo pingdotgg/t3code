@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
+import { isKeyForDialog } from "~/lib/openModal";
 
 import { Button } from "../ui/button";
 import * as format from "./format";
@@ -182,7 +183,7 @@ export function WrappedStory({
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       // The command palette and other dialogs open over the story and keep their own keys.
-      if ((event.target as Element).closest?.('[role="dialog"]')) return;
+      if (isKeyForDialog(event)) return;
       if (event.key === "Escape") close();
       else if (event.key === "ArrowRight") step(1);
       else if (event.key === "ArrowLeft") step(-1);
