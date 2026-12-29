@@ -1,3 +1,4 @@
+import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import type {
@@ -12,6 +13,22 @@ import type {
   UpdateThreadMetadataInput,
 } from "../operations/commands.ts";
 import type { ThreadShellUpdate } from "./threadCommandQueue.ts";
+
+type Row = Parameters<ThreadShellUpdate>[0];
+const appliedRows = new WeakMap<object, { readonly source: Row; readonly row: Row }>();
+
+/**
+ * `apply(source)`, or the row it gave last time for the same `update` and `source`, so a change
+ * to one thread leaves the rows of the others waiting as they are. Held per update, not per row:
+ * the queue's readers can briefly see different updates for one row.
+ */
+export function applyOnce(update: object, source: Row, apply: (source: Row) => Row): Row {
+  const held = appliedRows.get(update);
+  if (held?.source === source) return held.row;
+  const row = apply(source);
+  appliedRows.set(update, { source, row });
+  return row;
+}
 
 /** What each thread command does to the thread's shell row, shown before the server answers. */
 
@@ -116,18 +133,20 @@ export const rename =
   (thread) =>
     input.title === undefined ? thread : { ...thread, title: input.title };
 
-// As the server does it: seen just before the latest completion, and a snooze that is over ends,
+// As the server does it: seen just before the latest result, and a snooze that is over ends,
 // or the row would say "Woke" again.
-export const markUnread: ThreadShellUpdate = (thread, now) =>
-  thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null
+export const markUnread: ThreadShellUpdate = (thread, now) => {
+  const resultAt = latestResultCompletedAt(thread);
+  return thread.lastVisitedAt === undefined || resultAt === null
     ? thread
     : {
         ...thread,
-        lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+        lastVisitedAt: DateTime.subtract(resultAt, { milliseconds: 1 }),
         ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
           ? { snoozedUntil: null, snoozedAt: null }
           : {}),
       };
+};
 
 export const setGroup =
   (input: Pick<SetThreadGroupInput, "group">): ThreadShellUpdate =>
