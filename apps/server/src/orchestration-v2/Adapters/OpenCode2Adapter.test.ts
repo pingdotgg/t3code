@@ -6145,7 +6145,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each(["still runs", "has ended"] as const)(
-    "[#67886] holds no work for a wake retired while its execution %s",
+    "[#67886] releases a wake retired while its execution %s once that has ended",
     (execution) =>
       Effect.gen(function* () {
         const gate = makeProviderReplayGate(["reply"]);
@@ -6166,7 +6166,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* thread.turn("hi");
         const offer = yield* Deferred.await(offered);
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
-        if (execution === "still runs") yield* offer.clearIfCurrent!();
+        if (execution === "still runs") {
+          yield* offer.clearIfCurrent!();
+          assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        }
         gate.release("reply");
         yield* harness.awaitEventOf(
           "provider_thread.updated",

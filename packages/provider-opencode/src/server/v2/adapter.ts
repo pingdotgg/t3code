@@ -4574,6 +4574,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           (event.type === "unreadable.execution.ended" || executionEnd(event.type))
         ) {
           held.running = false;
+          if (held.dropped) yield* discardWake(holder, held);
         }
         return;
       }
@@ -6272,9 +6273,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const discardWake = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
       const index = state.wakes.indexOf(wake);
       if (index < 0) return;
+      wake.dropped = true;
+      // Only the held wake tracks its execution, so it goes once that ends.
+      if (wake.running) return;
       discardWakes(state, state.wakes.splice(index, 1));
-      // Its execution can still be running; that end belongs to no later turn.
-      if (wake.running) markUnsettled(state);
       yield* Effect.forkIn(stopStrays(state), sessionScope);
       yield* syncRosterAncestors(state);
     });
