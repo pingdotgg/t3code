@@ -3255,7 +3255,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           listed: execute({
             operation,
             cwd,
-            args: ["ls-tree", "--full-tree", "-z", source, "--", ...names.keys()],
+            // Literal: a path may start with ":" or hold a glob character.
+            args: [
+              "--literal-pathspecs",
+              "ls-tree",
+              "--full-tree",
+              "-z",
+              source,
+              "--",
+              ...names.keys(),
+            ],
           }),
         },
         { concurrency: "unbounded" },
