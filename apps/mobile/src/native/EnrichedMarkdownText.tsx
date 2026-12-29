@@ -11,6 +11,7 @@ import {
   type MarkdownLinkOccurrence,
   type MarkdownStyle,
   type SelectionCopyEvent,
+  type TextContextMenuItem,
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
@@ -185,6 +186,7 @@ function codeBlockElement(
   scheme: HighlightScheme,
   accessibilityLabels: AccessibilityLabels,
   selectionMenuConfig: TextSelectionMenuConfig,
+  contextMenuItems: TextContextMenuItem[] | undefined,
 ): ReactElement | undefined {
   const renderer = codeFenceRenderer(block.language, mathRenderingEnabled);
   if (renderer.kind === "mermaid") {
@@ -210,6 +212,7 @@ function codeBlockElement(
         onSelectionCopy={notifyClipboardWriteStart}
         accessibilityLabels={accessibilityLabels}
         selectionMenuConfig={selectionMenuConfig}
+        contextMenuItems={contextMenuItems}
       />
     ) : undefined;
   }
@@ -389,6 +392,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => ({ ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
   );
+  const copyDocumentItems = props.copyDocumentAction
+    ? [
+        {
+          text: props.copyDocumentAction.title,
+          icon: "doc.on.doc",
+          onPress: props.copyDocumentAction.onPress,
+        },
+      ]
+    : undefined;
   const renderers = {
     image: renderImage
       ? (block: MarkdownImageBlock) => {
@@ -409,6 +421,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         themeAppearance,
         accessibilityLabels,
         selectionMenuConfig,
+        copyDocumentItems,
       ),
   };
   const resolveNativeImageSource = useRetryingImageSource(resolveImageSource);
@@ -455,8 +468,12 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCopyThought || props.onCiteText || props.onReadFromSelection
+            props.onCopyThought ||
+            copyDocumentItems ||
+            props.onCiteText ||
+            props.onReadFromSelection
               ? [
+                  ...(copyDocumentItems ?? []),
                   ...(props.onCopyThought
                     ? [{ text: gt`Copy thought`, icon: "doc.on.doc", onPress: props.onCopyThought }]
                     : []),

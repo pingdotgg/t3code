@@ -81,6 +81,8 @@ export interface SelectableMarkdownTextProps {
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
   readonly onCopyThought?: () => void;
+  /** Adds an item to the selection menu that copies the whole document, not just this block. */
+  readonly copyDocumentAction?: { readonly title: string; readonly onPress: () => void };
   /** Adds Read from here to the selection menu; `start` is where it starts in its block. */
   readonly onReadFromSelection?: (selection: {
     readonly text: string;

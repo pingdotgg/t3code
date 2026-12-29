@@ -100,6 +100,7 @@ import pierre_heart from "./pierre-android/heart.svg";
 import pierre_home from "./pierre-android/home.svg";
 import pierre_image from "./pierre-android/image.svg";
 import pierre_inbox from "./pierre-android/inbox.svg";
+import pierre_input_selection from "./pierre-android/input_selection.svg";
 import pierre_issue from "./pierre-android/issue.svg";
 import pierre_key from "./pierre-android/key.svg";
 import pierre_keyboard from "./pierre-android/keyboard.svg";
@@ -235,6 +236,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "calendar.badge.clock": pierre_calendar,
   camera: pierre_camera,
   car: pierre_car,
+  "character.cursor.ibeam": pierre_input_selection,
   "chart.bar": pierre_bar_chart,
   "chart.bar.xaxis": pierre_bar_chart,
   checkmark: pierre_check,

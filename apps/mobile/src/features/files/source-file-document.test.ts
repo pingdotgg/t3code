@@ -1,5 +1,6 @@
+import { selectableSourceHtml } from "@t3tools/client-runtime/file-preview";
 import { expect, it } from "vite-plus/test";
-import { prepareSourceFileDocument, selectableSourceHtml } from "./source-file-document";
+import { prepareSourceFileDocument } from "./source-file-document";
 
 const style = {
   foreground: "#000000",
@@ -11,10 +12,9 @@ const style = {
 };
 
 it("preserves source whitespace and markup as literal selectable text", () => {
-  const source = prepareSourceFileDocument(
-    "\n\tlead\r\n<script>alert(1)</script> &amp; > 😀\u00a0end\n",
-  );
-  const html = selectableSourceHtml(source.contents, style);
+  const contents = "\n\tlead\r\n<script>alert(1)</script> &amp; > 😀\u00a0end\n";
+  const html = selectableSourceHtml(contents, style);
+  expect(selectableSourceHtml(prepareSourceFileDocument(contents).contents, style)).toBe(html);
   const page = new DOMParser().parseFromString(html, "text/html");
 
   expect(page.querySelector("script")).toBeNull();

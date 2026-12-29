@@ -1,6 +1,8 @@
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/file-preview";
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { Platform } from "react-native";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
@@ -31,18 +33,29 @@ export class CopyTextHapticFeedbackError extends Schema.TaggedError<CopyTextHapt
 interface CopyTextWithHapticOptions {
   readonly target?: string;
   readonly feedback?: "light-impact" | "selection";
+  /** On Android, read the clip back and fail when the system kept less than was written. */
+  readonly verify?: boolean;
 }
 
 export async function tryCopyTextWithHaptic(
   value: string,
   options: CopyTextWithHapticOptions = {},
 ): Promise<boolean> {
+  if (Platform.OS === "android" && value.length > ANDROID_CLIPBOARD_MAX_CHARS) return false;
   notifyClipboardWriteStart();
   const target = options.target ?? "text";
   const feedback = options.feedback ?? "light-impact";
 
   try {
     await Clipboard.setStringAsync(value);
+    if (
+      options.verify &&
+      Platform.OS === "android" &&
+      (await Clipboard.getStringAsync()) !== value
+    ) {
+      console.error(`Clipboard kept less of the ${target} than was written.`);
+      return false;
+    }
   } catch (cause) {
     const error = new CopyTextClipboardWriteError({ target, cause });
     console.error(error.message, { _tag: error._tag, target, stack: error.stack });

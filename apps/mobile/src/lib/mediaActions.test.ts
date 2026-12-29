@@ -12,12 +12,16 @@ const state = vi.hoisted(() => ({
   shareLocal: vi.fn(),
   shareDraft: vi.fn(),
   navigate: vi.fn(),
+  addListener: vi.fn<(event: string, callback: () => void) => () => void>(() => () => {}),
+  cleanup: undefined as (() => void) | undefined,
   copy: vi.fn(),
   toast: vi.fn(),
 }));
 
 vi.mock("react", () => ({
-  useEffect: () => {},
+  useLayoutEffect: (setup: () => () => void) => {
+    state.cleanup = setup();
+  },
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
@@ -33,7 +37,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ navigate: state.navigate }),
+  useNavigation: () => ({ navigate: state.navigate, addListener: state.addListener }),
 }));
 vi.mock("./markdownLinks", () => ({
   normalizeNativeMarkdownUrl: (uri: string) => uri,
@@ -114,6 +118,7 @@ beforeEach(() => {
   state.shareLocal.mockReset().mockResolvedValue(undefined);
   state.shareDraft.mockReset().mockResolvedValue(undefined);
   state.navigate.mockReset();
+  state.addListener.mockClear();
   state.copy.mockReset();
 });
 
@@ -172,4 +177,22 @@ it("saves a host image from its downloaded file, then removes the file", async (
     expect.objectContaining({ url: "https://host.test/image.png" }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
+});
+
+it.each(["switch", "blur"])("retires a pending file share on %s", async (event) => {
+  state.sessions.set(environmentId, granted);
+  const url = Promise.withResolvers<string>();
+  state.refresh.mockReturnValueOnce(url.promise);
+  const viewer = useMediaActions(hostSource(), undefined, { shareTargetKey: "image.png" });
+  const first = viewer.share();
+  if (event === "switch") state.cleanup!();
+  else state.addListener.mock.calls.find(([name]) => name === "blur")![1]();
+
+  url.resolve("https://host.test/old.png");
+  await first;
+  expect(state.download).not.toHaveBeenCalled();
+  if (event === "blur") {
+    await viewer.share();
+    expect(state.download).toHaveBeenCalledOnce();
+  }
 });

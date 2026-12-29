@@ -54,6 +54,7 @@ internal val PIERRE_SYMBOLS: Map<String, String> = mapOf(
   "calendar.badge.clock" to "ic_pierre_calendar",
   "camera" to "ic_pierre_camera",
   "car" to "ic_pierre_car",
+  "character.cursor.ibeam" to "ic_pierre_input_selection",
   "chart.bar" to "ic_pierre_bar_chart",
   "chart.bar.xaxis" to "ic_pierre_bar_chart",
   "checkmark" to "ic_pierre_check",
