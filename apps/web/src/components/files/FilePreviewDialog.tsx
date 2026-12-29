@@ -74,7 +74,7 @@ function refocusOpener({ element, focusVisible }: Opener): false {
 }
 
 /** Focus starts on the header, and only a key press opens the code's search, so pass it on. */
-function passFindToCode(
+export function passFindToCode(
   { target, currentTarget, nativeEvent }: ReactKeyboardEvent<HTMLElement>,
   keybindings: ResolvedKeybindingsConfig,
 ) {
