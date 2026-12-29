@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Activity from "effect/workflow/Activity";
 import * as DurableDeferred from "effect/workflow/DurableDeferred";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
 import {
   claim,
@@ -252,14 +252,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const quiet =
     options.quiet === undefined || outputSchema === undefined
       ? undefined
-      : Duration.fromInputUnsafe(options.quiet);
+      : durationOf(`agent("${name}")'s quiet`, options.quiet);
   const outputCodec =
     options.returns === undefined ? undefined : Schema.toCodecJson(options.returns);
   const decodeOutput = outputCodec === undefined ? undefined : Schema.decodeEffect(outputCodec);
   const timeoutMs =
     options.timeout === undefined
       ? undefined
-      : Duration.toMillis(Duration.fromInputUnsafe(options.timeout));
+      : Duration.toMillis(durationOf(`agent("${name}")'s timeout`, options.timeout));
   const threadOf = (turn: AgentTurn): AgentThread => ({
     threadId: turn.threadId,
     ...(turn.environment === undefined ? {} : { environment: turn.environment }),
