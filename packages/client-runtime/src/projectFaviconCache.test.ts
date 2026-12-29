@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { getProjectFaviconResourceKey } from "@t3tools/shared/projectFavicon";
 
 import {
   createProjectFaviconCache,
@@ -356,5 +357,179 @@ describe("persistent project favicon cache", () => {
     expect(cache.peek(repo0)).toBe(imageV2);
     expect(cache.peek(repo1)).toBeNull();
     expect(records.size).toBe(PROJECT_FAVICON_CACHE_MAX_ENTRIES);
+  });
+
+  it("returns null instead of pre-clear entries when a clear races with hydrate or load", async () => {
+    const entryV1: ProjectFaviconEntry = {
+      ...target,
+      faviconPath: null,
+      revision: "v1",
+      dataUrl: image,
+    };
+    const key = getProjectFaviconResourceKey(target.environmentId, target.cwd, null);
+    const listPending = deferred<ReadonlyArray<unknown>>();
+    const records = new Map<string, ProjectFaviconEntry>([[key, entryV1]]);
+    const coldCache = createProjectFaviconCache({
+      storage: {
+        list: () => listPending.promise,
+        put: async (k, entry) => {
+          records.set(k, entry);
+        },
+        remove: async (k) => {
+          records.delete(k);
+        },
+      },
+      load: async () => image,
+    });
+
+    const nullResolve = coldCache.resolve(target, null, signal());
+    const urlResolveDuringHydrate = coldCache.resolve(target, url.replace("vabc", "v2"), signal());
+    const clearDuringHydrate = coldCache.clearEnvironment(target.environmentId);
+    listPending.resolve([entryV1]);
+
+    expect(await nullResolve).toBeNull();
+    expect(await urlResolveDuringHydrate).toBeNull();
+    await clearDuringHydrate;
+    expect(coldCache.peek(target)).toBeNull();
+    expect(records.size).toBe(0);
+
+    // Same when resolve(target, urlV2) settles (resolve or reject) while a clear is queued behind another clear.
+    const otherTarget = { environmentId: EnvironmentId.make("other"), cwd: "/other" };
+    const blockOtherRemove = deferred();
+    const otherRemoveStarted = deferred();
+    const warmRecords = new Map<string, ProjectFaviconEntry>();
+    const loadV2Started = deferred();
+    const loadV2 = deferred<string | null>();
+    const loadV3Started = deferred();
+    const loadV3 = deferred<string | null>();
+    const urlV2 = url.replace("vabc", "v2");
+    const urlV3 = url.replace("vabc", "v3");
+    const warmCache = createProjectFaviconCache({
+      storage: {
+        list: async () => [...warmRecords.values()],
+        put: async (k, entry) => {
+          warmRecords.set(k, entry);
+        },
+        remove: async (k, entry) => {
+          if (entry.environmentId === otherTarget.environmentId) {
+            otherRemoveStarted.resolve();
+            await blockOtherRemove.promise;
+          }
+          warmRecords.delete(k);
+        },
+      },
+      load: async (requestedUrl) => {
+        if (requestedUrl === urlV2) {
+          loadV2Started.resolve();
+          return await loadV2.promise;
+        }
+        if (requestedUrl === urlV3) {
+          loadV3Started.resolve();
+          return await loadV3.promise;
+        }
+        return image;
+      },
+    });
+
+    await warmCache.resolve(target, url, signal());
+    await warmCache.resolve(otherTarget, url, signal());
+    await warmCache.flush();
+
+    const updatingResolve = warmCache.resolve(target, urlV2, signal());
+    await loadV2Started.promise;
+    const updatingReject = warmCache.resolve(target, urlV3, signal());
+    await loadV3Started.promise;
+
+    const clearOther = warmCache.clearEnvironment(otherTarget.environmentId);
+    await otherRemoveStarted.promise;
+    const clearTarget = warmCache.clearEnvironment(target.environmentId);
+
+    // Settle both loads while clearTarget is still queued behind clearOther.
+    loadV2.resolve("data:image/png;base64,bmV3");
+    loadV3.reject(new Error("offline"));
+    expect(await updatingResolve).toBeNull();
+    expect(await updatingReject).toBeNull();
+    expect(warmCache.peek(target)).toBeNull();
+
+    blockOtherRemove.resolve();
+    await Promise.all([clearOther, clearTarget]);
+    expect(warmRecords.size).toBe(0);
+  });
+
+  it("fences cross-instance writes so another instance clearing storage cannot be resurrected", async () => {
+    const records = new Map<string, ProjectFaviconEntry>();
+    let generation = 0;
+    const environments = new Map<EnvironmentId, number>();
+    const makeSharedStorage = (): ProjectFaviconStorage => ({
+      list: async () => [...records.values()],
+      readClearToken: async (environmentId) => ({
+        generation,
+        environmentRevision: environments.get(environmentId) ?? 0,
+      }),
+      put: async (key, entry, clearToken) => {
+        if (
+          clearToken &&
+          (clearToken.generation !== generation ||
+            clearToken.environmentRevision !== (environments.get(entry.environmentId) ?? 0))
+        ) {
+          return false;
+        }
+        records.set(key, entry);
+        return true;
+      },
+      remove: async (key) => {
+        records.delete(key);
+      },
+      clear: async (environmentId) => {
+        if (environmentId === undefined) {
+          generation += 1;
+          environments.clear();
+          records.clear();
+          return;
+        }
+        environments.set(environmentId, (environments.get(environmentId) ?? 0) + 1);
+        for (const [key, entry] of records) {
+          if (entry.environmentId === environmentId) records.delete(key);
+        }
+      },
+    });
+
+    const otherTarget = { environmentId: EnvironmentId.make("other"), cwd: "/other" };
+    const loadStarted = deferred();
+    const releaseLoad = deferred<string | null>();
+    const tabA = createProjectFaviconCache({
+      storage: makeSharedStorage(),
+      load: async () => image,
+    });
+    const tabB = createProjectFaviconCache({
+      storage: makeSharedStorage(),
+      load: async (requestedUrl) => {
+        if (requestedUrl === url) {
+          loadStarted.resolve();
+          return await releaseLoad.promise;
+        }
+        return image;
+      },
+    });
+
+    const inFlight = tabB.resolve(target, url, signal());
+    await loadStarted.promise;
+    const unrelated = tabB.resolve(otherTarget, url.replace("vabc", "v2"), signal());
+
+    await tabA.clearEnvironment(target.environmentId);
+
+    releaseLoad.resolve(image);
+    await Promise.all([inFlight, unrelated]);
+    await tabB.flush();
+
+    expect(tabB.peek(target)).toBeNull();
+    expect(tabB.peek(otherTarget)).toBe(image);
+
+    const reloaded = createProjectFaviconCache({
+      storage: makeSharedStorage(),
+      load: async () => image,
+    });
+    expect(await reloaded.resolve(target, null, signal())).toBeNull();
+    expect(await reloaded.resolve(otherTarget, null, signal())).toBe(image);
   });
 });
