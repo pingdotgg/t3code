@@ -23,6 +23,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   type NewThreadLink,
   type PromptLinkRepository,
@@ -74,7 +75,7 @@ type LinkLaunch =
       readonly kind: "thread";
       readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id">;
     }
-  | { readonly kind: "draft"; readonly project: EnvironmentProject }
+  | { readonly kind: "draft"; readonly project: EnvironmentProject; readonly pinned: boolean }
   | { readonly kind: "scratch" };
 
 const openedLinkKeys = new Set<string>();
@@ -145,9 +146,13 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     return latest?.environmentId ?? primaryEnvironmentId;
   };
 
-  const openDraft = async (project: EnvironmentProject, extraPrompt?: string) => {
+  const openDraft = async (
+    project: EnvironmentProject,
+    { extraPrompt, pinned }: { readonly extraPrompt?: string; readonly pinned?: boolean } = {},
+  ) => {
     const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
       replace: true,
+      ...(pinned ? { environmentSelection: "manual" } : {}),
     }).catch(() => null);
     if (opened === null) {
       openedLinkKeys.delete(locationKey);
@@ -200,7 +205,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
-    await openDraft(project, link.kind === "pull-request" ? link.pullRequest.url : undefined);
+    await openDraft(
+      project,
+      link.kind === "pull-request" ? { extraPrompt: link.pullRequest.url } : {},
+    );
   };
 
   const openWithoutProject = () => {
@@ -284,7 +292,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
-    await openDraft(project);
+    await openDraft(project, { pinned: true });
   };
 
   const deciding = ready && state.status === "opening" && !started;
@@ -314,11 +322,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     setStarted(true);
     const pullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
     const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
-    const recentProject =
-      repository === null
-        ? undefined
-        : findPromptLinkProjects(recentProjects(decisionThreads), repository)[0];
-    const project = recentProject && readNewThreadProject(recentProject);
+    const candidates = recentProjects(decisionThreads);
+    const matches = repository === null ? [] : findPromptLinkProjects(candidates, repository);
+    const project = matches[0] && readNewThreadProject(matches[0], matches);
     if (pullRequestThread !== undefined) {
       setState({ status: "opened" });
       setLaunch({ kind: "thread", thread: pullRequestThread });
@@ -329,7 +335,18 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     } else if (link.kind === "pull-request") {
       setState({ status: "pull-request-checkout", project });
     } else {
-      setLaunch({ kind: "draft", project });
+      // Auto balance would move the draft to any checkout grouped with this one, also one that
+      // shares its key but is on another web port than the link's.
+      const groupKey =
+        project.repositoryIdentity && repositoryGroupingKeyOf(project.repositoryIdentity);
+      const pinned = candidates.some(
+        (candidate) =>
+          candidate.archivedAt == null &&
+          candidate.repositoryIdentity != null &&
+          repositoryGroupingKeyOf(candidate.repositoryIdentity) === groupKey &&
+          !matches.includes(candidate),
+      );
+      setLaunch({ kind: "draft", project, pinned });
     }
   }
 
@@ -350,7 +367,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
         void openScratchDraft();
         return;
       case "draft":
-        void openDraft(next.project);
+        void openDraft(next.project, { pinned: next.pinned });
         return;
     }
   });

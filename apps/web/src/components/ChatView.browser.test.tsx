@@ -55,6 +55,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSummaries } from "~/state/presentation";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -310,6 +311,82 @@ it("reports a first send that stopped because the user left, and keeps the draft
   await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
 });
 
+const registerOtherMachine = (environmentId: EnvironmentId) => {
+  const connectionId = "bearer:other";
+  return runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId,
+        label: "Other",
+        httpBaseUrl: "http://other.test",
+        wsBaseUrl: "ws://other.test",
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+};
+
+it("a prompt link stays on its web port when only another port's checkout has a provider", async () => {
+  const other = EnvironmentId.make("environment-render-other");
+  const checkout = (port: number) => ({
+    canonicalKey: "forgejo.example.com/team/app",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: `https://forgejo.example.com:${port}/team/app.git`,
+    },
+  });
+  using _environment = installFakeEnvironment([], {
+    repositoryIdentity: checkout(3000),
+    extraProjects: [
+      { id: ProjectId.make("project-3001"), title: "app", repositoryIdentity: checkout(3001) },
+    ],
+    settings: {
+      projectSettingsOverrides: {
+        [PROJECT_ID]: { providerInstances: { codex: { enabled: false } } },
+      },
+    },
+  });
+  using _resources = answerRpc(WS_METHODS.serverGetHostResources, () =>
+    Effect.succeed({
+      sampledAt: 0,
+      cpuUtilization: 0.1,
+      cpuCount: 8,
+      availableMemoryBytes: 8_000,
+      totalMemoryBytes: 16_000,
+    }),
+  );
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  await using app = await openApp("/settings/general");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    loadBalancingEnabled: true,
+  });
+  await registerOtherMachine(other);
+  await vi.waitFor(() =>
+    expect(appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom)).toContain(other),
+  );
+
+  await app.router.navigate({
+    href: "/new?prompt=Review&repo=https://forgejo.example.com:3000/team/app",
+  });
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Review");
+  const { draftId } = app.router.state.matches.at(-1)!.params as { draftId: DraftId };
+  expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    environmentSelection: "manual",
+  });
+});
+
 it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
   const other = EnvironmentId.make("environment-render-other");
   using _environment = installFakeEnvironment([], {
@@ -359,22 +436,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     loadBalancingEnabled: true,
   });
-  const connectionId = "bearer:other";
-  await runAtomCommand(
-    appAtomRegistry,
-    environmentCatalog.register,
-    new BearerConnectionRegistration({
-      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
-      profile: new BearerConnectionProfile({
-        connectionId,
-        environmentId: other,
-        label: "Other",
-        httpBaseUrl: "http://other.test",
-        wsBaseUrl: "ws://other.test",
-      }),
-      credential: new BearerConnectionCredential({ token: "token" }),
-    }),
-  );
+  await registerOtherMachine(other);
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
   await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
   const editor = page.getByTestId("composer-editor");

@@ -427,7 +427,7 @@ async function resolveLink(linkSearch: string) {
     ),
     repository,
   );
-  const project = projects[0] && readNewThreadProject(projects[0]);
+  const project = projects[0] && readNewThreadProject(projects[0], projects);
   if (project) {
     const { pullRequest } = request;
     void (async () => {

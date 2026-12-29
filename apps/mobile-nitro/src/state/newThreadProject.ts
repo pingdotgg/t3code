@@ -19,14 +19,22 @@ import {
 } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
-/** Where a new thread opens when the user named `project` but not a machine. */
-export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
+/**
+ * Where a new thread opens when the user named `project` but not a machine. It moves only to one
+ * of `projects`, for a caller that ruled out some checkouts of the project's group.
+ */
+export function readNewThreadProject(
+  project: EnvironmentProject,
+  projects: ReadonlyArray<EnvironmentProject> = appAtomRegistry.get(
+    environmentProjects.projectsAtom,
+  ),
+): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
   const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
   return resolveNewThreadProject({
     project,
-    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    projects,
     settings: {
       sidebarProjectGroupingMode: readPreferences().projectGroupingMode,
       sidebarProjectGroupingOverrides: {},
