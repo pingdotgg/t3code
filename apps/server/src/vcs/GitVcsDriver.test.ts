@@ -2135,14 +2135,18 @@ it.effect.each([
         turn === "added.txt" ? "*.local\n.gitignore\n" : "*.local\n",
       );
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "before\n");
+      const deleted = path.join(cwd, "app", "deleted.local");
+      yield* fs.writeFileString(deleted, "committed\n");
       yield* git(["add", "-Af"]);
       yield* git(["commit", "-qm", "rules"]);
       yield* fs.writeFileString(path.join(cwd, "app", "overrides.local"), "theme=red\n");
+      yield* git(["rm", "-q", deleted]);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
       yield* fs.writeFileString(path.join(root, rules), `!.gitignore\n!*.local\n${turn}\n`);
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
       yield* fs.writeFileString(path.join(cwd, "app", "added.txt"), "turn\n");
+      yield* fs.writeFileString(deleted, "turn\n");
       if (staged) yield* git(["add", "-A"]);
       yield* git(["config", "splitIndex.sharedIndexExpire", "now"]);
       yield* git(["update-index", "--split-index"]);
@@ -2168,7 +2172,8 @@ it.effect.each([
       );
       assert.equal(yield* fs.readFileString(path.join(cwd, "tracked.txt")), "before\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "app", "added.txt")));
-      assert.equal((yield* git(["status", "--porcelain"])).stdout.includes("overrides"), false);
+      assert.isFalse(yield* fs.exists(deleted));
+      assert.equal((yield* git(["diff", "--cached", "--name-only", "--", cwd])).stdout, "");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

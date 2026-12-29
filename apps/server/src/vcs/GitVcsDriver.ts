@@ -4290,30 +4290,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
       // already deleted, so the turn wrote the one there now. log also accepts a parentless commit.
-      if (stagedIgnored.size > 0 && isCheckpoint) {
-        yield* streamLines(
-          operation,
-          input.cwd,
-          [
-            "-c",
-            "core.quotePath=true",
-            "-c",
-            "diff.relative=false",
-            "-c",
-            "log.showSignature=false",
-            "log",
-            "--no-walk",
-            "--format=",
-            "--first-parent",
-            "-m",
-            "--no-renames",
-            "--name-only",
-            "--diff-filter=D",
-            commitOid,
-          ],
-          (line) => stagedIgnored.delete(line),
-        );
-      }
+      const dropRecordedDeletions = (paths: Set<string>) =>
+        paths.size === 0 || !isCheckpoint
+          ? Effect.void
+          : streamLines(
+              operation,
+              input.cwd,
+              [
+                "-c",
+                "core.quotePath=true",
+                "-c",
+                "diff.relative=false",
+                "-c",
+                "log.showSignature=false",
+                "log",
+                "--no-walk",
+                "--format=",
+                "--first-parent",
+                "-m",
+                "--no-renames",
+                "--name-only",
+                "--diff-filter=D",
+                commitOid,
+              ],
+              (line) => paths.delete(line),
+            );
+      yield* dropRecordedDeletions(stagedIgnored);
       // A nested restore leaves parent rules untouched. Keep these entries indexed through
       // clean so a rule removed outside the workspace cannot expose them to deletion.
       const keepIndexed: string[] = [];
@@ -4470,27 +4472,30 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // a nested workspace. A file they expose is in no checkpoint, so it stays indexed through clean.
       if (ignoredAtCheckpoint !== undefined && ignoredAtCheckpoint.paths.size > 0) {
         const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
-        const exposed = yield* Effect.filter(
-          yield* listUntrackedPaths(operation, input.cwd, scope),
-          (entry) => {
-            if (!ignoredAtCheckpoint.paths.has(entry)) return Effect.succeed(false);
-            if (!/(?:^"?|\/)\.gitignore"?$/i.test(entry)) return Effect.succeed(true);
-            // Kept, the turn's own rule file would go on hiding its other files.
-            return fileSystem
-              .lstat(path.join(prepared?.topLevel ?? input.cwd, unquoteGitPatchPath(entry)))
-              .pipe(
-                Effect.map(
-                  ({ birthtime }) =>
-                    since === undefined ||
-                    Option.isNone(since) ||
-                    !Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since.value),
-                ),
-                Effect.orElseSucceed(() => true),
-              );
-          },
-          { concurrency: 32 },
+        const exposed = new Set(
+          yield* Effect.filter(
+            yield* listUntrackedPaths(operation, input.cwd, scope),
+            (entry) => {
+              if (!ignoredAtCheckpoint.paths.has(entry)) return Effect.succeed(false);
+              if (!/(?:^"?|\/)\.gitignore"?$/i.test(entry)) return Effect.succeed(true);
+              // Kept, the turn's own rule file would go on hiding its other files.
+              return fileSystem
+                .lstat(path.join(prepared?.topLevel ?? input.cwd, unquoteGitPatchPath(entry)))
+                .pipe(
+                  Effect.map(
+                    ({ birthtime }) =>
+                      since === undefined ||
+                      Option.isNone(since) ||
+                      !Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since.value),
+                  ),
+                  Effect.orElseSucceed(() => true),
+                );
+            },
+            { concurrency: 32 },
+          ),
         );
-        if (exposed.length > 0) {
+        yield* dropRecordedDeletions(exposed);
+        if (exposed.size > 0) {
           indexNeedsReset = true;
           yield* execute({
             operation,
