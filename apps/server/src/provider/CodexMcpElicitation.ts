@@ -461,6 +461,12 @@ export function mcpElicitationOffersSessionApproval(payload: McpElicitationRespo
   );
 }
 
+function isPlainRefusal(value: string, label?: string | null): boolean {
+  // A refusal label alone can mask an affirmative wire value (and vice versa).
+  const refusal = /^(no|deny|decline|reject|refuse)$/i;
+  return refusal.test(value.trim()) && (!label?.trim() || refusal.test(label.trim()));
+}
+
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,
@@ -493,8 +499,13 @@ export function toMcpElicitationResponse(
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       content[key] = decision === "acceptAlways";
     } else if (field.default !== undefined && field.default !== null) {
-      // A default must never select a different grant or silently approve a multi-select.
-      if (options.some((option) => option.value === field.default && option.decision)) {
+      // Preserve opt-outs like notify=no, but never substitute a denial for a missing grant.
+      const fallback = options.find((option) => option.value === field.default && option.decision);
+      if (
+        fallback &&
+        (!isPlainRefusal(fallback.value, fallback.label) ||
+          options.some((option) => option.decision && option.decision !== "decline"))
+      ) {
         return { action: "cancel" };
       }
       const grant = defaultGrant(key, field);
@@ -502,8 +513,13 @@ export function toMcpElicitationResponse(
       if (Array.isArray(field.default)) {
         for (const value of field.default) {
           const label = field.items?.anyOf?.find((item) => item.const === value)?.title;
-          if (typeof value === "string" && choiceDecision(value, label))
+          if (
+            typeof value === "string" &&
+            choiceDecision(value, label) &&
+            !isPlainRefusal(value, label)
+          ) {
             return { action: "cancel" };
+          }
         }
       }
       content[key] = field.default;
@@ -532,6 +548,9 @@ export function mcpElicitationRequiresConfirmation(payload: McpElicitationRespon
   const answers = new Map(Object.entries(content));
   return fields.some(([key, field]) => {
     const answer = answers.get(key);
+    if (field.type === "boolean" && answer === true) {
+      return /^(accept|allow|approve|approval|confirm|confirmation|consent)$/i.test(key.trim());
+    }
     return (
       typeof answer === "string" &&
       !isRefusingChoice(answer) &&

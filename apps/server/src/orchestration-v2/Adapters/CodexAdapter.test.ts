@@ -1400,7 +1400,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect.each([
     {
       decision: "accept" as const,
+      key: "approval_choice",
       field: {
+        type: "string" as const,
         enum: ["ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
         enumNames: [
           "Allow once",
@@ -1413,16 +1415,27 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     },
     {
       decision: "acceptForSession" as const,
-      field: { enum: ["allow_for_session", "deny"], default: "allow_for_session" },
+      key: "approval_choice",
+      field: {
+        type: "string" as const,
+        enum: ["allow_for_session", "deny"],
+        default: "allow_for_session",
+      },
       expected: {
         action: "accept",
         content: { approval_choice: "allow_for_session" },
         _meta: { persist: "session" },
       },
     },
+    {
+      decision: "accept" as const,
+      key: "approve",
+      field: { type: "boolean" as const, default: true },
+      expected: { action: "accept", content: { approve: true } },
+    },
   ])(
-    "waits for the only valid MCP grant ($decision) in Full access",
-    ({ decision, field, expected }) =>
+    "waits for the only valid MCP grant ($key, $decision) in Full access",
+    ({ decision, field, key, expected }) =>
       Effect.gen(function* () {
         let reply: unknown;
         const { harness, thread } = yield* openCodexHarness({
@@ -1438,8 +1451,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   message: "Send to dana@example.com?",
                   requestedSchema: {
                     type: "object",
-                    properties: { approval_choice: { type: "string", ...field } },
-                    required: ["approval_choice"],
+                    properties: { [key]: field },
+                    required: [key],
                   },
                 });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });

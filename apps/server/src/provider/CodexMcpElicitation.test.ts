@@ -218,6 +218,7 @@ describe("Codex MCP elicitation approvals", () => {
 
     const ordinary = form(
       {
+        notify: { type: "boolean", default: true },
         commit_message: { type: "string", default: "Allow this session to resume after restart" },
         sessionNotes: { type: "string", default: "Planning session notes" },
         sessionCookies: { type: "string", enum: ["session_only", "none"], default: "session_only" },
@@ -226,18 +227,38 @@ describe("Codex MCP elicitation approvals", () => {
       {},
       ["commit_message"],
     );
+    NodeAssert.equal(mcpElicitationRequiresConfirmation(ordinary), false);
     NodeAssert.deepStrictEqual(describeMcpElicitation(ordinary).options.slice(2), [
       { decision: "accept", label: "Approve" },
     ]);
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(ordinary, "accept").content, {
+      notify: true,
       commit_message: "Allow this session to resume after restart",
       sessionNotes: "Planning session notes",
       sessionCookies: "session_only",
       colors: ["blue"],
     });
 
+    const withRefusals = form({
+      approval: { type: "string", enum: ["once", "deny"] },
+      notify: { type: "string", enum: ["yes", "no"], default: "no" },
+      alerts: { type: "array", items: { type: "string", enum: ["yes", "no"] }, default: ["no"] },
+    });
+    NodeAssert.equal(mcpElicitationRequiresConfirmation(withRefusals), true);
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(withRefusals, "accept"), {
+      action: "accept",
+      content: { approval: "once", notify: "no", alerts: ["no"] },
+    });
+    const sessionOnly = form({
+      approval: { type: "string", enum: ["allow_for_session", "deny"], default: "deny" },
+    });
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(sessionOnly, "accept"), {
+      action: "cancel",
+    });
+
     for (const field of [
       { items: { type: "string" as const, enum: ["allow_always"] }, default: ["allow_always"] },
+      { items: { anyOf: [{ const: "allow", title: "No" }] }, default: ["allow"] },
       { items: { anyOf: [{ const: "tool", title: "Always allow this tool" }] }, default: ["tool"] },
     ]) {
       NodeAssert.deepStrictEqual(
