@@ -1,11 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 
 import {
   issueAssigneeSearchView,
+  issueAssigneeSelection,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   issuePicksFor,
   issueWriteAfterPicks,
+  matchingIssueAssignees,
   matchingIssueLabels,
   noIssuePicks,
   type IssuePicks,
@@ -28,11 +31,40 @@ describe("issue picker picks", () => {
   });
 
   it("keeps assignees by login and adds new ones by the tracker's id", () => {
-    const detail = { assignees: [person("Julius", "u1"), person("theo", "u2")] };
-    let draft = emptySelection<ReturnType<typeof person>>();
-    draft = toggleSelection(draft, "u1", person("julius", "u1"), true);
-    draft = toggleSelection(draft, "u3", person("mark", "u3"), false);
+    const detail = {
+      tracker: IssueTrackerKind.make("github"),
+      assignees: [person("Julius", "u1"), person("theo", "u2")],
+    };
+    const initial = issueAssigneeSelection(detail, emptySelection());
+    const removed = initial.toggle(person("julius", "u1"));
+    const draft = issueAssigneeSelection(detail, removed).toggle(person("mark", "u3"));
     expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["theo", "u3"]);
+  });
+
+  it("replaces or clears a Linear assignee missing from the team list", () => {
+    const detail = { tracker: IssueTrackerKind.make("linear"), assignees: [person("sam", "u1")] };
+    const alice = person("alice", "u2");
+    const bob = person("bob", "u3");
+    const [sam] = matchingIssueAssignees(detail, [alice, bob], [], "sam");
+    if (!sam) throw new Error("The current assignee must be removable");
+    expect(matchingIssueAssignees(detail, null, [], "")).toEqual([]);
+    const initial = issueAssigneeSelection(detail, emptySelection());
+    expect(initial.selected(sam)).toBe(true);
+    const cleared = initial.toggle(sam);
+    expect(issueAssigneeSelection(detail, cleared).selected(sam)).toBe(false);
+    expect(issueAssigneesAfterPicks(detail, cleared)).toEqual([]);
+    const refreshed = { ...detail, assignees: [bob] };
+    expect(issueAssigneesAfterPicks(refreshed, cleared)).toBeNull();
+    expect(issueAssigneeSelection(refreshed, cleared).selected(bob)).toBe(true);
+
+    const draft = initial.toggle(alice);
+    const picked = issueAssigneeSelection(detail, draft);
+    expect(picked.selected(sam)).toBe(false);
+    expect(picked.selected(alice)).toBe(true);
+    expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["u2"]);
+    expect(issueAssigneesAfterPicks(detail, picked.toggle(bob))).toEqual(["u3"]);
+    expect(issueAssigneesAfterPicks(detail, picked.toggle(sam))).toBeNull();
+    expect(issueAssigneesAfterPicks(detail, picked.toggle(alice))).toEqual([]);
   });
 
   it("builds a second write on the first while the detail has not caught up", () => {
@@ -77,6 +109,7 @@ describe("issue picker picks", () => {
 
   it("finds loaded assignees by names typed without their accents", () => {
     const view = issueAssigneeSearchView({
+      detail: null,
       loaded: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
       searchable: false,
       query: "jose mul",

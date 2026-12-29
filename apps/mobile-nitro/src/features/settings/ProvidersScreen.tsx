@@ -17,6 +17,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -61,7 +62,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
-import { Button } from "../../ui/Button.tsx";
+import { RowButton } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -284,6 +285,7 @@ export function ProviderAccount(props: {
     !active &&
     (signOutOfAgent ||
       (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true));
+  const signOutBlocked = active ? null : providerSignOutBlocked(provider);
   const agentAction = active ? undefined : provider.auth.action;
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const disabled = pending || authError !== null || discovering || state === null;
@@ -404,6 +406,10 @@ export function ProviderAccount(props: {
     );
   };
   const signOut = async () => {
+    if (signOutBlocked !== null) {
+      await showAlert(m(msg("Can't sign out")), m(signOutBlocked));
+      return;
+    }
     const warning = m(
       msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
     );
@@ -473,7 +479,7 @@ export function ProviderAccount(props: {
               disabled,
             },
           ]),
-    ...(canSignOut
+    ...(canSignOut || signOutBlocked !== null
       ? [
           {
             id: "signOut",
@@ -500,9 +506,8 @@ export function ProviderAccount(props: {
       <ActivityIndicator />
     </View>
   ) : install?.kind === "offer" && !active ? (
-    <Button
-      compact
-      tone="primary"
+    <RowButton
+      primary
       label={
         install.retry
           ? m(msg({ context: "verb, installs again after it failed" })`Retry`)
@@ -516,8 +521,7 @@ export function ProviderAccount(props: {
       }
     />
   ) : install?.kind === "running" && install.operationId !== null ? (
-    <Button
-      compact
+    <RowButton
       label={m(msg("Cancel"))}
       onPress={() => {
         const operationId = install.operationId!;
@@ -530,10 +534,9 @@ export function ProviderAccount(props: {
       }}
     />
   ) : documentationUrl && !signOutOfAgent ? (
-    <Button compact label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
+    <RowButton label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
   ) : active && state?.flowId ? (
-    <Button
-      compact
+    <RowButton
       label={m(msg("Cancel"))}
       disabled={disabled}
       onPress={() => {
@@ -555,9 +558,8 @@ export function ProviderAccount(props: {
     />
   ) : canSignIn && !signedIn ? (
     <View>
-      <Button
-        compact
-        tone="primary"
+      <RowButton
+        primary
         label={usesCredentials ? m(msg("Connect")) : m(msg("Sign in"))}
         disabled={disabled}
         onPress={() => start()}

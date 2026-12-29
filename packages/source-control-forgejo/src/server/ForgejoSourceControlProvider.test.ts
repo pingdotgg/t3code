@@ -682,35 +682,52 @@ it.effect(
       state: "COMMENT",
       submitted_at: "2026-09-12T00:00:00Z",
       html_url: "https://forgejo.test/maria/project/pulls/2#issuecomment-37",
+      comments_count: 4,
+    };
+    const otherReview = {
+      ...review,
+      id: 9,
+      submitted_at: "2026-09-13T00:00:00Z",
+      html_url: "",
       comments_count: 1,
     };
     const comment = { id: 12, body: "ordinary", user, created_at: review.submitted_at };
+    const inline = {
+      ...comment,
+      id: 38,
+      body: "inline",
+      path: "file.ts",
+      position: 1,
+      original_position: 0,
+      commit_id: "head",
+      original_commit_id: "head",
+      resolver: null,
+    };
     const responses: Record<string, unknown> = {
       user,
       "repos/maria/project/issues/2/comments": [comment],
-      "repos/maria/project/pulls/2/reviews": [review],
+      "repos/maria/project/pulls/2/reviews": [review, otherReview],
       "repos/maria/project/pulls/2/reviews/8": review,
-      "repos/maria/project/pulls/2/reviews/9": { ...review, id: 9, html_url: "" },
+      "repos/maria/project/pulls/2/reviews/9": otherReview,
       "repos/maria/project/pulls/2/commits": [],
       "repos/maria/project/issues/2/reactions": [],
+      // Line 1 is resolved and has a reply. Lines 1-3 and line 3 are one open conversation.
       "repos/maria/project/pulls/2/reviews/8/comments": [
-        {
-          ...comment,
-          id: 38,
-          body: "inline",
-          path: "file.ts",
-          position: 1,
-          original_position: 1,
-          commit_id: "head",
-          original_commit_id: "head",
-          resolver: null,
-        },
+        { ...inline, resolver: user },
+        { ...inline, id: 39 },
+        { ...inline, id: 40, extra_lines_count: 2 },
+        { ...inline, id: 41, position: 3, extra_lines_count: 0 },
       ],
+      "repos/maria/project/pulls/2/reviews/9/comments": [{ ...inline, id: 42 }],
       "repos/maria/project/issues/comments/12/reactions": [{ content: "+1", user }],
       "repos/maria/project/issues/comments/37/reactions": [{ content: "heart", user }],
       "repos/maria/project/issues/comments/38/reactions": [
         { content: "rocket", user: { login: "reviewer" } },
       ],
+      "repos/maria/project/issues/comments/39/reactions": [],
+      "repos/maria/project/issues/comments/40/reactions": [],
+      "repos/maria/project/issues/comments/41/reactions": [],
+      "repos/maria/project/issues/comments/42/reactions": [],
     };
     const writes: ForgejoCli.ForgejoApiInput[] = [];
     let reactionReads = 0;
@@ -719,7 +736,7 @@ it.effect(
       const input = { cwd: "/repo", repository: "maria/project", host: "forgejo.test", number: 2 };
       const activity = yield* provider.getChangeRequestActivity(input);
       assert.deepStrictEqual(
-        activity.comments.map((entry) => ({
+        activity.comments.slice(0, 3).map((entry) => ({
           id: entry.id,
           kind: entry.kind,
           reactions: entry.reactions,
@@ -744,9 +761,19 @@ it.effect(
           },
         ],
       );
-      const inlineComment = activity.comments[2];
-      assert.ok(inlineComment);
-      assert.deepStrictEqual(activity.reviewThreads[0]?.comments, [inlineComment]);
+      assert.deepStrictEqual(
+        activity.reviewThreads.map(({ id, isResolved, comments }) => ({
+          id,
+          isResolved,
+          comments: comments.map((entry) => entry.id),
+        })),
+        [
+          { id: "38", isResolved: true, comments: ["38", "39"] },
+          { id: "40", isResolved: false, comments: ["40", "41"] },
+          { id: "42", isResolved: false, comments: ["42"] },
+        ],
+      );
+      assert.deepStrictEqual(activity.reviewThreads[0]?.comments[0], activity.comments[2]);
       for (const reacted of [true, false]) {
         yield* provider.setReaction({ ...input, subjectId: "review:8", content: "heart", reacted });
         yield* provider.setReaction({ ...input, subjectId: "38", content: "rocket", reacted });
@@ -784,16 +811,7 @@ it.effect(
       assert.strictEqual(writes.length, 4);
       responses["repos/maria/project/pulls/2/reviews/8/comments"] = Array.from(
         { length: 501 },
-        (_, index) => ({
-          ...comment,
-          id: 1000 + index,
-          path: "file.ts",
-          position: 1,
-          original_position: 1,
-          commit_id: "head",
-          original_commit_id: "head",
-          resolver: null,
-        }),
+        (_, index) => ({ ...inline, id: 1000 + index, position: 1 + index }),
       );
       for (let index = 0; index < 500; index++) {
         responses[`repos/maria/project/issues/comments/${1000 + index}/reactions`] = [];
@@ -1268,6 +1286,64 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect("says a pull request lookup timed out when gt does not finish in time", () =>
+  Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const provider = yield* ForgejoSourceControlProvider.make.pipe(
+      Effect.provideService(ForgejoCli.ForgejoCli, cli),
+    );
+    const error = yield* provider
+      .listChangeRequests({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("forgejo"),
+            name: "Forgejo",
+            baseUrl: "https://forgejo.test",
+          },
+          remoteName: "origin",
+          remoteUrl: "https://forgejo.test/maria/project.git",
+        },
+        headSelector: "feature",
+        state: "open",
+      })
+      .pipe(Effect.flip);
+    assert.match(error.detail, /timed out/i);
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, "/home/maria"),
+    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => {
+        throw new Error("gt must handle its own HTTP request");
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            input.command === "gt" && input.args[0] === "api"
+              ? Effect.fail(
+                  new VcsProcessTimeoutError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    timeoutMs: 30_000,
+                  }),
+                )
+              : Effect.succeed(
+                  processOutput(
+                    input.command === "gt"
+                      ? encodeJson([{ host: "https://forgejo.test", user: "maria", active: true }])
+                      : "",
+                  ),
+                ),
+        },
+      }),
+    ),
+  ),
 );
 
 it.effect("checks out a pull request with gt on the resolved server and account", () => {
