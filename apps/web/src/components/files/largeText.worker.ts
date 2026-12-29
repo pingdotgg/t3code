@@ -187,7 +187,12 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         for (const chunk of chunks) legacy.push(new Uint8Array(await chunk.blob.arrayBuffer()));
       }
     }
-    const next = legacy.encoding();
+    let next = legacy.encoding();
+    if (next === null) {
+      if (!value) throw new PreviewError({ code: "text-not-utf8" });
+      // Later bytes can still read as Chinese or Korean.
+      next = "gb18030";
+    }
     if (next === encoding) return;
     encoding = next;
     for (const index of wantedPages) await page(index);

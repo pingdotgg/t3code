@@ -51,7 +51,10 @@ import type {
   ReviewDiffPreviewSource,
 } from "@t3tools/contracts/review";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
-import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
+import {
+  createLegacyTextEncodingDetector,
+  type LegacyTextEncoding,
+} from "@t3tools/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
@@ -1484,11 +1487,12 @@ const isUtf8Line = (line: Uint8Array, truncated: boolean): boolean => {
 const decodeUtf8OrLegacy = (
   bytes: Uint8Array,
   truncated: boolean,
-  legacy: "gb18030" | "euc-kr",
+  legacy: LegacyTextEncoding | null,
 ): string => {
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
+    if (legacy === null) return lenientUtf8Decoder.decode(bytes);
     // Check for invalid bytes before flushing a character split by the output cap.
     const decoder =
       legacy === "gb18030" && !truncated

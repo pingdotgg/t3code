@@ -26,8 +26,22 @@ export function createLegacyTextEncodingDetector() {
   })();
   let hangul = 0;
   let hanzi = 0;
+  let afterLead = false;
+  let highPairs = 0;
+  let asciiPairs = 0;
   return {
     push(bytes: Uint8Array) {
+      for (let index = 0; index < bytes.length; index++) {
+        const byte = bytes[index]!;
+        if (!afterLead) {
+          afterLead = byte >= 0x80;
+          continue;
+        }
+        afterLead = false;
+        if (byte >= 0x80) highPairs++;
+        // A digit here belongs to a four-byte character, which counts for neither.
+        else if (byte >= 0x40) asciiPairs++;
+      }
       if (!korean) return;
       let text;
       try {
@@ -47,8 +61,12 @@ export function createLegacyTextEncodingDetector() {
         if (char.charCodeAt(0) >= 0x80 && hanziSet.has(char)) hanzi++;
       }
     },
-    encoding(): LegacyTextEncoding {
-      return korean && hangul > 1 && hangul > hanzi ? "euc-kr" : "gb18030";
+    /** Null when the bytes pushed so far read as neither. */
+    encoding(): LegacyTextEncoding | null {
+      if (korean && hangul > 1 && hangul > hanzi) return "euc-kr";
+      // In Windows-1252 text an accented letter and the ASCII letter after it form a valid GB18030
+      // pair, while most Chinese pairs have two high bytes.
+      return asciiPairs > highPairs ? null : "gb18030";
     },
   };
 }

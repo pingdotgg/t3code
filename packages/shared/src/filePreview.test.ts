@@ -410,6 +410,15 @@ describe("attachment preview classification", () => {
       expect(decodeFilePreviewText(new Uint8Array(bytes)).text).toBe(text);
     }
   });
+  it("does not show Windows-1252 text as Chinese", () => {
+    const latin1 = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
+    // Every accented letter here pairs with the next letter as valid GB18030.
+    for (const text of ["Straße, Müller\n", "// el señor pidió más\n", "Temp: 20°C\n"]) {
+      expect(() => decodeFilePreviewText(latin1(text))).toThrow(
+        expect.objectContaining({ code: "text-not-utf8" }),
+      );
+    }
+  });
   it("keeps ANSI color sequences in UTF-8 logs", () => {
     const log = "\x1b[31mFAIL\x1b[0m\n".repeat(50);
     expect(decodeFilePreviewText(new TextEncoder().encode(log)).text).toBe(log);

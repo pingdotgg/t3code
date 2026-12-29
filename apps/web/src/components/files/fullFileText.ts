@@ -62,7 +62,8 @@ function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
   if (strict("utf-8") !== null) return null;
   const detector = createLegacyTextEncodingDetector();
   for (const chunk of chunks) detector.push(chunk);
-  return strict(detector.encoding());
+  const encoding = detector.encoding();
+  return encoding === null ? null : strict(encoding);
 }
 
 // UTF-8 as it arrives, dropping a leading BOM as the 1 MB preview read does. Once the download
