@@ -85,8 +85,7 @@ export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 export const ExtendAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   expiresAt: Schema.DateTimeUtcFromString,
-  /** Leaves an expired session alone. Without it, an expired session comes back. */
-  now: Schema.optional(Schema.DateTimeUtcFromString),
+  now: Schema.DateTimeUtcFromString,
   /** When set, only a row whose expiry is at or before this is moved. */
   onlyIfExpiresBy: Schema.optional(Schema.DateTimeUtcFromString),
 });
@@ -103,12 +102,6 @@ export const RevokeAuthSessionsByProofKeyInput = Schema.Struct({
   revokedAt: Schema.DateTimeUtcFromString,
 });
 export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProofKeyInput.Type;
-
-export const RevokeAuthSessionsBySubjectInput = Schema.Struct({
-  subject: Schema.String,
-  revokedAt: Schema.DateTimeUtcFromString,
-});
-export type RevokeAuthSessionsBySubjectInput = typeof RevokeAuthSessionsBySubjectInput.Type;
 
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
@@ -137,7 +130,7 @@ export class AuthSessionRepository extends Context.Service<
     readonly revoke: (
       input: RevokeAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
-    /** Moves a session's expiry; false when it is revoked, missing, expired by `now` or past `onlyIfExpiresBy`. */
+    /** Moves a live session's expiry; false when it is revoked, expired, missing or past `onlyIfExpiresBy`. */
     readonly extend: (
       input: ExtendAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
@@ -152,9 +145,6 @@ export class AuthSessionRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<string>, AuthSessionRepositoryError>;
     readonly revokeByProofKey: (
       input: RevokeAuthSessionsByProofKeyInput,
-    ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
-    readonly revokeBySubject: (
-      input: RevokeAuthSessionsBySubjectInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
   }
 >()("t3/persistence/AuthSessions/AuthSessionRepository") {}
@@ -387,7 +377,7 @@ export const make = Effect.gen(function* () {
         SET expires_at = ${expiresAt}
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
-          AND (${now ?? null} IS NULL OR expires_at > ${now ?? null})
+          AND expires_at > ${now}
           AND (${onlyIfExpiresBy ?? null} IS NULL OR expires_at <= ${onlyIfExpiresBy ?? null})
         RETURNING session_id AS "sessionId"
       `,
@@ -413,19 +403,6 @@ export const make = Effect.gen(function* () {
         UPDATE auth_sessions
         SET revoked_at = ${revokedAt}
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
-          AND revoked_at IS NULL
-        RETURNING session_id AS "sessionId"
-      `,
-  });
-
-  const revokeBySubjectRows = SqlSchema.findAll({
-    Request: RevokeAuthSessionsBySubjectInput,
-    Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ subject, revokedAt }) =>
-      sql`
-        UPDATE auth_sessions
-        SET revoked_at = ${revokedAt}
-        WHERE subject = ${subject}
           AND revoked_at IS NULL
         RETURNING session_id AS "sessionId"
       `,
@@ -615,17 +592,6 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.sessionId)),
     );
 
-  const revokeBySubject: AuthSessionRepository["Service"]["revokeBySubject"] = (input) =>
-    revokeBySubjectRows(input).pipe(
-      Effect.mapError(
-        toPersistenceSqlOrDecodeError(
-          "AuthSessionRepository.revokeBySubject:query",
-          "AuthSessionRepository.revokeBySubject:decodeRows",
-        ),
-      ),
-      Effect.map((rows) => rows.map((row) => row.sessionId)),
-    );
-
   return {
     create,
     createReplacingActive,
@@ -638,7 +604,6 @@ export const make = Effect.gen(function* () {
     setLastConnectedAt,
     getProofKeyThumbprint,
     revokeByProofKey,
-    revokeBySubject,
   } satisfies AuthSessionRepository["Service"];
 });
 

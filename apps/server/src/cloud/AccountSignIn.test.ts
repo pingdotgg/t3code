@@ -28,7 +28,13 @@ const makeKey = (kid: string) =>
       sign: (header: object = {}, claims: object = {}) =>
         Effect.promise(async () => {
           const input = `${encode({ alg: "RS256", kid, typ: "JWT", cat: SESSION, ...header })}.${encode(
-            { iss: "https://clerk.example.test", sub: "user_1", exp: NOW + 60, ...claims },
+            {
+              iss: "https://clerk.example.test",
+              sub: "user_1",
+              sid: "sess_1",
+              exp: NOW + 60,
+              ...claims,
+            },
           )}`;
           const signature = await crypto.subtle.sign(
             algorithm.name,
@@ -67,24 +73,34 @@ it.effect("takes only a live sign-in token of this account service, and never th
       ),
     );
     yield* Effect.gen(function* () {
-      const { accountOf } = yield* AccountSignIn.AccountSignIn;
+      const { verify } = yield* AccountSignIn.AccountSignIn;
       const refusedTokens = [
         yield* key.sign({ cat: RELAY_TEMPLATE }),
         yield* key.sign({ cat: undefined }),
         yield* key.sign({}, { iss: "https://clerk.other.test" }),
         yield* key.sign({}, { exp: NOW - 6 }),
         yield* key.sign({}, { exp: undefined }),
+        yield* key.sign({}, { sid: undefined }),
         yield* impostor.sign(),
         "not-a-token",
       ];
-      expect(yield* accountOf(yield* key.sign())).toEqual(Option.some("user_1"));
-      for (const token of refusedTokens) expect(yield* accountOf(token)).toEqual(Option.none());
+      expect(yield* verify(yield* key.sign())).toEqual(
+        Option.some({ accountId: "user_1", signInId: "sess_1" }),
+      );
+      for (const token of refusedTokens) expect(yield* verify(token)).toEqual(Option.none());
+      // However many tokens name a key Clerk doesn't have, it is asked once.
+      for (let index = 0; index < 3; index += 1) {
+        expect(yield* verify(yield* next.sign())).toEqual(Option.none());
+      }
       expect(requests).toEqual(["https://clerk.example.test/.well-known/jwks.json"]);
 
       // A new signing key is picked up, and a retired one stops counting.
       keys = [next.jwk];
-      expect(yield* accountOf(yield* next.sign())).toEqual(Option.some("user_1"));
-      expect(yield* accountOf(yield* key.sign())).toEqual(Option.none());
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* verify(yield* next.sign())).toEqual(
+        Option.some({ accountId: "user_1", signInId: "sess_1" }),
+      );
+      expect(yield* verify(yield* key.sign())).toEqual(Option.none());
     }).pipe(Effect.provide(layer));
   }),
 );

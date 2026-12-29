@@ -38,7 +38,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -46,7 +45,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
-import * as AccountSignIn from "../cloud/AccountSignIn.ts";
+import * as ConnectRenewal from "./ConnectRenewal.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
@@ -314,7 +313,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
-    const accountSignIn = yield* AccountSignIn.AccountSignIn;
+    const connectRenewal = yield* ConnectRenewal.ConnectRenewal;
 
     return handlers
       .handle(
@@ -437,6 +436,16 @@ export const layer = HttpApiBuilder.group(
                   )
                 : undefined;
             yield* appendCredentialResponseHeaders;
+            const requestMetadata = deriveAuthClientMetadata({
+              request,
+              presented: {
+                ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
+                ...(args.payload.client_device_type
+                  ? { deviceType: args.payload.client_device_type }
+                  : {}),
+                ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
+              },
+            });
             if (args.payload.subject_token_type === AuthAccessTokenType) {
               if (requestedScopes !== undefined) {
                 return yield* failEnvironmentInvalidRequest("invalid_scope");
@@ -445,30 +454,38 @@ export const layer = HttpApiBuilder.group(
                 yield* appendDpopChallengeHeader;
                 return yield* failEnvironmentAuthInvalid("invalid_credential");
               }
+              if (args.payload.account_token !== undefined) {
+                return yield* connectRenewal.renew({
+                  accessToken: args.payload.subject_token,
+                  accountToken: args.payload.account_token,
+                  proofKeyThumbprint: proof.thumbprint,
+                  consumeProof: proof.consume,
+                  requestMetadata,
+                });
+              }
               return yield* serverAuth.renewAccessToken(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
-                args.payload.account_token === undefined
-                  ? Effect.succeedNone
-                  : accountSignIn.accountOf(args.payload.account_token),
               );
             }
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
               requestedScopes,
-              deriveAuthClientMetadata({
-                request,
-                presented: {
-                  ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
-                  ...(args.payload.client_device_type
-                    ? { deviceType: args.payload.client_device_type }
-                    : {}),
-                  ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
-                },
-              }),
+              requestMetadata,
               proof
-                ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
+                ? {
+                    proofKeyThumbprint: proof.thumbprint,
+                    consumeProof: proof.consume,
+                    ...(args.payload.account_session === undefined
+                      ? {}
+                      : {
+                          connectApproval: {
+                            approvedAt: yield* Clock.currentTimeMillis,
+                            signInId: args.payload.account_session,
+                          },
+                        }),
+                  }
                 : undefined,
             );
           },
@@ -654,4 +671,4 @@ export const layer = HttpApiBuilder.group(
         ),
       );
   }),
-).pipe(Layer.provide(AccountSignIn.layer.pipe(Layer.provide(FetchHttpClient.layer))));
+);

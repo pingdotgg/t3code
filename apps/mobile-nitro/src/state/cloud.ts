@@ -137,9 +137,6 @@ const readRelayClerkToken = async () => {
   }
 };
 
-// No template: this token only says who is signed in.
-const readSignInProof = async () => (await nativeClerk().getToken("")) ?? null;
-
 function activate(): void {
   const user = nativeClerk().getUser();
   if (user === undefined) {
@@ -150,7 +147,6 @@ function activate(): void {
   setManagedRelaySession(appAtomRegistry, {
     accountId: user.id,
     readClerkToken: readRelayClerkToken,
-    readSignInProof,
   });
   rememberRelayAccount(user.id, readRelayClerkToken);
   const managedSession = appAtomRegistry.get(managedRelaySessionAtom);

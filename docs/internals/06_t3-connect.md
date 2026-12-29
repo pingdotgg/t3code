@@ -84,23 +84,25 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Only a relay outage lets the host renew a Connect session, and only for a live sign-in.** Sessions
-  last at most an hour and the client asks the relay for every new one, so a sign-out elsewhere or an
-  account change cuts a device off without the host learning about it. When the relay gives no answer
-  (a timeout, network failure or 5xx), the client renews its last token at the host instead. A
-  refusal never leads there. The host can't check whether the relay is out, so it asks for what the
-  relay would: a fresh Clerk token for the linked account, which it verifies itself
-  ([`AccountSignIn.ts`](../../apps/server/src/cloud/AccountSignIn.ts)). A device that was signed out
-  can't get one and still ends within its hour. `CONNECT_RENEWAL_LIMIT` in
-  [`EnvironmentAuth.ts`](../../apps/server/src/auth/EnvironmentAuth.ts) also stops renewals 24 hours
-  after the relay's last approval. The host renews only while its link stands, and unlinking or
-  linking to another account ends every Connect session.
-- **Hosts only ever see Clerk's plain session token.** The relay's own token comes from a JWT template
-  and acts for the account, so a host holding one could reach the account's other machines. The plain
-  one has no audience, the relay refuses it, and another host accepts it only together with a
-  session and DPoP key that host already knows.
-- **Pairing directly needs no T3 Connect at all.** Over its Connect session, a device that wants such
-  a route asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
+- **Connect sessions never renew on the host while the relay answers.** They last at most an hour and
+  every new one is minted through the relay, so unlinking or account changes cut a device off without
+  the host learning about them.
+- **During an outage the host checks what the relay would.**
+  [`ConnectRenewal`](../../apps/server/src/cloud/ConnectRenewal.ts) then issues the next session to a
+  device it knows, for up to a day after the relay last approved it. It needs all of these, and none
+  of them may be dropped:
+  - The relay doesn't answer this host either. A client's word for it is not enough.
+  - The host's tunnel is connected. Removing a machine from the account deletes its tunnel at once,
+    so this proves the link without the relay.
+  - The device's last session, with its DPoP key, not revoked.
+  - A live Clerk session token from the same sign-in that session came from, so a device that was
+    signed out can't use another device's.
+- **Hosts only ever see Clerk's plain session token, and only through the tunnel.** The token clients
+  send to the relay comes from a JWT template and acts for the account. The plain one has no
+  audience, so the relay refuses it. A direct route can be plain HTTP, so even for one of those the
+  client renews through the tunnel, which is always HTTPS and doesn't need the relay.
+- **Pairing directly needs no T3 Connect.** A device that wants a route independent of the relay pairs directly instead: over its
+  Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.

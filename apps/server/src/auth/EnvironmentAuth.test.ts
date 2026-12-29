@@ -7,13 +7,10 @@ import {
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CLOUD_LINKED_USER_ID, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -44,7 +41,7 @@ const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Ser
   EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(SqlitePersistence.layerMemory),
-    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
   );
@@ -392,7 +389,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const wrongKey = yield* refused(renewed.access_token, other.thumbprint);
         expect(wrongKey._tag).toBe("ServerAuthInvalidCredentialError");
         expect(wrongKey).not.toHaveProperty("credentialFailureReason");
-        // Bearer sessions keep their fixed lifetime, and T3 Connect ones renew only on a linked host.
+        // Bearer and T3 Connect sessions keep their fixed lifetimes, so unlinking still cuts off.
         const bearer = yield* pair();
         const nonRenewableBearer = yield* refused(bearer.access_token, key.thumbprint);
         expect(nonRenewableBearer._tag).toBe("ServerAuthInvalidCredentialError");
@@ -434,105 +431,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           credentialFailureReason: "session_expired",
         });
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
-    );
-
-    it.effect(
-      "renews a T3 Connect session only for a day, for the linked account's live sign-in",
-      () =>
-        Effect.gen(function* () {
-          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-          const sessions = yield* SessionStore.SessionStore;
-          const secrets = yield* ServerSecretStore.ServerSecretStore;
-          const key = makeDpopKey();
-          yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user-123"));
-          const approve = serverAuth
-            .issueConnectCredential({ proofKeyThumbprint: key.thumbprint, requireApproval: false })
-            .pipe(
-              Effect.flatMap(({ credential }) =>
-                serverAuth.exchangeBootstrapCredentialForAccessToken(
-                  credential,
-                  undefined,
-                  requestMetadata,
-                  { proofKeyThumbprint: key.thumbprint },
-                ),
-              ),
-            );
-          const renew = (token: string) =>
-            serverAuth.renewAccessToken(
-              token,
-              key.thumbprint,
-              Effect.void,
-              Effect.succeedSome("user-123"),
-            );
-          const refused = (
-            token: string,
-            thumbprint = key.thumbprint,
-            signedIn = Option.some("user-123"),
-          ) =>
-            serverAuth
-              .renewAccessToken(
-                token,
-                thumbprint,
-                Effect.die("A refusal must not consume a proof."),
-                Effect.succeed(signedIn),
-              )
-              .pipe(Effect.flip);
-
-          const approved = yield* approve;
-          const { sessionId } = yield* sessions.verify(approved.access_token);
-          expect((yield* refused(approved.access_token, makeDpopKey().thumbprint))._tag).toBe(
-            "ServerAuthInvalidCredentialError",
-          );
-          // Signed out of the account, or signed in to another one.
-          for (const account of [Option.none<string>(), Option.some("user-456")]) {
-            expect((yield* refused(approved.access_token, undefined, account))._tag).toBe(
-              "ServerAuthInvalidCredentialError",
-            );
-          }
-          // Being renewable must not keep a socket open: without a renewal it closes after an hour.
-          const closed = yield* sessions
-            .awaitInvalidation(sessionId, key.thumbprint)
-            .pipe(Effect.forkScoped);
-          yield* TestClock.adjust("1 hour");
-          yield* Fiber.join(closed);
-
-          // A device that slept past its token's hour still renews, on the same session.
-          yield* TestClock.adjust("2 hours");
-          const renewed = yield* renew(approved.access_token);
-          // As long as a login from the relay, or the older of the two could end last.
-          expect(renewed.expires_in).toBe(approved.expires_in);
-          expect((yield* sessions.verify(renewed.access_token)).sessionId).toBe(sessionId);
-
-          // After a day nothing renews.
-          yield* TestClock.adjust("20 hours");
-          const late = yield* renew(renewed.access_token);
-          yield* TestClock.adjust("30 minutes");
-          const last = yield* renew(late.access_token);
-          expect(last.expires_in).toBe(approved.expires_in);
-          yield* TestClock.adjust("30 minutes");
-          for (const token of [approved, renewed, late, last]) {
-            expect(yield* refused(token.access_token)).toMatchObject({
-              _tag: "ServerAuthInvalidCredentialError",
-              credentialFailureReason: "session_expired",
-            });
-          }
-
-          // T3 Connect refusing the host's link stops renewals; a new approval starts a new day.
-          const again = yield* approve;
-          yield* secrets.set(CLOUD_LINK_REVOKED, new TextEncoder().encode("true"));
-          expect((yield* refused(again.access_token))._tag).toBe(
-            "ServerAuthInvalidCredentialError",
-          );
-          yield* secrets.remove(CLOUD_LINK_REVOKED);
-          expect((yield* renew(again.access_token)).expires_in).toBe(approved.expires_in);
-
-          // Revoking the device reaches a session that expired but could still renew.
-          yield* TestClock.adjust("2 hours");
-          expect(yield* serverAuth.revokeConnectDevice(key.thumbprint)).toBe(true);
-          expect(yield* refused(again.access_token)).toMatchObject({
-            credentialFailureReason: "session_revoked",
-          });
-        }).pipe(Effect.scoped, Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("a pairing code bound to a device key pairs only that device, renewably", () =>

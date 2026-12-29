@@ -3432,7 +3432,7 @@
   "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
   "09c559484f1464e3": ["Snooza (", ["count"], ")"],
   "bc5ec5a92e253965": "Anpassat…",
-  "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Markera som oläst", "other": "Markera som olästa" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
   "0deb66c028bd202e": [["count", "plural", { "one": ["Det gick inte att snooza ", ["count"], " tråd"], "other": ["Det gick inte att snooza ", ["count"], " trådar"] }]],
   "a775ec2c21165f4b": "Det gick inte att snooza trådarna",

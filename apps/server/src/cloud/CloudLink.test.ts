@@ -126,9 +126,6 @@ const withService = <A, E>(
     readonly seed?: ReadonlyArray<readonly [name: string, value: string]>;
     readonly failWriteOf?: string;
     readonly relayFails?: boolean;
-    readonly whileIssuingCredential?: (
-      secrets: ServerSecretStore.ServerSecretStore["Service"],
-    ) => Effect.Effect<void, ServerSecretStore.SecretStoreError>;
     readonly onHttpRequest?: (
       url: string,
       secrets: ServerSecretStore.ServerSecretStore["Service"],
@@ -188,22 +185,15 @@ const withService = <A, E>(
       EnvironmentAuth.EnvironmentAuth,
       Effect.gen(function* () {
         const real = yield* EnvironmentAuth.EnvironmentAuth;
-        const secrets = yield* ServerSecretStore.ServerSecretStore;
         return EnvironmentAuth.EnvironmentAuth.of({
           ...real,
           issueConnectCredential: (input) =>
             Effect.sync(() => {
               connectCredentialRequests.push(input);
-            }).pipe(
-              Effect.andThen(
-                Effect.orDie(options.whileIssuingCredential?.(secrets) ?? Effect.void),
-              ),
-              Effect.andThen(real.issueConnectCredential(input)),
-            ),
+            }).pipe(Effect.andThen(real.issueConnectCredential(input))),
         });
       }),
     ).pipe(
-      Layer.provide(layerSecrets),
       Layer.provide(
         EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
       ),
@@ -319,44 +309,29 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
   ),
 );
 
-const signMintProof = signRelayJwt({
-  privateKey: cloudMintKeys.privateKey,
-  typ: RELAY_MINT_REQUEST_TYP,
-  payload: {
-    iss: "https://relay.test",
-    aud: "t3-env:environment-1",
-    sub: "cloud-user-1",
-    // Longer than a file name can be, and not one: the marker is named by a digest.
-    jti: "../mint-jti-1".padEnd(300, "x"),
-    iat: 0,
-    exp: 60,
-    environmentId: "environment-1",
-    clientProofKeyThumbprint: "client-jkt",
-    cnf: { jkt: "client-jkt" },
-    nonce: "mint-nonce-1",
-    scope: ["environment:connect"],
-  },
-}).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
-
-it.effect("hands out no credential when the host changes accounts while minting it", () =>
-  withService(
-    {
-      whileIssuingCredential: (secrets) =>
-        secrets.set(CLOUD_LINKED_USER_ID, encode("someone-else")),
-    },
-    ({ link }) =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(link.mintCredential({ proof: yield* signMintProof }));
-        assert.equal(error._tag, "CloudLinkProofRejectedError");
-      }),
-  ),
-);
-
 it.effect("mints a T3 Connect credential under the host's device approval setting", () =>
   withService({}, ({ link, connectCredentialRequests, listSecretNames }) =>
     Effect.gen(function* () {
       const before = new Set(yield* listSecretNames());
-      yield* link.mintCredential({ proof: yield* signMintProof });
+      const proof = yield* signRelayJwt({
+        privateKey: cloudMintKeys.privateKey,
+        typ: RELAY_MINT_REQUEST_TYP,
+        payload: {
+          iss: "https://relay.test",
+          aud: "t3-env:environment-1",
+          sub: "cloud-user-1",
+          // Longer than a file name can be, and not one: the marker is named by a digest.
+          jti: "../mint-jti-1".padEnd(300, "x"),
+          iat: 0,
+          exp: 60,
+          environmentId: "environment-1",
+          clientProofKeyThumbprint: "client-jkt",
+          cnf: { jkt: "client-jkt" },
+          nonce: "mint-nonce-1",
+          scope: ["environment:connect"],
+        },
+      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+      yield* link.mintCredential({ proof });
       assert.deepEqual(connectCredentialRequests, [
         { proofKeyThumbprint: "client-jkt", requireApproval: false },
       ]);

@@ -379,18 +379,6 @@ export class ProofKeySessionsError extends Schema.TaggedError<ProofKeySessionsEr
   }
 }
 
-export class SubjectSessionsRevocationError extends Schema.TaggedError<SubjectSessionsRevocationError>()(
-  "SubjectSessionsRevocationError",
-  {
-    subject: Schema.String,
-    ...sessionCredentialInternalErrorContext,
-  },
-) {
-  override get message(): string {
-    return `Failed to revoke '${this.subject}' sessions.`;
-  }
-}
-
 export const SessionCredentialInternalError = Schema.Union([
   SessionClaimsEncodingError,
   SessionCredentialIssueError,
@@ -401,7 +389,6 @@ export const SessionCredentialInternalError = Schema.Union([
   SessionRevocationError,
   OtherSessionsRevocationError,
   ProofKeySessionsError,
-  SubjectSessionsRevocationError,
 ]);
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
 
@@ -410,6 +397,13 @@ export const SessionCredentialError = Schema.Union([
   SessionCredentialInternalError,
 ]);
 export type SessionCredentialError = typeof SessionCredentialError.Type;
+
+/** T3 Connect let a device in. Sessions renewed during an outage keep their first approval. */
+export interface ConnectApproval {
+  readonly approvedAt: number;
+  /** The account sign-in on that device. */
+  readonly signInId: string;
+}
 
 export class SessionStore extends Context.Service<
   SessionStore,
@@ -429,7 +423,13 @@ export class SessionStore extends Context.Service<
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
       readonly renewalWindow?: Duration.Duration;
+      readonly connectApproval?: ConnectApproval;
     }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
+    /** The approval behind a T3 Connect session, even an expired one, unless it was revoked. */
+    readonly readConnectApproval: (
+      token: string,
+      proofKeyThumbprint: string,
+    ) => Effect.Effect<ConnectApproval, SessionCredentialError>;
     /** Trades a renewable token, even an expired one, for a fresh token on the same session. */
     readonly renew: (
       token: string,
@@ -437,17 +437,6 @@ export class SessionStore extends Context.Service<
         readonly proofKeyThumbprint: string;
         readonly ttl: Duration.Duration;
         readonly renewalWindow: Duration.Duration;
-        /**
-         * DPoP sessions of `subject` renew too, but only until `limit` after they were issued.
-         * A token that expired before then still renews, so the session row's expiry stays the token's.
-         * Every renewal gets the full `ttl`, because a device's newest login must end last.
-         */
-        readonly bounded?: {
-          readonly subject: string;
-          readonly ttl: Duration.Duration;
-          readonly limit: Duration.Duration;
-          readonly allowed: Effect.Effect<boolean, ServerAuthInternalError>;
-        };
         readonly consumeProof: Effect.Effect<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -511,10 +500,6 @@ export class SessionStore extends Context.Service<
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
-    /** Revokes every session of this subject, including expired ones that could still renew. */
-    readonly revokeBySubject: (
-      subject: string,
-    ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
@@ -537,6 +522,8 @@ const SessionClaims = Schema.Struct({
   plk: Schema.optionalKey(Schema.Literal(1)),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
+  /** Signed, so a client can't change when T3 Connect approved it or for which sign-in. */
+  cap: Schema.optionalKey(Schema.Struct({ at: Schema.Number, sid: Schema.String })),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -784,6 +771,9 @@ const make = Effect.gen(function* () {
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
         ...(input?.peerLink === true ? { plk: 1 as const } : {}),
         ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
+        ...(input?.connectApproval
+          ? { cap: { at: input.connectApproval.approvedAt, sid: input.connectApproval.signInId } }
+          : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
@@ -1025,6 +1015,36 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const readConnectApproval: SessionStore["Service"]["readConnectApproval"] = Effect.fn(
+    "SessionStore.readConnectApproval",
+  )(function* (token, proofKeyThumbprint) {
+    const [encodedPayload, signature, extra] = token.split(".");
+    if (!encodedPayload || !signature || extra !== undefined) {
+      return yield* new MalformedSessionTokenError({});
+    }
+    if (!(yield* signer.verify(encodedPayload, signature))) {
+      return yield* new InvalidSessionTokenSignatureError({});
+    }
+    const { sid, jkt, cap } = yield* decodeSessionClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
+      Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
+    );
+    if (cap === undefined || jkt !== proofKeyThumbprint) {
+      return yield* new SessionTokenNotRenewableError({ sessionId: sid });
+    }
+    const row = yield* authSessions
+      .getById({ sessionId: sid })
+      .pipe(
+        Effect.mapError(
+          (cause) => new SessionCredentialVerificationError({ sessionId: sid, cause }),
+        ),
+      );
+    if (Option.isNone(row)) return yield* new UnknownSessionTokenError({ sessionId: sid });
+    const { revokedAt } = row.value;
+    if (revokedAt !== null)
+      return yield* new SessionTokenRevokedError({ sessionId: sid, revokedAt });
+    return { approvedAt: cap.at, signInId: cap.sid };
+  });
+
   const renew: SessionStore["Service"]["renew"] = Effect.fn("SessionStore.renew")(
     function* (token, input) {
       const [encodedPayload, signature, extra] = token.split(".");
@@ -1037,12 +1057,8 @@ const make = Effect.gen(function* () {
       const claims = yield* decodeSessionClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
-      const bounded = claims.sub === input.bounded?.subject ? input.bounded : undefined;
-      if (
-        (claims.rnw !== 1 && !bounded) ||
-        claims.jkt !== input.proofKeyThumbprint ||
-        (bounded && !(yield* bounded.allowed))
-      ) {
+      // The token's own expiry is ignored here: the session row's expiry is the renewal window.
+      if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
       const row = yield* authSessions
@@ -1062,26 +1078,20 @@ const make = Effect.gen(function* () {
         });
       }
       const now = yield* DateTime.now;
-      // The token's own expiry is ignored here. A pairing's row holds its renewal window; a bounded
-      // session counts from its issue, which renewing never moves.
-      const renewableUntil = bounded
-        ? DateTime.addDuration(row.value.issuedAt, bounded.limit)
-        : row.value.expiresAt;
-      if (renewableUntil.epochMilliseconds <= now.epochMilliseconds) {
+      if (row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,
-          expiresAt: renewableUntil,
+          expiresAt: row.value.expiresAt,
           observedAt: now,
         });
       }
       yield* input.consumeProof;
-      const expiresAt = DateTime.addDuration(now, (bounded ?? input).ttl);
+      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
       const extended = yield* authSessions
         .extend({
           sessionId: claims.sid,
-          ...(bounded
-            ? { expiresAt }
-            : { expiresAt: DateTime.addDuration(now, input.renewalWindow), now }),
+          expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(input.renewalWindow) }),
+          now,
         })
         .pipe(
           Effect.mapError(
@@ -1278,17 +1288,6 @@ const make = Effect.gen(function* () {
       .getProofKeyThumbprint({ sessionId })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "lookup", cause })));
 
-  // Untraced: the revoke that calls it has the span.
-  const publishRevoked = Effect.fnUntraced(function* (sessionIds: ReadonlyArray<AuthSessionId>) {
-    yield* Ref.update(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      for (const sessionId of sessionIds) next.delete(sessionId);
-      return next;
-    });
-    yield* Effect.forEach(sessionIds, emitRemoved, { discard: true });
-    return sessionIds.length;
-  });
-
   const revokeByProofKey: SessionStore["Service"]["revokeByProofKey"] = Effect.fn(
     "SessionStore.revokeByProofKey",
   )(function* (proofKeyThumbprint) {
@@ -1296,17 +1295,13 @@ const make = Effect.gen(function* () {
     const revokedSessionIds = yield* authSessions
       .revokeByProofKey({ proofKeyThumbprint, revokedAt })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
-    return yield* publishRevoked(revokedSessionIds);
-  });
-
-  const revokeBySubject: SessionStore["Service"]["revokeBySubject"] = Effect.fn(
-    "SessionStore.revokeBySubject",
-  )(function* (subject) {
-    const revokedAt = yield* DateTime.now;
-    const revokedSessionIds = yield* authSessions
-      .revokeBySubject({ subject, revokedAt })
-      .pipe(Effect.mapError((cause) => new SubjectSessionsRevocationError({ subject, cause })));
-    return yield* publishRevoked(revokedSessionIds);
+    yield* Ref.update(connectedSessionsRef, (current) => {
+      const next = new Map(current);
+      for (const revokedSessionId of revokedSessionIds) next.delete(revokedSessionId);
+      return next;
+    });
+    yield* Effect.forEach(revokedSessionIds, emitRemoved, { discard: true });
+    return revokedSessionIds.length;
   });
 
   const revokeAllExcept: SessionStore["Service"]["revokeAllExcept"] = Effect.fn(
@@ -1428,6 +1423,7 @@ const make = Effect.gen(function* () {
     cookieName,
     legacyCookieName,
     issue,
+    readConnectApproval,
     renew,
     extend,
     verify,
@@ -1443,7 +1439,6 @@ const make = Effect.gen(function* () {
     revokeAllExcept,
     proofKeyThumbprintOf,
     revokeByProofKey,
-    revokeBySubject,
     markConnected,
     markDisconnected,
   });

@@ -370,7 +370,7 @@ export class ManagedRelayDpopSigner extends Context.Service<
   }
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
-export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
+const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;
@@ -517,13 +517,12 @@ function proofCreationErrorFields(error: ManagedRelayDpopProofCreationError) {
 
 const RELAY_FAULT_ERRORS: ReadonlySet<string> = new Set<RelayProtectedErrorType["_tag"]>([
   "RelayInternalError",
-  "RelayEnvironmentEndpointUnavailableError",
-  "RelayEnvironmentEndpointTimedOutError",
   "RelayEnvironmentLinkUnavailableError",
 ]);
 
 /**
- * The relay gave no decision: it did not answer, could not be reached, or failed (5xx).
+ * The relay gave no decision: it did not answer, could not be reached, or failed (5xx). A host it
+ * can't reach is the host's failure.
  * False for every refusal, and for any answer this client does not recognize.
  */
 export function isRelayOutage(error: ManagedRelayClientError): boolean {
@@ -533,12 +532,15 @@ export function isRelayOutage(error: ManagedRelayClientError): boolean {
   return error.status === undefined ? error.transportFailed === true : error.status >= 500;
 }
 
-/** A 401 or 403 whose reason this client does not know, as from a newer relay. */
-export function isUnrecognizedRelayRefusal(error: ManagedRelayClientError): boolean {
+/** The relay says this sign-in or link no longer counts, perhaps in a way only newer clients know. */
+export function isRelayRefusal(error: ManagedRelayClientError): boolean {
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  const { relayError, status } = error;
+  if (relayError === undefined) return status === 401 || status === 403;
   return (
-    error._tag === "ManagedRelayRequestFailedError" &&
-    error.relayError === undefined &&
-    (error.status === 401 || error.status === 403)
+    relayError._tag === "RelayAuthInvalidError" ||
+    (relayError._tag === "RelayEnvironmentConnectNotAuthorizedError" &&
+      relayError.reason === "environment_link_not_found")
   );
 }
 

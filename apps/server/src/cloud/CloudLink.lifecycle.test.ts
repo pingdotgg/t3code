@@ -259,7 +259,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Layer.provide(ConnectReachability.layer),
         Layer.provide(CliTokenManager.layer),
         Layer.provide(ExternalLauncher.layer),
-        Layer.provideMerge(
+        Layer.provide(
           EnvironmentAuth.layer.pipe(
             Layer.provide(layerManagedPolicy),
             Layer.provide(SqlitePersistence.layerMemory),
@@ -728,55 +728,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
       storageFails = false;
       yield* link.applyRelayConfig(config);
       expect(yield* link.linkState()).toMatchObject({ linked: true, relayUrl: config.relayUrl });
-    }).pipe(run);
-  });
-
-  it.effect("a T3 Connect device cannot renew past the host link that approved it", () => {
-    const { values, run } = makeReleaseHarness(linkSecrets);
-    return Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const proofKeyThumbprint = "device-key";
-      const connect = Effect.gen(function* () {
-        const { credential } = yield* auth.issueConnectCredential({
-          proofKeyThumbprint,
-          requireApproval: false,
-        });
-        const { access_token } = yield* auth.exchangeBootstrapCredentialForAccessToken(
-          credential,
-          undefined,
-          { deviceType: "mobile" },
-          { proofKeyThumbprint },
-        );
-        return access_token;
-      });
-      const renew = (token: string, account = "user-123") =>
-        auth.renewAccessToken(token, proofKeyThumbprint, Effect.void, Effect.succeedSome(account));
-
-      const unlinked = yield* connect;
-      yield* renew(unlinked);
-      yield* link.unlink();
-      expect(yield* Effect.flip(renew(unlinked))).toMatchObject({
-        _tag: "ServerAuthInvalidCredentialError",
-      });
-      values.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user-123"));
-      expect(yield* Effect.flip(renew(unlinked))).toMatchObject({
-        credentialFailureReason: "session_revoked",
-      });
-
-      // Unlinked by another process, which cannot end this server's sessions itself.
-      const relinked = yield* connect;
-      values.delete(CLOUD_LINKED_USER_ID);
-      yield* link.applyRelayConfig({
-        relayUrl: "https://relay.example.test",
-        cloudUserId: "user-456",
-        environmentCredential: "fresh-credential",
-        cloudMintPublicKey,
-        endpointRuntime: null,
-      });
-      expect(yield* Effect.flip(renew(relinked, "user-456"))).toMatchObject({
-        credentialFailureReason: "session_revoked",
-      });
     }).pipe(run);
   });
 

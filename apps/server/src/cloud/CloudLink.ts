@@ -262,7 +262,6 @@ const INTERNAL_OPERATION_MESSAGES = {
   "persist-recovered-tunnel": "Could not persist the recovered managed tunnel configuration.",
   "read-relay-config": "Could not read environment relay configuration.",
   "remove-relay-config": "Could not remove environment relay configuration.",
-  "end-connect-sessions": "Could not end this environment's T3 Connect sessions.",
   "update-live-activity-preference": "Could not update T3 Connect Live Activity preferences.",
   "update-webhook-settings": "Could not update T3 Connect webhook settings.",
   "read-preferences": "Could not read environment cloud preferences.",
@@ -853,11 +852,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         );
       }
       yield* validateLinkedCloudUser(payload.cloudUserId);
-      // A new link may belong to another account, whose devices must not renew under this one. Not
-      // every way to unlink runs in this process, so this does not rely on unlink having done it.
-      if (Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID))) {
-        yield* environmentAuth.revokeConnectSessions();
-      }
       const endpointRuntimeJson = payload.endpointRuntime
         ? yield* encodeEndpointRuntimeConfigJson(payload.endpointRuntime)
         : null;
@@ -1576,9 +1570,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             // Also when the caller gives up: once the credential may be gone, its owed activity goes.
           ).pipe(Effect.ensuring(forgetAwarenessLink));
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
-          yield* environmentAuth
-            .revokeConnectSessions()
-            .pipe(Effect.catch(internalError("end-connect-sessions")));
           return {
             hostRequest,
             result: {
@@ -1873,11 +1864,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
       });
-      // A link that changed since the check above may have ended its sessions before this credential
-      // existed. Nobody has the credential yet, so not answering with it is enough.
-      if ((yield* readInstalledCloudUserId) !== linkedCloudUserId) {
-        return yield* new CloudLinkProofRejectedError({ request: "mint" });
-      }
       const responsePayload = {
         iss: `t3-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),

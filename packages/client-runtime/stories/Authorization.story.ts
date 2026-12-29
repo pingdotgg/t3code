@@ -600,23 +600,30 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           const form = new URLSearchParams(request.body ?? "");
           expect(form.get("subject_token")).toBe(approved);
           expect(form.get("subject_token_type")).toBe(AuthAccessTokenType);
-          expect(form.get("account_token")).toBe("sign-in-proof-account-1");
+          expect(form.get("account_token")).toBe("live-sign-in-1");
         }
       }),
     };
   };
-  const lanTokenUrl = `${lanEndpoint.httpBaseUrl}/oauth/token`;
+  // Never the plain HTTP address, where others on the network could read the sign-in proof.
+  const tunnelTokenUrl = `${lanBox.options.httpBaseUrl}/oauth/token`;
 
   it.effect.each([
     { outage: "does not answer", connectFault: { kind: "silent" } },
     { outage: "is unreachable", connectFault: { kind: "network_error" } },
     { outage: "answers 504", connectFault: { kind: "unavailable", status: 504 } },
   ] as const)("renews at the host while the relay $outage", ({ connectFault }) => {
-    const live = expectHostRenewals("live socket", [lanTokenUrl]);
-    const reconnect = expectHostRenewals("reconnect", [lanTokenUrl]);
-    const tunnel = expectHostRenewals("tunnel", [`${lanBox.options.httpBaseUrl}/oauth/token`]);
+    const live = expectHostRenewals("live socket", [tunnelTokenUrl]);
+    const reconnect = expectHostRenewals("reconnect", [tunnelTokenUrl]);
+    const tunnel = expectHostRenewals("tunnel", [tunnelTokenUrl]);
     return learnedLan(`learned-lan-outage-${connectFault.kind}`)(
       ...connectLan(),
+      Story.do("the host learned which sign-in this session comes from", (state) => {
+        const [login] = state
+          .host(lanBox)
+          .httpRequests.filter((request) => request.pathname === "/oauth/token");
+        expect(new URLSearchParams(login?.body ?? "").get("account_session")).toBe("sign-in-1");
+      }),
       Auth.setRelay(lanBox, { connectFault }),
       live.mark,
       Story.advance("75 seconds"),
@@ -632,7 +639,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Auth.expectAttempt("away", { sharedToken: { count: 1 } }),
       reconnect.verify,
 
-      // The tunnel does not run through the relay, so it renews there too. A ticket it fails to
+      // The tunnel does not run through the relay, so it keeps working too. A ticket it fails to
       // hand out must not cost the device the token it renews with.
       Auth.setHostFault(lanBox, { wsTicket: { status: 503, once: true } }),
       tunnel.mark,
@@ -743,14 +750,14 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ];
     return learnedLan("refusal-beats-concurrent-renewal")(
       ...connectRelay(),
-      // The tunnel route already asked the host, whose answer comes after the refusal.
+      // The tunnel route already asked the host, whose answer comes after the refusal and is void.
       Story.HttpAuth.setTokenExchange(lanBox, { stall: true }),
       ...startTunnel("asked"),
-      Story.advance("11 seconds"),
+      Story.advance("16 seconds"),
       Story.HttpAuth.awaitRequest(lanBox, "token"),
       ...refuse,
       Story.HttpAuth.setTokenExchange(lanBox, null),
-      Auth.expectAttempt("asked", { sharedToken: { count: 1 } }),
+      Auth.expectAttempt("asked", { failed: { tag: "ConnectionTransientError" } }),
       Auth.expectDpopCache(lanBox, { relayAbsent: true }),
 
       // The tunnel route is still waiting for the relay when the refusal arrives.
@@ -808,18 +815,19 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
-  it.effect("says what the relay knows when the host does not answer either", () =>
-    learnedLan("sleeping-host-during-renewal")(
+  it.effect("keeps the relay's late answer when the host can't renew", () =>
+    learnedLan("slow-relay-older-host")(
       ...connectRelay(),
-      Auth.setRelay(lanBox, { connectFault: { kind: "tunnel_down" } }),
+      Story.Host.configure(lanBox, "lose the renewal capability", (host) => {
+        const { connectSessionRenewal: _, ...capabilities } = host.descriptor.capabilities;
+        host.descriptor = { ...host.descriptor, capabilities };
+      }),
+      Auth.setRelay(lanBox, { connectFault: { kind: "delay", delay: "9 seconds" } }),
       Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
-      Story.do("the tunnel is down", (state) => {
-        state.host(lanBox).endpointBehavior().httpNetworkError = true;
-      }),
-      Auth.authorize(lanBox, {
-        mode: "dpop",
-        expectFailure: { tag: "ConnectionTransientError", failureCause: "tunnel_down" },
-      }),
+      Auth.startAttempt(lanBox, { as: "slow", kind: "dpop" }),
+      Story.settle(),
+      Story.advance("10 seconds"),
+      Auth.expectAttempt("slow", { sharedToken: { count: 1 } }),
     ),
   );
 

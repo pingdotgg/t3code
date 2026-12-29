@@ -722,9 +722,14 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
           identity: Effect.sync(() =>
             cloudState.kind === "signed-in" ? Option.some(cloudState.identity) : Option.none(),
           ),
-          signInProof: Effect.sync(() =>
-            cloudState.kind === "signed-in" && !signedOutElsewhere
-              ? Option.some(`sign-in-proof-${cloudState.identity.accountId}`)
+          signIn: Effect.sync(() =>
+            cloudState.kind === "signed-in"
+              ? Option.some({
+                  id: "sign-in-1",
+                  proveLive: Effect.sync(() =>
+                    signedOutElsewhere ? Option.none() : Option.some("live-sign-in-1"),
+                  ),
+                })
               : Option.none(),
           ),
           clerkToken: Effect.suspend(() =>

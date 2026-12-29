@@ -146,12 +146,11 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
 )(function* (input: {
   readonly httpBaseUrl: string;
   readonly credential: string;
-  /**
-   * An access token renews its own session on hosts that advertise `accessTokenRenewal`, or
-   * `connectSessionRenewal` for a session T3 Connect issued.
-   */
+  /** An access token renews its own session on hosts that advertise `accessTokenRenewal`. */
   readonly credentialType?: typeof AuthEnvironmentBootstrapTokenType | typeof AuthAccessTokenType;
-  /** Proves the account is signed in. Only for renewing a T3 Connect session. */
+  /** The account sign-in a new T3 Connect session comes from. */
+  readonly accountSession?: string;
+  /** Proves that sign-in is live. Only for renewing a T3 Connect session, and only over HTTPS. */
   readonly accountToken?: string;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
@@ -169,6 +168,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
         subject_token: input.credential,
         subject_token_type: input.credentialType ?? AuthEnvironmentBootstrapTokenType,
         requested_token_type: AuthAccessTokenType,
+        ...(input.accountSession === undefined ? {} : { account_session: input.accountSession }),
         ...(input.accountToken === undefined ? {} : { account_token: input.accountToken }),
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),

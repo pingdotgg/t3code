@@ -5,6 +5,7 @@ import {
   createCloudAccountService,
   isClientFromClerkApi,
   ManagedRelay,
+  type ManagedRelaySessionInput,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -29,12 +30,12 @@ export function deactivateManagedRelayAuthentication(): void {
 export function activateManagedRelayAuthentication(
   accountId: string,
   readClerkToken: () => Promise<string | null>,
-  readSignInProof?: () => Promise<string | null>,
+  readSignIn?: ManagedRelaySessionInput["readSignIn"],
 ): void {
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken,
-    ...(readSignInProof ? { readSignInProof } : {}),
+    ...(readSignIn ? { readSignIn } : {}),
   });
 }
 
@@ -45,10 +46,13 @@ function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
     clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
 }
 
-/** Without a template, so it only says who is signed in. Fresh, so a sign-out elsewhere shows. */
-function signInProofReader(clerk: ClerkInstance): () => Promise<string | null> {
-  return async () => (clerk.session ? await clerk.session.getToken({ skipCache: true }) : null);
-}
+/** The plain session token only says who is signed in. Fresh, so a sign-out elsewhere shows. */
+const signInReader = (clerk: ClerkInstance) => () => {
+  const { session } = clerk;
+  return session
+    ? { id: session.id, readToken: () => session.getToken({ skipCache: true }) }
+    : null;
+};
 
 let restoredAccountId: string | null = null;
 
@@ -78,11 +82,7 @@ const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
   detach: deactivateManagedRelayAuthentication,
   cleanUp: cleanUpManagedRelayAccount,
   activate: ({ source, accountId }) =>
-    activateManagedRelayAuthentication(
-      accountId,
-      clerkTokenReader(source),
-      signInProofReader(source),
-    ),
+    activateManagedRelayAuthentication(accountId, clerkTokenReader(source), signInReader(source)),
 });
 
 const CLERK_RELOAD_RETRY_MS = 2_000;

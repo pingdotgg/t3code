@@ -14,6 +14,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { AccountSignIn } from "../platform/capabilities.ts";
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
@@ -32,20 +33,22 @@ const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequ
 export interface ManagedRelaySession {
   readonly accountId: string;
   readonly readClerkToken: () => Effect.Effect<string | null, ManagedRelaySessionError>;
-  /** See `CloudSession.signInProof`. */
-  readonly signInProof: Effect.Effect<Option.Option<string>>;
+  readonly signIn: Effect.Effect<Option.Option<AccountSignIn>>;
 }
 
 export interface ManagedRelaySessionInput {
   readonly accountId: string;
   readonly readClerkToken: () => Promise<string | null>;
-  /** Clerk's plain session token, never one from the relay's JWT template. */
-  readonly readSignInProof?: () => Promise<string | null>;
+  /** `readToken` returns Clerk's plain session token, never one from the relay's JWT template. */
+  readonly readSignIn?: () => {
+    readonly id: string;
+    readonly readToken: () => Promise<string | null>;
+  } | null;
 }
 
 interface ManagedRelaySessionControl {
   readonly updateReaders: (
-    input: Pick<ManagedRelaySessionInput, "readClerkToken" | "readSignInProof">,
+    readers: Pick<ManagedRelaySessionInput, "readClerkToken" | "readSignIn">,
   ) => void;
 }
 
@@ -91,7 +94,7 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     readonly startedAtMillis: number;
   } | null = null;
   let readClerkToken = input.readClerkToken;
-  let readSignInProof = input.readSignInProof;
+  let readSignIn = input.readSignIn;
   let tokenProviderGeneration = 0;
 
   const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
@@ -155,22 +158,29 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
         translatableMessage(msg("Timed out obtaining the T3 Connect session token.")),
       );
     }),
-    // Not cached: a sign-out elsewhere must show at once.
-    signInProof: Effect.tryPromise({
-      try: async () => (await readSignInProof?.()) ?? null,
-      catch: (cause) =>
-        new ManagedRelaySessionError({ message: "Could not prove the T3 Connect sign-in.", cause }),
-    }).pipe(
-      Effect.timeout(CLERK_TOKEN_READ_TIMEOUT_MS),
-      Effect.map(Option.fromNullOr),
-      Effect.orElseSucceed(Option.none<string>),
-      Effect.withSpan("clientRuntime.managedRelaySession.signInProof"),
+    signIn: Effect.sync(() =>
+      Option.map(Option.fromNullishOr(readSignIn?.()), ({ id, readToken }) => ({
+        id,
+        proveLive: Effect.tryPromise({
+          try: readToken,
+          catch: (cause) =>
+            new ManagedRelaySessionError({
+              message: "Could not prove the account sign-in.",
+              cause,
+            }),
+        }).pipe(
+          Effect.timeout(CLERK_TOKEN_READ_TIMEOUT_MS),
+          Effect.map(Option.fromNullOr),
+          Effect.orElseSucceed(Option.none<string>),
+          Effect.withSpan("clientRuntime.managedRelaySession.proveSignIn"),
+        ),
+      })),
     ),
   };
   managedRelaySessionControls.set(session, {
-    updateReaders: (next) => {
-      readClerkToken = next.readClerkToken;
-      readSignInProof = next.readSignInProof;
+    updateReaders: (readers) => {
+      readClerkToken = readers.readClerkToken;
+      readSignIn = readers.readSignIn;
       tokenProviderGeneration += 1;
       pendingToken = null;
     },

@@ -7395,7 +7395,7 @@
   "b94750dcbef2bb4d": ["Lossa (", ["count"], ")"],
   "d5c00487eb087c4c": ["Generera om titlar (", ["count"], ")"],
   "d16419640330f989": "Generera om titlar",
-  "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Markera som oläst", "other": "Markera som olästa" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
   "8738fbeb3a1cf5db": [["count", "plural", { "one": [["count"], " markerad"], "other": [["count"], " markerade"] }]],
   "80573729671bc914": "Avbryt markering",

@@ -235,7 +235,9 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   subject_token_type: Schema.Literals([AuthEnvironmentBootstrapTokenType, AuthAccessTokenType]),
   requested_token_type: Schema.Literal(AuthAccessTokenType),
   scope: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Proves the T3 account is still signed in, which a T3 Connect session needs to renew itself. */
+  /** The account sign-in a T3 Connect session comes from. Only that sign-in can renew it. */
+  account_session: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Proves that sign-in is still live, to renew the session while T3 Connect is out. */
   account_token: Schema.optionalKey(TrimmedNonEmptyString),
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),

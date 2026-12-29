@@ -48,7 +48,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CLOUD_LINKED_USER_ID, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
@@ -103,10 +102,6 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
-// How long after T3 Connect last approved a device this host may renew its session itself, so a
-// T3 Connect outage does not cut off devices that can still reach the host. Each renewal also needs
-// a live sign-in to the linked account, so a device signed out elsewhere ends within its hour.
-const CONNECT_RENEWAL_LIMIT = Duration.hours(24);
 
 // T3 Connect logins last 50 to 60 minutes, so apps that signed in together do not all ask the relay
 // for new ones together. Fixed per device, never random per login: a device can hold two logins, and
@@ -554,6 +549,8 @@ export class EnvironmentAuth extends Context.Service<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
         >;
+        /** Kept in a T3 Connect session, so it can renew during an outage. Others ignore it. */
+        readonly connectApproval?: SessionStore.ConnectApproval;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -562,15 +559,10 @@ export class EnvironmentAuth extends Context.Service<
       | ServerAuthConnectApprovalPendingError
       | ServerAuthInternalError
     >;
-    /**
-     * Renews a paired device's session. A T3 Connect one renews only for a limited time after its
-     * approval, and only while `signedInAccount` is the account this host is linked to.
-     */
     readonly renewAccessToken: (
       accessToken: string,
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
-      signedInAccount?: Effect.Effect<Option.Option<string>>,
     ) => Effect.Effect<
       AuthAccessTokenResult,
       ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -617,8 +609,6 @@ export class EnvironmentAuth extends Context.Service<
       ReadonlyArray<AuthConnectDevice>,
       ServerAuthInternalError
     >;
-    /** Ends every T3 Connect session and unspent credential, so none outlives the link it came from. */
-    readonly revokeConnectSessions: () => Effect.Effect<void, ServerAuthInternalError>;
     /** Stops trusting a device key and ends the sessions it holds. */
     readonly revokeConnectDevice: (
       proofKeyThumbprint: string,
@@ -798,7 +788,7 @@ const sessionCredentialFailureReason = (
   }
 };
 
-const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) => {
+export const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) => {
   if (!SessionStore.isSessionCredentialInvalidError(cause)) {
     return new ServerAuthSessionCredentialValidationError({ cause });
   }
@@ -1193,38 +1183,14 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const connectRenewalAllowed = Effect.fnUntraced(
-    function* (signedInAccount: Effect.Effect<Option.Option<string>>) {
-      if (!ManagedLimits.allowsConnect(managedPolicy)) return false;
-      // Asked first, because it can take seconds, in which the link may change.
-      const account = yield* signedInAccount;
-      const linkedUser = yield* secretStore.get(CLOUD_LINKED_USER_ID);
-      // T3 Connect refusing the link marks it revoked, and a device must not outlast that refusal.
-      const revoked = yield* secretStore.get(CLOUD_LINK_REVOKED);
-      return (
-        Option.isSome(account) &&
-        Option.isSome(linkedUser) &&
-        account.value === new TextDecoder().decode(linkedUser.value) &&
-        Option.isNone(revoked)
-      );
-    },
-    Effect.mapError((cause) => new ServerAuthLinkedCloudAccountReadError({ cause })),
-  );
-
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
-  )(function* (accessToken, proofKeyThumbprint, consumeProof, signedInAccount) {
+  )(function* (accessToken, proofKeyThumbprint, consumeProof) {
     const session = yield* sessions
       .renew(accessToken, {
         proofKeyThumbprint,
         ttl: RENEWABLE_ACCESS_TOKEN_TTL,
         renewalWindow: RENEWABLE_SESSION_WINDOW,
-        bounded: {
-          subject: CLOUD_CONNECT_SUBJECT,
-          ttl: connectSessionTtl(proofKeyThumbprint),
-          limit: CONNECT_RENEWAL_LIMIT,
-          allowed: connectRenewalAllowed(signedInAccount ?? Effect.succeedNone),
-        },
         consumeProof,
       })
       .pipe(
@@ -1263,8 +1229,9 @@ export const make = Effect.gen(function* () {
               if (grantedScopes.length === 0) {
                 return yield* new ServerAuthScopeNotGrantedError({});
               }
-              // Only plain pairing links renew for as long as they are used. T3 Connect sessions
-              // have CONNECT_RENEWAL_LIMIT; CLI, desktop and peer sessions keep their own lifetimes.
+              // Only plain pairing links renew. T3 Connect, CLI, desktop and peer sessions keep
+              // their own lifetimes, so unlinking Connect or rotating a credential still cuts off.
+              // During an outage, ConnectRenewal issues a new T3 Connect session instead.
               const renewable =
                 input?.proofKeyThumbprint !== undefined &&
                 grant.method === "one-time-token" &&
@@ -1288,6 +1255,9 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
+                  ...(grant.subject === CLOUD_CONNECT_SUBJECT && input?.connectApproval
+                    ? { connectApproval: input.connectApproval }
+                    : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
                     ...requestMetadata,
@@ -1488,25 +1458,6 @@ export const make = Effect.gen(function* () {
       return removed || revokedSessions > 0;
     }).pipe(connectTrustLock.withPermits(1));
   });
-
-  const revokeConnectSessions: EnvironmentAuth["Service"]["revokeConnectSessions"] = Effect.fn(
-    "EnvironmentAuth.revokeConnectSessions",
-  )(
-    function* () {
-      const unspent = (yield* bootstrapCredentials.listActive()).filter(
-        (link) => link.subject === CLOUD_CONNECT_SUBJECT,
-      );
-      yield* Effect.forEach(unspent, (link) => bootstrapCredentials.revoke(link.id), {
-        discard: true,
-      });
-      yield* sessions.revokeBySubject(CLOUD_CONNECT_SUBJECT);
-    },
-    (effect) =>
-      effect.pipe(
-        connectTrustLock.withPermits(1),
-        Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
-      ),
-  );
 
   const connectDevicesShowingCode: EnvironmentAuth["Service"]["connectDevicesShowingCode"] =
     Effect.fn("EnvironmentAuth.connectDevicesShowingCode")(function* (verificationCode) {
@@ -1922,7 +1873,6 @@ export const make = Effect.gen(function* () {
     connectRequestsShowingCode,
     listConnectDevices,
     revokeConnectDevice,
-    revokeConnectSessions,
     connectDevicesShowingCode,
     issuePairingCredential,
     issueStartupPairingCredential,

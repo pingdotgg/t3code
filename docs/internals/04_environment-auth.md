@@ -29,8 +29,8 @@ model.
 - **DPoP binding.** Browser cookies, bearer tokens, and DPoP tokens share the scoped session model.
   DPoP binds tokens to a client proof key; an invalid proof must fail rather than fall back to
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
-  stay stable. CLI sessions never self-renew, and T3 Connect ones only
-  [with a live account sign-in](./06_t3-connect.md), so signing out or unlinking still cuts them off.
+  stay stable; T3 Connect and CLI sessions never self-renew so revoking/unlinking cuts them off.
+  During a T3 Connect outage the host can [issue the next one itself](./06_t3-connect.md).
   The desktop app holds the host's local bootstrap secret and replaces an expiring or revoked local
   session automatically.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
