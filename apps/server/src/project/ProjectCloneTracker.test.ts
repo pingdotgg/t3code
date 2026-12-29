@@ -48,6 +48,7 @@ function makeRepositoryService(
           repository: null,
         }),
       discardClone: () => Effect.void,
+      fingerprintLeftover: () => Effect.succeed(null),
       publishRepository: () => Effect.die("unused in ProjectCloneTracker tests"),
       publishHost: () => Effect.die("unused in ProjectCloneTracker tests"),
       ...overrides,
@@ -58,6 +59,7 @@ function makeRepositoryService(
 function makeHarness(options?: {
   readonly prepare?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["prepareClone"];
   readonly clone?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["cloneRepository"];
+  readonly fingerprint?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["fingerprintLeftover"];
 }) {
   const created: Array<{ projectId: ProjectId; workspaceRoot: string }> = [];
   const cloned: Array<ProjectId> = [];
@@ -73,6 +75,7 @@ function makeHarness(options?: {
     Layer.provide(
       makeRepositoryService({
         ...(options?.prepare === undefined ? {} : { prepareClone: options.prepare }),
+        ...(options?.fingerprint === undefined ? {} : { fingerprintLeftover: options.fingerprint }),
         ...(options?.clone === undefined ? {} : { cloneRepository: options.clone }),
         discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
       }),
@@ -209,6 +212,38 @@ describe("ProjectCloneTracker", () => {
       yield* tracker.discard(projectId);
       expect(yield* tracker.get(projectId)).toBeNull();
       expect(harness.discarded).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect.each([
+    ["clears", "untouched", ["/workspace/t3code"]],
+    ["keeps", "edited", []],
+  ] as const)("%s a failed checkout that is %s", ([, current, discarded]) => {
+    const harness = makeHarness({
+      fingerprint: () => Effect.succeed(current),
+      clone: (_input, options) =>
+        (options?.onLeftover?.("untouched") ?? Effect.void).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new SourceControlRepositoryError({
+                operation: "cloneRepository",
+                provider: SourceControlProviderKind.make("unknown"),
+                detail: "warning: Clone succeeded, but checkout failed.",
+              }),
+            ),
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* awaitPhase(tracker, projectId, "failed");
+      yield* tracker.retry(projectId);
+      expect(harness.discarded).toEqual(discarded);
+
+      yield* awaitPhase(tracker, projectId, "failed");
+      yield* tracker.discard(projectId);
+      expect(harness.discarded).toEqual([...discarded, ...discarded]);
     }).pipe(Effect.provide(harness.layer));
   });
 

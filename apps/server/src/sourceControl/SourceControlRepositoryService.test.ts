@@ -516,6 +516,33 @@ it.effect("discards only a directory git wrote to", () =>
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("tells a failed checkout the user edited from an untouched one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const destination = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-left-" });
+    const nested = path.join(destination, "src", "index.ts");
+    yield* fs.makeDirectory(path.join(destination, ".git"));
+    yield* fs.makeDirectory(path.dirname(nested));
+    yield* fs.writeFileString(nested, "from git");
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const left = yield* service.fingerprintLeftover(destination);
+      assert.isNotNull(left);
+
+      const later = 4_102_444_800; // 2100, in seconds
+      yield* fs.writeFileString(path.join(destination, ".git", "index"), "status refresh");
+      yield* fs.utimes(path.join(destination, ".git", "index"), later, later);
+      assert.strictEqual(yield* service.fingerprintLeftover(destination), left);
+
+      yield* fs.writeFileString(nested, "my edit");
+      yield* fs.utimes(nested, later, later);
+      assert.notStrictEqual(yield* service.fingerprintLeftover(destination), left);
+    }).pipe(Effect.provide(layer({})));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("redacts query tokens and userinfo containing '@' from reported URLs", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
