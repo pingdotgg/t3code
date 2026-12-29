@@ -21,7 +21,10 @@ const state = vi.hoisted(() => ({
   threadProjectId: undefined as ProjectId | undefined,
 }));
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => vi.fn(),
+  useRouter: () => ({ state: { location: { pathname: "/" } } }),
+}));
 vi.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
 }));

@@ -427,15 +427,33 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       yield* gh
         .listChangeRequests({
           cwd: "/repo",
-          headSelector: "me:main",
+          headSelector: "me:main\u00a0",
           state: "open",
           repository: "me/web",
         })
         .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
-      assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain");
+      assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain%C2%A0");
       // Background open lookups leave the quota reserve to the user's own actions.
       assert.deepStrictEqual(reserves, [false, false, true]);
       assert.lengthOf(graphqlCalls, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("names the Enterprise Server variables when its host has no credential", () => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "git@github.example.com:acme/web.git"]),
+      credential: (host) => Effect.fail(new GitHubCredentials.GitHubCliMissingError({ host })),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const read = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(read);
+      assert.strictEqual(error.reason, "missing-tool");
+      assert.include(error.detail, "GH_ENTERPRISE_TOKEN and GH_HOST");
+      assert.include(error.detail, "gh auth login --hostname github.example.com");
     }).pipe(Effect.provide(layer));
   });
 
@@ -479,6 +497,35 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       );
       assert.propertyVal(error.cause, "retryAt", 123_000);
       assert.strictEqual(error.reason, "rate-limited");
+    }).pipe(Effect.provide(layer));
+  });
+
+  // regression: #67066 a saved or environment token outranks the gh login, which cannot replace it
+  it.effect.each([
+    { source: "settings" as const, advice: "token saved in Settings" },
+    { source: "env" as const, advice: "environment token" },
+  ])("points at the $source token when GitHub refuses it", ({ source, advice }) => {
+    const { layer } = harness({
+      remotes,
+      credential: (host) =>
+        Effect.succeed({
+          host,
+          token: Redacted.make("expired"),
+          source,
+          fingerprint: "fp",
+        }),
+      graphql: () => new Response(encodeJson({ message: "Bad credentials" }), { status: 401 }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const refused = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(refused);
+      assert.strictEqual(error.reason, "unauthenticated");
+      assert.include(error.detail, advice);
+      assert.notInclude(error.detail, "gh auth login");
     }).pipe(Effect.provide(layer));
   });
 
@@ -542,16 +589,17 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
   it.effect("reads a pull request by number, and by URL on its own repository", () => {
     const { layer, graphqlCalls } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
-      graphql: () => ({ pullRequest: { ...node(42, "feature"), baseRefName: "main\u00a0" } }),
+      graphql: () => ({ pullRequest: { ...node(42, "feature\u00a0"), baseRefName: "main\u00a0" } }),
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       const pr = yield* gh.getChangeRequest({ cwd: "/repo", reference: "#42" });
       assert.strictEqual(pr.number, 42);
       assert.strictEqual(pr.baseRefName, "main\u00a0");
+      assert.strictEqual(pr.headRefName, "feature\u00a0");
       yield* gh.getChangeRequest({
         cwd: "/repo",
-        reference: "https://github.com/other/thing/pull/42",
+        reference: "\u3000https://github.com/other/thing/pull/42\u00a0",
       });
       assert.deepStrictEqual(
         graphqlCalls.flatMap((call) => call.lookups),
@@ -621,39 +669,52 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 
-  it.effect("creates a repository under an organization the viewer is not", () => {
-    const requests: Array<string> = [];
-    const { layer } = harness({
-      remotes: "",
-      api: {
-        rest: (input) =>
-          Effect.sync(() => {
-            requests.push(`${input.method ?? "GET"} ${input.path}`);
-            return input.path === "user"
-              ? restResponse({ login: "me" })
-              : restResponse({
-                  full_name: "acme/new",
-                  html_url: "https://github.com/acme/new",
-                  ssh_url: "git@github.com:acme/new.git",
-                });
+  it.effect(
+    "creates a repository under its organization and refuses an address on another host",
+    () => {
+      const requests: Array<string> = [];
+      const { layer } = harness({
+        remotes: "",
+        api: {
+          rest: (input) =>
+            Effect.sync(() => {
+              requests.push(`${input.method ?? "GET"} ${input.path}`);
+              return input.path === "user"
+                ? restResponse({ login: "me" })
+                : restResponse({
+                    full_name: "acme/new",
+                    html_url: "https://github.com/acme/new",
+                    ssh_url: "git@github.com:acme/new.git",
+                  });
+            }),
+        },
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubSourceControlProvider.make;
+        const urls = yield* gh.createRepository({
+          cwd: "/repo",
+          repository: "acme/new",
+          visibility: "private",
+        });
+        assert.deepStrictEqual(urls, {
+          nameWithOwner: "acme/new",
+          url: "https://github.com/acme/new",
+          sshUrl: "git@github.com:acme/new.git",
+        });
+        assert.deepStrictEqual(requests, ["GET user", "POST orgs/acme/repos"]);
+
+        requests.length = 0;
+        yield* Effect.flip(
+          gh.createRepository({
+            cwd: "/repo",
+            repository: "git@gitlab.com:acme/new.git",
+            visibility: "private",
           }),
-      },
-    });
-    return Effect.gen(function* () {
-      const gh = yield* GitHubSourceControlProvider.make;
-      const urls = yield* gh.createRepository({
-        cwd: "/repo",
-        repository: "acme/new",
-        visibility: "private",
-      });
-      assert.deepStrictEqual(urls, {
-        nameWithOwner: "acme/new",
-        url: "https://github.com/acme/new",
-        sshUrl: "git@github.com:acme/new.git",
-      });
-      assert.deepStrictEqual(requests, ["GET user", "POST orgs/acme/repos"]);
-    }).pipe(Effect.provide(layer));
-  });
+        );
+        assert.deepStrictEqual(requests, []);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
