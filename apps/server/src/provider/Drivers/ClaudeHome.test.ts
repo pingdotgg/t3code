@@ -88,6 +88,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "t3-code",
           CLAUDE_CODE_MCP_APPS_HOST: "1",
+          CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
           KEEP: "1",
         });
         expect(
@@ -95,6 +96,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "instance",
           CLAUDE_CODE_MCP_APPS_HOST: "1",
+          CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
           CLAUDE_EFFORT: "low",
           KEEP: "1",
         });
