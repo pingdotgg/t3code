@@ -84,7 +84,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Connect sessions never renew on the host.** They last an hour and every new one is minted
+- **Connect sessions never renew on the host.** They last at most an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
@@ -107,6 +107,11 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 
 ## Link, allocation, and tunnel lifetimes
 
+- A machine linked from the CLI links itself again on every start, so a removal has to outlast that.
+  The link request a restart sends says `renewOnly`, and the relay refuses it once the link is gone.
+  Only an explicit link command makes a new link.
+- `linkedAt` names one link: renewing keeps it, linking again after a removal changes it. A removal
+  carries the one the user saw, so a confirmation left open cannot take a newer link.
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
   record intent while stopped, and logout revokes cloud credentials without uninstalling the
   background service.
