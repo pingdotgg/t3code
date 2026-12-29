@@ -1,6 +1,7 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { subscribeRenderedAppearance } from "../hooks/useTheme";
 import { hasPendingHistoryMove, type HistoryDirection } from "../navigationHistory";
+import { getThemePreviewAppearance } from "../themePalette";
 
 const conversation =
   'main[data-slot="sidebar-inset"]:not([inert]) [data-chat-column]:not([inert]) [data-workspace-area="conversation"]';
@@ -53,8 +54,8 @@ export function createHistorySwipePreview(router: AnyRouter) {
   const lifetime = new AbortController();
   let overlay: HTMLDivElement | null = null;
   let dismiss = () => {};
-  const canCapture = () =>
-    !lifetime.signal.aborted && !overlay && !document.hidden && !reducedMotion.matches;
+  const canPreview = () => !reducedMotion.matches && getThemePreviewAppearance() === null;
+  const canCapture = () => !lifetime.signal.aborted && !overlay && !document.hidden && canPreview();
   const readRenderedEntry = () => {
     // The browser can commit a history entry before the router replaces the old conversation.
     const key = router.state.resolvedLocation?.state.__TSR_key;
@@ -178,7 +179,7 @@ export function createHistorySwipePreview(router: AnyRouter) {
       if (hasPendingHistoryMove()) return null;
       const entry = readRenderedEntry();
       const rect = readRect();
-      if (!entry || !rect || reducedMotion.matches) return null;
+      if (!entry || !rect || !canPreview()) return null;
       const sign = direction === "back" ? 1 : -1;
       const next = window.navigation.entries()[entry.index - sign];
       const from = snapshots.get(entry.key);
