@@ -1149,6 +1149,8 @@ const linkState = (
       const state = states.get(machine.environmentId);
       return {
         ...machine,
+        // The listing is a snapshot; a machine reconnected since is connected now.
+        connected: state === undefined ? machine.connected : state.connection.phase === "connected",
         saved:
           state === undefined ? null : { enabled: state.enabled, connection: state.connection },
         access: state?.access ?? (machine.mintable ? "granted" : "denied"),
