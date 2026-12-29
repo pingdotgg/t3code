@@ -1195,29 +1195,37 @@ export const layer: Layer.Layer<
       // handoff over. A rewind past the merge itself, or a later turn that ran without it, drops it.
       const mergeBackOfRewoundRun = () => {
         if (run.freshContext === true) return undefined;
+        // Only a start right after a rewind can take one over; any other stops at the first run.
+        const rewoundRunIds = new Set<RunId>();
+        for (let index = projection.runs.length - 1; index >= 0; index--) {
+          const source = projection.runs[index]!;
+          if (source.ordinal >= run.ordinal) continue;
+          if (source.ordinal < contextBoundary) break;
+          if (source.status === "rolled_back") rewoundRunIds.add(source.id);
+          else if (source.startedAt !== null) break;
+        }
+        if (rewoundRunIds.size === 0) return undefined;
         const mergeBacks = projection.contextHandoffs.filter(
           (handoff) => handoff.strategy === "fork_delta_summary" && handoff.status === "ready",
         );
         if (mergeBacks.some((handoff) => handoff.targetRunId === run.id)) return undefined;
         for (const handoff of mergeBacks.toReversed()) {
-          const holder = projection.runs.find((source) => source.id === handoff.targetRunId);
-          if (holder?.status !== "rolled_back" || holder.ordinal < contextBoundary) continue;
+          if (!rewoundRunIds.has(handoff.targetRunId)) continue;
           // The transfer keeps naming the run that first used the merge, however often it is edited.
           const mergedInto = projection.contextTransfers.find(
             (transfer) => transfer.id === handoff.transferId,
           )?.targetRunId;
           const firstUse = projection.runs.find((source) => source.id === mergedInto);
           if (firstUse === undefined) continue;
-          const dropped = projection.runs.some(
+          const rewoundPastMerge = projection.runs.some(
             (other) =>
+              other.status === "rolled_back" &&
               other.startedAt !== null &&
-              (other.status === "rolled_back"
-                ? other.ordinal < firstUse.ordinal &&
-                  other.completedAt !== null &&
-                  DateTime.isGreaterThan(other.completedAt, handoff.createdAt)
-                : other.ordinal > holder.ordinal && other.ordinal < run.ordinal),
+              other.ordinal < firstUse.ordinal &&
+              other.completedAt !== null &&
+              DateTime.isGreaterThan(other.completedAt, handoff.createdAt),
           );
-          if (dropped) continue;
+          if (rewoundPastMerge) continue;
           // The rewind also took back what an earlier delivery put into the native session.
           const { delivery: _discarded, ...undelivered } = handoff;
           const moved: OrchestrationV2ContextHandoff = {

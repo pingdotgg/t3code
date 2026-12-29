@@ -579,10 +579,6 @@ export interface ProjectionCheckpointRollbackContext {
   readonly discardedInlineHandoffs?: ReadonlyArray<
     OrchestrationV2ThreadProjection["contextHandoffs"][number]
   >;
-  /** Merges waiting for the next message whose base is one of the runs being rolled back. */
-  readonly discardedMergeBacks?: ReadonlyArray<
-    OrchestrationV2ThreadProjection["contextTransfers"][number]
-  >;
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
   readonly providerSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
@@ -10099,14 +10095,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
-            const discardedMergeBackRows =
-              rolledBackRunIds.length === 0
-                ? []
-                : yield* sql<PayloadRow>`
-                    SELECT payload_json FROM orchestration_v2_projection_context_transfers
-                    WHERE target_thread_id = ${threadId} AND status = 'pending' AND type = 'merge_back'
-                      AND json_extract(payload_json, '$.basePoint.runId') IN ${sql.in(rolledBackRunIds)}
-                  `;
             const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows] =
               yield* Effect.all([
                 sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
@@ -10146,10 +10134,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...context,
               rewindHandoff,
               discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
-              discardedMergeBacks: yield* decodeRows(
-                decodeContextTransferPayload,
-                threadId,
-              )(discardedMergeBackRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,
                 threadId,

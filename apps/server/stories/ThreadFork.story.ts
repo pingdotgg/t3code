@@ -353,36 +353,6 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   });
 
   it.effect(
-    "drops a waiting merge when its base is rewound, and takes a new one after that",
-    () => {
-      const parent = Thread.ref("merge-waiting-parent");
-      const side = Thread.ref("merge-waiting-side");
-      const mergeStatuses = (expected: ReadonlyArray<string>) =>
-        Story.projection(parent, (p) => {
-          assert.deepEqual(
-            p.contextTransfers.flatMap(({ type, status }) =>
-              type === "merge_back" ? [status] : [],
-            ),
-            expected,
-          );
-        });
-      return story(
-        ...Story.runningTurn(parent, "base feature"),
-        Story.emit(Provider.turnCompleted(parent)),
-        ...answeredSideChat(parent, side),
-        Story.when(Thread.mergeBack(side, parent)),
-        ...rewindTo(parent, 0),
-        mergeStatuses(["superseded"]),
-        ...fullTurn(parent, "start over"),
-
-        Story.when(Thread.mergeBack(side, parent)),
-        mergeStatuses(["superseded", "pending"]),
-        ...fullTurn(parent, "use it", /SIDE_RESULT[\s\S]*use it$/),
-      );
-    },
-  );
-
-  it.effect(
     "keeps a fork's inherited history visible after the source rolls back, and excludes turns rewound before the fork",
     () => {
       const source = Thread.ref("fork-rollback-source");
