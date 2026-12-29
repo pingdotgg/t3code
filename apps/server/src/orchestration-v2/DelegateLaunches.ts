@@ -219,6 +219,15 @@ function reconcileQuota(
   const { model } = hold;
   let next: QuotaHold | undefined = hold;
   let confirmedAt = hold.at;
+  // An endpoint without usage windows cannot confirm a long reset, and may serve the
+  // next turn from another account. Wait out a cooldown, but retry the rest as undated.
+  if (
+    model === undefined &&
+    hold.reset - hold.at > 5 * 60_000 &&
+    reports.length &&
+    reports.every(({ auth, usageLimits }) => auth.endpoint && usageLimits?.windows.length === 0)
+  )
+    return { ...hold, reset: hold.at + BACKOFF_MS };
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
