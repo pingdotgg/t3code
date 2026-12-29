@@ -52,9 +52,11 @@ vi.mock("../../state/preferences", () => ({
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), prompt: mocks.prompt }));
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
-vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
-vi.mock("./components/SourceControlProvidersSection", () => ({
-  SourceControlProvidersSection: () => null,
+vi.mock("./components/IssueTrackerList", () => ({ IssueTrackerList: () => null }));
+vi.mock("./components/SourceControlAccounts", () => ({ ProjectAccountSection: () => null }));
+vi.mock("./components/VersionControlSection", () => ({ VersionControlSection: () => null }));
+vi.mock("./components/SourceControlProviderList", () => ({
+  SourceControlProviderList: () => null,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
@@ -70,13 +72,14 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     updateSettings: {},
-    configValueAtom: (environmentId: string) => environmentId,
+    settingsValueAtom: (environmentId: string) => environmentId,
   },
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (environmentId: string) =>
-      mocks.targets.find((target) => target.environmentId === environmentId)?.serverConfig ?? null,
+      mocks.targets.find((target) => target.environmentId === environmentId)?.serverConfig
+        .settings ?? null,
   },
 }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
@@ -114,6 +117,12 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
     items: [],
   }),
 }));
+vi.mock("./components/SourceControlWritingSections", () => ({
+  SourceControlWritingSections: () => null,
+}));
+vi.mock("./components/SettingSwitch", () => ({ SettingSwitch: () => null }));
+vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
+vi.mock("./InstructionsSheet", () => ({ InstructionsSheet: () => null }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
@@ -239,7 +248,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.updateSettings.mockReturnValueOnce(pending.promise);
     act(() => root.render(<SettingsWorktreesRouteScreen />));
 
-    act(() => mocks.selects.get("Naming")!("custom"));
+    await act(async () => mocks.selects.get("Naming")!("custom"));
     act(() => mocks.worktree.texts!.field("branchNameInstructions").setText("Use issue IDs."));
     act(() => mocks.worktree.texts!.save());
     expect(mocks.updateSettings).toHaveBeenCalledOnce();

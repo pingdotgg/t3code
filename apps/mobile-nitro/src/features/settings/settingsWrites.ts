@@ -1,7 +1,8 @@
+import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
+  createSettingsSaveQueue,
+  saveScopedWrites,
+} from "@t3tools/client-runtime/settings-save-queue";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -11,22 +12,20 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
+/** Every save that sends a setting whole goes through this, so none is built from older settings. */
+export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
+  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+);
+
 /** Resolves what to show when a write did not land, or null once all did. */
-export async function saveSettingsWrites(
-  targets: ReadonlyArray<ScopedMobileSettingsTarget>,
-  writes: ReadonlyArray<{
+export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarget>(
+  targets: ReadonlyArray<Target>,
+  plan: (targets: ReadonlyArray<Target>) => ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly patch: ServerSettingsPatch;
   }>,
 ) {
-  const environments = writes.map(({ environmentId, patch }) => ({
-    environmentId,
-    label:
-      targets.find(({ environment }) => environment.environmentId === environmentId)?.environment
-        .label ?? environmentId,
-    patch,
-  }));
-  const outcome = await writeToEnvironments(environments, ({ environmentId, patch }) =>
+  const outcome = await saveScopedWrites(targets, plan, queueSettingsSave, (environmentId, patch) =>
     runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
@@ -36,10 +35,10 @@ export async function saveSettingsWrites(
   );
   const failure = environmentWriteFailure(outcome, m);
   // A write to one of several selected environments, such as revoking an approval, names it.
-  const [only] = environments;
+  const [only] = [...outcome.saved, ...outcome.failed.map(({ environment }) => environment)];
   return failure !== null &&
     only !== undefined &&
-    environments.length === 1 &&
+    outcome.saved.length + outcome.failed.length === 1 &&
     targets.some(({ environment }) => environment.environmentId !== only.environmentId)
     ? { ...failure, message: `${only.label}: ${failure.message}` }
     : failure;
