@@ -155,8 +155,12 @@ function LucideIconPane({
           autoComplete="off"
           onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter") {
+              event.preventDefault();
               return;
+            }
+            if (event.key !== "Escape") return;
             if (!query && !event.repeat) return;
             event.stopPropagation();
             setQuery("");
