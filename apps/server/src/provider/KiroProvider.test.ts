@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { KiroSettings } from "@t3tools/provider-kiro/settings";
+import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -220,6 +222,119 @@ describe("KiroProvider", () => {
           ["claude-haiku-4.5", ["vibe", "reviewer"]],
           ["my-model", ["vibe", "reviewer"]],
         ],
+      );
+      // The agent belongs to the thread, so picking another model keeps it.
+      assert.deepEqual(
+        snapshot.models.map(
+          (model) =>
+            model.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "mode")
+              ?.scope,
+        ),
+        ["thread", "thread", "thread", "thread"],
+      );
+    }),
+  );
+
+  it.effect("scopes a custom model's saved copy of the agent picker to the thread", () =>
+    Effect.gen(function* () {
+      const { snapshot } = yield* check(
+        {
+          "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+          "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+          "chat --list-models --format json": { stdout: KIRO_MODEL_LIST, code: 0 },
+        },
+        {
+          settings: {
+            ...settings,
+            customModels: [
+              {
+                slug: "copied-model",
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "mode",
+                      label: "Agent",
+                      type: "select",
+                      options: [
+                        { id: "vibe", label: "Default", isDefault: true },
+                        { id: "planner", label: "Plan" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      );
+      const copied = snapshot.models.find((model) => model.slug === "copied-model");
+      assert.deepEqual(
+        copied?.capabilities?.optionDescriptors?.map((descriptor) => [
+          descriptor.id,
+          descriptor.scope,
+        ]),
+        [["mode", "thread"]],
+      );
+    }),
+  );
+
+  it.effect("gives a custom model with a saved agent picker the agents Kiro lists now", () =>
+    Effect.gen(function* () {
+      const { snapshot } = yield* check(
+        {
+          "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+          "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+          "chat --list-models --format json": { stdout: KIRO_MODEL_LIST, code: 0 },
+        },
+        {
+          template: {
+            configOptions: [
+              {
+                type: "select",
+                id: "mode",
+                name: "Mode",
+                currentValue: "vibe",
+                options: [
+                  { value: "vibe", name: "Default" },
+                  { value: "reviewer", name: "reviewer" },
+                ],
+              },
+            ],
+          },
+          settings: {
+            ...settings,
+            customModels: [
+              {
+                slug: "copied-model",
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "mode",
+                      label: "Agent",
+                      type: "select",
+                      options: [{ id: "vibe", label: "Default", isDefault: true }],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      );
+      const copied = snapshot.models.find((model) => model.slug === "copied-model");
+      assert.isDefined(copied?.capabilities?.optionDescriptors);
+      // A draft on `reviewer` picking this model keeps `reviewer`.
+      assert.deepEqual(
+        normalizeSelectionOptions(
+          {
+            instanceId: ProviderInstanceId.make("kiro"),
+            model: "copied-model",
+            options: [{ id: "mode", value: "reviewer" }],
+          },
+          "kiro",
+          copied?.capabilities,
+        ).options,
+        [{ id: "mode", value: "reviewer" }],
       );
     }),
   );

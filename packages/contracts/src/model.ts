@@ -19,6 +19,11 @@ const ProviderOptionDescriptorBase = {
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * `thread` marks a choice that belongs to the thread rather than the model, such as an
+   * agent picker every model lists: picking another model keeps the thread's value.
+   */
+  scope: Schema.optional(Schema.Literal("thread")),
 } as const;
 
 export const SelectProviderOptionDescriptor = Schema.Struct({

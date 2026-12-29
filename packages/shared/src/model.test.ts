@@ -12,6 +12,7 @@ import {
   modelSelectionsEqual,
   pickModelSelection,
   withImplicitFastModeDefault,
+  withThreadScopedOptions,
 } from "./model.ts";
 
 const codexCaps: ModelCapabilities = createModelCapabilities({
@@ -207,5 +208,70 @@ describe("withImplicitFastModeDefault", () => {
     expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
       { id: "fastMode", value: true },
     ]);
+  });
+});
+
+describe("withThreadScopedOptions", () => {
+  const kiro = ProviderInstanceId.make("kiro");
+  const agent = (scope?: "thread") =>
+    createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "mode",
+          label: "Agent",
+          type: "select",
+          ...(scope ? { scope } : {}),
+          options: [
+            { id: "default", label: "Default", isDefault: true },
+            { id: "plan", label: "Plan" },
+          ],
+        },
+      ],
+    });
+  const remembered = createModelSelection(kiro, "opus", [
+    { id: "reasoningEffort", value: "low" },
+    { id: "mode", value: "plan" },
+  ]);
+
+  it.each([
+    {
+      name: "drops a remembered agent the thread does not use",
+      current: createModelSelection(kiro, "sonnet"),
+      caps: agent("thread"),
+      expected: [{ id: "reasoningEffort", value: "low" }],
+    },
+    {
+      name: "keeps the thread's agent over the remembered one",
+      current: createModelSelection(kiro, "sonnet", [{ id: "mode", value: "default" }]),
+      caps: agent("thread"),
+      expected: [
+        { id: "reasoningEffort", value: "low" },
+        { id: "mode", value: "default" },
+      ],
+    },
+    {
+      name: "leaves options without a thread scope as the model remembers them",
+      current: createModelSelection(kiro, "sonnet", [{ id: "mode", value: "default" }]),
+      caps: agent(),
+      expected: remembered.options,
+    },
+    {
+      name: "leaves a pick on another provider instance alone",
+      current: createModelSelection(ProviderInstanceId.make("kiro-work"), "sonnet"),
+      caps: agent("thread"),
+      expected: remembered.options,
+    },
+  ])("$name", ({ current, caps, expected }) => {
+    expect(withThreadScopedOptions(remembered, current, caps).options).toEqual(expected);
+  });
+
+  it("adds the thread's agent to a model with nothing remembered", () => {
+    expect(
+      withThreadScopedOptions(
+        createModelSelection(kiro, "opus"),
+        createModelSelection(kiro, "sonnet", [{ id: "mode", value: "plan" }]),
+        agent("thread"),
+      ),
+    ).toEqual(createModelSelection(kiro, "opus", [{ id: "mode", value: "plan" }]));
   });
 });
