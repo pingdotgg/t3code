@@ -5338,7 +5338,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { harness, thread } = yield* openResumed([
         ...req("message.list", { sessionID: SESSION, order: "asc", limit: "100" }, history),
         ...promptSeq(),
+        stepStarted(),
         stepEnded({ input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 2500 } }),
+        stepStarted(),
         stepEnded({ input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }),
         execOk(),
       ]);
@@ -5354,6 +5356,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* thread.turn("hi");
       const ended = harness.providerTurns().findLast((t) => t.completedAt !== null);
       assert.deepInclude(ended?.turnTokenUsage, {
+        usageStatus: "complete",
         inputTokens: 4000,
         cachedInputTokens: 300,
         cacheCreationTokens: 2500,
