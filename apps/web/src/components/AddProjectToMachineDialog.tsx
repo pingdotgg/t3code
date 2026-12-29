@@ -352,6 +352,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               <div className="flex min-w-0 flex-col gap-1">
                 {targets.length > 1 ? (
                   <Select
+                    disabled={submitting}
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {
                       if (!value) return;
@@ -402,6 +403,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </Label>
               {sshUrl && httpsUrl ? (
                 <ToggleGroup
+                  disabled={submitting}
                   aria-label={gt`Clone protocol`}
                   value={protocol ? [protocol] : []}
                   onValueChange={(next) => {
@@ -428,6 +430,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 id={`${id}-path`}
                 dir="ltr"
                 value={destinationPath}
+                readOnly={submitting}
                 onChange={(event) => {
                   setPathOverride(resolvePastedPath(destinationPath, event.target.value));
                   setError(null);
@@ -449,7 +452,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                         {gt`${{ selected: selectedFiles.size }} of ${{ total: allIgnoredFiles.data?.files.length ?? 0 }}`}
                         {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
                       </span>
-                      <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={submitting}
+                        onClick={toggleShownFiles}
+                      >
                         {allCopyableSelected
                           ? gt({ context: "select no files" })`None`
                           : gt({ context: "select all files" })`All`}
@@ -507,7 +516,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                         key={file.path}
                         file={file}
                         checked={selectedFiles.has(file.path)}
-                        disabled={atSelectionLimit && !selectedFiles.has(file.path)}
+                        disabled={submitting || (atSelectionLimit && !selectedFiles.has(file.path))}
                         onCheckedChange={(checked) => toggleFile(file, checked)}
                       />
                     ))}
