@@ -52,7 +52,7 @@ it.effect(
       const result = yield* resolveThreadTitleLinks({
         cwd: "/tmp/project",
         message:
-          "https://docs.test/guide **HTTPS://forge.test/change/1**: 看看 https://forge.test/change/1。 https://forge.test/change/1，然后 （https://forge.test/change/1） [hTtPs://forge.test/change/1] HTTPS://forge.test/change/1#discussion HTTPS://forge.test/change/1?view=full `hTtPs://forge.test/change/2` hTtPs://forge.test/change/2. https://forge.test/change/3",
+          "https://docs.test/guide **HTTPS://forge.test/change/1**: 看看 https://forge.test/change/1。 देखें https://forge.test/change/1। https://forge.test/change/1，然后 （https://forge.test/change/1） [hTtPs://forge.test/change/1] HTTPS://forge.test/change/1#discussion HTTPS://forge.test/change/1?view=full `hTtPs://forge.test/change/2` hTtPs://forge.test/change/2. https://forge.test/change/3",
       }).pipe(
         Effect.provide(
           layerRegistry(({ url, cwd }) =>

@@ -29,6 +29,15 @@ describe("bare URLs", () => {
       "| Link | Status |\n| --- | --- |\n| <https://demo--app.example.xyz>|live|",
     ],
     ["Siehe https://de.example.org/wiki/Straße.", "Siehe <https://de.example.org/wiki/Straße>."],
+    ["देखें https://example.com/docs। फिर", "देखें <https://example.com/docs>। फिर"],
+    ["(देखें `/tmp/a.ts` और https://a.dev/x)॥", "(देखें [/tmp/a.ts](</tmp/a.ts>) और <https://a.dev/x>)॥"],
+    [
+      "`/tmp/a.ts` **http://localhost:3000**। फिर",
+      "[/tmp/a.ts](</tmp/a.ts>) **<http://localhost:3000>**। फिर",
+    ],
+    ["`/tmp/a.ts` https://a.dev/x_.। फिर", "[/tmp/a.ts](</tmp/a.ts>) <https://a.dev/x_>.। फिर"],
+    ["https://a.dev/x_.। फिर", "<https://a.dev/x_>.। फिर"],
+    ["https://a.dev/files/report।final.pdf", "<https://a.dev/files/report।final.pdf>"],
     [
       "Log in at https://example.xyz/login?next=/repos/3 now",
       "Log in at <https://example.xyz/login?next=/repos/3> now",

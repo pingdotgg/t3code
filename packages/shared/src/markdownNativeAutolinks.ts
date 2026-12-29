@@ -2,7 +2,7 @@ import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { bareUrlEnd, SCRIPT_PUNCTUATION, trailingDandaIndex } from "./markdownLinks.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -89,9 +89,13 @@ export function nativeAutolinkEdit(
     inUnfinishedHtmlTag(source, start)
   )
     return null;
+  // A caller's own tree still has the sentence's danda in the URL, which ends before it.
+  const dandas = trailingDandaIndex(link.url);
+  const urlEnd = dandas < 0 ? end : start + bareUrlEnd(link.url.slice(0, dandas));
+  const after = dandas < 0 ? (next?.type === "text" ? next.value : "") : source.slice(urlEnd, end);
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
-  const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
-  const to = source.startsWith(suffix, end) ? end + suffix.length : end;
+  const suffix = /^[_~]+/.exec(after)?.[0] ?? "";
+  const to = source.startsWith(suffix, urlEnd) ? urlEnd + suffix.length : urlEnd;
   return { start, end: to, content: `<${source.slice(start, to)}>` };
 }
 

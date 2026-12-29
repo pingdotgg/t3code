@@ -36,6 +36,7 @@ it("streams to the same output as rewriting each snapshot whole", () => {
     "| a |\n|---|\n| https://t.dev |\n\nMath $x https://m.dev$ end\n\n",
     "[late] https://r.dev\n\n[late]: https://def.dev\n\nCJK https://c.dev，后\n\n",
     "CRLF https://cr.dev\r\n\r\nend https://e.dev\n\n",
+    "देखें https://d.dev/x। और (https://d.dev/y)॥\n\nhttps://d.dev/report।final.pdf\n\n",
   ].join("");
   const other = "Another reply https://other.dev\n\nmore https://other2.dev\n\n";
   const streamed = createNativeAutolinker();
