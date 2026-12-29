@@ -54,7 +54,10 @@ export const makeCodexBrowserAccessHost = Effect.fn("CodexBrowserAccessHost.make
   });
 
   const run = yield* FiberSet.makeRuntime();
+  const sockets = new Set<NodeNet.Socket>();
   const server = NodeNet.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
     let bytes = Buffer.alloc(0);
     socket.on("error", () => socket.destroy());
     socket.setTimeout(SOCKET_IDLE_MS, () => socket.destroy());
@@ -76,7 +79,11 @@ export const makeCodexBrowserAccessHost = Effect.fn("CodexBrowserAccessHost.make
       server.on("error", (cause) => resume(Effect.fail(cause)));
       server.listen(endpoint, () => resume(Effect.void));
     }),
-    () => Effect.sync(() => server.close()),
+    () =>
+      Effect.sync(() => {
+        server.close();
+        for (const socket of sockets) socket.destroy();
+      }),
   );
   return {
     BROWSER_USE_ACCESS_EXECUTOR_ID: executorId,
