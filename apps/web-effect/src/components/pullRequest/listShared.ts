@@ -38,6 +38,15 @@ import {
   ContextMenu,
 } from "../../ui/index.ts";
 import { ResizeHandle } from "../panel/resize.ts";
+import { PREVIEW_PANEL_MIN_WIDTH } from "@t3tools/client-runtime/panel-width";
+import * as Mount from "effect/ui/Mount";
+import {
+  type PanelRoom,
+  type PanelSizing,
+  panelBounds,
+  shownPanelWidth,
+  TrackPanelRoom,
+} from "../panel/panelWidth.ts";
 import { AvatarMark, MUTED } from "./presentation.ts";
 import {
   SAVED_VIEW_NAME_MAX_LENGTH,
@@ -798,7 +807,6 @@ export function PanelToggle<M>(
     .children(LucideIcon(h, PanelRight, { size: 16 }));
 }
 
-const PANEL_MIN_WIDTH = 360;
 const PANEL_MAX_WIDTH = 2400;
 
 /**
@@ -809,15 +817,18 @@ export function ListPanel<M, C extends View.Children<M>>(
   h: Html.H<M>,
   input: {
     readonly label: string;
-    readonly width: number | null;
+    readonly width: PanelSizing;
     readonly maximized: boolean;
     readonly onResize: (width: number) => M;
+    readonly onMeasured: (room: PanelRoom) => M;
     readonly m: Messages;
     readonly children: C;
   },
 ) {
+  const width = shownPanelWidth(input.width);
   return h.aside
     .attr("aria-label", input.label)
+    .onMount(TrackPanelRoom({}).pipe(Mount.map(input.onMeasured)))
     .class(
       "relative flex min-h-0 flex-col overflow-hidden bg-background",
       input.maximized
@@ -825,7 +836,7 @@ export function ListPanel<M, C extends View.Children<M>>(
         : "min-w-[360px] max-w-[70vw] shrink-0 border-l border-border",
     )
     .style({
-      width: input.maximized ? "auto" : input.width === null ? "50vw" : `${input.width}px`,
+      width: input.maximized ? "auto" : `${width}px`,
     })
     .children(
       input.maximized
@@ -833,9 +844,9 @@ export function ListPanel<M, C extends View.Children<M>>(
         : ResizeHandle(h, {
             edge: "left",
             label: input.m(msg("Resize workspace panel")),
-            value: input.width ?? PANEL_MIN_WIDTH,
-            min: PANEL_MIN_WIDTH,
-            max: PANEL_MAX_WIDTH,
+            value: width,
+            min: PREVIEW_PANEL_MIN_WIDTH,
+            max: Math.min(PANEL_MAX_WIDTH, panelBounds(input.width).maxWidth),
             onResize: input.onResize,
           }),
       input.children,

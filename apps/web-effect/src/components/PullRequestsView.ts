@@ -1,5 +1,14 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { StoredPanelWidth } from "./panel/panelWidth.ts";
+import {
+  halfWindowWidth,
+  initialHalfWindowWidth,
+  measuredPanelRoom,
+  PanelRoom,
+  PanelSizing,
+  panelSizing,
+  resizedPanel,
+  StoredPanelWidth,
+} from "./panel/panelWidth.ts";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -260,7 +269,7 @@ export const PullRequestsModel = Schema.Struct({
   ),
   panelMaximized: Schema.Boolean,
   /** The dragged panel width; null is half the window. */
-  panelWidth: Schema.NullOr(Schema.Number),
+  panelWidth: PanelSizing,
   /** Counts keyboard moves, so each one scrolls the picked row into view. */
   scrollRequest: Schema.Number,
   /** The typed query once it has held still, which is what the hosts are asked. */
@@ -298,6 +307,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ToggledRightPanel: {},
   ToggledPanelMaximized: {},
   ResizedPanel: { width: Schema.Number },
+  MeasuredPanel: { room: PanelRoom },
   ClosedPanelTab: {},
   RequestedCloseMenu: {},
   OpenedFilterSubmenu: { id: Schema.String },
@@ -802,10 +812,7 @@ const rowMenuItems = (provider: SourceControlProviderKind | undefined, m: M) => 
   ];
 };
 
-const panelWidthStore = storedJson(
-  "t3code:pull-request-panel-width",
-  Schema.NullOr(StoredPanelWidth),
-);
+const panelWidthStore = storedJson("t3code:pull-request-panel-width", StoredPanelWidth);
 const persistViews = (views: ReadonlyArray<SavedView>) => savedViewsStore.save(views);
 
 type Current = {
@@ -1205,7 +1212,7 @@ export const PullRequestsView = Html.component({
         topbarSearchOpen: false,
         panelOpen: true,
         panelMaximized: false,
-        panelWidth: panelWidthStore.readOr(null),
+        panelWidth: panelSizing(panelWidthStore.readOr(null), initialHalfWindowWidth()),
         scrollRequest: 0,
         sentQuery: ($.props.route?.search.q ?? "").trim(),
         overrides: {},
@@ -1323,8 +1330,19 @@ export const PullRequestsView = Html.component({
         const { localRoute, activeViewId, commands } = navigate($, selectPatch(reference));
         return $.evolve({ localRoute, activeViewId, panelOpen: true }).run(...commands);
       },
-      ResizedPanel: ($, { width }) =>
-        $.evolve({ panelWidth: width }).run(panelWidthStore.save(width)),
+      ResizedPanel: ($, { width }) => {
+        const sizing = resizedPanel($.model.panelWidth, width);
+        return $.evolve({ panelWidth: sizing }).run(panelWidthStore.save(sizing.stored));
+      },
+      MeasuredPanel: ($, { room }) => {
+        const { sizing, saved } = measuredPanelRoom(
+          $.model.panelWidth,
+          room,
+          halfWindowWidth(room.viewportWidth),
+        );
+        const next = $.evolve({ panelWidth: sizing });
+        return saved ? next.run(panelWidthStore.save(sizing.stored)) : next;
+      },
       ToggledPanelMaximized: ($) => $.evolve({ panelMaximized: (maximized) => !maximized }),
       ClosedPanelTab: ($) => {
         const { localRoute, activeViewId, commands } = navigate($, selectPatch(null));
@@ -2778,6 +2796,7 @@ export const PullRequestsView = Html.component({
                 width: model.panelWidth,
                 maximized: model.panelMaximized,
                 onResize: (width) => PullRequestsMessage.ResizedPanel({ width }),
+                onMeasured: (room) => PullRequestsMessage.MeasuredPanel({ room }),
                 m,
                 children: [
                   PanelTabStrip(h, {

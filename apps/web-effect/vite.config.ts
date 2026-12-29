@@ -178,6 +178,8 @@ const namesBrowserTest = namedTestFiles?.some((file) => /\.browser\.test\.ts$/.t
 const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.ts$/.test(file));
 const browserTestApiPort = 24_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+type Point = { readonly x: number; readonly y: number };
+
 const browserTestProject = {
   extends: true,
   // Pre-bundle lazy dependencies (apps/web's image and office workers, the devtools) to avoid mid-run reloads:
@@ -224,6 +226,13 @@ const browserTestProject = {
         // A press and release where the pointer is, without moving it first as a click would.
         pressPointer: async ({ page }) => {
           await page.mouse.down();
+          await page.mouse.up();
+        },
+        // A held press from one point to another, as a drag of a resize handle.
+        dragPointer: async ({ page }, from: Point, to: Point, steps: number) => {
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          await page.mouse.move(to.x, to.y, { steps });
           await page.mouse.up();
         },
       },
