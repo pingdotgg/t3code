@@ -272,8 +272,18 @@ function clear(from: number, to: number, spans: ReadonlyArray<Span>, last: numbe
   return clear(from, next, spans, last);
 }
 
-const hiddenSpan = (index: number, spans: ReadonlyArray<Span>) =>
-  spans.find((candidate) => index >= candidate.start && index <= candidate.end);
+/** The span holding an index, by binary search: the worker's spans are sorted and disjoint. */
+function hiddenSpan(index: number, spans: ReadonlyArray<Span>) {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (spans[middle]!.end < index) low = middle + 1;
+    else high = middle;
+  }
+  const span = spans[low];
+  return span !== undefined && span.start <= index ? span : undefined;
+}
 
 /** One step along an axis: past the merge's far edge in the direction of the move. */
 function past(from: number, to: number, low: number, high: number) {
