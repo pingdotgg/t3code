@@ -5296,6 +5296,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  const groupWakeTime = Effect.fnUntraced(function* (
+    command: OrchestrationV2Command,
+    group: ThreadGroup,
+    now: DateTime.Utc,
+  ) {
+    // Only listed members count: older subagents still carry their parent's group, and
+    // nothing snoozes them, a side chat or a workflow step.
+    const members = (yield* projectionStore
+      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: group.id })
+      .pipe(mapDispatchError(command))).threads.filter((member) =>
+      isListedThreadLineage(member.lineage),
+    );
+    const nowMs = DateTime.toEpochMillis(now);
+    // As the client shows it: a wait marked for the user after the snooze wakes the member.
+    const asleep = (member: (typeof members)[number]) =>
+      isSnoozed(member, nowMs) &&
+      !(member.pendingBackgroundTasks ?? []).some(
+        (task) =>
+          task.needsUserAction === true &&
+          (member.snoozedAt == null ||
+            task.needsUserActionAt === undefined ||
+            DateTime.toEpochMillis(member.snoozedAt) < Date.parse(task.needsUserActionAt)),
+      );
+    if (members.length === 0 || !members.every(asleep)) return null;
+    return members.reduce(
+      (latest, member) => DateTime.max(latest, member.snoozedUntil!),
+      members[0]!.snoozedUntil!,
+    );
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -5324,6 +5354,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    const snoozedUntil =
+      group && command.creationSource === "mcp" && command.initialMessage === undefined
+        ? yield* groupWakeTime(command, group, now)
+        : null;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5373,8 +5407,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       archivedAt: null,
       settledOverride: null,
       settledAt: null,
-      snoozedUntil: null,
-      snoozedAt: null,
+      snoozedUntil,
+      snoozedAt: snoozedUntil === null ? null : now,
       lastVisitedAt: null,
       deletedAt: null,
     };
@@ -6479,25 +6513,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.settledAt === null &&
       (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now))
     ) {
-      // Only listed members count: older subagents still carry their parent's group, and
-      // nothing snoozes them, a side chat or a workflow step.
-      const members = (yield* projectionStore
-        .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: command.group.id })
-        .pipe(mapDispatchError(command))).threads.filter((member) =>
-        isListedThreadLineage(member.lineage),
-      );
-      const nowMs = DateTime.toEpochMillis(now);
-      // As the client shows it: a wait marked for the user after the snooze wakes the member.
-      const asleep = (member: (typeof members)[number]) =>
-        isSnoozed(member, nowMs) &&
-        !(member.pendingBackgroundTasks ?? []).some(
-          (task) =>
-            task.needsUserAction === true &&
-            (member.snoozedAt == null ||
-              task.needsUserActionAt === undefined ||
-              DateTime.toEpochMillis(member.snoozedAt) < Date.parse(task.needsUserActionAt)),
-        );
-      if (members.length > 0 && members.every(asleep)) {
+      const wakeTime = yield* groupWakeTime(command, command.group, now);
+      if (wakeTime !== null) {
         const projection = yield* loadSnoozeRecords(command);
         const shell = yield* projectionStore
           .getThreadShell(command.threadId)
@@ -6510,10 +6527,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
           shell.status === "failed";
         if (!needsUser && (yield* snoozeBlocker(command, projection)) === null) {
-          groupSnoozedUntil = members.reduce(
-            (latest, member) => DateTime.max(latest, member.snoozedUntil!),
-            members[0]!.snoozedUntil!,
-          );
+          groupSnoozedUntil = wakeTime;
         }
       }
     }
