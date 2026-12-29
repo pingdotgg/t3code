@@ -84,6 +84,15 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 
+  it("tracks completed headings across streamed fences and corrections to earlier lines", () => {
+    const start = "**First**\n" + "Still working.\n".repeat(700);
+    const fenced = start + "```md\n**Example**\n";
+    expect(liveThoughtLine(fenced)).toBe("First");
+    expect(liveThoughtLine(fenced + "```\n**Next**")).toBe("First");
+    expect(liveThoughtLine(fenced + "```\n**Next**\n")).toBe("Next");
+    expect(liveThoughtLine(start + "Intro\n**Example**\n```\n**Next**\nMore")).toBe("Example");
+  });
+
   it.each([
     ["See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) now.", "See Foo now."],
     ["See [Foo](https://example.com/a\\)b) now.", "See Foo now."],
