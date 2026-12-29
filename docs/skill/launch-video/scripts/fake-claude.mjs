@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in `claude` CLI for staged launch videos: T3's real Claude provider runs it, and it
 // plays the scripted turns in FAKE_CLAUDE_SCRIPT over the Agent SDK's stream-json protocol.
-// Script format: see the launch-video SKILL.md. FAKE_CLAUDE_LOG records every line.
+// Script format: see the launch-video README.md. FAKE_CLAUDE_LOG records every line.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

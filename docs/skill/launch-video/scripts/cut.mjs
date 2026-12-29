@@ -1,5 +1,5 @@
 // Cuts device recordings into one clip from a JSON spec (segments, cover boxes, optional
-// crossfade; see SKILL.md "Mobile releases"), and prints where each segment starts in the
+// crossfade; see README.md "Mobile releases"), and prints where each segment starts in the
 // output. Paths are relative to the spec file. Usage: node cut.mjs <spec.json>
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

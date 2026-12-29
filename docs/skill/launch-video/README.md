@@ -1,8 +1,3 @@
----
-name: launch-video
-description: Make a short launch video (1920x1080 MP4 plus an outro PNG) that demos a T3 Code feature, built from the real app with added motion, for an X/Twitter announcement or release thread. Use when asked for a launch video, demo video, feature teaser or announcement clip, a mobile app release video (iOS/Android), or to add a video to a release tweet.
----
-
 # Launch videos
 
 A launch video is 20–30 seconds: the app goes through one story in two or three beats,
@@ -147,7 +142,7 @@ Steps:
    only rewrites the agent script; without it the home is rebuilt.
 3. **Devices.** Use the device tools (`device_list`, `device_open`); the local iPhone 18 Pro
    simulator and the `Pixel_Tablet_T3` emulator fit the 3D model and tablet frame. Install
-   and pair with the `test-t3-mobile` skill: `vp run mobile:install`, Metro from
+   and pair with [mobile verification](../test-t3-mobile/README.md): `vp run mobile:install`, Metro from
    `apps/mobile` (`APP_VARIANT=development npx expo start --dev-client --scheme t3code-dev
    --port <p> --localhost`), then its `pair-client.sh` with `--base-dir <out>/home`. Android
    also needs `adb reverse tcp:<port> tcp:<port>` for the server and Metro. Seed threads the

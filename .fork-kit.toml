@@ -274,3 +274,17 @@ tests = [
   "apps/server/src/placement/closeAfterAccountSwitch.test.ts",
   "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
 ]
+
+[[patch]]
+id = "thread-entrypoints"
+summary = "Load host context once and move task procedures out of the initial instructions"
+paths = [
+  "AGENTS.md",
+  ".agents/skills/**",
+  ".claude/skills",
+  "apps/mobile-nitro/.agents/skills/**",
+  "docs/skill/**",
+  "packages/provider-core/src/server/orchestrationInstructions.ts",
+  "apps/server/src/orchestration-v2/RunExecutionService.ts",
+]
+tests = ["apps/server/src/provider/AgentContextBudget.test.ts"]
