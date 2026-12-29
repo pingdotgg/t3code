@@ -106,6 +106,14 @@ const prune = Effect.gen(function* () {
   ).pipe(Effect.repeat(Schedule.spaced("10 minutes")));
 });
 
+const sweepGrants = Effect.gen(function* () {
+  const { sweepExpiredGrants } = yield* EnvironmentGrants.EnvironmentGrants;
+  yield* sweepExpiredGrants.pipe(
+    Effect.catch((error) => Effect.logWarning("Sweeping expired grants failed", error)),
+    Effect.repeat(Schedule.spaced("60 seconds")),
+  );
+});
+
 /** Listens until the scope closes. Resolves to the port, which the system picks when it is 0. */
 export const serve = Effect.gen(function* () {
   const config = yield* CloudConfig.CloudConfig;
@@ -156,6 +164,7 @@ export const serve = Effect.gen(function* () {
       }),
   );
   yield* Effect.forkScoped(prune);
+  yield* Effect.forkScoped(sweepGrants);
   const address = server.address();
   return typeof address === "object" && address ? address.port : config.port;
 });

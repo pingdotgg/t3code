@@ -1,14 +1,16 @@
 import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
-import { and, eq, gte, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { recordAudit } from "../auth/audit.ts";
 import { holdsRole, isActiveUser } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, user } from "../persistence/auth-schema.ts";
 import { environmentGrants, environmentLinks } from "../persistence/schema.ts";
 import { type ActiveLink, forOwner, selectActiveLinks } from "./EnvironmentLinks.ts";
+import * as EnvironmentSessions from "./EnvironmentSessions.ts";
 
 interface EnvironmentAccess {
   readonly link: ActiveLink;
@@ -16,6 +18,20 @@ interface EnvironmentAccess {
   /** Null for the owner, who needs no grant. */
   readonly grantedAccessLevel: CabriCodeGrantAccessLevel | null;
 }
+
+/** One whose time is up counts no more, whether or not the sweep has revoked it. */
+export const isActiveGrant = and(
+  isNull(environmentGrants.revokedAt),
+  or(isNull(environmentGrants.expiresAt), gt(environmentGrants.expiresAt, sql`now()`)),
+)!;
+const isOverdueGrant = and(
+  isNull(environmentGrants.revokedAt),
+  lte(environmentGrants.expiresAt, sql`now()`),
+);
+
+/** Whose sessions a grant's end ends: a role's holders are unknown, so everyone's who has a grant. */
+export const actorOf = (grant: { readonly subjectType: string; readonly subjectId: string }) =>
+  grant.subjectType === "user" ? { actorUserId: grant.subjectId } : {};
 
 /** The grants that hold for a user now, by their id or by the role they have in the org. */
 const selectHeldGrants = (db: CloudDb.CloudDatabase, userId: string, match: SQL) =>
@@ -34,7 +50,7 @@ const selectHeldGrants = (db: CloudDb.CloudDatabase, userId: string, match: SQL)
     .where(
       and(
         match,
-        isNull(environmentGrants.revokedAt),
+        isActiveGrant,
         isActiveUser,
         or(
           and(
@@ -126,6 +142,11 @@ export class EnvironmentGrants extends Context.Service<
       userId: string,
       environmentId: string,
     ) => Effect.Effect<EnvironmentAccess | null, CloudDb.CloudDbError>;
+    /**
+     * Revokes the grants whose time is up, and ends the sessions machines gave out for them. New
+     * connections stop without it, at the moment a grant expires.
+     */
+    readonly sweepExpiredGrants: Effect.Effect<void, CloudDb.CloudDbError>;
   }
 >()("@cabricode/cloud/environments/EnvironmentGrants") {}
 
@@ -133,6 +154,53 @@ export const layer = Layer.effect(
   EnvironmentGrants,
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
+    const sessions = yield* EnvironmentSessions.EnvironmentSessions;
+
+    /** One grant to a transaction, so none of them locks several machines. */
+    const expire = Effect.fnUntraced(function* (found: {
+      readonly id: string;
+      readonly orgId: string;
+      readonly environmentId: string;
+    }) {
+      const queued = yield* db.transaction("expire-grant", async (tx) => {
+        const machine = and(
+          eq(environmentLinks.orgId, found.orgId),
+          eq(environmentLinks.environmentId, found.environmentId),
+        );
+        await tx
+          .select({ id: environmentLinks.id })
+          .from(environmentLinks)
+          .where(and(machine, isNull(environmentLinks.revokedAt)))
+          .orderBy(asc(environmentLinks.id))
+          .for("share");
+        // Unless it was revoked or replaced meanwhile.
+        const [expired] = await tx
+          .update(environmentGrants)
+          .set({ revokedAt: sql`now()` })
+          .where(and(eq(environmentGrants.id, found.id), isOverdueGrant))
+          .returning();
+        if (!expired) return [];
+        await recordAudit(tx, {
+          action: "environment_grant.expired",
+          orgId: expired.orgId,
+          targetType: "environment",
+          targetId: expired.environmentId,
+          metadata: {
+            grantId: expired.id,
+            subjectType: expired.subjectType,
+            subjectId: expired.subjectId,
+            accessLevel: expired.accessLevel,
+            expiresAt: expired.expiresAt!.toISOString(),
+          },
+        });
+        return EnvironmentSessions.queueRevocations(tx, {
+          hosts: await EnvironmentSessions.selectHosts(tx, machine),
+          ...actorOf(expired),
+          reason: "environment_grant.expired",
+        });
+      });
+      yield* sessions.deliver({ queued, endedByUserId: null, headers: null });
+    });
 
     return EnvironmentGrants.of({
       listAccessibleEnvironments: Effect.fn("EnvironmentGrants.listAccessibleEnvironments")(
@@ -152,6 +220,22 @@ export const layer = Layer.effect(
             findEnvironmentAccess(tx, userId, environmentId),
           ),
       ),
+      sweepExpiredGrants: db
+        .run("find-expired-grants", (tx) =>
+          tx
+            .select({
+              id: environmentGrants.id,
+              orgId: environmentGrants.orgId,
+              environmentId: environmentGrants.environmentId,
+            })
+            .from(environmentGrants)
+            .where(isOverdueGrant)
+            .orderBy(asc(environmentGrants.expiresAt), asc(environmentGrants.id)),
+        )
+        .pipe(
+          Effect.flatMap(Effect.forEach(expire, { discard: true })),
+          Effect.withSpan("EnvironmentGrants.sweepExpiredGrants"),
+        ),
     });
   }),
 );

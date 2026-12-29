@@ -52,7 +52,7 @@ function GrantsDrawer({ environment }: { readonly environment: CabriCodeAdminEnv
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className={DIALOG_BACKDROP} />
-        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-[min(38rem,100vw)] flex-col gap-4 overflow-y-auto border-l bg-popover p-6 text-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out outline-none data-ending-style:translate-x-8 data-ending-style:opacity-0 data-starting-style:translate-x-8 data-starting-style:opacity-0">
+        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-[min(52rem,100vw)] flex-col gap-4 overflow-y-auto border-l bg-popover p-6 text-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out outline-none data-ending-style:translate-x-8 data-ending-style:opacity-0 data-starting-style:translate-x-8 data-starting-style:opacity-0">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <Dialog.Title className={DIALOG_TITLE}>{environment.label}</Dialog.Title>

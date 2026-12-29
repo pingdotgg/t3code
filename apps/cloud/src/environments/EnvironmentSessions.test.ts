@@ -3,7 +3,12 @@ import * as Effect from "effect/Effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { member, user } from "../persistence/auth-schema.ts";
-import { auditLogs, environmentLinks, pendingActorRevocations } from "../persistence/schema.ts";
+import {
+  auditLogs,
+  environmentGrants,
+  environmentLinks,
+  pendingActorRevocations,
+} from "../persistence/schema.ts";
 import {
   type Cloud,
   type CloudUser,
@@ -14,6 +19,7 @@ import {
 } from "../testkit/cloudServer.ts";
 import { ALL_GRANTEES } from "../tunnel/Tunnel.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
+import * as EnvironmentGrants from "./EnvironmentGrants.ts";
 import * as EnvironmentSessions from "./EnvironmentSessions.ts";
 
 let cloud: Cloud;
@@ -294,6 +300,78 @@ describe("the end of a grant", () => {
     expect(Number(visit.headers["retry-after"])).toBeGreaterThan(0);
     expect(back.take("http.open")).toBeUndefined();
     back.disconnect();
+  });
+});
+
+describe("a grant that expires", () => {
+  const temporary = async (subjectType: string, subjectId: string) => {
+    const reply = await owner.api("POST", grantsPath(), {
+      subjectType,
+      subjectId,
+      accessLevel: "connect",
+      expiresInHours: 2,
+    });
+    expect(reply.status, reply.text).toBe(200);
+    return reply.json as { id: string; expiresAt: string; createdAt: string };
+  };
+  const rowOf = async (id: string) =>
+    (await cloud.db.select().from(environmentGrants).where(eq(environmentGrants.id, id)))[0]!;
+  const runOut = (id: string) =>
+    cloud.db
+      .update(environmentGrants)
+      .set({ expiresAt: sql`now() - interval '1 second'` })
+      .where(eq(environmentGrants.id, id));
+  const sweep = () =>
+    cloud.run(
+      EnvironmentGrants.EnvironmentGrants.pipe(
+        Effect.flatMap(({ sweepExpiredGrants }) => sweepExpiredGrants),
+      ),
+    );
+  const expiries = async (id: string) =>
+    (
+      await cloud.db
+        .select()
+        .from(auditLogs)
+        .where(eq(auditLogs.action, "environment_grant.expired"))
+    ).filter(({ metadata }) => (metadata as { grantId: string }).grantId === id);
+
+  it("ends its holder's sessions with the next sweep, once", async () => {
+    const { id, expiresAt, createdAt } = await temporary("user", guest.id);
+    expect(Date.parse(expiresAt) - Date.parse(createdAt)).toBe(2 * 3_600_000);
+    const forever = await grant("role", "admin");
+    await sweep();
+    expect((await rowOf(id)).revokedAt).toBeNull();
+    expect(revokedOn(host)).toEqual([]);
+
+    await runOut(id);
+    host.onRevoke = { ended: 1 };
+    await Promise.all([sweep(), sweep()]);
+    expect((await rowOf(id)).revokedAt).toBeInstanceOf(Date);
+    expect(revokedOn(host)).toEqual([guest.id]);
+    expect(await expiries(id)).toMatchObject([
+      {
+        orgId: owner.orgId,
+        actorUserId: null,
+        targetType: "environment",
+        targetId: machine.environmentId,
+        metadata: { subjectType: "user", subjectId: guest.id, accessLevel: "connect" },
+      },
+    ]);
+    expect((await auditOf()).at(-1)).toMatchObject({ actorUserId: guest.id, revoked: 1 });
+    expect((await owner.api("GET", grantsPath())).json.grants).toHaveLength(1);
+    await owner.api("DELETE", forever);
+  });
+
+  it("ends everyone's when it was given to a role, and waits for a machine that is away", async () => {
+    const { id } = await temporary("role", "member");
+    await runOut(id);
+    host.onRevoke = { status: 500 };
+    await sweep();
+    expect(revokedOn(host)).toEqual([ALL_GRANTEES]);
+    expect(await pendingOn()).toMatchObject([{ actor: ALL_GRANTEES, attemptCount: 1 }]);
+    host.onRevoke = { ended: 0 };
+    const { retry } = await liveTunnel();
+    expect(await retry()).toBe(true);
   });
 });
 

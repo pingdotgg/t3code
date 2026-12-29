@@ -41,6 +41,7 @@ import * as Struct from "effect/Struct";
 
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
+import { loadOrgSettings } from "../auth/orgSettings.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
@@ -256,15 +257,21 @@ export const layer = Layer.effect(
         if (isLinkToken) return false;
         const reader = Option.getOrNull(yield* identity.verifySessionJwt(credential));
         if (reader === null) return false;
-        yield* access.requireOrg({ userId: reader.userId, environment: null }, row.orgId, "read");
+        yield* access.requireOrg(
+          { userId: reader.userId, environment: null, viaApiKey: false },
+          row.orgId,
+          "read",
+        );
         return true;
       }
       if (!isLinkToken || row.shareTokenHash === null || row.createdByUserId === null) return false;
       const expected = Buffer.from(row.shareTokenHash, "base64url");
       if (!NodeCrypto.timingSafeEqual(hashToken(credential), expected)) return false;
+      const settings = yield* db.run("load-org-settings", (tx) => loadOrgSettings(tx, row.orgId));
+      if (!settings.allowPublicShareLinks) return false;
       // A link lasts only as long as its creator could still make it.
       yield* access.requireOrg(
-        { userId: row.createdByUserId, environment: null },
+        { userId: row.createdByUserId, environment: null, viaApiKey: false },
         row.orgId,
         "write",
       );
@@ -285,6 +292,22 @@ export const layer = Layer.effect(
         yield* access.requireOrg(caller, orgId, "write");
         if (visibility === "link" && expiresInDays === null) {
           return yield* new CabriCodeValidationError({ detail: "A shared link must expire." });
+        }
+        if (visibility === "link") {
+          const { allowPublicShareLinks, maxShareLinkDays } = yield* db.run(
+            "load-org-settings",
+            (tx) => loadOrgSettings(tx, orgId),
+          );
+          if (!allowPublicShareLinks) {
+            return yield* new CabriCodeForbiddenError({
+              detail: "Public share links are disabled for this organization.",
+            });
+          }
+          if (maxShareLinkDays !== null && (expiresInDays ?? Infinity) > maxShareLinkDays) {
+            return yield* new CabriCodeForbiddenError({
+              detail: `Public share links in this organization may last at most ${maxShareLinkDays} ${maxShareLinkDays === 1 ? "day" : "days"}.`,
+            });
+          }
         }
         // Cleaning takes the whole process, so one person may not ask for it without end.
         yield* enforceRateLimit(

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { CopyLink } from "../components/CopyLink";
 import { FormDialog } from "../components/FormDialog";
+import { OrgSettingsPanel } from "../components/OrgSettingsPanel";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
 import { Timestamp } from "../components/Timestamp";
@@ -344,12 +345,16 @@ function OrganizationDetail({ org }: { readonly org: CabriCodeAdminOrg }) {
         <TabList>
           <Tab value="members">Members</Tab>
           <Tab value="invitations">Invitations</Tab>
+          <Tab value="settings">Settings</Tab>
         </TabList>
         <Tabs.Panel value="members">
           <Members orgId={org.id} />
         </Tabs.Panel>
         <Tabs.Panel value="invitations">
           <Invitations orgId={org.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="settings">
+          <OrgSettingsPanel org={org} />
         </Tabs.Panel>
       </Tabs.Root>
     </section>
@@ -408,7 +413,7 @@ export function OrganizationsPage() {
               <OrganizationDetail key={selected.id} org={selected} />
             ) : (
               <p className="rounded-xl border border-dashed px-3 py-10 text-center text-muted-foreground">
-                Pick an organization to manage its members and invitations.
+                Pick an organization to manage its members, invitations and settings.
               </p>
             )}
           </div>

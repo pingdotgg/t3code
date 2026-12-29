@@ -10,7 +10,7 @@ import { useState } from "react";
 
 import { ACCESS_LEVELS, ACCESS_TONES, ORG_ROLES } from "../lib/access";
 import { callAdmin } from "../lib/adminApi";
-import { grantsQuery, membersQuery } from "../lib/queries";
+import { grantsQuery, membersQuery, orgSettingsQuery } from "../lib/queries";
 import { ConfirmButton } from "./ConfirmButton";
 import { ErrorNotice, QueryState } from "./QueryState";
 import { Timestamp } from "./Timestamp";
@@ -23,13 +23,29 @@ import { toast } from "./ui/toast";
 
 type Environment = Pick<CabriCodeAdminEnvironment, "orgId" | "environmentId">;
 
-const COLUMNS = ["Who", "Access", "Granted", ""];
+const COLUMNS = ["Who", "Access", "Granted", "Expires", ""];
 const REVOKE_EFFECT =
   "Revoking a grant ends open connections immediately, or when the machine is next online. It does not stop turns or processes that are already running, or undo changes made on the machine.";
 const SUBJECT_TYPES = [
   { value: "user", label: "User" },
   { value: "role", label: "Role" },
 ] as const;
+
+const DURATIONS = [2, 24, 168, 720];
+const inWords = (hours: number) => {
+  const [count, unit] = hours > 24 && hours % 24 === 0 ? [hours / 24, "day"] : [hours, "hour"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+};
+
+/** Those the org allows, its longest included. The server has the last word. */
+export const durationOptions = (maxHours: number | null) => {
+  const allowed =
+    maxHours === null ? DURATIONS : [...DURATIONS.filter((hours) => hours < maxHours), maxHours];
+  return [
+    ...(maxHours === null ? [{ value: null, label: "No expiry" }] : []),
+    ...allowed.map((hours) => ({ value: String(hours), label: inWords(hours) })),
+  ];
+};
 
 export const createGrant = (
   { orgId, environmentId }: Environment,
@@ -45,6 +61,11 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<CabriCodeOrgRole>("member");
   const [accessLevel, setAccessLevel] = useState<CabriCodeGrantAccessLevel>("connect");
+  const [picked, setPicked] = useState<string | null>(null);
+  const settings = useQuery(orgSettingsQuery(environment.orgId));
+  const maxHours = settings.data?.defaultGrantMaxHours ?? null;
+  const durations = durationOptions(maxHours);
+  const duration = (durations.find(({ value }) => value === picked) ?? durations[0]!).value;
   const grant = useMutation({
     mutationFn: (input: CabriCodeEnvironmentGrantCreateInput) => createGrant(environment, input),
     onSuccess: () => toast.success("Access granted"),
@@ -54,14 +75,15 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
       className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs/5 dark:bg-input/32"
       onSubmit={(event) => {
         event.preventDefault();
+        const terms = { accessLevel, expiresInHours: duration === null ? null : Number(duration) };
         if (subjectType === "role") {
-          grant.mutate({ subjectType, subjectId: role, accessLevel });
+          grant.mutate({ subjectType, subjectId: role, ...terms });
         } else if (userId !== null) {
-          grant.mutate({ subjectType, subjectId: userId, accessLevel });
+          grant.mutate({ subjectType, subjectId: userId, ...terms });
         }
       }}
     >
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[6rem_minmax(0,1fr)_7rem]">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[6rem_minmax(0,1fr)_7rem_7rem]">
         <Select
           label="Grant to"
           options={SUBJECT_TYPES}
@@ -88,11 +110,13 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
           value={accessLevel}
           onChange={setAccessLevel}
         />
+        <Select label="Duration" options={durations} value={duration} onChange={setPicked} />
       </div>
       {grant.isError && <ErrorNotice error={grant.error} />}
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
           A new grant replaces the one they already have.
+          {maxHours !== null && ` Grants in this organization expire within ${inWords(maxHours)}.`}
         </p>
         <Button
           type="submit"
@@ -142,6 +166,13 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
                 </Cell>
                 <Cell>
                   <Timestamp value={grant.createdAt} />
+                </Cell>
+                <Cell>
+                  {grant.expiresAt === null ? (
+                    <Badge>Permanent</Badge>
+                  ) : (
+                    <Timestamp value={grant.expiresAt} />
+                  )}
                 </Cell>
                 <Cell className="text-right">
                   <ConfirmButton

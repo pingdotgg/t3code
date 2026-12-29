@@ -25,6 +25,8 @@ import type {
   CabriCodeEnvironmentGrant,
   CabriCodeEnvironmentGrantCreateInput,
   CabriCodeInstanceRole,
+  CabriCodeOrgSettings,
+  CabriCodeOrgSettingsUpdateInput,
 } from "@t3tools/contracts/cabricodeAdmin";
 import {
   type CabriCodeConflictError,
@@ -81,7 +83,9 @@ import {
   parseRoles,
   resetActiveOrg,
 } from "../auth/organizations.ts";
+import { loadOrgSettings } from "../auth/orgSettings.ts";
 import * as CloudDb from "../db.ts";
+import { actorOf, isActiveGrant } from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
@@ -104,6 +108,7 @@ import {
   auditLogs,
   environmentGrants,
   environmentLinks,
+  orgSettings,
   sharedThreadSnapshots,
   tunnelAllocations,
 } from "../persistence/schema.ts";
@@ -173,6 +178,16 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       orgId: CabriCodeOrgId,
     ) => Effect.Effect<CabriCodeAdminOrg, GuardedError>;
+    readonly getOrgSettings: (
+      caller: AdminCaller,
+      orgId: CabriCodeOrgId,
+    ) => Effect.Effect<CabriCodeOrgSettings, AdminError>;
+    /** New limits hold for what is shared or granted from now on. */
+    readonly updateOrgSettings: (
+      caller: AdminCaller,
+      orgId: CabriCodeOrgId,
+      input: CabriCodeOrgSettingsUpdateInput,
+    ) => Effect.Effect<CabriCodeOrgSettings, GuardedError>;
     readonly listMembers: (
       caller: AdminCaller,
       orgId: CabriCodeOrgId,
@@ -212,7 +227,10 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       query: CabriCodeAdminUserQuery,
     ) => Effect.Effect<CabriCodeAdminUserPage, PagedError>;
-    /** With an org of their own, and a membership of `orgId` when that is given. */
+    /**
+     * With a membership of `orgId` when that is given, and an org of their own unless
+     * `createPersonalOrg` is false.
+     */
     readonly createUser: (
       caller: AdminCaller,
       input: CabriCodeAdminUserCreateInput,
@@ -478,6 +496,7 @@ const toGrant = (row: typeof environmentGrants.$inferSelect) =>
     accessLevel: row.accessLevel,
     grantedByUserId: row.grantedByUserId,
     createdAt: instant(row.createdAt),
+    expiresAt: row.expiresAt && instant(row.expiresAt),
     // Rows are only written from the contract's own input, which pairs the subject's two fields.
   }) as CabriCodeEnvironmentGrant;
 
@@ -597,9 +616,7 @@ export const layer = Layer.effect(
           const [activeGrants] = await tx
             .select({ total: count() })
             .from(environmentGrants)
-            .where(
-              and(isNull(environmentGrants.revokedAt), within(environmentGrants.orgId, scope)),
-            );
+            .where(and(isActiveGrant, within(environmentGrants.orgId, scope)));
           // "Recent" is the last 24 hours.
           const [recent] = await tx
             .select({ total: count() })
@@ -710,6 +727,56 @@ export const layer = Layer.effect(
           return (await selectOrgs(tx, [orgId]))[0]!;
         });
       }),
+
+      getOrgSettings: Effect.fn("AdminService.getOrgSettings")(function* (caller, orgId) {
+        yield* requireOrg(caller, orgId);
+        return yield* db.run("admin-get-org-settings", (tx) => loadOrgSettings(tx, orgId));
+      }),
+      updateOrgSettings: Effect.fn("AdminService.updateOrgSettings")(
+        function* (caller, orgId, input) {
+          yield* requireOrg(caller, orgId);
+          return yield* transaction("admin-update-org-settings", async (tx) => {
+            // One at a time, so the audit log names what each change replaced. Not by locking the
+            // org's row: grants and invitations share it after they locked members.
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 6))`);
+            const refused = await lockActiveOrg(tx, orgId);
+            if (refused) return refused;
+            const current = await lockManager(tx, caller, orgId);
+            if (isForbidden(current)) return current;
+            const before = await loadOrgSettings(tx, orgId);
+            const changed = Object.fromEntries(
+              Object.entries(input).filter(
+                ([name, value]) => value !== undefined && value !== Reflect.get(before, name),
+              ),
+            ) as CabriCodeOrgSettingsUpdateInput;
+            if (Object.keys(changed).length === 0) return before;
+            const row = {
+              ...changed,
+              updatedByUserId: caller.principal.userId,
+              updatedAt: sql`now()`,
+            };
+            await tx
+              .insert(orgSettings)
+              .values({ orgId, ...row })
+              .onConflictDoUpdate({ target: orgSettings.orgId, set: row });
+            await recordAudit(tx, {
+              action: "org.settings_updated",
+              orgId,
+              actorUserId: caller.principal.userId,
+              targetType: "organization",
+              targetId: orgId,
+              metadata: Object.fromEntries(
+                Object.entries(changed).map(([name, to]) => [
+                  name,
+                  { from: Reflect.get(before, name), to },
+                ]),
+              ),
+              headers: caller.headers,
+            });
+            return loadOrgSettings(tx, orgId);
+          });
+        },
+      ),
 
       listMembers: Effect.fn("AdminService.listMembers")(function* (caller, orgId) {
         yield* requireOrg(caller, orgId);
@@ -922,9 +989,14 @@ export const layer = Layer.effect(
       }),
       createUser: Effect.fn("AdminService.createUser")(function* (caller, input) {
         yield* requireSuperadmin(caller);
+        const { name, orgId, role = "member", createPersonalOrg = true } = input;
+        if (!createPersonalOrg && !orgId) {
+          return yield* invalid(
+            "Select an organization when skipping personal workspace creation.",
+          );
+        }
         const email = yield* parseAddress(input.email);
         const password = yield* Effect.promise(() => hashPassword(Redacted.value(input.password)));
-        const { name, orgId, role = "member" } = input;
         return yield* transaction("admin-create-user", async (tx) => {
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
@@ -939,7 +1011,9 @@ export const layer = Layer.effect(
             .returning({ id: user.id });
           if (created.length === 0) return conflict("An account with this address exists already.");
           await tx.insert(account).values(passwordAccount(userId, password));
-          const personal = await createOrganization(tx, { name, ownerUserId: userId });
+          const personal = createPersonalOrg
+            ? await createOrganization(tx, { name, ownerUserId: userId })
+            : null;
           const entry = {
             actorUserId: caller.principal.userId,
             targetType: "user",
@@ -949,7 +1023,7 @@ export const layer = Layer.effect(
           await recordAudit(tx, {
             ...entry,
             action: "user.created",
-            orgId: personal.id,
+            orgId: personal?.id ?? orgId ?? null,
             metadata: { email, ...(orgId && { joinedOrgId: orgId, role }) },
           });
           if (orgId) {
@@ -1284,9 +1358,7 @@ export const layer = Layer.effect(
                 total: count(),
               })
               .from(environmentGrants)
-              .where(
-                and(isNull(environmentGrants.revokedAt), within(environmentGrants.orgId, scope)),
-              )
+              .where(and(isActiveGrant, within(environmentGrants.orgId, scope)))
               .groupBy(environmentGrants.orgId, environmentGrants.environmentId),
           );
           return rows.map((row) => ({
@@ -1344,14 +1416,14 @@ export const layer = Layer.effect(
           const rows = await tx
             .select()
             .from(environmentGrants)
-            .where(and(grantsOf(target), isNull(environmentGrants.revokedAt)))
+            .where(and(grantsOf(target), isActiveGrant))
             .orderBy(asc(environmentGrants.createdAt), asc(environmentGrants.id));
           return rows.map(toGrant);
         });
       }),
       createGrant: Effect.fn("AdminService.createGrant")(function* (caller, target, input) {
         const { orgId, environmentId } = target;
-        const { subjectType, subjectId, accessLevel } = input;
+        const { subjectType, subjectId, accessLevel, expiresInHours = null } = input;
         yield* requireOrg(caller, orgId);
         const outcome = yield* transaction("admin-create-grant", async (tx) => {
           await tx.execute(
@@ -1365,6 +1437,12 @@ export const layer = Layer.effect(
           if (isForbidden(current)) return current;
           const suspended = await lockActiveOrg(tx, orgId);
           if (suspended) return suspended;
+          const { defaultGrantMaxHours: maxHours } = await loadOrgSettings(tx, orgId);
+          if (maxHours !== null && (expiresInHours ?? Infinity) > maxHours) {
+            return new CabriCodeForbiddenError({
+              detail: `Access in this organization has to expire within ${maxHours} ${maxHours === 1 ? "hour" : "hours"}. Choose a shorter duration.`,
+            });
+          }
           const roles = new Map(
             (
               await tx
@@ -1421,6 +1499,10 @@ export const layer = Layer.effect(
               subjectId,
               accessLevel,
               grantedByUserId: caller.principal.userId,
+              expiresAt:
+                expiresInHours === null
+                  ? null
+                  : sql`now() + make_interval(hours => ${expiresInHours}::int)`,
             })
             .returning();
           await recordAudit(tx, {
@@ -1434,6 +1516,7 @@ export const layer = Layer.effect(
               subjectType,
               subjectId,
               accessLevel,
+              expiresAt: created!.expiresAt?.toISOString() ?? null,
               ...(replaced && { replacedAccessLevel: replaced.accessLevel }),
             },
             headers: caller.headers,
@@ -1562,10 +1645,6 @@ export const layer = Layer.effect(
 );
 
 const by = ({ principal, headers }: AdminCaller) => ({ endedByUserId: principal.userId, headers });
-
-/** Whose sessions a grant's end ends: a role's holders are unknown, so everyone's who has a grant. */
-const actorOf = (grant: { readonly subjectType: string; readonly subjectId: string }) =>
-  grant.subjectType === "user" ? { actorUserId: grant.subjectId } : {};
 
 const isForOwner = (row: { readonly role: string | null }) =>
   parseRoles(row.role ?? "").has("owner");

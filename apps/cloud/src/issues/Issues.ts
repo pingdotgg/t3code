@@ -81,8 +81,13 @@ type IssueParams = {
   readonly scopeKey: CabriCodeIssueScopeKey;
   readonly issueKey: CabriCodeIssueKey;
 };
-type ReadError = CabriCodeNotFoundError | CabriCodeValidationError | CloudDb.CloudDbError;
-type WriteError = ReadError | CabriCodeForbiddenError;
+type ReadError =
+  | CabriCodeNotFoundError
+  | CabriCodeValidationError
+  /** Of the API key: every role may read. */
+  | CabriCodeForbiddenError
+  | CloudDb.CloudDbError;
+type WriteError = ReadError;
 
 /** The native issue tracker. Every method checks the caller's current role first. */
 export class Issues extends Context.Service<
@@ -428,7 +433,7 @@ export const layer = Layer.effect(
     const links = yield* EnvironmentLinks.EnvironmentLinks;
 
     const readScope = (principal: Principal, scopeKey: CabriCodeIssueScopeKey) =>
-      access.requireIssueAccess(principal, scopeKey, "read").pipe(IssueAccess.neverForbidden);
+      access.requireIssueAccess(principal, scopeKey, "read");
 
     const issueUrl = (key: string) => `${publicOrigin}/cabricode/issue/${key}`;
 
@@ -564,7 +569,7 @@ export const layer = Layer.effect(
       }),
 
       listRepoBindings: Effect.fn("Issues.listRepoBindings")(function* (principal, orgId) {
-        yield* access.requireOrg(principal, orgId, "read").pipe(IssueAccess.neverForbidden);
+        yield* access.requireOrg(principal, orgId, "read");
         const rows = yield* db.run("list-repo-bindings", (tx) =>
           tx
             .select({

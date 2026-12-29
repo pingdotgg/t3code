@@ -110,6 +110,7 @@ describe("CabriCodeAdminApi", () => {
               environmentId: params.environmentId,
               grantedByUserId: "user-1",
               createdAt: "2026-12-27T00:00:00.000Z",
+              expiresAt: null,
             }),
           )
           .handle("revoke", () => Effect.void),

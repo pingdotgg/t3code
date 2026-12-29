@@ -28,6 +28,7 @@ import * as Redacted from "effect/Redacted";
 import type * as CloudConfig from "../config.ts";
 import { type CloudDatabase, utcNow } from "../db.ts";
 import * as authSchema from "../persistence/auth-schema.ts";
+import { orgSettings } from "../persistence/schema.ts";
 import { consumeRateLimit, hashSubject } from "../rateLimits.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from "./audit.ts";
 import { electron } from "./electron.ts";
@@ -40,6 +41,7 @@ import {
   isActiveUser,
   parseRoles,
 } from "./organizations.ts";
+import { API_KEYS_DISABLED } from "./orgSettings.ts";
 import { type AutoProvision, autoProvision, checkSsoUser, sso } from "./sso.ts";
 
 /**
@@ -196,6 +198,28 @@ const targetsSuspendedOrg = async (
     .from(org)
     .where(and(named, isNotNull(org.suspendedAt)))
     .limit(1);
+  return rows.length > 0;
+};
+
+/** Whether the org keeps API keys to those who manage it, and this person does not. */
+const refusesApiKeysOf = async (db: CloudDatabase, userId: string, orgId: string) => {
+  const { member, user } = authSchema;
+  const rows = await db
+    .select({ orgId: orgSettings.orgId })
+    .from(orgSettings)
+    .innerJoin(user, eq(user.id, userId))
+    .leftJoin(member, and(eq(member.userId, user.id), eq(member.organizationId, orgSettings.orgId)))
+    .where(
+      and(
+        eq(orgSettings.orgId, orgId),
+        eq(orgSettings.allowMemberApiKeys, false),
+        sql`${or(
+          holdsRole(user.role, "superadmin"),
+          holdsRole(member.role, "owner"),
+          holdsRole(member.role, "admin"),
+        )} is not true`,
+      ),
+    );
   return rows.length > 0;
 };
 
@@ -393,6 +417,15 @@ export const makeAuth = (
           throw new APIError("FORBIDDEN", {
             message: "Only an owner can manage the organization's owners.",
           });
+        }
+        // The person may activate another org and make one there, so each org also checks the key.
+        if (
+          ctx.path === "/api-key/create" &&
+          request?.actorUserId !== undefined &&
+          request.activeOrganizationId !== null &&
+          (await refusesApiKeysOf(db, request.actorUserId, request.activeOrganizationId))
+        ) {
+          throw new APIError("FORBIDDEN", { message: API_KEYS_DISABLED });
         }
         if (ctx.path !== "/sign-up/email") return;
         const invitationId = ctx.headers?.get(INVITATION_HEADER);
@@ -683,7 +716,7 @@ export const makeAuth = (
       const path = new URL(request.url).pathname;
       if (REPLACED_PATH.test(path)) return new Response(null, { status: 404 });
       // Asked here because our own hooks run before the plugin that reads bearer tokens.
-      const session = path.startsWith("/api/auth/organization/")
+      const session = /^\/api\/auth\/(organization|api-key)\//.test(path)
         ? await auth.api.getSession({ headers, query: { disableRefresh: true } })
         : null;
       const actor = {

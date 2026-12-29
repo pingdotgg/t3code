@@ -57,6 +57,12 @@ const layerOrganizations = HttpApiBuilder.group(
       .handle("unsuspend", ({ params }) =>
         asAdmin((caller) => admin.unsuspendOrg(caller, params.orgId)),
       )
+      .handle("getSettings", ({ params }) =>
+        asAdmin((caller) => admin.getOrgSettings(caller, params.orgId)),
+      )
+      .handle("updateSettings", ({ params, payload }) =>
+        asAdmin((caller) => admin.updateOrgSettings(caller, params.orgId, payload)),
+      )
       .handle("listMembers", ({ params }) =>
         asAdmin((caller) =>
           admin.listMembers(caller, params.orgId).pipe(Effect.map((members) => ({ members }))),

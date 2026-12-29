@@ -114,6 +114,8 @@ export class CabriCodePrincipal extends Context.Service<
     readonly userId: string;
     /** The one org a linked environment's credential reaches; null for the user's own credential. */
     readonly environment: { readonly environmentId: string; readonly orgId: string } | null;
+    /** Orgs may refuse the API keys of their members and viewers. */
+    readonly viaApiKey: boolean;
   }
 >()("@t3tools/contracts/cabricodeCloud/CabriCodePrincipal") {}
 
@@ -564,6 +566,8 @@ const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
 
 const ReadErrors = [CabriCodeNotFoundError, CabriCodeValidationError] as const;
 const WriteErrors = [...ReadErrors, CabriCodeForbiddenError] as const;
+/** Every role may read, but an org may refuse the API key they read with. */
+const ApiKeyReadErrors = WriteErrors;
 
 const OrgsGroup = HttpApiGroup.make("orgs")
   .add(
@@ -631,7 +635,7 @@ const IssueScopesGroup = HttpApiGroup.make("issueScopes")
     HttpApiEndpoint.get("listRepoBindings", "/v1/orgs/:orgId/repo-bindings", {
       params: OrgParams,
       success: Schema.Struct({ bindings: Schema.Array(CabriCodeRepoBinding) }),
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.put("setRepoBinding", "/v1/orgs/:orgId/repo-bindings", {
       params: OrgParams,
@@ -654,7 +658,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
       params: ScopeParams,
       query: CabriCodeIssueListQuery,
       success: CabriCodeIssuePage,
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.post("create", "/v1/issue-scopes/:scopeKey/issues", {
       params: ScopeParams,
@@ -670,17 +674,17 @@ const IssuesGroup = HttpApiGroup.make("issues")
         ),
       },
       success: IssueCandidates,
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.get("templates", "/v1/issue-scopes/:scopeKey/templates", {
       params: ScopeParams,
       success: IssueTemplateList,
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.get("get", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
       params: IssueParams,
       success: CabriCodeIssueDetail,
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.patch("update", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
       params: IssueParams,
@@ -698,7 +702,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
       params: IssueParams,
       query: IssueCommentsPageInput.mapFields(Struct.pick(["cursor"])),
       success: IssueCommentsPage,
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.post("comment", "/v1/issue-scopes/:scopeKey/issues/:issueKey/comments", {
       params: IssueParams,
@@ -715,7 +719,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
     HttpApiEndpoint.get("threadLinks", "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links", {
       params: IssueParams,
       success: Schema.Struct({ links: Schema.Array(CabriCodeIssueThreadLink) }),
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
     HttpApiEndpoint.post("linkThread", "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links", {
       params: IssueParams,
@@ -750,7 +754,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
         // Reverse proxies commonly drop a response that is silent for 30 to 60 seconds.
         keepAlive: "25 seconds",
       }),
-      error: ReadErrors,
+      error: ApiKeyReadErrors,
     }),
   )
   .middleware(CabriCodeCloudAuth);

@@ -48,6 +48,8 @@ An owner or admin of your organization can let a member use one machine. In the 
 - **Operate**: also run turns, terminals, and commands, and change files. Give it only to people you would let use the computer itself.
 - **Admin**: also change the machine's settings and providers.
 
+Each grant lasts until you revoke it, or for the **Duration** you pick. Your organization can set a maximum.
+
 Revoking a grant ends that person's sessions on the machine, or as soon as it is online again. If your organization is suspended, none of its machines can be reached through the cloud until the suspension ends. Agents keep running, and LAN and Tailscale pairings keep working.
 
 ## Pair over a LAN or private network

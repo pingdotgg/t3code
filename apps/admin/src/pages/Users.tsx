@@ -5,6 +5,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { PlusIcon } from "lucide-react";
+import { useState } from "react";
 
 import { ConfirmButton } from "../components/ConfirmButton";
 import { FormDialog } from "../components/FormDialog";
@@ -13,7 +14,7 @@ import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Field, Input, NameField } from "../components/ui/field";
+import { Checkbox, Field, Input, NameField } from "../components/ui/field";
 import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
 import { ORG_ROLES } from "../lib/access";
@@ -42,6 +43,7 @@ export const createUser = (fields: FormData) => {
         ...(orgId !== "" && {
           orgId: CabriCodeOrgId.make(orgId),
           role: isNewUserRole(role) ? role : "member",
+          createPersonalOrg: fields.get("createPersonalOrg") !== null,
         }),
       },
     }),
@@ -77,8 +79,38 @@ function PasswordField({ label }: { readonly label: string }) {
   );
 }
 
-function CreateUser() {
+/** Mounts with the dialog, so that each opening starts without an organization. */
+function OrganizationFields() {
   const orgs = useQuery(orgsQuery);
+  const [orgId, setOrgId] = useState<string | null>(null);
+  return (
+    <>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+        <Select
+          label="Organization (optional)"
+          name="orgId"
+          value={orgId}
+          onChange={setOrgId}
+          options={[
+            { value: null, label: "None" },
+            ...(orgs.data ?? []).map(({ id, name }) => ({ value: id, label: name })),
+          ]}
+        />
+        <Select label="Role in it" name="role" defaultValue="member" options={NEW_USER_ROLES} />
+      </div>
+      {orgId === null ? (
+        <p className="text-xs text-muted-foreground">
+          They get a personal workspace organization of their own.
+        </p>
+      ) : (
+        <Checkbox name="createPersonalOrg" label="Also create a personal workspace organization" />
+      )}
+      {orgs.isError && <ErrorNotice error={orgs.error} />}
+    </>
+  );
+}
+
+function CreateUser() {
   return (
     <FormDialog
       label="Create user"
@@ -94,19 +126,7 @@ function CreateUser() {
       </Field>
       <NameField />
       <PasswordField label="Temporary password (at least 8 characters)" />
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-        <Select
-          label="Organization (optional)"
-          name="orgId"
-          defaultValue={null}
-          options={[
-            { value: null, label: "None" },
-            ...(orgs.data ?? []).map(({ id, name }) => ({ value: id, label: name })),
-          ]}
-        />
-        <Select label="Role in it" name="role" defaultValue="member" options={NEW_USER_ROLES} />
-      </div>
-      {orgs.isError && <ErrorNotice error={orgs.error} />}
+      <OrganizationFields />
     </FormDialog>
   );
 }
