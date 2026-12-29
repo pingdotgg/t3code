@@ -12,11 +12,9 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { OpenPopupRegistration } from "../ui/open-popups";
@@ -42,30 +40,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 const preparedDocuments = new WeakSet<Document>();
-const PICKER_OFFSET = 4;
-
-// Only anticipate the unshifted position. Base UI handles viewport edges and small windows.
-function preparedTransform(trigger: HTMLElement, popup: HTMLElement, align: "start" | "end") {
-  const { width, height } = popup.getBoundingClientRect();
-  const anchor = trigger.getBoundingClientRect();
-  const { clientWidth, clientHeight } = trigger.ownerDocument.documentElement;
-  const right = (align === "end") !== (getComputedStyle(popup).direction === "rtl");
-  const x = right ? anchor.right - width : anchor.left;
-  const y = anchor.top - height - PICKER_OFFSET;
-  const padding = 5;
-  if (
-    !width ||
-    !height ||
-    x < padding ||
-    y < padding ||
-    x + width > clientWidth - padding ||
-    y + height > clientHeight - padding
-  )
-    return null;
-  const scale = trigger.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-  const snap = (value: number) => Math.round(value * scale) / scale;
-  return `translate(${snap(x)}px, ${snap(y)}px)`;
-}
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -198,25 +172,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
-  const [initialTransform, setInitialTransform] = useState<string | null>(null);
-  if (initialTransform && !isMenuOpen) setInitialTransform(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the prepared search now and let Base UI track the anchor after the first paint
-  useLayoutEffect(() => {
-    if (!initialTransform) return;
-    const view = triggerRef.current?.ownerDocument.defaultView ?? window;
-    searchInputRef.current?.focus({ preventScroll: true });
-    // A second input can beat the frame. Install the popup’s focus guards and dismissal
-    // handlers before that event reaches the document.
-    const finishOpening = () => flushSync(() => setInitialTransform(null));
-    view.addEventListener("keydown", finishOpening, true);
-    view.addEventListener("pointerdown", finishOpening, true);
-    const frame = view.requestAnimationFrame(() => setInitialTransform(null));
-    return () => {
-      view.cancelAnimationFrame(frame);
-      view.removeEventListener("keydown", finishOpening, true);
-      view.removeEventListener("pointerdown", finishOpening, true);
-    };
-  }, [initialTransform]);
   const [preparation, setPreparation] = useState<
     | "idle"
     | "done"
@@ -502,7 +457,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   return (
     <Popover
-      open={isMenuOpen && !initialTransform}
+      open={isMenuOpen}
       onOpenChange={(open) => {
         if (props.disabled) {
           setIsMenuOpen(false);
@@ -545,11 +500,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           event.currentTarget.setPointerCapture(event.pointerId);
           // Let the search field take focus without an intervening focus on the trigger.
           event.preventDefault();
-          if (preparing && !isCoarsePointer && popupRef.current && searchInputRef.current) {
-            setInitialTransform(
-              preparedTransform(event.currentTarget, popupRef.current, props.popupAlign ?? "start"),
-            );
-          }
           setIsMenuOpen(true);
         }}
         onClick={(event) => {
@@ -680,21 +630,18 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         className={cn(
           "before:hidden",
           // Keep Floating UI's placement updates from restyling every model and effort row.
-          docked &&
-            "[--anchor-height:initial] [--anchor-width:initial] [--transform-origin:initial]",
+          docked && "[--anchor-height:initial] [--anchor-width:initial]",
         )}
         padding="none"
         keepMounted={docked && (preparing || isMenuOpen)}
-        instant={docked}
-        initialTransform={initialTransform}
-        sideOffset={PICKER_OFFSET}
+        layoutWhileClosed={docked}
         touchBackdrop
       >
         {props.effortColumn ? (
           <>
             {isMenuOpen && <OpenPopupRegistration />}
             <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-              <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
+              <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col [--transform-origin:initial]">
                 {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}
                 <div className="flex h-86.5 min-h-0 [--available-height:initial] [--available-width:initial] max-sm:h-auto max-sm:flex-col">

@@ -53,8 +53,7 @@ function PopoverPopup({
   alignOffset = 0,
   collisionAvoidance,
   tooltipStyle = false,
-  instant = false,
-  initialTransform,
+  layoutWhileClosed = false,
   keepMounted = false,
   anchor,
   scrollAnchor,
@@ -69,18 +68,17 @@ function PopoverPopup({
   alignOffset?: PopoverPrimitive.Positioner.Props["alignOffset"];
   collisionAvoidance?: PopoverPrimitive.Positioner.Props["collisionAvoidance"];
   tooltipStyle?: boolean;
-  instant?: boolean;
-  /** An already measured, collision-free placement until the positioner takes over. */
-  initialTransform?: string | null;
+  /** While `keepMounted` holds a closed popup, lay it out invisibly so opening only reveals it. */
+  layoutWhileClosed?: boolean;
   keepMounted?: PopoverPrimitive.Portal.Props["keepMounted"];
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
   scrollAnchor?: { element: HTMLElement; name: string } | undefined;
   width?: keyof typeof popoverPopupWidthClassName;
   touchBackdrop?: boolean;
 }) {
-  // Viewport measures content for transitions and rekeys it on close. Instant popups and
-  // persistent single-trigger forms need neither behavior.
-  const Viewport = keepMounted || instant ? "div" : PopoverPrimitive.Viewport;
+  // Viewport rekeys on close; persistent single-trigger forms need stable containers for drafts and submit
+  // guards, and a popup laid out before it opens must not mount its content again.
+  const Viewport = keepMounted || layoutWhileClosed ? "div" : PopoverPrimitive.Viewport;
   // Base UI repositions after a scroll has painted. The CSS anchor adds how far scrollAnchor moved since
   // the last measurement, which Base UI takes each time it calls sideOffset.
   const cssAnchor = supportsCssAnchor ? scrollAnchor : undefined;
@@ -120,9 +118,12 @@ function PopoverPopup({
         collisionPadding={variant === "panel" ? 0 : undefined}
         className={cn(
           "h-(--positioner-height) max-h-(--available-height) w-(--positioner-width) max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
-          instant && keepMounted && "aria-[hidden=true]:[&_svg:not([tabindex])]:visible",
+          layoutWhileClosed && "aria-hidden:[&_svg:not([tabindex])]:visible",
           // Kept-mounted positioners first paint at the window origin, so a transform transition slides them in from there.
-          !keepMounted && !instant && "transition-transform data-instant:transition-none",
+          !keepMounted && !layoutWhileClosed && "transition-transform data-instant:transition-none",
+          // Base UI places it during the popup's starting frame; only later moves may glide.
+          layoutWhileClosed &&
+            "not-has-[>[data-starting-style]]:transition-transform aria-hidden:transition-none data-instant:transition-none",
           // A panel opened as a popover joins the popover tier (50), so a resized preview
           // mini-player (47–49) never paints over it.
           variant === "panel"
@@ -135,40 +136,31 @@ function PopoverPopup({
         // An absolute positioner cannot resolve an anchor inside a fixed sheet.
         positionMethod={cssAnchor ? "fixed" : undefined}
         style={cssAnchor && { positionAnchor: cssAnchor.name }}
-        render={(positioner, state) => {
-          if (!instant || !keepMounted || !positioner.hidden)
-            return renderClosingPositioner(positioner, state, commitScrollAnchor);
-          // Keep the closed popup measurable. Visibility removes tab stops and the outer
-          // opacity hides even SVGs, whose visibility changes force a fresh layout in Chromium.
-          return renderClosingPositioner(
-            {
-              ...positioner,
-              hidden: false,
-              "aria-hidden": initialTransform ? undefined : true,
-              style: initialTransform
-                ? {
-                    ...positioner.style,
-                    transform: initialTransform,
-                    opacity: 1,
-                    pointerEvents: "auto",
-                  }
-                : { ...positioner.style, visibility: "hidden", opacity: 0 },
-            },
+        render={(positionerProps, state) =>
+          renderClosingPositioner(
+            // Visibility removes tab stops, and the opacity hides SVGs, whose visibility changes
+            // force a fresh layout in Chromium.
+            layoutWhileClosed && positionerProps.hidden
+              ? {
+                  ...positionerProps,
+                  hidden: false,
+                  "aria-hidden": true,
+                  style: { ...positionerProps.style, visibility: "hidden", opacity: 0 },
+                }
+              : positionerProps,
             state,
             commitScrollAnchor,
-          );
-        }}
+          )
+        }
         side={side}
         sideOffset={trackedSideOffset}
       >
         <PopoverPrimitive.Popup
           className={cn(
-            "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-lg text-popover-foreground outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-            !instant &&
-              "transition-[width,height,scale,opacity] data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0",
+            "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-lg text-popover-foreground outline-none transition-[width,height,scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             variant !== "panel" && "dropdown-glass",
             // Without it, Chromium re-snaps text after the scale-in at fractional zoom, so hovered rows jump a pixel.
-            !instant && "will-change-[scale]",
+            "will-change-[scale]",
             // Electron drag hit-testing ignores z-index; popups over a drag region would swallow hover.
             "[-webkit-app-region:no-drag]",
             tooltipStyle &&

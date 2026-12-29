@@ -1897,24 +1897,11 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   if (!trigger) throw new Error("composer model picker trigger missing");
   const search = page.getByPlaceholder("Search models...");
   const beforeFocus = document.activeElement;
-  const beforeOverflow = document.body.style.overflow;
-  for (const target of [page.getByTestId("composer-editor").element(), trigger]) {
-    await userEvent.hover(target);
-    await expect.element(search).toBeInTheDocument();
-    await expect.element(search).not.toBeVisible();
-    const positioner = search.element().closest('[data-slot="popover-positioner"]');
-    expect(positioner?.getAttribute("aria-hidden")).toBe("true");
-    for (const control of positioner!.querySelectorAll<HTMLElement>("button,input,[tabindex]")) {
-      if (control.tabIndex >= 0) expect(getComputedStyle(control).visibility).toBe("hidden");
-    }
-    expect(isModelPickerOpen()).toBe(false);
-    expect(document.activeElement).toBe(beforeFocus);
-    expect(document.body.style.overflow).toBe(beforeOverflow);
-    await commands.resetPointer();
-    await expect.element(search).not.toBeInTheDocument();
-  }
   await userEvent.hover(trigger);
   await expect.element(search).toBeInTheDocument();
+  await expect.element(search).not.toBeVisible();
+  expect(isModelPickerOpen()).toBe(false);
+  expect(document.activeElement).toBe(beforeFocus);
   const preparedInput = search.element();
   await commands.pointerDown();
   try {

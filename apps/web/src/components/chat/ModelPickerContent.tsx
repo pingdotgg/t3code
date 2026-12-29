@@ -17,7 +17,6 @@ import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubPro
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
-  Fragment,
   memo,
   useState,
   useEffect,
@@ -45,7 +44,6 @@ import {
   ComboboxEmpty,
   ComboboxSearchInput,
   ComboboxItem,
-  ComboboxList,
   ComboboxListVirtualized,
 } from "../ui/combobox";
 import { ModelEsque } from "./providerIconUtils";
@@ -177,8 +175,6 @@ function adjacentModelPickerProvider(input: {
 }
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
-// A short list fits in the virtualizer's initial draw window. Render it in the first commit.
-const MODEL_LIST_VIRTUALIZATION_THRESHOLD = 12;
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
@@ -303,21 +299,6 @@ function ModelPickerList({
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFades);
 
-  if (itemKeys.length <= MODEL_LIST_VIRTUALIZATION_THRESHOLD) {
-    return (
-      <ComboboxList
-        aria-label={gt`Models`}
-        scrollAreaClassName={itemKeys.length > 0 ? "min-h-0 flex-1" : "h-0"}
-      >
-        <div className="flex flex-col gap-0.5 py-1.5 pl-2 pr-1 [&>*]:shrink-0">
-          {itemKeys.map((item, index) => (
-            <Fragment key={item}>{renderItem({ item, index })}</Fragment>
-          ))}
-        </div>
-      </ComboboxList>
-    );
-  }
-
   return (
     <div
       className={cn(
@@ -333,7 +314,7 @@ function ModelPickerList({
           keyExtractor={(modelKey) => modelKey}
           renderItem={renderItem}
           estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
-          drawDistance={MODEL_LIST_ESTIMATED_ITEM_SIZE * 4}
+          drawDistance={480}
           recycleItems
           contentContainerClassName="pl-2 pr-px"
           ItemSeparatorComponent={ModelListSeparator}
@@ -1052,7 +1033,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           filter={null}
           autoHighlight
           open
-          virtualized={filteredItemKeys.length > MODEL_LIST_VIRTUALIZATION_THRESHOLD}
+          virtualized
           multiple={onToggleModel !== undefined}
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
