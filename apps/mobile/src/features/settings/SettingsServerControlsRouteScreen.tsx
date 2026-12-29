@@ -812,8 +812,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           }
           saved={
             instructions === "reviewGuideInstructions"
-              ? uniform("reviewGuideInstructions")
-              : uniformWritingStyle(displayTargets).customInstructions
+              ? uniformMobileSetting(
+                  settingsPage.availability([instructions]).targets,
+                  "reviewGuideInstructions",
+                )
+              : uniformWritingStyle(settingsPage.availability([instructions]).targets)
+                  .customInstructions
           }
           placeholder={m(
             instructions === "reviewGuideInstructions"
