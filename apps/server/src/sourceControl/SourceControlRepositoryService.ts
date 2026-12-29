@@ -79,12 +79,8 @@ export interface SourceControlCloneOptions {
   readonly onProgress?: (line: GitCloneProgressLine) => Effect.Effect<void>;
   /** Overrides the default clone budget; `null` disables the deadline. */
   readonly timeoutMs?: number | null;
-  /** Empties the destination when git downloads the repository but fails to check it out. */
-  readonly discardFailedCheckout?: boolean;
 }
 
-// The only failure after which git keeps the folder; advice on repairing it by hand follows.
-const CHECKOUT_FAILED_LINE = "warning: Clone succeeded, but checkout failed.";
 // Older/mobile synchronous RPCs need deadlines; tracked clones use progress and Cancel instead.
 const CLONE_TIMEOUT_MS = 120_000;
 const CLONE_ENV = {
@@ -437,7 +433,6 @@ export const make = Effect.gen(function* () {
     // Git mixes progress and diagnostics on stderr; retain non-progress tail lines for failure details.
     const stderrTail: Array<string> = [];
     let filterPercent: number | null = null;
-    let discardCheckout = false;
     const onStderrLine = (line: string) => {
       const parsed = parseGitCloneProgressLine(line);
       if (parsed && isGitFilterProgressLine(line)) filterPercent = parsed.percent;
@@ -445,10 +440,6 @@ export const make = Effect.gen(function* () {
       return Effect.sync(() => {
         const trimmed = line.trim();
         if (trimmed.length === 0 || trimmed.startsWith("Cloning into")) return;
-        if (options?.discardFailedCheckout && trimmed === CHECKOUT_FAILED_LINE) {
-          discardCheckout = true;
-        }
-        if (discardCheckout) return;
         // Git echoes the remote in some failures; the tail becomes user-facing text.
         stderrTail.push(redactUrlCredentials(trimmed));
         if (stderrTail.length > 4) stderrTail.shift();
@@ -484,11 +475,6 @@ export const make = Effect.gen(function* () {
                   : "The repository could not be cloned.",
               cause,
             }),
-        ),
-        Effect.tapError(() =>
-          discardCheckout
-            ? discardClone(destinationPath).pipe(Effect.ignore, Effect.uninterruptible)
-            : Effect.void,
         ),
       );
     const watchedClone = onProgress

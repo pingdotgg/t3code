@@ -233,8 +233,6 @@ export const make = Effect.gen(function* () {
         onProgress: (update) =>
           Queue.offer(pulses, undefined).pipe(Effect.andThen(progress(projectId, update))),
         timeoutMs: null,
-        // Retry and removal never delete, so clear git's leftovers while they are surely ours.
-        discardFailedCheckout: true,
       },
     );
   }, Effect.scoped);

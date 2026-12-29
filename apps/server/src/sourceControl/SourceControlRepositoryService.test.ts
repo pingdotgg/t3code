@@ -516,49 +516,6 @@ it.effect("discards only a directory git wrote to", () =>
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("empties the destination when a tracked clone fails to check out", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-checkout-" });
-    const destinationPath = path.join(parent, "t3code");
-    const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
-      Effect.gen(function* () {
-        yield* fs
-          .makeDirectory(path.join(destinationPath, ".git"), { recursive: true })
-          .pipe(Effect.orDie);
-        for (const line of [
-          "fatal: model.bin: smudge filter lfs failed",
-          "warning: Clone succeeded, but checkout failed.",
-          "You can inspect what was checked out with 'git status'",
-          "and retry with 'git restore --source=HEAD :/'",
-        ]) {
-          yield* input.progress?.onStderrLine?.(line) ?? Effect.void;
-        }
-        return yield* new GitCommandError({
-          operation: input.operation,
-          command: "git",
-          cwd: input.cwd,
-          detail: "Git command exited with a non-zero status.",
-          exitCode: 128,
-        });
-      });
-
-    const error = yield* Effect.gen(function* () {
-      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-      return yield* Effect.flip(
-        service.cloneRepository(
-          { remoteUrl: CLONE_URLS.url, destinationPath },
-          { discardFailedCheckout: true },
-        ),
-      );
-    }).pipe(Effect.provide(layer({ git: { execute } })));
-
-    assert.strictEqual(error.detail, "fatal: model.bin: smudge filter lfs failed");
-    assert.deepStrictEqual(yield* fs.readDirectory(destinationPath), []);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
 it.effect("redacts query tokens and userinfo containing '@' from reported URLs", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
