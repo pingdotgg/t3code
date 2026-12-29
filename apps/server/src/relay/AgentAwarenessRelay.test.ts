@@ -394,6 +394,53 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("an approval follows its thread to a captain", () =>
+    Effect.gen(function* () {
+      const captainId = ThreadId.make("relay-captain");
+      const approval = { status: "completed" as const };
+      const own = { rootThreadId: THREAD_ID, parentThreadId: null, relationshipToParent: null };
+      const under = {
+        rootThreadId: captainId,
+        parentThreadId: captainId,
+        relationshipToParent: "subagent" as const,
+      };
+      const shells = yield* Ref.make(
+        new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [THREAD_ID, shell(approval)],
+          [CHILD_THREAD_ID, waitingChild()],
+          [
+            captainId,
+            shell({
+              ...approval,
+              id: captainId,
+              lineage: { ...own, rootThreadId: captainId },
+              captain: { promotedAt: NOW },
+            }),
+          ],
+        ]),
+      );
+      const setShell = (next: OrchestrationV2ThreadShell) =>
+        Ref.update(shells, (current) => new Map(current).set(next.id, next));
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) =>
+          Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+      });
+      const last = (id: ThreadId) =>
+        publications.findLast(({ url }) => url.includes(`/threads/${id}/`))?.state?.phase ?? null;
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* relay.drain;
+      assert.equal(last(THREAD_ID), "waiting_for_approval");
+      const child = waitingChild();
+      yield* setShell(shell({ ...approval, lineage: under }));
+      yield* setShell({ ...child, lineage: { ...child.lineage, rootThreadId: captainId } });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(last(captainId), "waiting_for_approval");
+    }),
+  );
+
   it.effect("alerts once while a finished subagent waits on the user to act", () =>
     Effect.gen(function* () {
       const login = { taskId: "login", kind: "command" as const, awaited: true as const };
