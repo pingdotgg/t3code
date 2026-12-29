@@ -218,7 +218,9 @@ export class DesktopSnapShot extends Context.Service<
     readonly read: (id: string) => Effect.Effect<DesktopSnapShotValue, DesktopSnapShotError>;
     readonly setAnimationDestination: (
       id: string,
-      destination: SnapShotAnimationDestination,
+      destination: SnapShotAnimationDestination & {
+        readonly targetWindow?: Electron.BrowserWindow;
+      },
     ) => Effect.Effect<void>;
     readonly dismissAnimation: (id: string) => Effect.Effect<void>;
     readonly acknowledge: (id: string) => Effect.Effect<void, DesktopSnapShotError>;
@@ -491,10 +493,7 @@ async function captureSource({
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
-  const destinationWindowBounds =
-    destinationWindow && !destinationWindow.isDestroyed()
-      ? destinationWindow.getBounds()
-      : undefined;
+  const destinationWindowBounds = destinationWindow?.getBounds();
   {
     const revealPreparation =
       platform === "win32" ? prepareReveal().catch(() => undefined) : Promise.resolve();
@@ -854,7 +853,9 @@ export const make = Effect.gen(function* () {
     boundOverlayToCaptureDisplays: environment.platform !== "linux",
     alwaysOnTopLevel: environment.platform === "linux" ? undefined : "pop-up-menu",
   });
-  let linuxFeedback: { id: string; feedback: LinuxCaptureFeedback } | undefined;
+  let linuxFeedback:
+    | { id: string; feedback: LinuxCaptureFeedback; window?: Electron.BrowserWindow | undefined }
+    | undefined;
   const closeLinuxFeedback = (id?: string) => {
     if (!linuxFeedback || (id !== undefined && linuxFeedback.id !== id)) return;
     linuxFeedback.feedback.close();
@@ -958,13 +959,14 @@ export const make = Effect.gen(function* () {
             destinationWindow,
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
             onLinuxFeedback: (feedback) => {
-              linuxFeedback = { id, feedback };
+              linuxFeedback = { id, feedback, window: destinationWindow };
             },
           }),
         catch: (cause) => captureFailure(cause, id),
       });
       const capturedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       if (snapshot.linuxActivationFailure) {
+        if (linuxFeedback?.id === id) linuxFeedback.window = undefined;
         yield* Effect.logWarning(
           "The compositor could not activate T3 Code after the snapshot",
           snapshot.linuxActivationFailure.cause,
@@ -1783,13 +1785,18 @@ export const make = Effect.gen(function* () {
     setAnimationDestination: Effect.fn("DesktopSnapShot.setAnimationDestination")(
       function (id, destination) {
         return Effect.promise(async () => {
-          if (linuxFeedback?.id === id && destination.relativeFrame) {
-            await linuxFeedback.feedback
-              .animateTo(destination.relativeFrame)
-              .catch(() => closeLinuxFeedback(id));
+          const { targetWindow, ...frame } = destination;
+          if (linuxFeedback?.id === id) {
+            if (frame.relativeFrame && targetWindow && linuxFeedback.window === targetWindow) {
+              await linuxFeedback.feedback
+                .animateTo(frame.relativeFrame)
+                .catch(() => closeLinuxFeedback(id));
+            } else {
+              closeLinuxFeedback(id);
+            }
             return;
           }
-          transition.animateTo(id, destination);
+          transition.animateTo(id, frame);
           await transition.waitForLanding(id);
         });
       },

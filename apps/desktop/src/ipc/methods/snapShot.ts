@@ -199,7 +199,7 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
       ) {
         return;
       }
-      const targetWindow =
+      const window =
         destination.threadPopoutName === undefined
           ? main
           : Option.getOrUndefined(
@@ -207,19 +207,26 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
                 destination.threadPopoutName,
               ),
             );
-      if (!targetWindow || targetWindow.isDestroyed() || targetWindow.webContents.isDestroyed()) {
+      if (!window || window.isMinimized() || !window.isVisible()) {
         return;
       }
-      const contentBounds = targetWindow.getContentBounds();
-      const zoomFactor = targetWindow.webContents.getZoomFactor();
       yield* (yield* DesktopSnapShot.DesktopSnapShot).setAnimationDestination(destination.id, {
-        relativeFrame: snapShotRelativeFrame(destination.viewportFrame, contentBounds, zoomFactor),
-        frame: snapShotScreenFrame(destination.viewportFrame, contentBounds, zoomFactor),
+        targetWindow: window,
+        relativeFrame: snapShotRelativeFrame(
+          destination.viewportFrame,
+          window.getContentBounds(),
+          window.webContents.getZoomFactor(),
+        ),
+        frame: snapShotScreenFrame(
+          destination.viewportFrame,
+          window.getContentBounds(),
+          window.webContents.getZoomFactor(),
+        ),
         backgroundColor: destination.backgroundColor,
         borderColor: destination.borderColor,
-        borderWidth: destination.borderWidth * zoomFactor,
-        cornerRadius: destination.cornerRadius * zoomFactor,
-        scaleFactor: zoomFactor,
+        borderWidth: destination.borderWidth * window.webContents.getZoomFactor(),
+        cornerRadius: destination.cornerRadius * window.webContents.getZoomFactor(),
+        scaleFactor: window.webContents.getZoomFactor(),
         details: destination.details,
       });
     },

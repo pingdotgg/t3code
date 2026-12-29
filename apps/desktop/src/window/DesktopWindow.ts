@@ -1661,15 +1661,11 @@ export const make = Effect.gen(function* () {
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
     }),
     focusedAppWindow: Effect.gen(function* () {
-      const main = yield* electronWindow.main;
       const focused = yield* Effect.sync(() => Electron.BrowserWindow.getFocusedWindow());
-      if (focused && !focused.isDestroyed()) {
-        if (Option.isSome(main) && focused === main.value) return Option.some(focused);
-        for (const popout of threadPopouts.values()) {
-          if (popout === focused) return Option.some(popout);
-        }
+      if (focused && !focused.isDestroyed() && [...threadPopouts.values()].includes(focused)) {
+        return Option.some(focused);
       }
-      return main;
+      return yield* electronWindow.main;
     }).pipe(Effect.withSpan("desktop.window.focusedAppWindow")),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });

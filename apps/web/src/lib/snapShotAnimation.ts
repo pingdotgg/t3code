@@ -105,18 +105,17 @@ export function setSnapShotAnimationDestination(
   target: HTMLElement,
   source?: SnapShotSource,
 ): void {
-  const view = target.ownerDocument.defaultView ?? window;
-  if (!target.isConnected || view.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const bridge = getDesktopSnapShotBridge();
+  if (!bridge) return;
+  const view = target.ownerDocument.defaultView;
+  if (!view || !target.isConnected || view.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return;
   }
   const threadPopoutName =
     view === window
       ? undefined
-      : (useThreadPopoutStore.getState().popouts.find((popout) => popout.window === view)?.name ??
-        (view.name || undefined));
+      : useThreadPopoutStore.getState().popouts.find((popout) => popout.window === view)?.name;
   if (view !== window && !threadPopoutName) return;
-  const bridge = getDesktopSnapShotBridge();
-  if (!bridge) return;
   const frame = target.getBoundingClientRect();
   if (frame.width <= 0 || frame.height <= 0) return;
   const style = view.getComputedStyle(target);
