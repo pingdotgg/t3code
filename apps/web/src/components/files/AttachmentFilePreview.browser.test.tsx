@@ -1220,32 +1220,17 @@ it.each([
   expect(status()).toContain("2 rows · 2 columns ·");
 });
 
-it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
+it("reauthorizes and retries a failed archive attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
-  let bytes: Uint8Array<ArrayBuffer>;
-  if (kind === "archive")
-    bytes = new Uint8Array(
-      await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
-    );
-  else {
-    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
-      import("sql.js"),
-      import("sql.js/dist/sql-wasm.wasm?url"),
-    ]);
-    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
-    const database = new SQL.Database();
-    database.run(
-      "CREATE TABLE recovered (value TEXT); INSERT INTO recovered VALUES('retry succeeded')",
-    );
-    bytes = new Uint8Array(database.export());
-    database.close();
-  }
+  const bytes = new Uint8Array(
+    await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
+  );
   const good = URL.createObjectURL(new Blob([bytes]));
   refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
   try {
     await using screen = await render(
       <AttachmentFilePreview
-        name={kind === "archive" ? "retry.zip" : "retry.sqlite"}
+        name="retry.zip"
         mimeType="application/octet-stream"
         sizeBytes={bytes.length}
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
@@ -1258,13 +1243,7 @@ it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment",
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
     );
-    await vi.waitFor(
-      () =>
-        expect(screen.container.textContent).toContain(
-          kind === "archive" ? "recovered.txt" : "retry succeeded",
-        ),
-      10_000,
-    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("recovered.txt"), 10_000);
     expect(refresh).toHaveBeenCalledTimes(2);
   } finally {
     URL.revokeObjectURL(bad);

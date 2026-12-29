@@ -94,11 +94,7 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import {
-  buildModelOptions,
-  findModelOption,
-  isModelSelectionUnavailable,
-} from "../modelPicker/modelOptions.ts";
+import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -251,7 +247,7 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
-  readonly tone?: "danger";
+  readonly tone?: "danger" | "secondary";
   /** A native menu over the button, opened by a long press. It takes the taps: give it `onPress`. */
   readonly menu?: React.ReactNode;
 }) {
@@ -259,6 +255,7 @@ function RoundButton(props: {
   const busy = props.busy === true;
   const enabled = (props.enabled ?? true) && !busy;
   const danger = props.tone === "danger";
+  const secondary = props.tone === "secondary";
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
@@ -270,21 +267,25 @@ function RoundButton(props: {
   } as const;
   const content = (
     <>
-      {props.filled ? (
+      {props.filled || (secondary && !busy) ? (
         <View
           layout={{
             width: sendSize,
             height: sendSize,
             justifyContent: "center",
             alignItems: "center",
+            ...(secondary ? { borderWidth: 1 } : {}),
           }}
           style={{
+            ...(secondary ? { borderColor: theme.secondaryFillBorder } : {}),
             background:
               !enabled && !busy
                 ? theme.composerSendDisabled
                 : danger
                   ? theme.dangerBackground
-                  : theme.primary,
+                  : secondary
+                    ? theme.secondaryFill
+                    : theme.primary,
             cornerRadius: sendSize / 2,
           }}
         >
@@ -294,7 +295,15 @@ function RoundButton(props: {
             <Icon
               name={props.icon}
               size={sendIconSize}
-              color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+              color={
+                !enabled
+                  ? theme.tertiary
+                  : danger
+                    ? theme.danger
+                    : secondary
+                      ? theme.secondaryFillForeground
+                      : theme.primaryForeground
+              }
             />
           )}
         </View>
@@ -1032,21 +1041,9 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const chipSelection = queuedEdit?.followsThreadSelection
-    ? (picks.stored ?? queuedEdit.modelSelection)
-    : (queuedEdit?.modelSelection ?? picks.selection);
-  const chipModel =
-    chipSelection === picks.selection
-      ? picks.current
-      : findModelOption(
-          picks.config,
-          buildModelOptions(picks.config, chipSelection, picks.projectId),
-          chipSelection,
-        );
-  const summary = useModelSummary(chipModel, chipSelection);
-  const audioModel = queuedEdit?.followsThreadSelection ? picks.current : chipModel;
+  const summary = useModelSummary(picks.current, picks.selection);
   const acceptsAudio =
-    dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
+    dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
@@ -1058,7 +1055,7 @@ export const Composer = memo(function Composer(props: {
               key: composerDraftKey(props.threadRef),
               environmentId,
               path,
-              driver: audioModel?.driver,
+              driver: picks.current?.driver,
               durationMillis,
               capabilities: picks.config?.environment.capabilities,
               selectableModels: picks.options,
@@ -1854,6 +1851,7 @@ export const Composer = memo(function Composer(props: {
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
+          {...(phase === "recording" ? { tone: "secondary" as const } : {})}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}

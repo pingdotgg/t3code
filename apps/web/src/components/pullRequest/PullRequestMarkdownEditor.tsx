@@ -52,9 +52,9 @@ export function PullRequestMarkdownEditor({
   const [draft, setDraft] = useState(value);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
-  // A refresh, say after a save is refused as stale, must not replace unsaved edits.
   if (seed !== value) {
     setSeed(value);
+    // Each issue or comment mounts its own editor, so a new value is a refresh: keep typed text.
     if (draft === seed) setDraft(value);
   }
   const empty = draft.trim().length === 0;

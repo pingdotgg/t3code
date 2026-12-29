@@ -29,6 +29,7 @@ import {
 } from "../chat/ChatOverlayHosts";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { isCodeSearchEscape } from "./fileEditorDismissal";
 import { FileLinkOpenerContext } from "./fileLinkOpener";
 import {
   isMarkdownPreviewFile,
@@ -198,11 +199,7 @@ export function FilePreviewDialogHost(props: {
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
-        // An Escape used in the code's search box closed the search. The code text marks every
-        // Escape as used, even with nothing to close, so that alone must not keep the file open.
-        const [source = null] = eventDetails.event.composedPath();
-        const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
-        if (eventDetails.reason === "escape-key" && eventDetails.event.defaultPrevented && inSearch)
+        if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event))
           return eventDetails.cancel();
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);

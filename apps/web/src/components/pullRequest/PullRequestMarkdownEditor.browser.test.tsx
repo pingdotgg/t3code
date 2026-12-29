@@ -62,27 +62,27 @@ function setup() {
   onCancel.mockReset();
 }
 
-const editor = (options?: { value?: string; allowEmpty?: boolean }) => (
-  <PullRequestMarkdownEditor
-    value={options?.value ?? "Original description"}
-    cwd="/repo"
-    environmentId={secondary}
-    completionScope={{
-      environmentId: secondary,
-      projectId: ProjectId.make("project"),
-      support: { mentions: true, referenceSigils: ["#", "!"] },
-    }}
-    label="Pull request description"
-    saving={false}
-    allowEmpty={options?.allowEmpty ?? false}
-    onSave={onSave}
-    onCancel={onCancel}
-  />
-);
-
-async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
-  return render(editor(options));
+function editor(options?: { value?: string; allowEmpty?: boolean }) {
+  return (
+    <PullRequestMarkdownEditor
+      value={options?.value ?? "Original description"}
+      cwd="/repo"
+      environmentId={secondary}
+      completionScope={{
+        environmentId: secondary,
+        projectId: ProjectId.make("project"),
+        support: { mentions: true, referenceSigils: ["#", "!"] },
+      }}
+      label="Pull request description"
+      saving={false}
+      allowEmpty={options?.allowEmpty ?? false}
+      onSave={onSave}
+      onCancel={onCancel}
+    />
+  );
 }
+
+const openEditor = async (options?: Parameters<typeof editor>[0]) => render(editor(options));
 
 function button(screen: Screen, label: string) {
   const match = [...screen.container.querySelectorAll("button")].find(
@@ -119,18 +119,17 @@ it("keeps an edited draft through revocation and saves it after access returns w
   expect(onSave).toHaveBeenCalledExactlyOnceWith("Keep these unsaved edits");
 });
 
-it("keeps an edited draft when a refresh brings a new value, and follows it when unedited", async () => {
+it("follows a refreshed value until something is typed, then keeps the draft", async () => {
   setup();
-  await using screen = await openEditor();
+  permissions.allowed.add(secondary);
+  await using screen = await openEditor({ value: "First" });
   const textarea = screen.container.querySelector("textarea")!;
+  await screen.rerender(editor({ value: "Second" }));
+  expect(textarea.value).toBe("Second");
 
-  await screen.rerender(editor({ value: "Changed elsewhere" }));
-  expect(textarea.value).toBe("Changed elsewhere");
-
-  await userEvent.clear(textarea);
-  await userEvent.type(textarea, "My unsaved edit");
-  await screen.rerender(editor({ value: "Changed again elsewhere" }));
-  expect(textarea.value).toBe("My unsaved edit");
+  await userEvent.type(textarea, " and mine");
+  await screen.rerender(editor({ value: "Third" }));
+  expect(textarea.value).toBe("Second and mine");
 });
 
 it("completes @mentions, also in parentheses, and !references on Enter, and Escape closes the list until the next keystroke", async () => {
