@@ -32,6 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as PreviewActions from "../../../preview/PreviewActions.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -39,6 +40,10 @@ import { liveThreadsLayer, threadRunLayer } from "../../McpToolAccess.testkit.ts
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
+
+const layerHandlers = McpToolAccess.HandlersLayer.layer(layerStandard).pipe(
+  Layer.provide(PreviewActions.layer),
+);
 
 const layerPlatform = ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-test-" }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -102,9 +107,7 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       });
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(connected);
-    const toolkit = yield* PreviewStandardToolkit.pipe(
-      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
-    );
+    const toolkit = yield* PreviewStandardToolkit.pipe(Effect.provide(layerHandlers));
     const results = yield* toolkit
       .handle("preview_open", {
         url: "http://localhost:3000",
@@ -245,9 +248,7 @@ const callTool = Effect.fn(function* (
   name: "preview_open" | "preview_navigate" | "preview_status" | "preview_act" | "preview_resize",
   input: object,
 ) {
-  const toolkit = yield* PreviewStandardToolkit.pipe(
-    Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
-  );
+  const toolkit = yield* PreviewStandardToolkit.pipe(Effect.provide(layerHandlers));
   const results = yield* toolkit
     .handle(name, input as never)
     .pipe(Stream.unwrap, Stream.runCollect);
@@ -630,9 +631,7 @@ it.effect(
       }).pipe(Effect.forkScoped);
       yield* Deferred.await(connected);
 
-      const toolkit = yield* PreviewStandardToolkit.pipe(
-        Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
-      );
+      const toolkit = yield* PreviewStandardToolkit.pipe(Effect.provide(layerHandlers));
       const opened = yield* toolkit
         .handle("preview_open", { url: "https://example.com", snapshot: true })
         .pipe(Stream.unwrap, Stream.runCollect);
