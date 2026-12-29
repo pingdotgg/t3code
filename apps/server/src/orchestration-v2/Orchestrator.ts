@@ -6622,6 +6622,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestResultAt, { milliseconds: 1 });
     }
+    // The run the shell presents, which skips one cancelled before it started. The guard's
+    // expectedLatestRunId counts that run, so it cannot name the result this settle puts away.
+    const selfSettledRunId =
+      command.type === "thread.settle" && command.expectedLatestRunId !== undefined
+        ? ((yield* projectionStore
+            .getThreadShell(command.threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            ))?.latestRunId ?? null)
+        : null;
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -6644,9 +6656,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             ...(thread.closeAfterRunId == null ? {} : { closeAfterRunId: null }),
             // Only the settle an agent asked for of its own thread names the run it follows.
-            ...(command.expectedLatestRunId === undefined
-              ? {}
-              : { selfSettledRunId: command.expectedLatestRunId }),
+            ...(selfSettledRunId === null ? {} : { selfSettledRunId }),
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             lastResultAt: null,

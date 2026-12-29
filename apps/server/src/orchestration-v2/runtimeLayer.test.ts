@@ -4054,6 +4054,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.equal(settled.settledOverride, "settled");
+        // The shell presents the run that finished, not the cancelled one queued after it.
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        assert.equal(shell?.latestRunId, (yield* thread.runFor("finish")).id);
+        assert.equal(shell?.selfClose, "settled");
       }),
   );
 
