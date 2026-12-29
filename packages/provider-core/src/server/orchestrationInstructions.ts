@@ -14,6 +14,9 @@ const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means
 const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_widget_set\`, never widget code. Code only for a widget their project's app ships.
 `;
 
+/** Its own export because Muse Code sends it without the rest of the orchestration text. */
+export const T3_CODE_SECRET_INSTRUCTIONS = `- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host). Without one, on Linux first run \`grep -r pam_fprintd /etc/pam.d; fprintd-list $USER\` where sudo will run. If sudo uses pam_fprintd and a finger is enrolled, \`send_to_user\`: touch the fingerprint reader, or wait 30 seconds to enter the password instead; then \`sudo -S -p '' <cmd> < /dev/null\`. No reader, or no touch: \`delivery: "file"\`, then \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.`;
+
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
   readonly widgetRouting?: boolean;
@@ -46,7 +49,7 @@ Ordinary coding tasks need no T3 tools.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - Link threads with \`[title](link)\` for bare URIs. Copy formatted links verbatim.
-- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host). Without one, on Linux first run \`grep -r pam_fprintd /etc/pam.d; fprintd-list $USER\` where sudo will run. If sudo uses pam_fprintd and a finger is enrolled, \`send_to_user\`: touch the fingerprint reader, or wait 30 seconds to enter the password instead; then \`sudo -S -p '' <cmd> < /dev/null\`. No reader, or no touch: \`delivery: "file"\`, then \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
+${T3_CODE_SECRET_INSTRUCTIONS}
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
