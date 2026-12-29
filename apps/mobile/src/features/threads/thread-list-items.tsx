@@ -2645,7 +2645,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             {pinnedRow ? (
               <SymbolView
                 name="pin"
-                size={11}
+                size={16}
                 tintColorClassName={
                   selected
                     ? selectedThreadRowColors.mutedIconTintClassName
@@ -2914,7 +2914,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           {pinnedRow ? (
             <SymbolView
               name="pin"
-              size={11}
+              size={16}
               tintColorClassName={
                 selected
                   ? selectedThreadRowColors.mutedIconTintClassName
