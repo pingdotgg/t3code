@@ -6285,8 +6285,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt,
         completedAt: null,
       };
-      state.suggestionRevision += 1;
-      yield* runPromptSampler(turnInput.threadId, null);
       const turn = makeTurn(turnInput, providerTurn, {
         scope: "",
         awaitingStart,
@@ -6916,6 +6914,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   reason: "previous_turn_active",
                 });
               }
+              state.suggestionRevision += 1;
+              yield* runPromptSampler(turnInput.threadId, null);
               if (isContinuation(turnInput)) return yield* runWake(state, turnInput);
               const afterUnsettled = state.unsettled;
               let stillStopping = false;
