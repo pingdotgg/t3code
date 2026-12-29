@@ -183,7 +183,8 @@ const USAGE_PATIENCE = "8 seconds";
 
 const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)));
 
-const lastDay = utcDay(Date.parse(WRAPPED_UNTIL) - 1);
+const yearEnd = Date.parse(WRAPPED_UNTIL);
+const lastDay = utcDay(yearEnd - 1);
 const legacyLastDay = utcDay(Date.parse(COMPARED_UNTIL) - 1);
 
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
@@ -338,6 +339,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 hasIncompleteUsage:
                   source.hasIncompleteUsage ||
                   usage?.untilDay !== lastDay ||
+                  (source.history.yearComplete === 1 && !(Date.parse(usage.readAt) >= yearEnd)) ||
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>

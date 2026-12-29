@@ -153,6 +153,8 @@ export function wrappedMachines(
     // An older T3 Code cannot say what its turns cost.
     isComplete:
       list.every(({ isComplete }) => isComplete) &&
-      sources.every(({ history }) => history.spend !== undefined),
+      sources.every(
+        ({ history, hasIncompleteUsage }) => history.spend !== undefined && !hasIncompleteUsage,
+      ),
   };
 }

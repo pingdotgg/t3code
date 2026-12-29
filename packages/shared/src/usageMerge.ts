@@ -365,8 +365,17 @@ export function usageByComputer(
   const sourceKey = sourceIdentity(
     current.flatMap(({ summary }) => summary.sources.map(({ fingerprint }) => fingerprint)),
   );
-  const { ownerScanByFingerprint, supplementalBucketsByEnvironment, sessionsByFingerprint } =
-    claimSources(current, sourceKey);
+  // Wrapped scans share a start date, but legacy servers stop early. Choose a folder's
+  // owner again after each cutoff so a newer short scan cannot hide later days.
+  const ends = Array.from(new Set(current.map(({ summary }) => summary.untilDay))).sort();
+  const ranges = ends.map((until, index) => ({
+    after: ends[index - 1],
+    until,
+    ...claimSources(
+      current.filter(({ summary }) => summary.untilDay >= until),
+      sourceKey,
+    ),
+  }));
   let computers: Array<{
     readonly environmentIds: EnvironmentId[];
     readonly folders: Set<string>;
@@ -394,15 +403,19 @@ export function usageByComputer(
         read.map(({ fingerprint }) => [fingerprint.provider, { usd: 0, t3Usd: 0 }]),
       ),
     };
-    const { buckets } = ownedContribution(
-      environment,
-      ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
-      sessionsByFingerprint,
-      sourceKey,
-    );
-    for (const { provider, costUsd, t3CostUsd = 0 } of buckets) {
-      add(computer.spend, provider, { usd: costUsd, t3Usd: t3CostUsd });
+    for (const range of ranges) {
+      if (environment.summary.untilDay < range.until) break;
+      const { buckets } = ownedContribution(
+        environment,
+        range.ownerScanByFingerprint,
+        range.supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+        range.sessionsByFingerprint,
+        sourceKey,
+      );
+      for (const { day, provider, costUsd, t3CostUsd = 0 } of buckets) {
+        if (day > range.until || (range.after !== undefined && day <= range.after)) continue;
+        add(computer.spend, provider, { usd: costUsd, t3Usd: t3CostUsd });
+      }
     }
     const shared = computers.filter(({ folders }) =>
       [...folders].some((folder) => computer.folders.has(folder)),
