@@ -87,6 +87,9 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeSpellings = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
+);
 const SearchRequest = Schema.Struct({
   /** The trigram index's FTS5 query, or null when it cannot serve the query. */
   match: Schema.NullOr(Schema.String),
@@ -146,6 +149,8 @@ const MESSAGE_CANDIDATE_LIMIT = 10_000;
 const HIT_THREAD_PROBE_LIMIT = 200;
 // Without the index, how many of the newest messages a search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
+// How many е/ё spellings of a quoted phrase the index is asked for; each costs a full phrase lookup.
+const PHRASE_SPELLING_LIMIT = 8;
 const NON_ASCII = /[\u0080-\uffff]/;
 
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
@@ -209,9 +214,9 @@ function accentInsensitiveGlob(token: string): string {
 }
 
 /**
- * `token` with its Russian е and ё swapped, which the index keeps apart and the matcher does not.
- * A word holds one ё, or two when it is a compound ("трёхколёсный"), so only those are listed:
- * every combination would double with each letter.
+ * The other ways to write `token` with Russian е and ё, which the index keeps apart and the
+ * matcher does not. A word holds one ё, or two when it is a compound ("трёхколёсный"), so only
+ * those are listed: every combination would double with each letter.
  */
 function yoSpellings(token: string): ReadonlyArray<string> {
   const plain = token.replaceAll("ё", "е");
@@ -221,8 +226,13 @@ function yoSpellings(token: string): ReadonlyArray<string> {
       .map((index) => ({ text: `${text.slice(0, index)}ё${text.slice(index + 1)}`, index }));
   const one = withYo(plain, 0);
   const two = one.length > 6 ? [] : one.flatMap(({ text, index }) => withYo(text, index));
-  return [...new Set([token, plain, ...[...one, ...two].map(({ text }) => text)])];
+  const spellings = new Set([plain, ...[...one, ...two].map(({ text }) => text)]);
+  spellings.delete(token);
+  return [...spellings];
 }
+
+const quotedTokens = (tokens: ReadonlyArray<string>) =>
+  tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
 
 /**
  * The SQL inputs for a message search, or null when the query has no token
@@ -234,11 +244,11 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
+  /** The yoSpellings of its words that some indexed message holds. */
+  heldSpellings: ReadonlySet<string>,
 ): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  const quoted = (tokens: ReadonlyArray<string>) =>
-    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   // A two-character CJK word is too short for trigrams, so such a query reads the pair index
   // for its CJK words: a message holding one holds each pair of its letters. A pair is the
@@ -248,33 +258,38 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   const narrowing = short.filter(isLatinSubstringToken);
-  const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const spellings = long.map((token) => [
+    token,
+    ...yoSpellings(token).filter((spelling) => heldSpellings.has(spelling)),
+  ]);
   const indexedMatch = () => {
-    if (!/[её]/.test(phrases)) return near === null ? phrases : `NEAR(${phrases}, ${near})`;
-    const spellings = long.map((token) => yoSpellings(token).map((spelling) => quoted([spelling])));
-    // NEAR takes no OR, so each pair of neighbouring words lists its spellings: listing
-    // those of the whole phrase would multiply with every word.
-    const groups =
-      near === null
-        ? spellings
-        : spellings
-            .slice(1)
-            .map((nexts, index) =>
-              spellings[index]!.flatMap((word) =>
-                nexts.map((next) => `NEAR(${word} ${next}, ${near})`),
-              ),
-            );
-    return groups.map((group) => `(${group.join(" OR ")})`).join(" AND ");
+    if (near === null) {
+      return spellings
+        .map((forms) => `(${forms.map((form) => quotedTokens([form])).join(" OR ")})`)
+        .join(" AND ");
+    }
+    // NEAR takes no OR, so each spelling of the whole phrase is its own NEAR. Past the
+    // limit, the remaining words are read only as typed.
+    const variants = spellings.reduce<ReadonlyArray<ReadonlyArray<string>>>(
+      (prefixes, forms) =>
+        prefixes.flatMap((prefix) =>
+          (prefixes.length * forms.length > PHRASE_SPELLING_LIMIT ? forms.slice(0, 1) : forms).map(
+            (form) => [...prefix, form],
+          ),
+        ),
+      [[]],
+    );
+    return variants.map((variant) => `NEAR(${quotedTokens(variant)}, ${near})`).join(" OR ");
   };
   return {
     match: indexed ? indexedMatch() : null,
-    cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
+    cjkMatch: cjkPairs.length === 0 ? null : quotedTokens(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
@@ -1037,10 +1052,28 @@ export const make = Effect.gen(function* () {
           WHERE name IN ('orchestration_v2_message_search', 'orchestration_v2_message_cjk_search')
         `;
         const has = (name: string) => indexes.some((index) => index.name === name);
+        const hasIndex = has("orchestration_v2_message_search");
+        // Most е/ё spellings are in no message. Finding those first keeps them out of the
+        // search, which reads the index twice and lists each spelling of a phrase in full.
+        const spellings = hasIndex
+          ? messageSearchTokens(input.query).long.flatMap((token) => yoSpellings(token))
+          : [];
+        const held =
+          spellings.length === 0
+            ? []
+            : yield* sql<{ readonly spelling: string }>`
+                SELECT json_extract(form.value, '$[0]') AS spelling
+                FROM json_each(${encodeSpellings(spellings.map((form) => [form, quotedTokens([form])]))}) AS form
+                WHERE EXISTS (
+                  SELECT 1 FROM orchestration_v2_message_search
+                  WHERE orchestration_v2_message_search MATCH json_extract(form.value, '$[1]')
+                )
+              `;
         const messageSearch = buildMessageSearch(
           input.query,
-          has("orchestration_v2_message_search"),
+          hasIndex,
           has("orchestration_v2_message_cjk_search"),
+          new Set(held.map(({ spelling }) => spelling)),
         );
         if (messageSearch === null) return [];
         return yield* searchRows({

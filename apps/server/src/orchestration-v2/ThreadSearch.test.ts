@@ -770,6 +770,27 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["отчет", "отчёт", '"проверь отчет за месяц"', "ее отчет"]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
+        // Newer messages holding each pair of a phrase's words, but not the phrase, do not
+        // fill the candidate limit before an older message holding all of it.
+        const phrase = ThreadId.make("thread:phrase");
+        yield* Effect.forEach(
+          [thread(phrase, project), message(phrase, "phrase", "user", "план тёст готов")],
+          projections.apply,
+          { discard: true },
+        );
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          )
+          SELECT 'pairs-' || i, ${drafts}, 'user', 0,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+            json_object('text', 'план тест ' || printf('%.120c', 'x') || ' тест готов')
+          FROM n
+        `;
+        for (const query of ['"план тест готов"', '"план тёст готов"']) {
+          assert.deepEqual(yield* threadIds(query), [phrase], query);
+        }
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
