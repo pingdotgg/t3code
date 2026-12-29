@@ -39,11 +39,18 @@ export function claudeResumeCompactionAge(questionAnswer: {
 }
 
 /**
- * Context size below which T3 does not suggest or run a Claude compaction:
- * the stale-thread Compact chip and idle compaction. Matches Claude Code's
- * idleCompaction default of 200K.
+ * Context size below which T3 neither suggests nor runs a Claude compaction. 200K is Claude Code's
+ * idleCompaction default, kept when the user lowers the auto-compact point (`autoCompactThreshold`).
+ * A 200K window auto-compacts near 167K, so it uses half, down to idleCompaction's 100K floor.
  */
-export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+export function compactionSuggestionMinTokens(usage: {
+  readonly maxTokens?: number | null | undefined;
+  readonly autoCompactThreshold?: number | null | undefined;
+}): number {
+  return usage.maxTokens != null && usage.maxTokens > 0 && usage.autoCompactThreshold == null
+    ? Math.min(200_000, Math.max(100_000, usage.maxTokens / 2))
+    : 200_000;
+}
 
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
@@ -55,12 +62,14 @@ const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 export function resumeCompactionAvailableAtMs(input: {
   readonly provider: string | null | undefined;
   readonly usedTokens: number | null | undefined;
+  readonly maxTokens: number | null | undefined;
+  readonly autoCompactThreshold: number | null | undefined;
   readonly updatedAt: string | null | undefined;
   readonly promptCacheTtlMs?: number | undefined;
 }): number | null {
   if (
     input.provider !== "claudeAgent" ||
-    (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
+    (input.usedTokens ?? 0) < compactionSuggestionMinTokens(input)
   ) {
     return null;
   }

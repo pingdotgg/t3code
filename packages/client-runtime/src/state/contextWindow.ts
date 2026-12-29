@@ -278,6 +278,8 @@ export function hasDismissedResumeCompaction(
 export function shouldOfferResumeCompaction(input: {
   readonly provider: string | null | undefined;
   readonly usedTokens: number | null | undefined;
+  readonly maxTokens: number | null | undefined;
+  readonly autoCompactThreshold: number | null | undefined;
   readonly updatedAt: string | null | undefined;
   readonly promptCacheTtlMs?: number | undefined;
   readonly now: string;
@@ -368,6 +370,8 @@ export function compactBeforeSendTokens(input: {
     shouldOfferResumeCompaction({
       provider: provider.driver,
       usedTokens: contextWindow.usedTokens,
+      maxTokens: contextWindow.maxTokens,
+      autoCompactThreshold: contextWindow.autoCompactThreshold,
       updatedAt: contextWindow.updatedAt,
       promptCacheTtlMs: liveUsage?.promptCacheTtlMs,
       now: input.now,

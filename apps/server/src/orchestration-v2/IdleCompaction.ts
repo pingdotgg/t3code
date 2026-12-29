@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  COMPACTION_SUGGESTION_MIN_TOKENS,
+  compactionSuggestionMinTokens,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -15,10 +15,6 @@ import * as DateTime from "effect/DateTime";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 
-// Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
-// that a cold re-read is cheap, so compacting mostly loses context for little
-// saving.
-const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
@@ -152,7 +148,7 @@ export function idleCompactionWindow(
   )
     return null;
   const usage = latestTokenUsage(providerTurns, providerThread.id);
-  if ((usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  if ((usage?.usedTokens ?? 0) < compactionSuggestionMinTokens(usage ?? {})) return null;
   const endMs = promptCacheEndMs(usage);
   if (endMs === null || nowMs >= endMs) return null;
   return {
@@ -206,7 +202,12 @@ export function isStaleReturnCompaction(
       undefined,
     );
   if (usage === undefined) return false;
-  if (usage.usedTokens < MIN_CONTEXT_TOKENS) return true;
-  const availableAt = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
+  if (usage.usedTokens < compactionSuggestionMinTokens(usage)) return true;
+  const availableAt = resumeCompactionAvailableAtMs({
+    provider: "claudeAgent",
+    ...usage,
+    maxTokens: usage.maxTokens,
+    autoCompactThreshold: usage.autoCompactThreshold,
+  });
   return availableAt !== null && nowMs < availableAt;
 }

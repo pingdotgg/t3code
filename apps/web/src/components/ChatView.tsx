@@ -3132,6 +3132,8 @@ export default function ChatView(props: ChatViewProps) {
       ? resumeCompactionAvailableAtMs({
           provider: selectedProvider,
           usedTokens: activeContextWindow.usedTokens,
+          maxTokens: activeContextWindow.maxTokens,
+          autoCompactThreshold: activeContextWindow.autoCompactThreshold,
           updatedAt: activeContextWindow.updatedAt,
           promptCacheTtlMs: activeThreadLiveTokenUsage?.promptCacheTtlMs,
         })
