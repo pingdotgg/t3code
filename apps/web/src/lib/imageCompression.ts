@@ -579,8 +579,8 @@ const STALLED_READ_LIMIT_MS = 10_000;
 
 /**
  * Reading a file whose bytes are not on disk (evicted by iCloud, on a stalled mount) can stay
- * pending forever. Work that takes long is checked by reading the file again, so only a stalled
- * read fails and a slow decode still finishes.
+ * pending forever. Work that takes long is checked by reading the file's last byte, so only a
+ * stalled read fails and a slow decode still finishes.
  */
 function failIfReadStalls(
   file: File,
@@ -595,8 +595,8 @@ function failIfReadStalls(
     let timer = setTimeout(() => {
       timer = setTimeout(fail, STALLED_READ_LIMIT_MS);
       file
-        .stream()
-        .pipeTo(new WritableStream())
+        .slice(-1)
+        .arrayBuffer()
         .then(() => clearTimeout(timer), fail);
     }, STALLED_READ_CHECK_AFTER_MS);
     void prepare(stalled.signal)
@@ -623,12 +623,18 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
-  const queued = heicPreparationQueue;
-  const image = failIfReadStalls(file, (stalled) =>
-    queued.then(() => convertHeicImage(file, resolveThumbnail, resize, stalled)),
-  ).finally(() => resolveThumbnail(null));
-  // A stalled file can fail while an earlier one still converts, so the next waits for both.
-  heicPreparationQueue = Promise.allSettled([queued, image]).then(() => undefined);
+  // Checked from its own turn: a file waiting in the queue has not been read yet.
+  const image = heicPreparationQueue
+    .then(() =>
+      failIfReadStalls(file, (stalled) =>
+        convertHeicImage(file, resolveThumbnail, resize, stalled),
+      ),
+    )
+    .finally(() => resolveThumbnail(null));
+  heicPreparationQueue = image.then(
+    () => undefined,
+    () => undefined,
+  );
   const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;

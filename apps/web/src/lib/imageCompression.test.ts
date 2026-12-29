@@ -562,7 +562,6 @@ describe("prepareImageForAttachment with a slow file", () => {
     const stall = (file: File) =>
       Object.assign(file, {
         slice: () => ({ arrayBuffer: () => never }),
-        stream: () => new ReadableStream({ pull: () => never }),
       });
     const png = stall(makeFile(64));
     const heic = stall(makeHeicFile());
@@ -581,24 +580,39 @@ describe("prepareImageForAttachment with a slow file", () => {
     await expect(readable).resolves.toMatchObject({ ok: true, file: { name: "readable.jpg" } });
   });
 
-  it("keeps waiting for a slow decode of a file that can be read", async () => {
+  it("waits for a slow HEIC decode, then for the next HEIC to download", async () => {
     stubCanvasPipeline(() => 4);
     vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
+    const bitmap = { width: 4000, height: 3000, close: vi.fn() };
     const decoding = Promise.withResolvers<void>();
-    const decoded = Promise.withResolvers<{ width: number; height: number; close(): void }>();
-    mocks.heicTo.mockImplementation(() => {
+    const decoded = Promise.withResolvers<typeof bitmap>();
+    mocks.heicTo.mockResolvedValue(bitmap).mockImplementationOnce(() => {
       decoding.resolve();
       return decoded.promise;
     });
-    const file = Object.assign(makeHeicFile(), {
-      stream: () => new ReadableStream({ start: (controller) => controller.close() }),
+    const bytes = await makeHeicFile().arrayBuffer();
+    const heicReadAfter = (read: () => Promise<void>) =>
+      Object.assign(makeHeicFile(), {
+        slice: (start: number, end?: number) => ({
+          arrayBuffer: () => read().then(() => bytes.slice(start, end)),
+        }),
+      });
+    const downloading = Promise.withResolvers<void>();
+    const downloaded = Promise.withResolvers<void>();
+    const local = heicReadAfter(() => Promise.resolve());
+    const evicted = heicReadAfter(() => {
+      downloading.resolve();
+      return downloaded.promise;
     });
 
-    const prepared = prepareImageForAttachment(file, 1024);
+    const prepared = [local, evicted].map((file) => prepareImageForAttachment(file, 1024));
     await decoding.promise;
-    await vi.advanceTimersByTimeAsync(60_000);
-    decoded.resolve({ width: 4000, height: 3000, close: vi.fn() });
+    await vi.advanceTimersByTimeAsync(35_000);
+    decoded.resolve(bitmap);
+    await downloading.promise;
+    await vi.advanceTimersByTimeAsync(12_000);
+    downloaded.resolve();
 
-    await expect(prepared).resolves.toMatchObject({ ok: true });
+    await expect(Promise.all(prepared)).resolves.toMatchObject([{ ok: true }, { ok: true }]);
   });
 });
