@@ -2,6 +2,7 @@ import {
   projectHasReadyProvider,
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
   EnvironmentProject,
@@ -53,11 +54,25 @@ export function newChatFallbackProject(input: {
 }): EnvironmentProject | null {
   const { environmentId, projects, threads, useLastProject } = input;
   if (environmentId === null) return null;
-  if (!useLastProject) return projects.length === 1 ? (projects[0] ?? null) : null;
+  const pickable = projects.filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      isPickableProjectMember(project) &&
+      project.isScratch !== true,
+  );
+  if (pickable.length === 0) return null;
+  if (!useLastProject) return pickable.length === 1 ? (pickable[0] ?? null) : null;
+  const pickableById = new Map(pickable.map((project) => [project.id, project]));
   const latest = threads
-    .filter((thread) => thread.environmentId === environmentId && thread.archivedAt === null)
+    .filter(
+      (thread) =>
+        thread.environmentId === environmentId &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null &&
+        pickableById.has(thread.projectId),
+    )
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  return projects.find((project) => project.id === latest?.projectId) ?? projects[0] ?? null;
+  return (latest ? pickableById.get(latest.projectId) : undefined) ?? pickable[0] ?? null;
 }
 
 interface NewChatSeed {

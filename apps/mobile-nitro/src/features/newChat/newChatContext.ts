@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -116,7 +117,8 @@ export function useNewChatContext(draft: NewChatDraft) {
     (project) => project.environmentId === environmentId,
   );
   const projects = environmentAllProjects.filter(
-    (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
+    (project) =>
+      isPickableProjectMember(project) && !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const fallbackProject = newChatFallbackProject({
