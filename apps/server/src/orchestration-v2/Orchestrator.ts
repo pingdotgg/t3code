@@ -7047,10 +7047,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.artifact.remove":
         case "thread.artifacts.record": {
           const current = thread.artifacts ?? [];
-          const byUrl = new Map(current.map((artifact) => [artifact.url, artifact]));
-          for (const artifact of command.artifacts) {
+          const removals = new Map(Object.entries(thread.artifactRemovals ?? {}));
+          const record = command.type === "thread.artifacts.record" ? command : undefined;
+          const removed =
+            command.type === "thread.artifact.remove"
+              ? current
+                  .filter((row) => row.artifactId === command.artifactId)
+                  .map((row) => [row.artifactId, row.updatedAt] as const)
+              : Object.entries(command.deletedThrough ?? {});
+          let changed = false;
+          for (const [id, through] of removed) {
+            if ((removals.get(id) ?? "") >= through) continue;
+            removals.set(id, through);
+            changed = true;
+          }
+          const byUrl = new Map<string, ThreadArtifact>();
+          for (const artifact of [...current, ...(record?.artifacts ?? [])]) {
+            if ((removals.get(artifact.artifactId) ?? "") >= artifact.updatedAt) continue;
             const known = byUrl.get(artifact.url);
             byUrl.set(
               artifact.url,
@@ -7058,24 +7074,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           }
           const artifacts = [...byUrl.values()];
-          const scans = command.scanned === true && thread.artifactsScannedAt === undefined;
+          const scans = record?.scanned === true && thread.artifactsScannedAt === undefined;
           if (
             !scans &&
+            !changed &&
             artifacts.length === current.length &&
             artifacts.every((artifact, index) => artifact === current[index])
-          ) {
+          )
             return thread;
-          }
           return {
             ...thread,
             artifacts,
+            ...(changed && { artifactRemovals: Object.fromEntries(removals) }),
             ...(scans && { artifactsScannedAt: DateTime.formatIso(now) }),
           };
-        }
-        case "thread.artifact.remove": {
-          const current = thread.artifacts ?? [];
-          const artifacts = current.filter(({ artifactId }) => artifactId !== command.artifactId);
-          return artifacts.length === current.length ? thread : { ...thread, artifacts };
         }
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);

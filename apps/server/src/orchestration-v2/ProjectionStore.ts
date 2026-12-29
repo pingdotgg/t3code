@@ -1,3 +1,4 @@
+import { claudeArtifactChange } from "@t3tools/shared/claudeArtifact";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
@@ -4373,6 +4374,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   event.payload.type === "dynamic_tool" &&
                   // Code Mode widgets are `execute` items, which only the output names.
                   (isInlineWorkOutput(payloadJson) ||
+                    claudeArtifactChange(event.payload) !== null ||
                     homeWidgetIdFromToolItem(event.payload) !== undefined)
                     ? 1
                     : 0

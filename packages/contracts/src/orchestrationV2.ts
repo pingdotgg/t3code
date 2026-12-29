@@ -640,6 +640,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   artifacts: Schema.optional(Schema.Array(ThreadArtifact)),
   /** When the thread's history was read for artifacts; absent until then. Not on shells. */
   artifactsScannedAt: Schema.optional(IsoDateTime),
+  /** Last removed version per artifact, so replay cannot restore it. */
+  artifactRemovals: Schema.optional(Schema.Record(Schema.String, IsoDateTime)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -4306,7 +4308,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     artifacts: Schema.Array(ThreadArtifact),
-    /** The thread's stored history was read, so it needs no further scan. */
+    deletedThrough: Schema.optional(Schema.Record(Schema.String, IsoDateTime)),
+    /** The thread's initial history was read. */
     scanned: Schema.optional(Schema.Literal(true)),
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.

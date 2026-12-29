@@ -196,8 +196,9 @@ describe("ThreadArtifactService", () => {
           deletion("top", "unlisted", 6, "A9"),
           deletion("top", "deleted", 7, "A2"),
         );
-        assert.deepEqual(yield* harness.commandIds(2), [
+        assert.deepEqual(yield* harness.commandIds(3), [
           "server:artifact:top:third",
+          "server:artifact-delete:top:unlisted",
           "server:artifact-delete:top:deleted",
         ]);
         assert.deepEqual((yield* harness.read("top")).artifacts, [row("A1", 5)]);
@@ -324,9 +325,10 @@ describe("ThreadArtifactService", () => {
         assert.deepEqual(yield* remove, { wasListed: false });
         assert.deepEqual(yield* remove, { wasListed: false });
         yield* harness.items(deletion("deleted", "unlisted", 1, "A1"));
-        assert.deepEqual(yield* harness.commandIds(2), [
+        assert.deepEqual(yield* harness.commandIds(3), [
           "server:artifact-scan:asked",
           "server:artifact-scan:deleted",
+          "server:artifact-delete:deleted:unlisted",
         ]);
         assert.deepEqual(yield* harness.historyReads, ["asked", "asked", "deleted"]);
         for (const id of ["asked", "deleted"]) {
@@ -338,19 +340,66 @@ describe("ThreadArtifactService", () => {
     ),
   );
 
-  it.effect("scans a fork's source first, keeping only what existed at the fork", () =>
+  it.effect("reconciles missed publishes and deletes without restoring a removed row", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const threadId = ThreadId.make("top");
+        yield* harness.thread("top", {
+          artifactsScannedAt: iso(3),
+          artifacts: [row("A1", 1), row("A2", 2)],
+        });
+        yield* harness.items(
+          publish("top", "old", 1, "A1"),
+          deletion("top", "delete", 4, "A2"),
+          publish("top", "missed", 5, "A3"),
+        );
+        yield* harness.orchestrator.dispatch({
+          type: "thread.artifact.remove",
+          commandId: CommandId.make("remove"),
+          threadId,
+          artifactId: "A1",
+        });
+        yield* harness.artifacts.scan(threadId);
+        assert.deepEqual((yield* harness.read("top")).artifacts, [row("A3", 5)]);
+      }),
+    ),
+  );
+
+  it.effect("keeps a scanned publish removed when its reactor event arrives late", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const threadId = ThreadId.make("top");
+        yield* harness.thread("top");
+        const first = publish("top", "first", 1, "A1");
+        yield* harness.items(first);
+        yield* harness.artifacts.scan(threadId);
+        yield* harness.artifacts.remove({ threadId, artifactId: "A1" });
+        yield* harness.commandIds(2);
+        yield* harness.listen;
+        yield* harness.items(first);
+        yield* harness.commandIds(1);
+        assert.deepEqual((yield* harness.read("top")).artifacts, []);
+        yield* harness.items(publish("top", "republish", 2, "A1"));
+        yield* harness.commandIds(1);
+        assert.deepEqual((yield* harness.read("top")).artifacts, [row("A1", 2)]);
+      }),
+    ),
+  );
+
+  it.effect("restores the source history at fork time after later edits and removal", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         yield* harness.thread("top");
         yield* harness.items(publish("top", "before", 1, "A1"), publish("top", "after", 45, "A2"));
-        yield* harness.listen;
+        yield* harness.items(publish("top", "rename", 42, "A1", { title: "Changed" }));
         yield* harness.child("fork", "top", "fork");
+        yield* harness.artifacts.remove({ threadId: ThreadId.make("top"), artifactId: "A1" });
+        yield* harness.artifacts.scan(ThreadId.make("fork"));
 
-        assert.deepEqual(yield* harness.commandIds(2), [
-          "server:artifact-scan:top",
-          "server:artifact-scan:fork",
-        ]);
+        assert.deepEqual((yield* harness.read("top")).artifacts, [row("A2", 45)]);
         assert.deepEqual((yield* harness.read("fork")).artifacts, [row("A1", 1)]);
 
         yield* harness.orchestrator.dispatch({
@@ -359,7 +408,7 @@ describe("ThreadArtifactService", () => {
           threadId: ThreadId.make("top"),
         });
         yield* harness.child("late-fork", "top", "fork");
-        assert.deepEqual(yield* harness.commandIds(1), ["server:artifact-scan:late-fork"]);
+        yield* harness.artifacts.scan(ThreadId.make("late-fork"));
         assert.deepEqual((yield* harness.read("late-fork")).artifacts, [row("A1", 1)]);
       }),
     ),

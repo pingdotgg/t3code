@@ -70,6 +70,7 @@ export function makeSubagentChildThread(input: {
     movedFrom: _movedFrom,
     group: _group,
     artifacts: _artifacts,
+    artifactRemovals: _artifactRemovals,
     artifactsScannedAt: _artifactsScannedAt,
     ...inherited
   } = input.parentThread;

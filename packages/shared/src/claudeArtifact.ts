@@ -37,12 +37,13 @@ function isBuiltInPublish(input: unknown): boolean {
 }
 
 export function claudeArtifactChange(item: {
-  readonly toolName: string;
+  readonly toolName: string | null;
   readonly status: string;
   readonly input: unknown;
   readonly output?: unknown;
 }): ClaudeArtifactChange | null {
   const { toolName, input } = item;
+  if (toolName === null) return null;
   const builtIn = toolName === BUILT_IN_TOOL_NAME;
   const deletes = toolName === DELETE_TOOL_NAME;
   if (!builtIn && !deletes && !PUBLISH_TOOL_NAMES.has(toolName)) return null;

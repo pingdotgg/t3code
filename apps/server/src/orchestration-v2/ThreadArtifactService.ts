@@ -1,6 +1,6 @@
 /**
  * Claude artifacts a thread published: new ones are recorded as their tool calls complete, and a
- * thread's stored history is read for earlier ones once.
+ * thread's stored history reconciles missed changes once per server session.
  *
  * @module orchestration-v2/ThreadArtifactService
  */
@@ -45,9 +45,6 @@ export class ThreadArtifactService extends Context.Service<
 
 type DynamicToolItem = Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>;
 
-const artifactChangeOf = (item: DynamicToolItem) =>
-  item.toolName === null ? null : claudeArtifactChange({ ...item, toolName: item.toolName });
-
 const artifactOf = (
   item: DynamicToolItem,
   { url, artifactId, title }: Extract<ClaudeArtifactChange, { readonly kind: "published" }>,
@@ -59,12 +56,18 @@ const artifactOf = (
 function replayArtifacts(
   inherited: ReadonlyArray<ThreadArtifact>,
   items: ReadonlyArray<DynamicToolItem>,
-): ReadonlyArray<ThreadArtifact> {
+  through?: string,
+  removed = new Map<string, string>(),
+) {
+  const deleted = new Map<string, string>();
   const byUrl = new Map(inherited.map((artifact) => [artifact.url, artifact]));
   for (const item of items) {
-    const change = artifactChangeOf(item);
-    if (change === null) continue;
+    const at = DateTime.formatIso(item.completedAt ?? item.updatedAt);
+    if (through !== undefined && at > through) continue;
+    const change = claudeArtifactChange(item);
+    if (change === null || (removed.get(change.artifactId) ?? "") >= at) continue;
     if (change.kind === "deleted") {
+      deleted.set(change.artifactId, at);
       for (const { url, artifactId } of byUrl.values()) {
         if (artifactId === change.artifactId) byUrl.delete(url);
       }
@@ -74,7 +77,7 @@ function replayArtifacts(
     const publishedAt = byUrl.get(change.url)?.publishedAt ?? artifact.publishedAt;
     byUrl.set(change.url, { ...artifact, publishedAt });
   }
-  return [...byUrl.values()];
+  return { artifacts: [...byUrl.values()], deletedThrough: Object.fromEntries(deleted) };
 }
 
 const logFailure =
@@ -90,9 +93,14 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadLock = yield* KeyedLock.make<ThreadId>();
   const historyReads = yield* Semaphore.make(1);
-  const withoutArtifacts = new Set<ThreadId>();
+  const reconciled = new Set<ThreadId>();
+  const emptyHistory = new Set<ThreadId>();
 
-  const recordScan = (threadId: ThreadId, artifacts: ReadonlyArray<ThreadArtifact>) =>
+  const recordScan = (
+    threadId: ThreadId,
+    artifacts: ReadonlyArray<ThreadArtifact>,
+    deletedThrough: Readonly<Record<string, string>> = {},
+  ) =>
     random.uuidV4().pipe(
       Effect.orDie,
       Effect.flatMap((uuid) =>
@@ -101,38 +109,58 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(`server:artifact-scan:${threadId}:${uuid}`),
           threadId,
           artifacts,
+          deletedThrough,
           scanned: true,
         }),
       ),
     );
 
-  /** The thread's artifacts, reading its history first if needed. The caller holds its lock. */
+  // A fork without a snapshot predates artifact tracking. Its parent's current list can
+  // include later renames and removals, so replay only the history visible at each fork.
+  const sourceArtifacts = Effect.fn("ThreadArtifactService.sourceArtifacts")(function* (
+    thread: OrchestrationV2AppThread,
+  ): Effect.fn.Return<ReadonlyArray<ThreadArtifact>, ThreadArtifactError> {
+    const { parentThreadId, relationshipToParent } = thread.lineage;
+    if (
+      relationshipToParent !== "fork" ||
+      parentThreadId === null ||
+      emptyHistory.has(parentThreadId)
+    )
+      return [];
+    const parent = yield* projections.findThread(parentThreadId);
+    if (parent === null) return [];
+    const inherited = yield* sourceArtifacts(parent);
+    const items = yield* historyReads.withPermit(projections.getArtifactToolItems(parentThreadId));
+    if (!items.length && !inherited.length) emptyHistory.add(parentThreadId);
+    return replayArtifacts(inherited, items, DateTime.formatIso(thread.createdAt)).artifacts;
+  });
+
   const scannedArtifacts = Effect.fn("ThreadArtifactService.scannedArtifacts")(function* (
     thread: OrchestrationV2AppThread,
     trustMemory: boolean,
   ): Effect.fn.Return<ReadonlyArray<ThreadArtifact>, ThreadArtifactError> {
-    if (thread.artifactsScannedAt !== undefined) return thread.artifacts ?? [];
-    if (trustMemory && withoutArtifacts.has(thread.id)) return [];
-    const inherited = yield* sourceArtifacts(thread, trustMemory);
+    const marker = thread.artifactsScannedAt;
+    if (marker !== undefined && reconciled.has(thread.id)) return thread.artifacts ?? [];
+    if (marker === undefined && trustMemory && emptyHistory.has(thread.id)) return [];
+    const inherited = marker === undefined ? yield* sourceArtifacts(thread) : [];
     const items = yield* historyReads.withPermit(projections.getArtifactToolItems(thread.id));
-    const artifacts = replayArtifacts(inherited, items);
-    if (artifacts.length === 0) withoutArtifacts.add(thread.id);
-    else if (thread.deletedAt === null) yield* recordScan(thread.id, artifacts);
-    return artifacts;
-  });
-
-  /** What a fork copied, or would have if its source had been scanned by then. */
-  const sourceArtifacts = Effect.fn("ThreadArtifactService.sourceArtifacts")(function* (
-    thread: OrchestrationV2AppThread,
-    trustMemory: boolean,
-  ): Effect.fn.Return<ReadonlyArray<ThreadArtifact>, ThreadArtifactError> {
-    const { parentThreadId, relationshipToParent } = thread.lineage;
-    if (relationshipToParent !== "fork" || parentThreadId === null) return [];
-    const forkedAt = DateTime.formatIso(thread.createdAt);
-    const artifacts = yield* withThread(parentThreadId, (source) =>
-      scannedArtifacts(source, trustMemory),
-    );
-    return (artifacts ?? []).filter(({ publishedAt }) => publishedAt <= forkedAt);
+    if (!items.length && !inherited.length) emptyHistory.add(thread.id);
+    const removals = new Map(Object.entries(thread.artifactRemovals ?? {}));
+    const { artifacts, deletedThrough } = replayArtifacts(inherited, items, undefined, removals);
+    if (thread.deletedAt !== null) return artifacts;
+    const current = new Map(thread.artifacts?.map((row) => [row.url, row]));
+    const missing = artifacts.filter((row) => {
+      const listed = current.get(row.url);
+      return !listed || listed.updatedAt < row.updatedAt || listed.publishedAt > row.publishedAt;
+    });
+    if (missing.length || Object.keys(deletedThrough).length) {
+      yield* recordScan(thread.id, missing, deletedThrough);
+      const updated = yield* projections.getThread(thread.id);
+      reconciled.add(thread.id);
+      return updated.artifacts ?? [];
+    }
+    if (marker !== undefined) reconciled.add(thread.id);
+    return thread.artifacts ?? [];
   });
 
   const withThread = <A>(
@@ -172,6 +200,7 @@ const make = Effect.gen(function* () {
         thread.deletedAt === null
       ) {
         yield* recordScan(thread.id, []);
+        reconciled.add(thread.id);
       }
       return false;
     }
@@ -197,22 +226,24 @@ const make = Effect.gen(function* () {
   const applyTo = (item: DynamicToolItem, change: ClaudeArtifactChange) =>
     Effect.fn("ThreadArtifactService.applyChange")(function* (thread: OrchestrationV2AppThread) {
       if (thread.deletedAt !== null) return;
-      if (change.kind === "deleted") {
-        yield* removeListed(
-          thread,
-          change.artifactId,
-          `server:artifact-delete:${thread.id}:${item.id}`,
-        );
-        return;
-      }
-      yield* scannedArtifacts(thread, false);
+      yield* scannedArtifacts(thread, true);
+      emptyHistory.delete(thread.id);
+      const deleted = change.kind === "deleted";
       yield* orchestrator.dispatch({
         type: "thread.artifacts.record",
-        commandId: CommandId.make(`server:artifact:${thread.id}:${item.id}`),
+        commandId: CommandId.make(
+          `server:${deleted ? "artifact-delete" : "artifact"}:${thread.id}:${item.id}`,
+        ),
         threadId: thread.id,
-        artifacts: [artifactOf(item, change)],
+        artifacts: deleted ? [] : [artifactOf(item, change)],
+        ...(deleted && {
+          deletedThrough: {
+            [change.artifactId]: DateTime.formatIso(item.completedAt ?? item.updatedAt),
+          },
+        }),
         scanned: true,
       });
+      reconciled.add(thread.id);
     });
 
   const applyChange = Effect.fn("ThreadArtifactService.applyChangeToFamily")(function* (
@@ -223,7 +254,11 @@ const make = Effect.gen(function* () {
     while (threadId !== null) {
       const target: ThreadId = threadId;
       yield* withThread(target, applyTo(item, change)).pipe(
-        Effect.catchCause(logFailure("recording a thread's artifact failed", target)),
+        Effect.catchCause((cause) => {
+          reconciled.delete(target);
+          emptyHistory.delete(target);
+          return logFailure("recording a thread's artifact failed", target)(cause);
+        }),
       );
       const thread: OrchestrationV2AppThread | null = yield* projections.findThread(target);
       threadId =
@@ -245,9 +280,8 @@ const make = Effect.gen(function* () {
           return Effect.void;
         }
         const item = event.payload;
-        const change = artifactChangeOf(item);
+        const change = claudeArtifactChange(item);
         if (change === null) return Effect.void;
-        withoutArtifacts.delete(item.threadId);
         return threadChanges.run(
           item.threadId,
           applyChange(item, change).pipe(
