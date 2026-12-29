@@ -1569,6 +1569,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setRenamingThreadRef(null);
   }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
+  const toggleThreadGroup = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) => {
+    if (!outline.collapsed && useThreadSelectionStore.getState().hasSelection()) {
+      removeFromSelection(
+        outline.members.map(threadShellKey).filter((key) => key !== routeRowThreadKey),
+      );
+    }
+    toggleGroup(outline.section, outline.group.id);
+  };
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
       { section: outline.section, groupId: outline.group.id },
@@ -4285,7 +4293,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                            onToggle={() => toggleThreadGroup(outline)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {
