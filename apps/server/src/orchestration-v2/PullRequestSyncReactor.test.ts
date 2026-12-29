@@ -1131,6 +1131,24 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a create after reading the signed-in user",
+      input: "gh api user -q .login && gh pr create --fill",
+      output: "octocat\nhttps://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create alongside a gh api endpoint under user",
+      input: "gh api user/repos && gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create alongside a gh api pulls listing",
+      input: "gh api repos/owner/repository/pulls && gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",
       input:
         'gh pr create --title "x" --body "$(cat <<\'EOF\'\nA 5" margin; see gh pr status\nuses gh api\nEOF\n)"',
