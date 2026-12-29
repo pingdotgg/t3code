@@ -2521,12 +2521,61 @@ const make = Effect.gen(function* () {
     );
   });
 
+  type TaskRead = "task_status" | "delegate_task" | "t3_thread_read";
+
+  const acknowledgeTask = Effect.fn("OrchestratorMcpService.acknowledgeTask")(function* (
+    scope: McpThreadInvocationScope,
+    taskId: NodeId,
+    source: TaskRead,
+  ) {
+    const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
+    const observingRun = ThreadManagementService.latestActiveRun({
+      runs: parentProjection.runs.filter(
+        (run) => run.providerInstanceId === scope.thread.providerInstanceId,
+      ),
+    });
+    const acknowledge = threadManagement.dispatch({
+      type: "delegated_task.completion-delivery.acknowledge",
+      commandId: stableCommandId({
+        scope,
+        requestKey: yield* requestKey(undefined),
+        operation:
+          source === "t3_thread_read" ? "thread-read-acknowledge" : "task-status-acknowledge",
+      }),
+      parentThreadId: scope.thread.threadId,
+      taskId,
+      observedByRunId: observingRun?.id ?? null,
+    });
+    if (source === "task_status") {
+      // Only the transport can tell us that the reply was written.
+      if (scope.afterResponseSent === undefined) return;
+      return yield* scope.afterResponseSent(
+        acknowledge.pipe(
+          Effect.asVoid,
+          Effect.catch((error) =>
+            Effect.logWarning("orchestrator-mcp.task-status.acknowledge-failed", {
+              taskId,
+              reason: error._tag,
+            }),
+          ),
+        ),
+      );
+    }
+    yield* acknowledge.pipe(
+      Effect.mapError((error) =>
+        failure(
+          "orchestration_error",
+          `Unable to acknowledge delegated task ${taskId}: ${errorMessage(error)}`,
+        ),
+      ),
+    );
+  });
+
   const readTask = Effect.fn("OrchestratorMcpService.readTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
+    source?: TaskRead,
     waitTimedOut = false,
-    acknowledgeTerminal = false,
-    acknowledgementOperation = "task-status-acknowledge",
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
     const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
@@ -2539,7 +2588,7 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
-      return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
+      return yield* readRemoteTask(scope, task, waitTimedOut, source);
     }
     const childControls = yield* threadManagement
       .getThreadRecords(
@@ -2730,38 +2779,12 @@ const make = Effect.gen(function* () {
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
-      acknowledgeTerminal &&
+      source !== undefined &&
       isTerminalTaskStatus(status) &&
       task.completionDelivery?.state !== "acknowledged" &&
       task.completionDelivery?.state !== "disposed"
     ) {
-      const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
-      const observingRun = ThreadManagementService.latestActiveRun({
-        runs: parentProjection.runs.filter(
-          (run) => run.providerInstanceId === scope.thread.providerInstanceId,
-        ),
-      });
-      const acknowledgementRequestKey = yield* requestKey(undefined);
-      yield* threadManagement
-        .dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: stableCommandId({
-            scope,
-            requestKey: acknowledgementRequestKey,
-            operation: acknowledgementOperation,
-          }),
-          parentThreadId: scope.thread.threadId,
-          taskId,
-          observedByRunId: observingRun?.id ?? null,
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            failure(
-              "orchestration_error",
-              `Unable to acknowledge delegated task ${taskId}: ${errorMessage(error)}`,
-            ),
-          ),
-        );
+      yield* acknowledgeTask(scope, taskId, source);
     }
     if (resultRunIds.length > 0) observe?.("taskResultLookup", resultRecords.turnItems);
     return response;
@@ -2825,7 +2848,7 @@ const make = Effect.gen(function* () {
       ),
     );
     if (Option.isSome(waited) && delivered(waited)) return waited.value;
-    return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
+    return yield* restore(readTask(scope, taskId, "delegate_task", Option.isNone(waited)));
   });
 
   /**
@@ -2836,7 +2859,7 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     task: OrchestrationV2Subagent,
     waitTimedOut: boolean,
-    acknowledgeTerminal: boolean,
+    source: TaskRead | undefined,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
@@ -2852,37 +2875,12 @@ const make = Effect.gen(function* () {
           : "completed";
     const terminal = isTerminalTaskStatus(status);
     if (
-      acknowledgeTerminal &&
+      source !== undefined &&
       terminal &&
       task.completionDelivery?.state !== "acknowledged" &&
       (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
     ) {
-      const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
-      const observingRun = ThreadManagementService.latestActiveRun({
-        runs: parentProjection.runs.filter(
-          (run) => run.providerInstanceId === scope.thread.providerInstanceId,
-        ),
-      });
-      yield* threadManagement
-        .dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: stableCommandId({
-            scope,
-            requestKey: yield* requestKey(undefined),
-            operation: "task-status-acknowledge",
-          }),
-          parentThreadId: scope.thread.threadId,
-          taskId: task.id,
-          observedByRunId: observingRun?.id ?? null,
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            failure(
-              "orchestration_error",
-              `Unable to acknowledge delegated task ${task.id}: ${errorMessage(error)}`,
-            ),
-          ),
-        );
+      yield* acknowledgeTask(scope, task.id, source);
     }
     return {
       taskId: task.id,
@@ -2928,7 +2926,7 @@ const make = Effect.gen(function* () {
       const afterSequence = yield* threadManagement
         .getThreadEventSequence(scope.thread.threadId)
         .pipe(Effect.mapError(streamError));
-      const initial = yield* readTask(scope, taskId, false, true);
+      const initial = yield* readTask(scope, taskId, "delegate_task");
       if (endsTaskWait(initial)) {
         return Option.some(initial);
       }
@@ -2962,7 +2960,7 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(streamError),
-        Stream.mapEffect(() => readTask(scope, taskId, false, true)),
+        Stream.mapEffect(() => readTask(scope, taskId, "delegate_task")),
         Stream.filter(endsTaskWait),
         Stream.runHead,
       );
@@ -3723,7 +3721,7 @@ const make = Effect.gen(function* () {
         });
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
+          : readTask(scope, taskId, "delegate_task");
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
@@ -3924,13 +3922,13 @@ const make = Effect.gen(function* () {
           }
           return yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
-            : restore(readTask(scope, taskId, false, true));
+            : restore(readTask(scope, taskId, "delegate_task"));
         }),
       );
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
-      return yield* readTask(scope, taskId, false, true);
+      return yield* readTask(scope, taskId, "task_status");
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
@@ -4744,13 +4742,7 @@ const make = Effect.gen(function* () {
               target: { ...target, ...resultRecords },
             })
           ) {
-            yield* readTask(
-              scope as McpThreadInvocationScope,
-              task.id,
-              false,
-              true,
-              "thread-read-acknowledge",
-            );
+            yield* readTask(scope as McpThreadInvocationScope, task.id, "t3_thread_read");
           }
         }
       }

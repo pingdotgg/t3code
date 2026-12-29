@@ -1,3 +1,4 @@
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -17,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -200,7 +202,7 @@ type McpAuthMiddleware = (
 ) => Effect.Effect<
   HttpServerResponse.HttpServerResponse,
   Types.unhandled,
-  HttpServerRequest.HttpServerRequest
+  HttpServerRequest.HttpServerRequest | Scope.Scope
 >;
 
 const normalizeMcpHttpResponse = (
@@ -546,8 +548,25 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
+    const requestScope = yield* Effect.scope;
     return yield* httpEffect.pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...admitted,
+        afterResponseSent: (work) =>
+          Scope.addFinalizerExit(requestScope, (exit) => {
+            const response = NodeHttpServerRequest.toServerResponse(request);
+            if (exit._tag === "Failure" || response.statusCode !== 200 || !response.writableEnded) {
+              return Effect.void;
+            }
+            // Node can still be flushing a small response when the HTTP request scope closes.
+            if (response.writableFinished) return work;
+            if (response.destroyed) return Effect.void;
+            return Effect.callback<void>((resume) => {
+              response.once("finish", () => resume(work));
+              response.once("close", () => resume(Effect.void));
+            });
+          }),
+      }),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
