@@ -26,7 +26,11 @@ import {
 } from "../../composerDraftStore";
 import { resolveShortcutCommand } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { isPreviewFocused } from "../../lib/previewFocus";
 import { composerDraftPreview } from "../../lib/terminalContext";
+import { isTerminalFocused } from "../../lib/terminalFocus";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { readPagePanelRef } from "../../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -34,6 +38,11 @@ import { registerCommands } from "../../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
+import {
+  revealThreadPopout,
+  useThreadPopoutStore,
+  type ThreadPopout,
+} from "../../threadPopoutStore";
 import {
   buildDraftThreadRouteParams,
   buildThreadRouteParams,
@@ -79,6 +88,7 @@ interface SwitcherView {
   readonly open: SwitcherOpen;
   // Read once, when the switcher opens.
   readonly now: string;
+  readonly popout: ThreadPopout | null;
 }
 
 type Dispatch = (event: SwitcherEvent) => void;
@@ -143,22 +153,52 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-  const readShortcutContext = () =>
-    threadShortcutContext(routeThreadRef() ?? readPagePanelRef(router.state.location.pathname));
+  const readShortcutContext = (popout: ThreadPopout | null) => {
+    const doc = popout?.window.document ?? document;
+    const ref =
+      popout?.threadRef ?? routeThreadRef() ?? readPagePanelRef(router.state.location.pathname);
+    return {
+      ...threadShortcutContext(ref),
+      terminalFocus: isTerminalFocused(doc),
+      previewFocus: isPreviewFocused(doc),
+      modelPickerOpen: isModelPickerOpen(doc),
+    };
+  };
 
-  const navigateTo = (key: string) => {
+  const recordVisit = (key: string | null) => {
+    if (key !== null) recordThreadVisit(key);
+  };
+
+  const navigateTo = (key: string, fromPopout: boolean) => {
     const draftId = draftIdOf(key);
     if (draftId !== null) {
+      if (fromPopout) {
+        recordVisit(key);
+        void window.desktopBridge?.revealWindow();
+      }
       void router.navigate({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) });
       return;
     }
     const ref = parseScopedThreadKey(key);
     if (ref === null) return;
+    if (revealThreadPopout(ref)) {
+      recordVisit(key);
+      return;
+    }
+    if (fromPopout) {
+      recordVisit(key);
+      void window.desktopBridge?.revealWindow();
+    }
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
-  const apply = (result: SwitcherResult, now = view?.now ?? "") => {
-    view = result.state === null ? null : { open: result.state, now };
+  const apply = (
+    result: SwitcherResult,
+    now = view?.now ?? "",
+    popout: ThreadPopout | null = view?.popout ?? null,
+  ) => {
+    const fromPopout = popout !== null;
+    view = result.state === null ? null : { open: result.state, now, popout };
     setRecentThreadSwitcherOpen(view !== null);
     for (const listener of listeners) listener();
     if (view === null) {
@@ -169,7 +209,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     }
     // A thread archived or deleted, or a draft discarded, while the list was open is not opened.
     if (result.switchTo !== null && openableKeys().has(result.switchTo))
-      navigateTo(result.switchTo);
+      navigateTo(result.switchTo, fromPopout);
   };
 
   const dispatch: Dispatch = (event) => {
@@ -179,7 +219,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const locationVisitKey = (location: typeof router.latestLocation) =>
     visitKeyOf(router.matchRoutes(location).at(-1)?.params ?? {});
 
-  const readList = (backwards: boolean) => {
+  const readList = (backwards: boolean, popout: ThreadPopout | null) => {
     const { keys, ownCount } = recentThreadList(readThreadVisits(), openableKeys(), () =>
       registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
         key: threadKeyOf(thread),
@@ -189,7 +229,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     );
     // The first row is covered unless the window is on its thread. The latest location already
     // names a switch that has not resolved yet, so a quick second tap sees where the first went.
-    const covered = keys[0] !== locationVisitKey(router.latestLocation);
+    const covered = keys[0] !== (popout?.key ?? locationVisitKey(router.latestLocation));
     return { keys, options: { backwards, covered, ownCount } };
   };
 
@@ -199,7 +239,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       matchCommand: (candidate) =>
         candidate === "thread.recent.next" || candidate === "thread.recent.previous",
       readContext: () => ({
-        ...readShortcutContext(),
+        ...readShortcutContext(view?.popout ?? null),
         editableFocus: isEditableFocused(event.target),
       }),
     });
@@ -208,64 +248,113 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     return true;
   };
 
-  const open = (event: KeyboardEvent, backwards: boolean) => {
-    if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
+  const open = (event: KeyboardEvent, backwards: boolean, popout: ThreadPopout | null) => {
+    const targetView = popout?.window ?? window;
+    if (
+      isCommandPaletteOpen(targetView) ||
+      targetView.document.querySelector(MODAL_SELECTOR) !== null
+    ) {
+      return false;
+    }
     takeEvent(event);
-    const list = readList(backwards);
+    if (view !== null) dispatch({ type: "cancel" });
+    const list = readList(backwards, popout);
     // Only Ctrl is held for the list; any other binding switches at once.
     if (!event.ctrlKey) {
       const target = tapTarget(list.keys, list.options);
-      if (target !== null) navigateTo(target);
+      if (target !== null) navigateTo(target, popout !== null);
       return;
     }
-    apply(openSwitcher(list.keys, list.options), new Date().toISOString());
+    apply(openSwitcher(list.keys, list.options), new Date().toISOString(), popout);
     if (view === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
     // registered since mount.
-    releaseKeys = registerCommands({}, { capture: true, onKeyDown });
+    releaseKeys = registerCommands(
+      {},
+      { ...(popout ? { view: popout.window } : {}), capture: true, onKeyDown },
+    );
     showTimer = setTimeout(() => dispatch({ type: "show" }), SHOW_DELAY_MS);
   };
 
-  const onKeyUp = (event: KeyboardEvent) => {
-    if (event.key === "Control") dispatch({ type: "commit" });
-  };
-  const onBlur = () => dispatch({ type: "cancel" });
-  // Once shown, the list's own backdrop takes outside presses.
-  const onPointerDown = () => {
-    if (view !== null && !view.open.shown) dispatch({ type: "cancel" });
-  };
-  const recordVisit = (key: string | null) => {
-    if (key !== null) recordThreadVisit(key);
+  const bindWindow = (popout: ThreadPopout | null) => {
+    const targetView = popout?.window ?? window;
+    const disposeCommands = registerCommands(
+      {
+        "thread.recent.next": (event) => open(event, false, popout),
+        "thread.recent.previous": (event) => open(event, true, popout),
+      },
+      {
+        ...(popout ? { view: popout.window } : {}),
+        capture: true,
+        context: () => readShortcutContext(popout),
+        keybindings: () => registry.get(primaryServerKeybindingsAtom),
+      },
+    );
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (view?.popout === popout && event.key === "Control") dispatch({ type: "commit" });
+    };
+    const onBlur = () => {
+      if (view?.popout === popout) dispatch({ type: "cancel" });
+    };
+    // Once shown, the list's own backdrop takes outside presses.
+    const onPointerDown = () => {
+      if (view !== null && view.popout === popout && !view.open.shown) {
+        dispatch({ type: "cancel" });
+      }
+    };
+    targetView.addEventListener("keyup", onKeyUp, true);
+    targetView.addEventListener("blur", onBlur);
+    targetView.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      disposeCommands();
+      targetView.removeEventListener("keyup", onKeyUp, true);
+      targetView.removeEventListener("blur", onBlur);
+      targetView.removeEventListener("pointerdown", onPointerDown, true);
+      if (view?.popout === popout) dispatch({ type: "cancel" });
+    };
   };
 
   const start = () => {
     recordVisit(visitKeyOf(router.state.matches.at(-1)?.params ?? {}));
+    const popoutDisposers = new Map<ThreadPopout, () => void>();
+    const syncPopouts = (popouts: ReadonlyArray<ThreadPopout>) => {
+      const live = new Set(popouts);
+      for (const [popout, dispose] of popoutDisposers) {
+        if (live.has(popout)) continue;
+        popoutDisposers.delete(popout);
+        dispose();
+      }
+      for (const popout of popouts) {
+        if (!popoutDisposers.has(popout)) popoutDisposers.set(popout, bindWindow(popout));
+      }
+    };
+    const initialPopouts = useThreadPopoutStore.getState();
+    syncPopouts(initialPopouts.popouts);
+    if (initialPopouts.workingKey !== null) recordVisit(initialPopouts.workingKey);
     const disposers = [
       // onBeforeLoad counts a visit before its route resolves and still fires after redirects like /settings.
       router.subscribe("onBeforeLoad", ({ toLocation }) =>
         recordVisit(locationVisitKey(toLocation)),
       ),
-      registerCommands(
-        {
-          "thread.recent.next": (event) => open(event, false),
-          "thread.recent.previous": (event) => open(event, true),
-        },
-        {
-          capture: true,
-          context: readShortcutContext,
-          keybindings: () => registry.get(primaryServerKeybindingsAtom),
-        },
-      ),
+      bindWindow(null),
+      useThreadPopoutStore.subscribe((next, previous) => {
+        syncPopouts(next.popouts);
+        if (next.workingKey === previous.workingKey) return;
+        if (next.workingKey !== null) {
+          recordVisit(next.workingKey);
+          return;
+        }
+        const mainKey = locationVisitKey(router.latestLocation);
+        if (mainKey !== null && !next.popouts.some((popout) => popout.key === mainKey)) {
+          recordVisit(mainKey);
+        }
+      }),
     ];
-    window.addEventListener("keyup", onKeyUp, true);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       for (const dispose of disposers) dispose();
-      window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      onBlur();
+      for (const dispose of popoutDisposers.values()) dispose();
+      popoutDisposers.clear();
+      if (view !== null) dispatch({ type: "cancel" });
     };
   };
 
@@ -291,14 +380,21 @@ export function RecentThreadSwitcher() {
   const [switcher] = useState(() => createRecentThreadSwitcher(router, registry));
   const view = useSyncExternalStore(switcher.subscribe, switcher.getSnapshot, switcher.getSnapshot);
 
+  const list = view?.open.shown ? (
+    <RecentThreadList view={view} liveRegion={liveRegion} dispatch={switcher.dispatch} />
+  ) : null;
+
   return (
     <>
       {/* Focus stays where it was, so the highlighted row is read out here. Mounted while closed:
           screen readers often skip a live region that arrives already holding text. */}
       <div ref={setLiveRegion} aria-live="polite" aria-atomic="true" className="sr-only" />
-      {view?.open.shown ? (
-        <RecentThreadList view={view} liveRegion={liveRegion} dispatch={switcher.dispatch} />
-      ) : null}
+      {list && view?.popout
+        ? createPortal(
+            <OwnerWindowContext value={view.popout.window}>{list}</OwnerWindowContext>,
+            view.popout.popups,
+          )
+        : list}
     </>
   );
 }
