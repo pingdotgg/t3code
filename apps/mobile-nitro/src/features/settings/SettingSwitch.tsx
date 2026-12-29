@@ -26,9 +26,14 @@ export function SettingSwitch(
 ) {
   const m = useMessages();
   const { page, setting } = props;
-  const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
-    null,
-  );
+  const scope = page.targets
+    .map(({ environment, projectId }) => `${environment.environmentId}:${projectId}`)
+    .join(",");
+  const [picked, setPicked] = useState<{
+    readonly on: boolean;
+    readonly busy: boolean;
+    readonly scope: string;
+  } | null>(null);
   const state = scopedSwitch(
     settingSwitchTargets(
       page.targets,
@@ -38,14 +43,21 @@ export function SettingSwitch(
     ),
     m,
   );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
+  // Keeps showing what was picked until every environment reports it back, or others are selected.
+  if (
+    picked !== null &&
+    (picked.scope !== scope || (!picked.busy && state.writes(picked.on).length === 0))
+  ) {
+    setPicked(null);
+  }
+  const pending = picked?.scope === scope ? picked : null;
   const save = async (on: boolean) => {
-    setPending({ on, busy: true });
+    const pick = { on, busy: true, scope };
+    setPicked(pick);
     const saved = await page.write(
       "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
     );
-    setPending(saved ? { on, busy: false } : null);
+    setPicked((now) => (now !== pick ? now : saved ? { ...pick, busy: false } : null));
   };
   return (
     <ScopedToggleRow
