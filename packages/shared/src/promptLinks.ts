@@ -7,8 +7,6 @@ export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
 export interface PromptLinkRepository {
   /** Lower case, as repository keys spell it. */
   readonly host: string;
-  /** Explicit non-default port before the clone URL is upgraded to HTTPS. */
-  readonly webPort?: string;
   /** The repository's path below the host, as written in the link: `owner/name`. */
   readonly path: string;
   /** The repository's browser URL, which also clones it. */
@@ -224,10 +222,8 @@ export function buildNewThreadLink(input: {
   const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
-    const { host, path, url: repositoryUrl, webPort } = input.repository;
-    // Keep the original HTTP port in the link even though cloning uses HTTPS.
-    if (webPort === "443") url.searchParams.set("repo", `http://${host}:443/${path}`);
-    else url.searchParams.set("repo", host === SHORT_FORM_HOST && !webPort ? path : repositoryUrl);
+    const { host, path, url: repositoryUrl } = input.repository;
+    url.searchParams.set("repo", host === SHORT_FORM_HOST ? path : repositoryUrl);
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);

@@ -318,7 +318,6 @@ export const RepositoryIdentityLocator = Schema.Struct({
 export type RepositoryIdentityLocator = typeof RepositoryIdentityLocator.Type;
 
 export const RepositoryOrigin = Schema.Struct({
-  webUrl: Schema.optionalKey(TrimmedNonEmptyString),
   canonicalKey: TrimmedNonEmptyString,
   remoteUrl: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: Schema.optionalKey(TrimmedNonEmptyString),

@@ -21,6 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
+import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
@@ -95,8 +96,7 @@ function readRepository(value: string): PromptLinkRepository | null {
   const host = url.hostname.toLowerCase();
   // A link may say http, but the clone it offers always goes over https.
   const webUrl = `https://${url.host}/${path}`;
-  if (!isRepositoryRoot(kind, host, path, webUrl)) return null;
-  return { host, path, url: webUrl, ...(url.port ? { webPort: url.port } : {}) };
+  return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
 }
 
 // Bitbucket Data Center clones from another path than its web page. An address above the page is a
@@ -147,21 +147,20 @@ const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<stri
 const repositoryKey = (key: string) =>
   sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
-// Repository grouping keys omit ports. An SSH transport port is not a web port.
-function webPort(remote: string | undefined): string {
-  if (!remote || !/^https?:\/\//iu.test(remote)) return "";
-  try {
-    return new URL(remote).port;
-  } catch {
-    return "";
-  }
+// Links upgrade to https, which drops an explicit 443, so it reads as the default port.
+function webPortOf(address: string | undefined): string | null {
+  const url = parseUrl(address ?? "");
+  if (url?.protocol !== "https:" && url?.protocol !== "http:") return null;
+  return url.port === "443" ? "" : url.port;
 }
 
-export function promptLinkWebPort(identity: RepositoryIdentity): string {
-  return webPort(
-    identity.origin
-      ? (identity.origin.webUrl ?? identity.origin.remoteUrl)
-      : (identity.webUrl ?? identity.locator.remoteUrl),
+/**
+ * The port of the checkout's web address, which repository keys omit: empty for the default one,
+ * null when only an SSH remote is known, as its port says nothing about the web server's.
+ */
+export function promptLinkWebPort(identity: RepositoryIdentity): string | null {
+  return webPortOf(
+    identity.origin ? identity.origin.remoteUrl : (identity.webUrl ?? identity.locator.remoteUrl),
   );
 }
 
@@ -177,16 +176,12 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  const port = repository.webPort ?? webPort(repository.url);
+  const linkPort = webPortOf(repository.url);
   return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
-    if (
-      archivedAt != null ||
-      !identity ||
-      !keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))
-    ) {
-      return false;
-    }
-    return promptLinkWebPort(identity) === port;
+    if (archivedAt != null || identity == null) return false;
+    if (!keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return false;
+    const port = promptLinkWebPort(identity);
+    return port === null || port === linkPort;
   });
 }
 

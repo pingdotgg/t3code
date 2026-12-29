@@ -47,10 +47,9 @@ export function promptLinkRepositoryOf(
   if (identity == null) return null;
   const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
   const port = promptLinkWebPort(identity);
-  const url = port ? key.replace("/", `:${port}/`) : key;
-  // An explicit 443 came from HTTP. HTTPS would normalize it away.
-  const scheme = port === "443" ? "http" : "https";
-  return promptLinkSourceControl.repository(`${scheme}://${url}`);
+  return promptLinkSourceControl.repository(
+    `https://${port ? key.replace("/", `:${port}/`) : key}`,
+  );
 }
 
 export function composerPromptLink(input: {

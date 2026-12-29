@@ -257,8 +257,10 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
   },
 );
 
-function remoteWebPort(remote: string): string {
-  return /^https?:\/\//iu.test(remote) ? (URL.parse(remote)?.port ?? "") : "";
+// Repository keys omit ports, so two servers on one host can share a key.
+function differInWebPort(left: string, right: string): boolean {
+  if (isSshRemoteUrl(left) || isSshRemoteUrl(right)) return false;
+  return URL.parse(left)?.port !== URL.parse(right)?.port;
 }
 
 function buildRepositoryOrigin(
@@ -267,16 +269,9 @@ function buildRepositoryOrigin(
   canonicalKey: string,
   selectedUrl: string,
 ): RepositoryIdentity["origin"] {
-  if (!originUrl || originUrl === selectedUrl) return undefined;
+  if (!originUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
-  // A distinct SSH remote has no known web port until provider refinement.
-  if (
-    originKey === canonicalKey &&
-    !isSshRemoteUrl(originUrl) &&
-    !isSshRemoteUrl(selectedUrl) &&
-    remoteWebPort(originUrl) === remoteWebPort(selectedUrl)
-  )
-    return undefined;
+  if (originKey === canonicalKey && !differInWebPort(originUrl, selectedUrl)) return undefined;
   const displayName = repositoryPathOf(originKey, originUrl);
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
 }
@@ -625,32 +620,6 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
   });
 
-  // A fork's origin can use a different SSH login and web port than its upstream.
-  const refineProject = Effect.fnUntraced(function* (identity: RepositoryIdentity) {
-    const project = yield* refine(identity).pipe(Effect.orElseSucceed(() => identity));
-    const origin = project.origin;
-    if (
-      !origin?.remoteUrl ||
-      !project.rootPath ||
-      !isSshRemoteUrl(origin.remoteUrl) ||
-      origin.webUrl
-    ) {
-      return project;
-    }
-    const fork = buildRepositoryIdentity({
-      remoteName: "origin",
-      remoteUrl: origin.remoteUrl,
-      keyUrl: origin.remoteUrl,
-      originUrl: undefined,
-      originKeyUrl: undefined,
-      rootPath: project.rootPath,
-    });
-    const resolved = yield* refine(fork).pipe(Effect.orElseSucceed(() => fork));
-    return resolved.webUrl
-      ? { ...project, origin: { ...origin, webUrl: resolved.webUrl } }
-      : project;
-  });
-
   const repositoryIdentityCache = yield* Cache.makeWith(
     (cacheKey: RepositoryIdentityCacheKey) =>
       // Stamped before Git reads the files, so a write in between changes the next comparison.
@@ -659,7 +628,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.filterOrElse(
           (identity): identity is Unresolved => identity instanceof Unresolved,
-          (identity) => refineProject(identity),
+          (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
         ),
       ),
     { capacity: cacheCapacity, timeToLive },

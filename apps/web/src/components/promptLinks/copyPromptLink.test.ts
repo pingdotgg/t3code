@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 
-import { composerPromptLink, promptLinkRepositoryOf, promptLinkFor } from "./copyPromptLink";
+import { composerPromptLink, promptLinkRepositoryOf } from "./copyPromptLink";
 
 describe("composerPromptLink", () => {
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {
@@ -58,25 +58,16 @@ describe("composerPromptLink", () => {
   });
 });
 
-it.each(["https://forgejo.example.com:3000", "http://forgejo.example.com:443"])(
-  "keeps the web port when copying a contextual link for %s",
-  (base) => {
-    const repository = promptLinkRepositoryOf({
-      repositoryIdentity: {
-        canonicalKey: "forgejo.example.com/team/app",
-        locator: {
-          source: "git-remote",
-          remoteName: "origin",
-          remoteUrl: `${base}/team/app.git`,
-        },
+it("keeps the checkout's web port in a link copied with its repository", () => {
+  const repository = promptLinkRepositoryOf({
+    repositoryIdentity: {
+      canonicalKey: "forgejo.example.com/team/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://forgejo.example.com:3000/team/app.git",
       },
-    });
-    const link = promptLinkFor("Review", { repository, provider: null, model: null });
-    const search = new URL(link!).searchParams;
-    expect(search.get("repo")).toBe(`${base}/team/app`);
-    expect(parseNewThreadLink(search.toString())).toMatchObject({
-      ok: true,
-      value: { repository: { webPort: new URL(base).port } },
-    });
-  },
-);
+    },
+  });
+  expect(repository?.url).toBe("https://forgejo.example.com:3000/team/app");
+});
