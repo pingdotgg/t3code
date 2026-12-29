@@ -156,13 +156,18 @@ const activityOf = (request: PreviewAutomationRequest) => {
   return name === undefined ? activity : `${activity} “${name.slice(0, 40)}”`;
 };
 
-/** Input goes to what has the focus or the pointer, so in one tab it takes turns. */
+/**
+ * Input goes to what has the focus or the pointer, so in one tab it takes turns. So do the
+ * operations that replace what an earlier one of them set.
+ */
 const TAKES_TURNS: ReadonlySet<PreviewAutomationOperation> = new Set([
   "click",
   "hover",
   "type",
   "press",
   "select",
+  "setColorScheme",
+  "resize",
 ]);
 
 const tabNotFound = (message: string) =>
@@ -304,13 +309,18 @@ export const layer = Layer.effect(
 
     // The rules read a request's address as text. Where a name leads is only known once the
     // response says which machine sent it, so each protected tab's page loads are watched.
-    const answers = yield* Queue.unbounded<ResponseDetails>();
+    const answers = yield* Queue.unbounded<{
+      readonly details: ResponseDetails;
+      readonly isCurrent: () => boolean;
+    }>();
     const watchers = new Map<number, (details: ResponseDetails) => void>();
     const watch = (browserTabId: number) =>
       Effect.sync(() => {
         const webRequest = api.webRequest;
         if (webRequest === undefined || watchers.has(browserTabId)) return;
-        const listener = (details: ResponseDetails) => void Queue.offerUnsafe(answers, details);
+        const isCurrent = () => watchers.get(browserTabId) === listener;
+        const listener = (details: ResponseDetails) =>
+          void Queue.offerUnsafe(answers, { details, isCurrent });
         watchers.set(browserTabId, listener);
         // Every kind of request: a page's own `fetch` reads a response as well as a frame does.
         webRequest.onResponseStarted.addListener(listener, {
@@ -475,10 +485,13 @@ export const layer = Layer.effect(
     // take the page away before an agent reads it, and to say why.
     yield* Stream.fromQueue(answers).pipe(
       Stream.runForEach(
-        Effect.fnUntraced(function* ({ tabId: browserTabId, url, ip, proxyInfo }) {
+        Effect.fnUntraced(function* ({ details, isCurrent }) {
+          const { tabId: browserTabId, url, ip, proxyInfo } = details;
           // Behind a proxy the address is the proxy's, which says nothing of the page's.
           if (ip == null || proxyInfo != null || !isPrivateAddress(ip)) return;
-          // The user may have taken the tab back since: their page is not an agent's to lose.
+          // The user may have taken the tab back since, or handed it over anew: that page is not
+          // an agent's to lose.
+          if (!isCurrent()) return;
           if (!(yield* state.get).tabs.some((tab) => tab.browserTabId === browserTabId)) return;
           yield* patchTab(browserTabId, (tab) => ({
             ...tab,
@@ -881,13 +894,17 @@ export const layer = Layer.effect(
       }
       yield* unlessStopped(tab.tabId);
       yield* unlessWithUser(tab.tabId);
-      // The page may have gone somewhere new on its own since the thread was last admitted.
-      const live = yield* browserTab(tab);
-      // A browser that will not say where the tab is gets no benefit of the doubt.
-      if (live.url === undefined) return yield* executionFailure("The tab's address is unknown.");
-      // An empty address is a tab that has loaded nothing yet.
+      const admitted = Effect.gen(function* () {
+        // The page may have gone somewhere new on its own since the thread was last admitted.
+        const live = yield* browserTab(tab);
+        // A browser that will not say where the tab is gets no benefit of the doubt.
+        if (live.url === undefined) return yield* executionFailure("The tab's address is unknown.");
+        // An empty address is a tab that has loaded nothing yet.
+        return yield* admit(environment, request, tab.tabId, live.url || BLANK_PAGE);
+      });
+      // Over all of it: the user is not asked about a tab that left meanwhile.
       const origin = yield* Effect.raceFirst(
-        admit(environment, request, tab.tabId, live.url || BLANK_PAGE),
+        admitted,
         Deferred.await(endingOf(leaving, tab.tabId)),
       );
       // Saved only when the thread turns to another of its tabs, not on every action.
