@@ -2,14 +2,12 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import type {
-  ManagedPolicySummary,
-  ProviderRuntimeModeLimit,
-  RuntimeMode,
-} from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
   readonly mode: RuntimeMode;
@@ -58,7 +56,7 @@ export type RuntimeModeChoice = (typeof RUNTIME_MODE_CHOICES)[number] & {
 export function withManagedRuntimeModeLimits(
   choices: ReadonlyArray<RuntimeModeChoice>,
   policies: ReadonlyArray<ManagedPolicySummary | undefined>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<RuntimeModeChoice> {
   return choices.map((choice) => {
     const reason = policies
@@ -75,30 +73,13 @@ export function withManagedRuntimeModeLimits(
 export function withProviderRuntimeModeLimits(
   choices: ReadonlyArray<RuntimeModeChoice>,
   limits: ReadonlyArray<ProviderRuntimeModeLimit> | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<RuntimeModeChoice> {
   if (limits === undefined || limits.length === 0) return choices;
   return choices.map((choice) => {
     if (choice.disabledReason !== undefined) return choice;
     const reason = providerRuntimeModeLimitMessage(limits, choice.mode, resolve);
     return reason === undefined ? choice : { ...choice, disabledReason: reason };
-  });
-}
-
-/**
- * The modes a staged model offers that the applied model also takes. Runtime applies at once, to
- * the applied model, so a choice made before the pick is cancelled must still suit it.
- */
-export function runtimeModeChoicesForBoth(
-  staged: ReadonlyArray<RuntimeModeChoice>,
-  applied: ReadonlyArray<RuntimeModeChoice>,
-): ReadonlyArray<RuntimeModeChoice> {
-  return staged.flatMap((choice) => {
-    const appliedChoice = applied.find((entry) => entry.mode === choice.mode);
-    if (!appliedChoice) return [];
-    return choice.disabledReason === undefined && appliedChoice.disabledReason !== undefined
-      ? [{ ...choice, disabledReason: appliedChoice.disabledReason }]
-      : [choice];
   });
 }
 

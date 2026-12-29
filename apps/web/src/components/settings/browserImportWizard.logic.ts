@@ -1,7 +1,10 @@
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
-import type { BrowserImportFailureReason, BrowserImportSource } from "@t3tools/contracts";
+import type { MessageResolver } from "../../i18n/messages";
+import type {
+  BrowserImportFailureReason,
+  BrowserImportSource,
+} from "@t3tools/contracts/browserImport";
 
 export interface WizardTargetProfile {
   readonly id: string;
@@ -147,7 +150,7 @@ export function isRetryableReason(reason: BrowserImportFailureReason): boolean {
 
 export function formatSkippedDomains(
   domains: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (domains.length === 0) return "";
   if (domains.length === 1) return domains[0]!;

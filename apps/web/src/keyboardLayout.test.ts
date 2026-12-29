@@ -1,5 +1,5 @@
 import { afterEach, assert, it } from "vite-plus/test";
-import { getKeyboardLayoutMap, trackKeyboardLayout } from "./keyboardLayout";
+import { getKeyboardLayoutMap, trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { keybindingFromKeyboardEvent } from "./components/settings/KeybindingsSettings.logic";
 
 let stop: (() => void) | undefined;

@@ -5,7 +5,10 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createUuidV7Mint } from "@muse-code/sdk";
-import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t3tools/contracts";
+import type {
+  ProviderReplayEntry,
+  ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   connectMuseTransport,
@@ -23,7 +26,7 @@ import {
   MUSE_PROVIDER_KIND,
   museRecordLabel,
   MuseOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   makeMuseEnvironment,
@@ -32,13 +35,13 @@ import {
   museWorkspaceRoot,
   parseMuseVersion,
 } from "@t3tools/provider-muse/testing";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
 import {
   enabledInstanceSettings,
   runOrchestratorV2ProviderReplayScenario,
-} from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../testkit/ProviderReplayHarness.ts";
 import {
   checkpointWorkspace,
   makeCheckpointWorkspace,

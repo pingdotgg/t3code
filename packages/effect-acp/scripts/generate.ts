@@ -9,9 +9,13 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const V2_SCHEMA_RELEASE = "schema-v2.0.0-alpha.3";
 const V1_SCHEMA_RELEASE = "schema-v1.35.0";
@@ -114,6 +118,17 @@ const readFileString = Effect.fn("readJsonFile")(function* (filePath: string) {
   return yield* fs.readFileString(filePath);
 });
 
+// Protocol composition reads `.fields` synchronously; suspend hides them.
+const EAGER_STRUCT_SCHEMAS = new Set([
+  "ToolCallUpdate",
+  "NewSessionResponse",
+  "LoadSessionResponse",
+  "ForkSessionResponse",
+  "ResumeSessionResponse",
+  "UpdateSessionNotification",
+  "SessionNotification",
+]);
+
 function collectSchemaEntries(
   chunk: string,
 ): ReadonlyArray<{ readonly name: string; readonly code: string }> {
@@ -141,12 +156,23 @@ function collectSchemaEntries(
 
     entries.push({
       name: match[1],
-      code: `${typeLine}\n${constLine}`,
+      code: schemaEntryCode(typeLine, constLine, match[1]),
     });
     index += 1;
   }
 
   return entries;
+}
+
+function schemaEntryCode(typeLine: string, constLine: string, name: string): string {
+  const prefix = `export const ${name} = `;
+  if (!constLine.startsWith(prefix)) {
+    throw new Error(`Malformed generated schema constant for ${name}: ${constLine.slice(0, 160)}`);
+  }
+  if (EAGER_STRUCT_SCHEMAS.has(name)) {
+    return `${typeLine}\n${constLine}`;
+  }
+  return `${typeLine}\n${prefix}Schema.suspend(() => ${constLine.slice(prefix.length)});`;
 }
 
 function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> {

@@ -55,6 +55,13 @@ describe("parseGrokLine", () => {
     });
   }
 
+  it("keeps turn usage when per-model entries contain only zero counters", () => {
+    const modelUsage = { "grok-4.5": { inputTokens: 0, outputTokens: 0 } };
+    expect(parseGrokLine(turnCompleted({ modelUsage }))).toEqual(
+      parseGrokLine(turnCompleted({ modelUsage: null })),
+    );
+  });
+
   it("extracts per-model totals and provider-reported cost ticks", () => {
     const records = parseGrokLine(turnCompleted());
 
@@ -113,6 +120,26 @@ describe("parseGrokLine", () => {
     expect(
       records.find((record) => record.model === "grok-composer-2.5-fast")?.modelCalls,
     ).toBeUndefined();
+  });
+
+  it("splits a turn's cost once when a model reports a negative cost", () => {
+    const tokens = (outputTokens: number) => ({ inputTokens: 0, outputTokens });
+    const records = parseGrokLine(
+      turnCompleted({
+        usage: { costUsdTicks: GROK_COST_USD_TICKS_PER_DOLLAR },
+        modelUsage: {
+          negative: { ...tokens(100), costUsdTicks: -1 },
+          missing: tokens(300),
+          free: { ...tokens(50), costUsdTicks: 0 },
+        },
+      }),
+    );
+
+    expect(records.map((record) => [record.model, record.reportedCostUsd])).toEqual([
+      ["negative", 0.25],
+      ["missing", 0.75],
+      ["free", 0],
+    ]);
   });
 
   it("keeps later turns that reuse a prompt id after the session resumes in a new process", () => {

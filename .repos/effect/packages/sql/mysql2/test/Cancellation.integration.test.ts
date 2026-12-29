@@ -1,13 +1,13 @@
 import { assert, it } from "@effect/vitest"
 import { Effect, Fiber, Stream } from "effect"
 import { SqlClient } from "effect/sql"
-import { MysqlContainer } from "./utils.ts"
+import { MysqlDatabase } from "./utils.ts"
 
 // Every test uses a pool of one connection, so a statement or lease left
 // behind by an interrupted fiber blocks the follow-up query.
-const singleConnection = MysqlContainer.clientWith({ maxConnections: 1 })
+const singleConnection = MysqlDatabase.clientWith({ maxConnections: 1 })
 
-it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: true })((it) => {
+it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true })((it) => {
   it.effect("interrupting a running statement kills it", () =>
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -16,7 +16,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
 
       const rows = yield* Fiber.interrupt(slow).pipe(
         Effect.andThen(sql<{ running: number }>`
-          SELECT COUNT(*) AS running FROM information_schema.processlist WHERE info = 'SELECT SLEEP(10)'
+          SELECT COUNT(*) AS running FROM information_schema.processlist WHERE db = DATABASE() AND info = 'SELECT SLEEP(10)'
         `),
         Effect.timeout("2 seconds")
       )

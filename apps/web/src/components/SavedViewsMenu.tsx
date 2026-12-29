@@ -5,6 +5,7 @@ import type * as Schema from "effect/Schema";
 import {
   SAVED_VIEW_NAME_MAX_LENGTH,
   savedViewNameError,
+  savedViewSelection,
 } from "@t3tools/client-runtime/saved-views";
 
 import { getLocalStorageItem, useLocalStorage } from "../hooks/useLocalStorage";
@@ -67,11 +68,10 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   const [editor, setEditor] = useState<{ id?: string; name: string } | null>(null);
   const inputId = useId();
   const errorId = useId();
-  const selectedView =
-    views.find((view) => view.id === selectedId) ??
-    views.find((view) => kind.matches(view, preferences));
-  if (selectedView && selectedId !== selectedView.id) setSelectedId(selectedView.id);
-  const modified = selectedView !== undefined && !kind.matches(selectedView, preferences);
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    kind.matches(view, preferences),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
   const nameError = editor ? savedViewNameError(editor.name, views, editor.id, messages) : null;
   const savedViewsLabel = gt`${select(
     { list: kind.list },
@@ -151,7 +151,13 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
           render={
             <MenuTrigger render={<Button variant="outline" />} aria-label={savedViewsLabel} />
           }
-          label={selectedView?.name ?? savedViewsLabel}
+          label={
+            selectedView ? (
+              <span dir={textDirection(selectedView.name)}>{selectedView.name}</span>
+            ) : (
+              savedViewsLabel
+            )
+          }
         >
           <BookmarkIcon aria-hidden className="size-4" />
           <span
@@ -175,7 +181,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
                   }}
                 />
               }
-              label={view.name}
+              label={<span dir={textDirection(view.name)}>{view.name}</span>}
               side="right"
             >
               {selectedView?.id === view.id && !modified ? (
@@ -183,7 +189,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
               ) : (
                 <BookmarkIcon aria-hidden />
               )}
-              <MenuItemLabel>{view.name}</MenuItemLabel>
+              <MenuItemLabel dir={textDirection(view.name)}>{view.name}</MenuItemLabel>
             </SharedTooltipTrigger>
           ))}
           {views.length > 0 ? <MenuSeparator /> : null}

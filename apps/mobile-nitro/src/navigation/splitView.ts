@@ -44,7 +44,8 @@ export interface SplitInspectorConfig {
   readonly panes: ReadonlyArray<InspectorPaneSpec>;
   /**
    * Auto-opens the inspector the first time this key registers on an expanded split for this route
-   * (e.g. Review changes or PR diff opening its changed-files pane once per route).
+   * (e.g. Review changes or PR diff opening its changed-files pane once per route). Leaving the
+   * route closes the inspector, even one that was already open when it was pushed.
    */
   readonly revealKey?: string;
   /**

@@ -29,9 +29,21 @@ export function createSpeechAudio(config: {
   let onsetCount = 0;
   let hangover = 0;
 
+  const emptyPcm = new Float32Array(0);
   const raw = (from: number, to: number) => {
     const output = new Float32Array(to - from);
-    for (const block of blocks) {
+    // Binary search for the first block overlapping [from, to) to avoid O(B^2) scans.
+    let lo = 0;
+    let hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const block = blocks[mid]!;
+      if (block.start + block.pcm.length <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < blocks.length; i++) {
+      const block = blocks[i]!;
+      if (block.start >= to) break;
       const left = Math.max(from, block.start);
       const right = Math.min(to, block.start + block.pcm.length);
       if (left < right)
@@ -40,13 +52,25 @@ export function createSpeechAudio(config: {
     return output;
   };
   const read = (from: number, to: number) => {
+    if (from >= to) return emptyPcm;
+    if (!config.filterSilence) return raw(from, to);
+    const firstFrame = Math.floor(from / frame);
+    const lastFrame = Math.floor((to - 1) / frame);
+    let hasKept = false;
+    for (let f = firstFrame; f <= lastFrame; f++) {
+      if (keep[f]) {
+        hasKept = true;
+        break;
+      }
+    }
+    if (!hasKept) return emptyPcm;
     const pcm = raw(from, to);
-    if (!config.filterSilence) return pcm;
     let count = 0;
     for (let at = from; at < to;) {
-      const end = Math.min(to, (Math.floor(at / frame) + 1) * frame);
-      if (keep[Math.floor(at / frame)]) {
-        pcm.copyWithin(count, at - from, end - from);
+      const frameIndex = Math.floor(at / frame);
+      const end = Math.min(to, (frameIndex + 1) * frame);
+      if (keep[frameIndex]) {
+        if (count !== at - from) pcm.copyWithin(count, at - from, end - from);
         count += end - at;
       }
       at = end;
