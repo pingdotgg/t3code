@@ -77,6 +77,8 @@ const parseMessage = (line: string): Record<string, unknown> | undefined => {
 
 const handshakeKey = (method: string, params: unknown) => JSON.stringify([method, params]);
 
+const encodeMessage = (message: object) => JSON.stringify({ jsonrpc: "2.0", ...message });
+
 /** Keeps the pieces of an unfinished line apart, so a multi-megabyte line is joined only once. */
 const makeLineSplitter = () => {
   const decoder = new TextDecoder();
@@ -119,38 +121,40 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     agent.beginTeardown();
     return Scope.close(processScope, Exit.void);
   });
-  const write = (line: string) => Queue.offer(outgoing, encoder.encode(`${line}\n`));
-  const send = (message: object) => write(JSON.stringify({ jsonrpc: "2.0", ...message }));
-  const deliver = (connection: Connection, line: string) =>
-    Queue.offer(connection.stdout, encoder.encode(`${line}\n`));
-  const reply = (connection: Connection, message: object) =>
-    deliver(connection, JSON.stringify({ jsonrpc: "2.0", ...message }));
-  const broadcast = (line: string) =>
-    Effect.forEach([...connections], (connection) => deliver(connection, line), { discard: true });
 
+  // Everything below that reads or changes the tables above is synchronous, and so is sending.
+  // A client can then never leave between an answer and the change it makes.
+  const write = (line: string) => {
+    Queue.offerUnsafe(outgoing, encoder.encode(`${line}\n`));
+  };
+  const deliver = (connection: Connection, line: string) => {
+    Queue.offerUnsafe(connection.stdout, encoder.encode(`${line}\n`));
+  };
+  const broadcast = (line: string) => {
+    for (const connection of connections) deliver(connection, line);
+  };
   const sendRequest = (message: object, request: PendingRequest) => {
     const id = nextId++;
     pending.set(id, request);
-    return send({ ...message, id });
+    write(encodeMessage({ ...message, id }));
   };
-  const closeSession = Effect.fnUntraced(function* (sessionId: string) {
-    const confirmed = yield* Deferred.make<boolean>();
-    yield* sendRequest(
-      { method: "session/close", params: { sessionId } },
-      { _tag: "Close", confirmed },
+  const rejectUnowned = (id: unknown) =>
+    write(
+      encodeMessage({
+        id,
+        error: { code: INVALID_PARAMS, message: "No client has this session open" },
+      }),
     );
-    return yield* Deferred.await(confirmed);
-  });
+
   const own = (connection: Connection, sessionId: string) => {
     owners.set(sessionId, { connection, released: Deferred.makeUnsafe<void>() });
   };
-  const release = (connection: Connection, sessionId: string) =>
-    Effect.suspend(() => {
-      const ownership = owners.get(sessionId);
-      if (ownership?.connection !== connection) return Effect.void;
-      owners.delete(sessionId);
-      return Deferred.succeed(ownership.released, undefined);
-    });
+  const release = (connection: Connection, sessionId: string) => {
+    const ownership = owners.get(sessionId);
+    if (ownership?.connection !== connection) return;
+    owners.delete(sessionId);
+    Deferred.doneUnsafe(ownership.released, Effect.void);
+  };
   /**
    * Whether the connection now owns a session it did not own before. A thread can reopen its
    * session while its last connection still closes it, so this waits for that.
@@ -169,86 +173,107 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       own(connection, sessionId);
       return Effect.succeed(true);
     });
+  /** Whether the agent confirmed it. */
+  const closeSession = (connection: Connection, sessionId: string) =>
+    Effect.suspend(() => {
+      if (owners.get(sessionId)?.connection !== connection) return Effect.succeed(true);
+      const confirmed = Deferred.makeUnsafe<boolean>();
+      sendRequest({ method: "session/close", params: { sessionId } }, { _tag: "Close", confirmed });
+      return Deferred.await(confirmed);
+    });
 
   const opensSession = (request: PendingRequest) =>
     request._tag === "Forwarded" &&
     (request.method === "session/new" || request.method === "session/fork");
-  const settleUnclaimed = Effect.fnUntraced(function* (connection: Connection, opened?: string) {
+  const settleUnclaimed = (connection: Connection, opened: string | undefined) => {
     const waiting = [...pending.values()].some(opensSession);
     const messages = unclaimed;
     unclaimed = [];
     for (const message of messages) {
       const mine = message.sessionId === opened;
-      if (mine && connections.has(connection)) yield* deliver(connection, message.line);
+      if (mine && connections.has(connection)) deliver(connection, message.line);
       else if (waiting && !mine) unclaimed.push(message);
-      else if (message.id !== undefined) yield* rejectUnowned(message.id);
+      else if (message.id !== undefined) rejectUnowned(message.id);
     }
-  });
-  const rejectUnowned = (id: unknown) =>
-    send({ id, error: { code: INVALID_PARAMS, message: "No client has this session open" } });
+  };
 
+  const handshakeFromConnection = (
+    connection: Connection,
+    id: JsonRpcId,
+    method: string,
+    message: Record<string, unknown>,
+  ) => {
+    const key = handshakeKey(method, message.params);
+    const known = handshakes.get(key);
+    if (known?.result !== undefined) {
+      deliver(connection, encodeMessage({ id, result: known.result.value }));
+    } else if (known !== undefined) {
+      known.waiting.push({ connection, id });
+    } else {
+      const handshake: Handshake = { method, waiting: [{ connection, id }] };
+      handshakes.set(key, handshake);
+      sendRequest(message, { _tag: "Handshake", key, handshake });
+    }
+  };
   const fromConnection = Effect.fnUntraced(function* (connection: Connection, line: string) {
     if (!connections.has(connection)) return;
     const message = parseMessage(line);
     const id = message?.id;
     const method = message?.method;
-    if (typeof method !== "string" || (typeof id !== "string" && typeof id !== "number")) {
-      return yield* write(line);
+    if (
+      message === undefined ||
+      typeof method !== "string" ||
+      (typeof id !== "string" && typeof id !== "number")
+    ) {
+      return write(line);
     }
     if (method === "initialize" || method === "authenticate") {
-      const key = handshakeKey(method, message?.params);
-      const known = handshakes.get(key);
-      if (known?.result !== undefined) {
-        return yield* reply(connection, { id, result: known.result.value });
-      }
-      if (known !== undefined) {
-        known.waiting.push({ connection, id });
-        return;
-      }
-      const handshake: Handshake = { method, waiting: [{ connection, id }] };
-      handshakes.set(key, handshake);
-      return yield* sendRequest({ ...message }, { _tag: "Handshake", key, handshake });
+      return handshakeFromConnection(connection, id, method, message);
     }
-    const sessionId = sessionIdOf(message?.params);
+    const sessionId = sessionIdOf(message.params);
     let claimed = false;
     if (sessionId !== undefined && (method === "session/load" || method === "session/resume")) {
       const outcome = yield* claim(connection, sessionId).pipe(
         Effect.timeoutOption(SESSION_RELEASE_TIMEOUT),
       );
       if (Option.isNone(outcome)) {
-        return yield* reply(connection, {
-          id,
-          error: { code: INVALID_PARAMS, message: "Another client has this session open" },
-        });
+        return deliver(
+          connection,
+          encodeMessage({
+            id,
+            error: { code: INVALID_PARAMS, message: "Another client has this session open" },
+          }),
+        );
       }
       claimed = outcome.value;
       if (claimed) yield* connection.onSession(sessionId);
     }
-    yield* Effect.suspend(() =>
+    yield* Effect.sync(() => {
       // It can leave while it waits above. Nothing would close a session it opened after that.
-      connections.has(connection)
-        ? sendRequest(
-            { ...message },
-            {
-              _tag: "Forwarded",
-              connection,
-              id,
-              method,
-              sessionId,
-              claimed,
-              settled: Deferred.makeUnsafe<void>(),
-            },
-          )
-        : Effect.void,
-    );
+      if (!connections.has(connection)) return;
+      const settled = Deferred.makeUnsafe<void>();
+      sendRequest(message, {
+        _tag: "Forwarded",
+        connection,
+        id,
+        method,
+        sessionId,
+        claimed,
+        settled,
+      });
+    });
   });
 
-  const settleRequest = Effect.fnUntraced(function* (
-    request: PendingRequest,
+  const settleRequest = (
+    requestId: JsonRpcId,
     message: Record<string, unknown>,
-  ) {
-    const { error, result } = message;
-    if (errorCodeOf(message) === AUTH_REQUIRED) {
+  ): Effect.Effect<void> => {
+    const request = pending.get(requestId);
+    if (request === undefined) return Effect.void;
+    pending.delete(requestId);
+    const failed = message.error !== undefined;
+    const errorCode = errorCodeOf(message);
+    if (errorCode === AUTH_REQUIRED) {
       for (const [key, handshake] of handshakes) {
         if (handshake.method === "authenticate" && handshake.result !== undefined) {
           handshakes.delete(key);
@@ -256,64 +281,58 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       }
     }
     if (request._tag === "Close") {
-      yield* Deferred.succeed(
-        request.confirmed,
-        error === undefined || errorCodeOf(message) === RESOURCE_NOT_FOUND,
-      );
-      return;
+      const gone = !failed || errorCode === RESOURCE_NOT_FOUND;
+      Deferred.doneUnsafe(request.confirmed, Effect.succeed(gone));
+      return Effect.void;
     }
     if (request._tag === "Handshake") {
       const { handshake } = request;
-      if (error === undefined) handshake.result = { value: result };
-      else handshakes.delete(request.key);
-      const waiting = handshake.waiting;
+      if (failed) handshakes.delete(request.key);
+      else handshake.result = { value: message.result };
+      for (const { connection, id } of handshake.waiting) {
+        deliver(connection, encodeMessage({ ...message, id }));
+      }
       handshake.waiting = [];
-      yield* Effect.forEach(
-        waiting,
-        ({ connection, id }) => reply(connection, { ...message, id }),
-        { discard: true },
-      );
-      return;
+      return Effect.void;
     }
     const { connection, id, method, sessionId } = request;
-    const opened = opensSession(request) ? sessionIdOf(result) : undefined;
-    if (opened !== undefined) {
-      own(connection, opened);
-      yield* connection.onSession(opened);
-    } else if (sessionId !== undefined) {
-      const failed = error !== undefined;
+    const opened = opensSession(request) ? sessionIdOf(message.result) : undefined;
+    if (opened !== undefined) own(connection, opened);
+    else if (sessionId !== undefined) {
       const ended = method === "session/close" ? !failed : request.claimed && failed;
-      if (ended) yield* release(connection, sessionId);
+      if (ended) release(connection, sessionId);
     }
-    if (unclaimed.length > 0) yield* settleUnclaimed(connection, opened);
-    yield* reply(connection, { ...message, id });
-    yield* Deferred.succeed(request.settled, undefined);
-  });
+    const answer = Effect.sync(() => {
+      settleUnclaimed(connection, opened);
+      deliver(connection, encodeMessage({ ...message, id }));
+      Deferred.doneUnsafe(request.settled, Effect.void);
+    });
+    return opened === undefined
+      ? answer
+      : connection.onSession(opened).pipe(Effect.andThen(answer));
+  };
 
-  const fromAgent = Effect.fnUntraced(function* (line: string) {
+  const fromAgent = (line: string): Effect.Effect<void> => {
     const message = parseMessage(line);
+    if (message !== undefined && typeof message.method !== "string") {
+      return settleRequest(message.id as JsonRpcId, message);
+    }
+    const sessionId = sessionIdOf(message?.params);
+    const owner = sessionId === undefined ? undefined : owners.get(sessionId)?.connection;
+    if (owner !== undefined && connections.has(owner)) deliver(owner, line);
     // Not a message any one client can be blamed for, so all of them judge it.
-    if (message === undefined) return yield* broadcast(line);
-    if (typeof message.method !== "string") {
-      const id = message.id as JsonRpcId;
-      const request = pending.get(id);
-      if (request === undefined) return;
-      pending.delete(id);
-      return yield* settleRequest(request, message);
-    }
-    const sessionId = sessionIdOf(message.params);
-    if (sessionId === undefined) {
-      return yield* message.id === undefined ? broadcast(line) : rejectUnowned(message.id);
-    }
-    const owner = owners.get(sessionId)?.connection;
-    if (owner !== undefined && connections.has(owner)) return yield* deliver(owner, line);
-    // An agent can wait for an answer before it closes a session, so one that is closing gets a no.
-    if (owner === undefined && [...pending.values()].some(opensSession)) {
+    else if (message === undefined) broadcast(line);
+    else if (sessionId === undefined && message.id === undefined) broadcast(line);
+    else if (
+      sessionId !== undefined &&
+      owner === undefined &&
+      [...pending.values()].some(opensSession)
+    ) {
       unclaimed.push({ sessionId, id: message.id, line });
-    } else if (message.id !== undefined) {
-      yield* rejectUnowned(message.id);
-    }
-  });
+      // An agent can wait for an answer before it closes a session, so a closing one gets a no.
+    } else if (message.id !== undefined) rejectUnowned(message.id);
+    return Effect.void;
+  };
 
   // Waits for the first client, so an agent that fails at once fails that client, with its output.
   let reading = false;
@@ -352,7 +371,9 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     const splitOutput = makeLineSplitter();
     yield* child.stdout.pipe(
       Stream.runForEach((chunk) =>
-        Effect.forEach(splitOutput(chunk), fromAgent, { discard: true }),
+        Effect.forEach(splitOutput(chunk), (line) => Effect.suspend(() => fromAgent(line)), {
+          discard: true,
+        }),
       ),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
@@ -397,7 +418,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         const sessions = [...owners].flatMap(([id, owner]) =>
           owner.connection === connection ? [id] : [],
         );
-        const confirmed = yield* Effect.forEach(sessions, closeSession, {
+        const confirmed = yield* Effect.forEach(sessions, (id) => closeSession(connection, id), {
           concurrency: "unbounded",
         }).pipe(
           Effect.map((results) => results.every(Boolean)),
@@ -409,7 +430,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
           yield* Effect.logWarning("ACP agent did not close a session; ending its shared process");
           yield* stop;
         }
-        yield* Effect.forEach(sessions, (id) => release(connection, id), { discard: true });
+        for (const sessionId of sessions) release(connection, sessionId);
       });
       // A session that is still opening runs nothing yet, so Stop need not wait for it.
       yield* opening.length === 0 ? closing : Effect.forkDetach(closing);
