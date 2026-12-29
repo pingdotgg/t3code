@@ -9,6 +9,7 @@ import {
 
 export {
   dispatchHardwareKeyboardCommand,
+  EFFORT_COMMANDS,
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   nextEnvironmentId,

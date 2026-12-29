@@ -82,15 +82,21 @@ class T3KeyboardCommandsView(
       return null
     }
     return when {
-      event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
-        "copyThreadReference"
-      event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
-        "cycleHost"
-      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
-        !event.isShiftPressed && !event.isAltPressed ->
+      event.isAltPressed -> null
+      event.isShiftPressed -> SHIFT_COMMANDS[event.keyCode]
+      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
         "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
       else -> null
     }
+  }
+
+  private companion object {
+    val SHIFT_COMMANDS = mapOf(
+      KeyEvent.KEYCODE_C to "copyThreadReference",
+      KeyEvent.KEYCODE_H to "cycleHost",
+      KeyEvent.KEYCODE_PERIOD to "increaseEffort",
+      KeyEvent.KEYCODE_COMMA to "decreaseEffort"
+    )
   }
 }
 

@@ -4,6 +4,9 @@ import { use, useEffect } from "react";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
+export const EFFORT_COMMANDS = ["increaseEffort", "decreaseEffort"] as const;
+type EffortCommand = (typeof EFFORT_COMMANDS)[number];
+
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand
   | "commandPalette"
@@ -20,6 +23,7 @@ export type HardwareKeyboardCommand =
   | "copyThreadReference"
   | "toggleSidebar"
   | "cycleHost"
+  | EffortCommand
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

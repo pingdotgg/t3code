@@ -14,6 +14,7 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { getReasoningStep } from "@t3tools/client-runtime/model-traits";
 import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
@@ -93,8 +94,12 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
+import {
+  EFFORT_COMMANDS,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands.ts";
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import { isModelSelectionUnavailable, optionDescriptors } from "../modelPicker/modelOptions.ts";
 import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -149,10 +154,12 @@ import {
   readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
+  selectComposerModel,
   type ThreadRunControls,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import { rememberModelPick } from "../../state/newChat.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
@@ -1045,6 +1052,20 @@ export const Composer = memo(function Composer(props: {
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
+  useHardwareKeyboardCommand(EFFORT_COMMANDS, (command) => {
+    if (!canEdit || props.run?.userInput || picks.selection === null) return;
+    const step = getReasoningStep({
+      descriptors: optionDescriptors(picks.current, picks.selection),
+      selection: picks.selection,
+      prompt: draftRef.current,
+      direction: command === "increaseEffort" ? 1 : -1,
+    });
+    if (step === null) return;
+    const next = { ...picks.selection, options: step.modelOptions };
+    rememberModelPick(props.threadRef.threadId, next);
+    selectComposerModel(props.threadRef, next);
+    if (step.prompt !== draftRef.current) showDraft(step.prompt);
+  });
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,

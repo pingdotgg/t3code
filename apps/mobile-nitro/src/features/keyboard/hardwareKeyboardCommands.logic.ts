@@ -4,6 +4,9 @@ import {
   type ThreadJumpKeybindingCommand,
 } from "@t3tools/contracts/keybindings";
 
+export const EFFORT_COMMANDS = ["increaseEffort", "decreaseEffort"] as const;
+type EffortCommand = (typeof EFFORT_COMMANDS)[number];
+
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand
   | "commandPalette"
@@ -22,6 +25,7 @@ export type HardwareKeyboardCommand =
   | "toggleSidebar"
   | "toggleInspector"
   | "cycleHost"
+  | EffortCommand
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

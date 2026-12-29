@@ -76,6 +76,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ProviderSession,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import {
@@ -286,6 +287,7 @@ export interface ThreadDetailScreenProps {
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
+    readonly onUpdateModelOptions: (options: ReadonlyArray<ProviderOptionSelection>) => void;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
@@ -2395,6 +2397,7 @@ function ThreadDetailBody(
                         rowRef={composerRowRef}
                         rowHeight={composerRowHeight}
                         onChangeDraftMessage={props.onChangeDraftMessage}
+                        onUpdateDraftModelOptions={props.draftMode?.onUpdateModelOptions}
                         onPickDraftMedia={props.onPickDraftMedia}
                         onPickDraftFiles={props.onPickDraftFiles}
                         onNativePasteImages={props.onNativePasteImages}

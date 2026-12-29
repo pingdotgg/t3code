@@ -5,6 +5,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
+  selectableProviderOptionChoices,
   serviceTierSpeed,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
@@ -95,6 +96,39 @@ export function getTraitSelectChange(
       replaceDescriptorCurrentValue(selected.descriptors, descriptor.id, value),
     ),
   };
+}
+
+/** The options and prompt one effort level up or down, wrapping at the ends; null when nothing can step. */
+export function getReasoningStep(input: {
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  selection: ModelSelection;
+  reportedSelection?: ModelSelection | null | undefined;
+  prompt: string;
+  direction: 1 | -1;
+}) {
+  const { descriptors, prompt } = input;
+  const promptTraits = getPromptControlledTraits(descriptors, prompt);
+  if (promptTraits.ultrathinkInBodyText) return null;
+  const descriptor = descriptors.find(isReasoningSelect);
+  const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
+  if (!descriptor || choices.length < 2) return null;
+  const isPrimary = descriptor.id === promptTraits.primarySelectDescriptor?.id;
+  const current =
+    isPrimary && promptTraits.ultrathinkPromptControlled
+      ? "ultrathink"
+      : getDescriptorStringValue(descriptor, input.selection, input.reportedSelection);
+  // Walk the full catalog order so a typed Ultrathink keeps its place, then land on a pickable level.
+  const ordered = input.direction > 0 ? descriptor.options : [...descriptor.options].reverse();
+  const position =
+    [current, getDescriptorStringValue(descriptor)]
+      .map((value) => ordered.findIndex((option) => option.id === value))
+      .find((index) => index >= 0) ?? -1;
+  const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
+    (option) => choices.includes(option),
+  );
+  const change =
+    next && getTraitSelectChange({ ...promptTraits, descriptors }, descriptor, prompt, next.id);
+  return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
 }
 
 export function buildTraitsTriggerDisplay(

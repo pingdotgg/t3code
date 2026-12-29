@@ -1,10 +1,10 @@
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
+  getReasoningStep,
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
-  isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
@@ -265,30 +265,18 @@ export function getReasoningTraitStep(
     input.includePlanAgent,
     m,
   );
-  if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
-  const descriptor = selected.selectDescriptors.find(isReasoningSelect);
-  const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
-  if (!descriptor || choices.length < 2) return null;
-  const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
-  const current =
-    isPrimary && selected.ultrathinkPromptControlled
-      ? "ultrathink"
-      : getDescriptorStringValue(
-          descriptor,
-          { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
-          input.reportedModelSelection,
-        );
-  // Walk the full catalog order so a typed Ultrathink keeps its place, then land on a pickable level.
-  const ordered = input.direction > 0 ? descriptor.options : descriptor.options.toReversed();
-  const position =
-    [current, getDescriptorStringValue(descriptor)]
-      .map((value) => ordered.findIndex((option) => option.id === value))
-      .find((index) => index >= 0) ?? -1;
-  const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
-    (option) => choices.includes(option),
-  );
-  const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
-  return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
+  if (selected.modelIsUnavailable) return null;
+  return getReasoningStep({
+    descriptors: selected.descriptors,
+    selection: {
+      instanceId: input.instanceId,
+      model: input.model,
+      options: input.modelOptions ?? [],
+    },
+    reportedSelection: input.reportedModelSelection,
+    prompt: input.prompt,
+    direction: input.direction,
+  });
 }
 
 export interface TraitsMenuContentProps {
