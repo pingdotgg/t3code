@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeDgram from "node:dgram";
 import * as NodeDns from "node:dns";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous executable probe at process spawn boundaries.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous executable probe at process spawn boundaries.
+import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 
 export const Platform = Context.Reference<NodeJS.Platform>("@t3tools/shared/HostProcess/Platform", {
@@ -220,3 +224,31 @@ export const UserId = Context.Reference<number | undefined>("@t3tools/shared/Hos
 });
 
 export const isWindows = Effect.map(Platform, (platform) => platform === "win32");
+
+/**
+ * On macOS, prefer the bundled `<AppName> Helper.app` (`LSUIElement=true`) for
+ * `ELECTRON_RUN_AS_NODE=1` workers so LaunchServices does not spawn duplicate Dock icons.
+ */
+export function resolveElectronNodeExecutable(
+  execPath: string,
+  platform: NodeJS.Platform = process.platform,
+  exists: (candidate: string) => boolean = NodeFS.existsSync,
+): string {
+  if (platform !== "darwin") return execPath;
+  const macOsDir = NodePath.dirname(execPath);
+  if (NodePath.basename(macOsDir) !== "MacOS") return execPath;
+  const contentsDir = NodePath.dirname(macOsDir);
+  if (NodePath.basename(contentsDir) !== "Contents") return execPath;
+  const appName = NodePath.basename(execPath);
+  if (!appName) return execPath;
+  const helperName = `${appName} Helper`;
+  const helperPath = NodePath.join(
+    contentsDir,
+    "Frameworks",
+    `${helperName}.app`,
+    "Contents",
+    "MacOS",
+    helperName,
+  );
+  return exists(helperPath) ? helperPath : execPath;
+}

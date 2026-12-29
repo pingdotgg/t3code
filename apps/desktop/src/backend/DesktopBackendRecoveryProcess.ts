@@ -4,6 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 export type RecoveryWorkerMessage =
@@ -43,8 +45,9 @@ export function make(input: {
             ...(options.backendPid === undefined ? [] : [String(options.backendPid)]),
           ],
           {
-            // The default macOS Helper executable would not match the backend's recorded executable.
-            execPath: process.execPath,
+            // Match the backend's macOS Helper executable so recovery verification succeeds
+            // without spawning an extra foreground Dock icon.
+            execPath: HostProcess.resolveElectronNodeExecutable(process.execPath),
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
             execArgv: [],
             stdio: ["ignore", "ignore", "inherit", "ipc"],

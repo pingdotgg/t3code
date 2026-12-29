@@ -571,8 +571,13 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ...buildObservabilityFragment(input.observabilitySettings),
     };
 
+    const executablePath = HostProcess.resolveElectronNodeExecutable(
+      yield* HostProcess.ExecutablePath,
+      environment.platform,
+    );
+
     return {
-      executablePath: process.execPath,
+      executablePath,
       // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
       args: [
         ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),

@@ -5,6 +5,7 @@ import type * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import type * as Undici from "undici";
 
@@ -106,9 +107,13 @@ export const makeWorkerResolver = (host: {
     idleTimer.unref();
   };
 
+  const workerExecutable = host.isExecutable
+    ? host.executable
+    : HostProcess.resolveElectronNodeExecutable(host.executable, host.platform);
+
   const start = (): RunningWorker => {
     const started = NodeChildProcess.spawn(
-      host.executable,
+      workerExecutable,
       [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
       {
         stdio: ["pipe", "pipe", "ignore"],
