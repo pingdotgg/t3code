@@ -131,6 +131,8 @@ export function preserveReadingPosition(
     width = nextWidth;
     restore();
     if (frame !== null) view.cancelAnimationFrame(frame);
+    // Only a place in a virtualized list can still move; the composer and a reader at the end are done.
+    if (!anchor || scroller.isContentEditable) return hold(1);
     hold(SETTLE_FRAMES);
     // Watched only during a hold: a streaming reply resizes the content too.
     const content = scroller.firstElementChild;
