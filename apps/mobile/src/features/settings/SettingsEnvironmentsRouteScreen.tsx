@@ -145,16 +145,19 @@ export function SettingsEnvironmentsRouteScreen() {
           <UpdateAllServersSection />
           {pinned.length === 0 ? null : (
             <SettingsSection
+              separated
               title={gt({ context: "section heading for pinned environments" })`Pinned`}
             >
               {pinned.map(row)}
             </SettingsSection>
           )}
           {others.length === 0 ? null : (
-            <SettingsSection title={gt`On this device`}>{others.map(row)}</SettingsSection>
+            <SettingsSection separated title={gt`On this device`}>
+              {others.map(row)}
+            </SettingsSection>
           )}
           {available.length === 0 && listError === null && !loading ? null : (
-            <SettingsSection title={gt`On your ${{ product: "T3 Connect" }} account`}>
+            <SettingsSection separated title={gt`On your ${{ product: "T3 Connect" }} account`}>
               {available.map((entry) => (
                 <AvailableEnvironmentRow
                   key={entry.environment.environmentId}

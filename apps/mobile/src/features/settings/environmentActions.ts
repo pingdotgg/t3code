@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentDraftAtom } from "@t3tools/client-runtime/environment-editing";
 import {
   connectionDiagnosisText,
   type EnvironmentPresentation,
@@ -12,7 +13,6 @@ import {
 import {
   activeConnectionRoute,
   type EnvironmentAction,
-  environmentDraftKey,
 } from "@t3tools/client-runtime/environment-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -29,7 +29,6 @@ import { useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentDraftAtom } from "../../state/environmentDraft";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope } from "../../state/session";
@@ -43,7 +42,7 @@ type Diagnosis = ReturnType<typeof useConnectionDiagnosis>["diagnosis"];
 /** Turns the name on the environment's page into a field, also before the page opens. */
 export function startRenaming(environmentId: EnvironmentId): void {
   const entry = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
-  const draft = environmentDraftAtom(environmentDraftKey(environmentId, "name"));
+  const draft = environmentDraftAtom(environmentId, "name");
   if (entry !== undefined && appAtomRegistry.get(draft) === null) {
     appAtomRegistry.set(draft, entry.target.label);
   }

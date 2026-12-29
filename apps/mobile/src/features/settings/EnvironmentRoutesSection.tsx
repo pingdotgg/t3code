@@ -18,7 +18,7 @@ import * as Haptics from "expo-haptics";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { HoldDragRow } from "../../components/ui/HoldDragRow";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -132,6 +132,11 @@ export function EnvironmentRoutesSection(props: {
                 held={order.length > 1}
                 {...(status === null ? {} : { detail: status.text, detailTone: status.tone })}
                 onPress={() => props.onOpen(id)}
+              />
+              {/* Inside the row, whose height the drag counts in. */}
+              <View
+                className="absolute bottom-0 left-4 right-0 bg-border-subtle"
+                style={{ height: StyleSheet.hairlineWidth }}
               />
             </View>
           </HoldDragRow>

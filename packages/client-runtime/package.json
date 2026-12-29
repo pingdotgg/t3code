@@ -120,6 +120,7 @@
     "./cloud-environment-presentation": "./src/cloudEnvironmentPresentation.ts",
     "./refresh-providers": "./src/refreshProviders.ts",
     "./environment-page": "./src/environmentPage.ts",
+    "./environment-editing": "./src/environmentEditing.ts",
     "./link-form": "./src/linkForm.ts",
     "./pull-request-routing-options": "./src/pullRequestRoutingOptions.ts",
     "./link-request": "./src/linkRequest.ts",

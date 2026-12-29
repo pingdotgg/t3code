@@ -45,9 +45,9 @@ function MachineTile(props: {
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      className="size-10"
+      className="size-[40px]"
     >
-      <View className="size-[38px] items-center justify-center rounded-[10px] border-continuous bg-subtle-strong">
+      <View className="size-[38px] items-center justify-center rounded-[10px] border-continuous bg-icon-tile">
         <EnvironmentMachineSymbol
           kind={props.kind}
           size={20}
@@ -55,7 +55,8 @@ function MachineTile(props: {
         />
       </View>
       {props.phase === null ? null : (
-        <View className="absolute -bottom-1 -right-1 size-3.5 items-center justify-center rounded-full bg-grouped-card">
+        // The ring is the card showing around the dot.
+        <View className="absolute bottom-0 right-0 size-[15px] items-center justify-center rounded-full bg-grouped-card">
           <ConnectionStatusDot state={props.phase} pulse={false} size={10} />
         </View>
       )}

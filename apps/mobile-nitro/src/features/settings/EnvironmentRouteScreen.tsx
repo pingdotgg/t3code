@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { environmentDraftAtom } from "@t3tools/client-runtime/environment-editing";
 import {
   canRemoveRoute,
   ConnectionOnboarding,
@@ -15,7 +16,6 @@ import {
   routeHttpBaseUrl,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
-import { environmentDraftKey } from "@t3tools/client-runtime/environment-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { rowMoves } from "@t3tools/client-runtime/grouped-row-drag";
 import {
@@ -31,7 +31,6 @@ import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { environmentDraftAtom } from "../../state/environmentDraft.ts";
 import {
   environmentCatalog,
   environmentPresentations,
@@ -87,9 +86,7 @@ function Route(props: {
   // Only the address someone typed can change; T3 Connect keeps the others current.
   const editable = canEditRouteAddress(presentation.entry, routeId);
   const saved = routeHttpBaseUrl(route) ?? "";
-  const [draft, setDraft] = useAtom(
-    environmentDraftAtom(environmentDraftKey(environmentId, `address:${routeId}`)),
-  );
+  const [draft, setDraft] = useAtom(environmentDraftAtom(environmentId, `address:${routeId}`));
   const [busy, setBusy] = useState<"save" | "pair" | null>(null);
   const changed = editable && draft !== null && draft.trim() !== "" && draft.trim() !== saved;
   const save = async () => {

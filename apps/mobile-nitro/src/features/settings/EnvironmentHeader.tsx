@@ -1,5 +1,11 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { environmentDraftKey, environmentPageLine } from "@t3tools/client-runtime/environment-page";
+import {
+  environmentDraftAtom,
+  iconPickerAnchor,
+  iconPickerAtom,
+  renamingAtom,
+} from "@t3tools/client-runtime/environment-editing";
+import { environmentPageLine } from "@t3tools/client-runtime/environment-page";
 import type { EnvironmentTone } from "@t3tools/client-runtime/environment-page";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -11,8 +17,6 @@ import { useLayoutEffect, useRef } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { environmentDraftAtom } from "../../state/environmentDraft.ts";
-import { iconPickerAtom, renamingAtom } from "../../state/environmentEditing.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -65,14 +69,10 @@ function MachineIcon() {
     const page = pageRef.current?.getFrameInWindow();
     if (icon === undefined || page === undefined) return;
     dismissKeyboard();
-    const draft = environmentDraftAtom(environmentDraftKey(environmentId, "name"));
+    const draft = environmentDraftAtom(environmentId, "name");
     // Only a name that was changed is worth coming back to.
     if (appAtomRegistry.get(draft) === label) appAtomRegistry.set(draft, null);
-    appAtomRegistry.set(iconPickerAtom(environmentId), {
-      centerX: icon.x - page.x + icon.width / 2,
-      bottom: icon.y - page.y + icon.height,
-      pageWidth: page.width,
-    });
+    appAtomRegistry.set(iconPickerAtom(environmentId), iconPickerAnchor(icon, page));
   };
   const icon = (
     <>
@@ -161,7 +161,7 @@ function Name() {
 function NameField({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const m = useMessages();
   const theme = useTheme();
-  const [name, setName] = useAtom(environmentDraftAtom(environmentDraftKey(environmentId, "name")));
+  const [name, setName] = useAtom(environmentDraftAtom(environmentId, "name"));
   const focus = useRef<(() => void) | null>(null);
   useLayoutEffect(() => focus.current?.(), []);
   return (

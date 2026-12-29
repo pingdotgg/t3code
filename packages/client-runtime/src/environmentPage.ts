@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { shortReleaseVersion } from "@t3tools/shared/cliRelease";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
@@ -402,9 +401,3 @@ export function groupEnvironments<Item>(
   for (const item of items) (isPinned(item) ? pinned : others).push(item);
   return { pinned, others };
 }
-
-/** An environment's page keeps a name or address being typed, by environment and field. */
-export const environmentDraftKey = (
-  environmentId: EnvironmentId,
-  field: "name" | `address:${string}`,
-): string => `${environmentId}\n${field}`;

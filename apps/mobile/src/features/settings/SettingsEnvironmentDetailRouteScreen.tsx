@@ -1,17 +1,20 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   connectionErrorText,
   type EnvironmentPresentation,
   hostFreezeNotice,
 } from "@t3tools/client-runtime/connection";
+import {
+  environmentDraftAtom,
+  renamingAtom,
+  savingNameAtom,
+} from "@t3tools/client-runtime/environment-editing";
 import { environmentNameToSave } from "@t3tools/client-runtime/environment-identity";
 import {
   ENVIRONMENT_ACTIONS,
-  environmentDraftKey,
   type EnvironmentNote,
   environmentPageActions,
-  environmentPageLine,
 } from "@t3tools/client-runtime/environment-page";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
@@ -20,8 +23,8 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { T, useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useState } from "react";
-import { Keyboard } from "react-native";
+import { type ReactNode, useRef, useState } from "react";
+import { Keyboard, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -30,11 +33,9 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { useNowSecondMs } from "../../lib/clock";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useEnvironmentServerConfig } from "../../state/entities";
-import { environmentDraftAtom } from "../../state/environmentDraft";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
@@ -46,13 +47,13 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
-  startRenaming,
   useEnvironmentAccess,
   useEnvironmentActions,
   useEnvironmentMcpUrl,
   useSaveEnvironmentIdentity,
 } from "./environmentActions";
 import { EnvironmentHeader } from "./EnvironmentHeader";
+import { EnvironmentIconPicker } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { SharedThreadsSection } from "./SharedThreadsSection";
 import { useEnvironmentUpdate } from "./useEnvironmentUpdate";
@@ -97,41 +98,31 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
     install,
   } = useEnvironmentUpdate({ environmentId, label, connected, outdated });
 
-  const { retryAt } = state;
-  const waiting = entry.enabled && !connected && retryAt !== null;
-  const nowMs = useNowSecondMs(waiting);
-  const line = environmentPageLine(
-    presentation,
-    access.route,
-    waiting ? Math.ceil((retryAt - nowMs) / 1000) : null,
-    m,
-  );
-
-  const [name, setName] = useAtom(environmentDraftAtom(environmentDraftKey(environmentId, "name")));
-  const renaming = access.canRename ? name : null;
-  const [saving, setSaving] = useState(false);
-  const [pickingIcon, setPickingIcon] = useState(false);
+  const renaming = useAtomValue(renamingAtom(environmentId)) && access.canRename;
+  const saving = useAtomValue(savingNameAtom(environmentId));
+  const pageRef = useRef<ViewInstance>(null);
   const [dragging, setDragging] = useState(false);
   const saveName = async () => {
-    if (renaming === null || saving) return;
+    const draft = environmentDraftAtom(environmentId, "name");
+    const name = appAtomRegistry.get(draft);
+    if (name === null || saving) return;
     Keyboard.dismiss();
-    const next = environmentNameToSave(renaming, label);
+    const next = environmentNameToSave(name, label);
     if (next === null) {
-      setName(null);
+      appAtomRegistry.set(draft, null);
       return;
     }
-    setSaving(true);
+    appAtomRegistry.set(savingNameAtom(environmentId), true);
     const saved = await saveIdentity(
       environmentId,
       { environmentName: next },
       gt`Could not rename ${{ environment: label }}`,
     );
-    setSaving(false);
+    appAtomRegistry.set(savingNameAtom(environmentId), false);
     // A name typed while this one was saved is kept.
-    if (saved) setName((current) => (current === renaming ? null : current));
+    if (saved && appAtomRegistry.get(draft) === name) appAtomRegistry.set(draft, null);
   };
   const pickIcon = (kind: EnvironmentMachineKind) => {
-    setPickingIcon(false);
     const detected = serverConfig?.environment.platform.machine ?? "server";
     void saveIdentity(
       environmentId,
@@ -173,6 +164,8 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
           ]),
     ]);
 
+  const canReadLinks = useEnvironmentScope(environmentId, AuthAccessReadScope);
+  const offersLinks = canReadLinks && offersLinkedEnvironments(serverConfig);
   const { offer } = update;
   const pressOffer = () => {
     if (offer === null) return;
@@ -244,7 +237,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
   return (
     <SettingsScreen
       title=""
-      {...(renaming === null
+      {...(!renaming
         ? {
             menus: [
               { title: gt`Environment actions`, icon: "ellipsis" as const, items: menuItems },
@@ -253,7 +246,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
         : {
             onClose: () => {
               Keyboard.dismiss();
-              setName(null);
+              appAtomRegistry.set(environmentDraftAtom(environmentId, "name"), null);
             },
             closeAccessibilityLabel: gt`Cancel`,
             confirm: { label: gt`Save`, loading: saving, onPress: () => void saveName() },
@@ -270,20 +263,12 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <EnvironmentHeader
-          label={label}
-          kind={resolveEnvironmentMachineKind(serverConfig)}
-          dimmed={!entry.enabled}
-          line={line}
-          name={renaming}
+          presentation={presentation}
+          access={access}
+          retryAt={state.retryAt}
           saving={saving}
-          onRename={access.canRename ? () => startRenaming(environmentId) : undefined}
-          onChangeName={setName}
           onSubmitName={() => void saveName()}
-          pickingIcon={pickingIcon && access.canChangeIcon}
-          onPressIcon={
-            access.canChangeIcon ? () => setPickingIcon((picking) => !picking) : undefined
-          }
-          onPickIcon={pickIcon}
+          pageRef={pageRef}
         />
         {offer === null ? null : (
           <SettingsSection footer={offer.footer ?? undefined}>
@@ -297,8 +282,11 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
             />
           </SettingsSection>
         )}
-        {problemRows.length === 0 ? null : <SettingsSection>{problemRows}</SettingsSection>}
+        {problemRows.length === 0 ? null : (
+          <SettingsSection separated>{problemRows}</SettingsSection>
+        )}
         <SettingsSection
+          separated
           footer={
             entry.enabled
               ? undefined
@@ -333,12 +321,14 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
           }
           onAdd={() => navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })}
         />
-        {connected ? (
-          <SettingsSection>
-            <LinkedEnvironmentsRow
-              environmentId={environmentId}
-              onOpen={() => navigation.navigate("SettingsLinkedEnvironments", { environmentId })}
-            />
+        {connected && (offersLinks || update.version !== null) ? (
+          <SettingsSection separated>
+            {offersLinks ? (
+              <LinkedEnvironmentsRow
+                environmentId={environmentId}
+                onOpen={() => navigation.navigate("SettingsLinkedEnvironments", { environmentId })}
+              />
+            ) : null}
             {update.version === null ? null : (
               <VersionRow version={update.version} note={update.note} onCheck={check} />
             )}
@@ -346,6 +336,13 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
         ) : null}
         {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
       </ScreenScrollView>
+      <EnvironmentIconPicker
+        environmentId={environmentId}
+        selected={resolveEnvironmentMachineKind(serverConfig)}
+        allowed={access.canChangeIcon}
+        onPick={pickIcon}
+        pageRef={pageRef}
+      />
     </SettingsScreen>
   );
 }
@@ -356,13 +353,7 @@ function LinkedEnvironmentsRow(props: {
 }) {
   const gt = useGT();
   const { environmentId } = props;
-  const config = useEnvironmentServerConfig(environmentId);
-  const canRead = useEnvironmentScope(environmentId, AuthAccessReadScope);
-  const offered = canRead && offersLinkedEnvironments(config);
-  const { data } = useEnvironmentQuery(
-    offered ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
-  );
-  if (!offered) return null;
+  const { data } = useEnvironmentQuery(peerLinkEnvironment.list({ environmentId, input: {} }));
   const count = data?.links.length;
   return (
     <ListRow
@@ -404,7 +395,7 @@ function VersionRow(props: {
           ...(link === undefined
             ? []
             : [{ text: link.title, onPress: () => void tryOpenExternalUrl(link.url) }]),
-          ...(onCheck === undefined ? [] : [{ text: gt`Try again`, onPress: onCheck }]),
+          ...(onCheck === undefined ? [] : [{ text: gt`Check again`, onPress: onCheck }]),
         ])
       }
     />

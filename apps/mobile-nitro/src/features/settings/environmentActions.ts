@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentDraftAtom } from "@t3tools/client-runtime/environment-editing";
 import {
   connectionDiagnosisText,
   type EnvironmentPresentation,
@@ -13,7 +14,6 @@ import {
 import {
   activeConnectionRoute,
   type EnvironmentAction,
-  environmentDraftKey,
 } from "@t3tools/client-runtime/environment-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery } from "@t3tools/client-runtime/relay";
@@ -33,7 +33,6 @@ import { m, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import { environmentDraftAtom } from "../../state/environmentDraft.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -166,7 +165,7 @@ export async function runEnvironmentAction(
 /** Turns the name on the environment's page into a field, also before the page opens. */
 export function startRenaming(environmentId: EnvironmentId): void {
   const entry = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
-  const draft = environmentDraftAtom(environmentDraftKey(environmentId, "name"));
+  const draft = environmentDraftAtom(environmentId, "name");
   if (entry !== undefined && appAtomRegistry.get(draft) === null) {
     appAtomRegistry.set(draft, entry.target.label);
   }

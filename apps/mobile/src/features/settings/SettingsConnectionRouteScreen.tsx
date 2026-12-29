@@ -1,5 +1,6 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { environmentDraftAtom } from "@t3tools/client-runtime/environment-editing";
 import {
   canRemoveRoute,
   ConnectionOnboarding,
@@ -16,7 +17,6 @@ import {
   routeHttpBaseUrl,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
-import { environmentDraftKey } from "@t3tools/client-runtime/environment-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { rowMoves } from "@t3tools/client-runtime/grouped-row-drag";
 import {
@@ -39,7 +39,6 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentCatalog } from "../../connection/catalog";
 import { pairRouteDirectly } from "../../connection/onboarding";
-import { environmentDraftAtom } from "../../state/environmentDraft";
 import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -91,9 +90,7 @@ function Route(props: {
   // Only the address someone typed can change; T3 Connect keeps the others current.
   const editable = canEditRouteAddress(presentation.entry, routeId);
   const saved = routeHttpBaseUrl(route) ?? "";
-  const [draft, setDraft] = useAtom(
-    environmentDraftAtom(environmentDraftKey(environmentId, `address:${routeId}`)),
-  );
+  const [draft, setDraft] = useAtom(environmentDraftAtom(environmentId, `address:${routeId}`));
   const [busy, setBusy] = useState<"save" | "pair" | null>(null);
   const changed = editable && draft !== null && draft.trim() !== "" && draft.trim() !== saved;
 

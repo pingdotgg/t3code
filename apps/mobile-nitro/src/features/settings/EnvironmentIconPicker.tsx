@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  type IconPickerAnchor,
+  ICON_PICKER,
+  iconPickerAtom,
+  iconPickerFrame,
+} from "@t3tools/client-runtime/environment-editing";
 import { ENVIRONMENT_MACHINE_KIND_LABELS } from "@t3tools/client-runtime/environment-identity";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import {
-  ENVIRONMENT_MACHINE_KINDS,
-  type EnvironmentMachineKind,
-} from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
@@ -22,7 +25,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { type IconAnchor, iconPickerAtom } from "../../state/environmentEditing.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -30,25 +32,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { reducesMotion } from "../../ui/uikit.ts";
 import { saveEnvironmentIdentity } from "./environmentActions.ts";
 import { useEnvironmentPage } from "./environmentPage.ts";
-
-const COLUMNS = 4;
-const PADDING = 14;
-const CELL_HEIGHT = 72;
-const ROW_GAP = 6;
-const MAX_WIDTH = 320;
-const PAGE_MARGIN = 12;
-const ANCHOR_GAP = 8;
-const ROWS = Array.from(
-  { length: Math.ceil(ENVIRONMENT_MACHINE_KINDS.length / COLUMNS) },
-  (_, row) => ENVIRONMENT_MACHINE_KINDS.slice(row * COLUMNS, (row + 1) * COLUMNS),
-);
-const HEIGHT = 2 * PADDING + ROWS.length * CELL_HEIGHT + (ROWS.length - 1) * ROW_GAP;
-
-// The app's menus on Android (T3Menu) take as long.
-const OPEN_SECONDS = 0.2;
-const CLOSE_SECONDS = 0.12;
-const OPENS_FROM = 0.88;
-const CLOSES_TO = 0.95;
 
 /**
  * Every kind at once, since an icon is chosen by looking, in a card floating over the page. The
@@ -59,24 +42,25 @@ export function EnvironmentIconPicker() {
   const open = useAtomValue(iconPickerAtom(presentation.entry.target.environmentId));
   const anchor = access.canChangeIcon ? open : null;
   // Drawn until it has faded out.
-  const [drawn, setDrawn] = useState<IconAnchor | null>(null);
+  const [drawn, setDrawn] = useState<IconPickerAnchor | null>(null);
   if (anchor !== null && anchor !== drawn) setDrawn(anchor);
   return drawn === null ? null : (
-    <Popover anchor={drawn} closing={anchor === null} onClosed={() => setDrawn(null)} />
+    <Popover anchor={drawn} closing={anchor === null} setDrawn={setDrawn} />
   );
 }
 
 /** Scales around the card's top center, where the icon is. */
-function setCard(view: ViewRef, opacity: number, scale: number) {
+function setCard(view: ViewRef, height: number, opacity: number, scale: number) {
   view.opacity = opacity;
   view.setScale(scale, scale, 1);
-  view.setTranslation(0, (-HEIGHT * (1 - scale)) / 2, 0);
+  view.setTranslation(0, (-height * (1 - scale)) / 2, 0);
 }
 
 function Popover(props: {
-  readonly anchor: IconAnchor;
+  readonly anchor: IconPickerAnchor;
   readonly closing: boolean;
-  readonly onClosed: () => void;
+  /** Stable, so a render of the page never starts the animation again. */
+  readonly setDrawn: (drawn: null) => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -84,7 +68,8 @@ function Popover(props: {
   const { presentation } = useEnvironmentPage();
   const { serverConfig } = presentation;
   const { environmentId } = presentation.entry.target;
-  const { anchor, closing, onClosed } = props;
+  const { anchor, closing, setDrawn } = props;
+  const { left, top, width, height, cellWidth } = iconPickerFrame(anchor);
   const card = useRef<ViewRef | null>(null);
 
   useLayoutEffect(() => {
@@ -92,16 +77,18 @@ function Popover(props: {
     if (view === null) return;
     const still = reducesMotion();
     if (!closing) {
-      setCard(view, 0, still ? 1 : OPENS_FROM);
-      view.animate(OPEN_SECONDS, AnimationCurve.EaseOut, () => setCard(view, 1, 1));
+      setCard(view, height, 0, still ? 1 : ICON_PICKER.opensFrom);
+      view.animate(ICON_PICKER.openMs / 1000, AnimationCurve.EaseOut, () =>
+        setCard(view, height, 1, 1),
+      );
       return;
     }
-    view.animate(CLOSE_SECONDS, AnimationCurve.EaseIn, () =>
-      setCard(view, 0, still ? 1 : CLOSES_TO),
+    view.animate(ICON_PICKER.closeMs / 1000, AnimationCurve.EaseIn, () =>
+      setCard(view, height, 0, still ? 1 : ICON_PICKER.closesTo),
     );
-    const timer = setTimeout(onClosed, CLOSE_SECONDS * 1000);
+    const timer = setTimeout(() => setDrawn(null), ICON_PICKER.closeMs);
     return () => clearTimeout(timer);
-  }, [closing, onClosed]);
+  }, [closing, setDrawn, height]);
 
   // Back closes the picker first. A page the system already took away can't be kept.
   useEffect(() => {
@@ -138,12 +125,6 @@ function Popover(props: {
   };
 
   const selected = resolveEnvironmentMachineKind(serverConfig);
-  const width = Math.min(MAX_WIDTH, anchor.pageWidth - 2 * PAGE_MARGIN);
-  const left = Math.min(
-    Math.max(PAGE_MARGIN, anchor.centerX - width / 2),
-    anchor.pageWidth - PAGE_MARGIN - width,
-  );
-  const cellWidth = (width - 2 * PADDING) / COLUMNS;
   return (
     <View
       layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
@@ -158,11 +139,11 @@ function Popover(props: {
         layout={{
           position: "absolute",
           left,
-          top: anchor.bottom + ANCHOR_GAP,
+          top,
           width,
-          height: HEIGHT,
-          padding: PADDING,
-          gap: ROW_GAP,
+          height,
+          padding: ICON_PICKER.padding,
+          gap: ICON_PICKER.rowGap,
         }}
         style={{
           background: theme.cardAlt,
@@ -172,8 +153,8 @@ function Popover(props: {
             : undefined,
         }}
       >
-        {ROWS.map((kinds) => (
-          <View key={kinds[0]} layout={{ flexDirection: "row", height: CELL_HEIGHT }}>
+        {ICON_PICKER.rows.map((kinds) => (
+          <View key={kinds[0]} layout={{ flexDirection: "row", height: ICON_PICKER.cellHeight }}>
             {kinds.map((kind) => {
               const current = kind === selected;
               const color = current ? theme.primaryText : theme.foreground;
@@ -185,14 +166,14 @@ function Popover(props: {
                   accessibilityTitle={current ? m(msg`${{ title: label }} (selected)`) : label}
                   layout={{
                     width: cellWidth,
-                    height: CELL_HEIGHT,
+                    height: ICON_PICKER.cellHeight,
                     alignItems: "center",
                     justifyContent: "center",
                     gap: 6,
                   }}
                   style={{
                     cornerRadius: 14,
-                    ...(current ? { background: theme.subtleStrong } : {}),
+                    ...(current ? { background: theme.iconTile } : {}),
                   }}
                 >
                   <Icon name={MACHINE_SYMBOLS[kind]} size={24} color={color} />

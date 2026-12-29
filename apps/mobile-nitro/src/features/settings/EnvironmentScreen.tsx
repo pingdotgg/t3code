@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  environmentDraftAtom,
+  iconPickerAtom,
+  renamingAtom,
+  savingNameAtom,
+} from "@t3tools/client-runtime/environment-editing";
+import {
   connectionErrorText,
   connectionRouteId,
   connectionRouteLabelText,
@@ -13,7 +19,6 @@ import {
   connectionRouteStatus,
   CONNECTION_ROUTE_ICONS,
   ENVIRONMENT_ACTIONS,
-  environmentDraftKey,
   environmentPageActions,
 } from "@t3tools/client-runtime/environment-page";
 import { connectionRouteKind } from "@t3tools/client-runtime/connection";
@@ -21,7 +26,6 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -33,8 +37,6 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import { environmentDraftAtom } from "../../state/environmentDraft.ts";
-import { iconPickerAtom, renamingAtom, savingNameAtom } from "../../state/environmentEditing.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -178,7 +180,7 @@ function EnvironmentBar() {
         items: saving ? [] : [{ id: "cancel", title: m(msg("Cancel")), systemImage: "xmark" }],
         onSelect: () => {
           dismissKeyboard();
-          appAtomRegistry.set(nameDraftAtom(environmentId), null);
+          appAtomRegistry.set(environmentDraftAtom(environmentId, "name"), null);
         },
       }}
       confirm={{
@@ -190,12 +192,9 @@ function EnvironmentBar() {
   );
 }
 
-const nameDraftAtom = (environmentId: EnvironmentId) =>
-  environmentDraftAtom(environmentDraftKey(environmentId, "name"));
-
 async function saveName({ entry }: EnvironmentPresentation) {
   const { environmentId, label } = entry.target;
-  const draft = nameDraftAtom(environmentId);
+  const draft = environmentDraftAtom(environmentId, "name");
   const saving = savingNameAtom(environmentId);
   const name = appAtomRegistry.get(draft);
   if (name === null || appAtomRegistry.get(saving)) return;

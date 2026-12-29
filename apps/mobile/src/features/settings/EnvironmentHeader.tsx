@@ -1,175 +1,196 @@
-import { ENVIRONMENT_MACHINE_KIND_LABELS } from "@t3tools/client-runtime/environment-identity";
-import type { EnvironmentStatusLine } from "@t3tools/client-runtime/environment-page";
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import {
-  ENVIRONMENT_MACHINE_KINDS,
-  ENVIRONMENT_NAME_MAX_LENGTH,
-  type EnvironmentMachineKind,
-} from "@t3tools/contracts/environment";
+  environmentDraftAtom,
+  iconPickerAnchor,
+  iconPickerAtom,
+  renamingAtom,
+} from "@t3tools/client-runtime/environment-editing";
+import { environmentPageLine } from "@t3tools/client-runtime/environment-page";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { type RefObject, useRef } from "react";
+import { Keyboard, Pressable, View, type ViewInstance } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput, PLAIN_INPUT_LINE_STYLE } from "../../components/ui/AppText";
 import { ROW_TONE_CLASS_NAMES } from "../../components/ui/ListRowLayout";
+import { useNowSecondMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { appAtomRegistry } from "../../state/atom-registry";
+import type { useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
+import { startRenaming, type useEnvironmentAccess } from "./environmentActions";
 
-/** The machine on top of its page: its icon and name, both changed right where they are. */
-export function EnvironmentHeader(props: {
-  readonly label: string;
-  readonly kind: EnvironmentMachineKind;
-  readonly dimmed: boolean;
-  readonly line: EnvironmentStatusLine;
-  /** The name being typed, or null while it only shows. */
-  readonly name: string | null;
+interface HeaderProps {
+  readonly presentation: EnvironmentPresentation;
+  readonly access: ReturnType<typeof useEnvironmentAccess>;
+  /** When the next try to connect is due, while one is. */
+  readonly retryAt: ReturnType<typeof useConnectionDiagnosis>["state"]["retryAt"];
   readonly saving: boolean;
-  readonly onRename: (() => void) | undefined;
-  readonly onChangeName: (name: string) => void;
   readonly onSubmitName: () => void;
-  readonly pickingIcon: boolean;
-  readonly onPressIcon: (() => void) | undefined;
-  readonly onPickIcon: (kind: EnvironmentMachineKind) => void;
-}) {
-  const gt = useGT();
-  const { label, line, name } = props;
-  const editable = props.onRename !== undefined || props.onPressIcon !== undefined;
+  /** What the icon picker is placed in. */
+  readonly pageRef: RefObject<ViewInstance | null>;
+}
+
+/**
+ * The machine on top of its page: its icon and name, both changed right where they are. It is as
+ * high in every state, so nothing under it moves.
+ */
+export function EnvironmentHeader(props: HeaderProps) {
   return (
     <View className="items-center gap-1 pt-2">
-      <Tappable
-        label={gt`Change icon`}
-        onPress={props.onPressIcon}
-        className="h-[78px] w-20 items-center"
-      >
-        <View
-          className={cn(
-            "size-[72px] items-center justify-center rounded-[18px] border-continuous",
-            props.pickingIcon ? "bg-subtle-strong" : "bg-grouped-card",
-            props.dimmed && "opacity-50",
-          )}
-        >
-          <EnvironmentMachineSymbol
-            kind={props.kind}
-            size={34}
-            tintColorClassName="accent-foreground"
-          />
-        </View>
-        {editable ? (
-          <View className="absolute bottom-0 right-0 size-[26px] items-center justify-center rounded-full bg-subtle-strong">
-            <SymbolView
-              name="pencil"
-              size={13}
-              tintColorClassName="accent-foreground"
-              type="monochrome"
-            />
-          </View>
-        ) : null}
-      </Tappable>
-      {props.pickingIcon ? <IconPicker selected={props.kind} onPick={props.onPickIcon} /> : null}
-      {name === null ? (
-        <Tappable
-          label={gt`Rename ${{ environment: label }}`}
-          onPress={props.onRename}
-          className="min-h-11 max-w-full justify-center"
-        >
-          <Text
-            accessibilityRole="header"
-            className="text-center text-2xl font-t3-bold text-foreground"
-            numberOfLines={1}
-          >
-            {label}
-          </Text>
-        </Tappable>
-      ) : (
-        <AppTextInput
-          autoFocus
-          accessibilityLabel={gt`Name`}
-          value={name}
-          // An empty name gives the environment its machine's name back.
-          placeholder={gt`Machine name`}
-          maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
-          editable={!props.saving}
-          selectTextOnFocus
-          returnKeyType="done"
-          onChangeText={props.onChangeName}
-          onSubmitEditing={props.onSubmitName}
-          className="mx-8 self-stretch rounded-[14px] border-0 bg-grouped-card py-2 text-center text-xl font-t3-bold"
-        />
-      )}
-      <Text
-        textRole="footnote"
-        numberOfLines={1}
-        className={cn(
-          "max-w-full text-center",
-          ROW_TONE_CLASS_NAMES[name === null ? line.tone : "muted"],
-        )}
-      >
-        {name === null ? line.text : gt`Shown on all your devices`}
-      </Text>
+      <MachineIcon {...props} />
+      <Name {...props} />
+      <StatusLine {...props} />
     </View>
   );
 }
 
-function Tappable(props: {
-  readonly label: string;
-  readonly onPress: (() => void) | undefined;
-  readonly className: string;
-  readonly children: ReactNode;
-}) {
-  return props.onPress === undefined ? (
-    <View className={props.className}>{props.children}</View>
-  ) : (
+function MachineIcon({ presentation, access, pageRef }: HeaderProps) {
+  const gt = useGT();
+  const { entry, serverConfig } = presentation;
+  const { environmentId, label } = entry.target;
+  const picking = useAtomValue(iconPickerAtom(environmentId)) !== null;
+  const tile = useRef<ViewInstance>(null);
+  const press = () => {
+    Keyboard.dismiss();
+    const draft = environmentDraftAtom(environmentId, "name");
+    // Only a name that was changed is worth coming back to.
+    if (appAtomRegistry.get(draft) === label) appAtomRegistry.set(draft, null);
+    tile.current?.measureInWindow((x, y, width, height) => {
+      pageRef.current?.measureInWindow((pageX, pageY, pageWidth, pageHeight) => {
+        appAtomRegistry.set(
+          iconPickerAtom(environmentId),
+          iconPickerAnchor(
+            { x, y, width, height },
+            { x: pageX, y: pageY, width: pageWidth, height: pageHeight },
+          ),
+        );
+      });
+    });
+  };
+  return (
     <Pressable
+      accessible={access.canChangeIcon}
       accessibilityRole="button"
-      accessibilityLabel={props.label}
-      onPress={props.onPress}
-      className={cn(props.className, "active:opacity-70")}
+      accessibilityLabel={gt`Change icon`}
+      disabled={!access.canChangeIcon}
+      onPress={press}
+      className="h-[78px] w-20 items-center active:opacity-70"
     >
-      {props.children}
+      <View
+        ref={tile}
+        collapsable={false}
+        className={cn(
+          "size-[72px] items-center justify-center rounded-[18px] border-continuous",
+          picking ? "bg-icon-tile" : "bg-grouped-card",
+          !entry.enabled && "opacity-50",
+        )}
+      >
+        <EnvironmentMachineSymbol
+          kind={resolveEnvironmentMachineKind(serverConfig)}
+          size={34}
+          tintColorClassName="accent-foreground"
+        />
+      </View>
+      {access.canRename || access.canChangeIcon ? (
+        <View className="absolute bottom-0 right-0 size-[26px] items-center justify-center rounded-full bg-icon-tile">
+          <SymbolView
+            name="pencil"
+            size={13}
+            tintColorClassName="accent-foreground"
+            type="monochrome"
+          />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
-/** Every kind at once, since an icon is chosen by looking. One tap saves. */
-function IconPicker(props: {
-  readonly selected: EnvironmentMachineKind;
-  readonly onPick: (kind: EnvironmentMachineKind) => void;
-}) {
-  const m = useMessages();
+const NAME_CLASS_NAME = "text-center text-2xl font-t3-bold text-foreground";
+
+/** The drawn name keeps its place under the field, so both are as high and wide. */
+function Name({ presentation, access, saving, onSubmitName }: HeaderProps) {
+  const gt = useGT();
+  const { environmentId, label } = presentation.entry.target;
+  const renaming = useAtomValue(renamingAtom(environmentId)) && access.canRename;
   return (
-    <View
-      accessibilityRole="radiogroup"
-      className="mb-2 mt-1.5 flex-row flex-wrap self-stretch rounded-[22px] border-continuous bg-grouped-card p-2.5"
-    >
-      {ENVIRONMENT_MACHINE_KINDS.map((kind) => {
-        const selected = kind === props.selected;
-        const label = m(ENVIRONMENT_MACHINE_KIND_LABELS[kind]);
-        return (
-          <Pressable
-            key={kind}
-            accessibilityRole="radio"
-            accessibilityLabel={label}
-            accessibilityState={{ checked: selected }}
-            onPress={() => props.onPick(kind)}
-            className={cn(
-              "h-[72px] w-1/4 items-center justify-center gap-1.5 rounded-[14px] active:opacity-70",
-              selected && "bg-subtle-strong",
-            )}
-          >
-            <EnvironmentMachineSymbol
-              kind={kind}
-              size={24}
-              tintColorClassName={selected ? "accent-primary-text" : "accent-foreground"}
-            />
-            <Text
-              className={cn("text-2xs", selected ? "text-primary-text" : "text-foreground-muted")}
-              numberOfLines={1}
-            >
-              {label}
-            </Text>
-          </Pressable>
-        );
-      })}
+    <View className="self-stretch">
+      <Pressable
+        accessible={!renaming}
+        accessibilityRole={access.canRename ? "button" : "header"}
+        accessibilityLabel={access.canRename ? gt`Rename ${{ environment: label }}` : label}
+        disabled={renaming || !access.canRename}
+        onPress={() => startRenaming(environmentId)}
+        className="mx-4 min-h-[46px] justify-center px-3 active:opacity-70"
+      >
+        <Text
+          className={cn(NAME_CLASS_NAME, renaming && "opacity-0")}
+          style={PLAIN_INPUT_LINE_STYLE}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      </Pressable>
+      {renaming ? (
+        <NameField environmentId={environmentId} saving={saving} onSubmit={onSubmitName} />
+      ) : null}
     </View>
+  );
+}
+
+function NameField(props: {
+  readonly environmentId: EnvironmentId;
+  readonly saving: boolean;
+  readonly onSubmit: () => void;
+}) {
+  const gt = useGT();
+  const [name, setName] = useAtom(environmentDraftAtom(props.environmentId, "name"));
+  return (
+    <AppTextInput
+      autoFocus
+      accessibilityLabel={gt`Name`}
+      value={name ?? ""}
+      // An empty name gives the environment its machine's name back.
+      placeholder={gt`Machine name`}
+      maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
+      editable={!props.saving}
+      returnKeyType="done"
+      onChangeText={setName}
+      onSubmitEditing={props.onSubmit}
+      className={cn(
+        NAME_CLASS_NAME,
+        "absolute inset-y-0 left-4 right-4 min-h-0 rounded-[14px] border-0 bg-grouped-card px-3 py-0",
+      )}
+      style={PLAIN_INPUT_LINE_STYLE}
+    />
+  );
+}
+
+/** Counts down to the next try by itself, so a second passing draws only this line. */
+function StatusLine({ presentation, access, retryAt }: HeaderProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const { entry } = presentation;
+  const renaming = useAtomValue(renamingAtom(entry.target.environmentId)) && access.canRename;
+  const waiting = entry.enabled && !access.connected && retryAt !== null;
+  const nowMs = useNowSecondMs(waiting);
+  const line = environmentPageLine(
+    presentation,
+    access.route,
+    waiting ? Math.ceil((retryAt - nowMs) / 1000) : null,
+    m,
+  );
+  return (
+    <Text
+      textRole="footnote"
+      numberOfLines={1}
+      className={cn("max-w-full text-center", ROW_TONE_CLASS_NAMES[renaming ? "muted" : line.tone])}
+    >
+      {renaming ? gt`Shown on all your devices` : line.text}
+    </Text>
   );
 }
