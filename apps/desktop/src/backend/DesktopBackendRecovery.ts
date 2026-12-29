@@ -183,6 +183,33 @@ async function canonicalHome(path: string): Promise<string> {
   }
 }
 
+// Derive the sibling main `.app/Contents/MacOS/<AppName>` binary from a macOS Helper
+// executable so upgrades from pre-Helper builds still recover orphaned backends.
+async function legacyDarwinMainExecutable(helperExec: string): Promise<string | undefined> {
+  if (!isDarwin) return undefined;
+  const helperName = NodePath.basename(helperExec);
+  if (!helperName.endsWith(" Helper")) return undefined;
+  const appName = helperName.slice(0, -" Helper".length);
+  if (!appName) return undefined;
+  const helperMacOsDir = NodePath.dirname(helperExec);
+  if (NodePath.basename(helperMacOsDir) !== "MacOS") return undefined;
+  const helperContentsDir = NodePath.dirname(helperMacOsDir);
+  if (NodePath.basename(helperContentsDir) !== "Contents") return undefined;
+  const helperBundleDir = NodePath.dirname(helperContentsDir);
+  if (NodePath.basename(helperBundleDir) !== `${helperName}.app`) return undefined;
+  const frameworksDir = NodePath.dirname(helperBundleDir);
+  if (NodePath.basename(frameworksDir) !== "Frameworks") return undefined;
+  const appContentsDir = NodePath.dirname(frameworksDir);
+  if (NodePath.basename(appContentsDir) !== "Contents") return undefined;
+  const mainExec = NodePath.join(appContentsDir, "MacOS", appName);
+  return NodeFSP.realpath(mainExec).catch(() => undefined);
+}
+
+const scopePrefix = (home: string, binaryPath: string): string =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([home, binaryPath]))
+    .digest("hex");
+
 export function make(input: {
   readonly appDataDirectory: string;
   readonly stateDir: string;
@@ -200,10 +227,13 @@ export function make(input: {
       // An AppImage runs from a new mount path each launch; its file path is the stable install.
       appImage ? NodeFSP.realpath(appImage) : undefined,
     ]);
-    const prefix = NodeCrypto.createHash("sha256")
-      .update(JSON.stringify([home, installation ?? executable]))
-      .digest("hex");
-    return { prefix, executable };
+    const prefix = scopePrefix(home, installation ?? executable);
+    const legacyExecutable = await legacyDarwinMainExecutable(executable);
+    const recoverPrefixes = new Set<string>([prefix]);
+    if (legacyExecutable !== undefined && legacyExecutable !== executable) {
+      recoverPrefixes.add(scopePrefix(home, legacyExecutable));
+    }
+    return { prefix, recoverPrefixes, executable };
   };
 
   return {
@@ -270,9 +300,11 @@ export function make(input: {
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
         await directory.verify();
-        const { prefix } = await scope();
+        const { recoverPrefixes } = await scope();
+        const prefixMatches = [...recoverPrefixes].map((p) => `${p}.`);
         const records = (await NodeFSP.readdir(directory.path)).filter(
-          (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
+          (name) =>
+            prefixMatches.some((match) => name.startsWith(match)) && observedFileName.test(name),
         );
         if (records.length === 0) return;
 
@@ -285,7 +317,7 @@ export function make(input: {
               if (
                 record === "incomplete" ||
                 (record !== undefined &&
-                  record.scope === prefix &&
+                  recoverPrefixes.has(record.scope) &&
                   (record.bootId !== bootId ||
                     (await recoverRecord(native, record, {
                       launcherPid: input.launcherPid,
