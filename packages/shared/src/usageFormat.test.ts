@@ -4,6 +4,7 @@ import type { UsageSource } from "@t3tools/contracts/usage";
 
 import {
   firstActiveUsageDay,
+  formatDayShort,
   formatRelativeHourShort,
   formatTokens,
   makeWindow,
@@ -100,10 +101,13 @@ describe("hourly usage formatting", () => {
   });
 
   it("builds an all-time window starting at 1970-01-01 and trims leading empty days", () => {
-    const window = makeWindow("all", new Date("2026-12-29T12:00:00.000Z"));
+    const window = makeWindow("all", new Date(2026, 11, 29, 12));
     expect(window.sinceDay).toBe("1970-01-01");
     expect(window.untilDay).toBe("2026-12-29");
     expect(window.resolution).toBe("day");
+
+    expect(formatDayShort("2025-12-29", undefined, true)).toBe("Dec 29, 2025");
+    expect(formatDayShort("2025-12-29")).toBe("Dec 29");
 
     expect(
       firstActiveUsageDay(

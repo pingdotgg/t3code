@@ -396,10 +396,11 @@ export function UsagePage() {
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
 
+  const spansYears = chartSinceDay.slice(0, 4) !== shownWindow.untilDay.slice(0, 4);
   const windowLabel =
     shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
       ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
-      : gt`${{ start: formatDayShort(chartSinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
+      : gt`${{ start: formatDayShort(chartSinceDay, locale, spansYears) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale, spansYears) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (

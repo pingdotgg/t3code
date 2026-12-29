@@ -167,7 +167,7 @@ export function formatPercent(share: number, digits = 1, locale?: string): strin
   return format(percent);
 }
 
-export function formatDayShort(day: string, locale?: string): string {
+export function formatDayShort(day: string, locale?: string, includeYear = false): string {
   const [year, month, dayOfMonth] = day.split("-").map((part) => Number(part));
   if (year === undefined || month === undefined || dayOfMonth === undefined) return day;
   const intlLocale = formatLocale(locale);
@@ -175,9 +175,12 @@ export function formatDayShort(day: string, locale?: string): string {
     const date = new Date(Date.UTC(year, month - 1, dayOfMonth));
     return Number.isNaN(date.getTime())
       ? day
-      : dateTimeFormatter(intlLocale, { timeZone: "UTC", month: "short", day: "numeric" }).format(
-          date,
-        );
+      : dateTimeFormatter(intlLocale, {
+          timeZone: "UTC",
+          month: "short",
+          day: "numeric",
+          ...(includeYear ? { year: "numeric" } : {}),
+        }).format(date);
   }
   const MONTHS = [
     "Jan",
@@ -193,7 +196,8 @@ export function formatDayShort(day: string, locale?: string): string {
     "Nov",
     "Dec",
   ];
-  return `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+  const monthDay = `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+  return includeYear ? `${monthDay}, ${year}` : monthDay;
 }
 
 export function enumerateDays(sinceDay: string, untilDay: string): readonly string[] {
