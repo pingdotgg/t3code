@@ -54,6 +54,7 @@ export function SourceControlTokenSettings({
     readonly key: string;
     readonly draft: string | SecretReference;
   } | null>(null);
+  const [invalidSourceKey, setInvalidSourceKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const normalizedHost = host.trim().toLowerCase();
   const savedToken = tokens[normalizedHost];
@@ -65,6 +66,8 @@ export function SourceControlTokenSettings({
   const draft =
     pending?.key === sourceKey ? pending.draft : isSecretReference(savedToken) ? savedToken : "";
   const submission = typeof draft === "string" ? draft.trim() : draft;
+  const canSave =
+    normalizedHost.length > 0 && submission !== "" && invalidSourceKey !== sourceKey && !saving;
 
   const save = async (target: string, token: SettingsSecretValue) => {
     setSaving(true);
@@ -80,6 +83,7 @@ export function SourceControlTokenSettings({
     setSaving(false);
     if (result._tag === "Success") {
       setPending(null);
+      setInvalidSourceKey(null);
       onSaved();
     }
   };
@@ -89,7 +93,7 @@ export function SourceControlTokenSettings({
       className="grid gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (normalizedHost && submission !== "") void save(normalizedHost, submission);
+        if (canSave) void save(normalizedHost, submission);
       }}
     >
       {/* Locked while saving: a successful save clears the draft, which would drop edits made mid-request. */}
@@ -134,7 +138,11 @@ export function SourceControlTokenSettings({
               size="sm"
               placeholder={defaultHost}
               value={host}
-              onChange={(event) => setHost(event.target.value)}
+              onChange={(event) => {
+                const nextHost = event.target.value;
+                if (nextHost.trim().toLowerCase() !== normalizedHost) setInvalidSourceKey(null);
+                setHost(nextHost);
+              }}
             />
           </div>
           <div className="grid gap-1.5">
@@ -142,6 +150,7 @@ export function SourceControlTokenSettings({
               <T>Token</T>
             </Label>
             <SecretSourceInput
+              key={sourceKey}
               id={`${definition.kind}-token-${environmentId}`}
               size="sm"
               aria-label={gt`${{ host: definition.label }} token`}
@@ -151,6 +160,7 @@ export function SourceControlTokenSettings({
               sources={secretSources}
               onChange={(event) => setPending({ key: sourceKey, draft: event.target.value })}
               onSecretChange={(secret) => setPending({ key: sourceKey, draft: secret ?? "" })}
+              onValidityChange={(valid) => setInvalidSourceKey(valid ? null : sourceKey)}
             />
           </div>
         </div>
@@ -171,11 +181,7 @@ export function SourceControlTokenSettings({
                 <T>Remove</T>
               </Button>
             ) : null}
-            <Button
-              type="submit"
-              size="xs"
-              disabled={!normalizedHost || submission === "" || saving}
-            >
+            <Button type="submit" size="xs" disabled={!canSave}>
               <T>Save</T>
             </Button>
           </div>
