@@ -162,6 +162,15 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
   );
 }
 
+// Waiting runs only drain post-turn work. They can no longer submit a result.
+export function claimsOutput(run: OrchestrationV2Run): boolean {
+  return (
+    run.output !== undefined ||
+    run.status === "queued" ||
+    (isActiveRun(run) && run.status !== "waiting")
+  );
+}
+
 /**
  * Providers that key forks on native turn ids can only fork a busy source from a turn with one;
  * a synthetic or missing boundary would fork the live conversation, including the running turn.

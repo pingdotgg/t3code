@@ -83,7 +83,7 @@ import * as Stream from "effect/Stream";
 
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import { providerTurnCapabilities } from "./CommandPolicy.ts";
+import { claimsOutput, providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -1580,34 +1580,37 @@ const make = Effect.gen(function* () {
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
       let questionPending = false;
-      while (input.runId !== undefined) {
+      const cuts: OrchestrationV2Run[] = [];
+      follow: while (input.runId !== undefined && !claimsOutput(latest)) {
+        if (wasCutOwingOutput(latest)) cuts.push(latest);
         const next = follows(latest)
           ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
           : undefined;
-        // A continuation can finish empty while the original question is still open.
-        if (
-          wasCutOwingOutput(latest) &&
-          (next === undefined ||
-            (next.status === "completed" &&
-              next.output === undefined &&
-              next.outputSchema !== undefined))
-        ) {
+        if (next !== undefined && !followed.has(next.id)) {
+          followed.add(next.id);
+          latest = next;
+          continue;
+        }
+        // An empty continuation can itself be retried. Only look for answers after
+        // following the whole chain, starting with the most recent interruption.
+        for (let cut = cuts.pop(); cut !== undefined; cut = cuts.pop()) {
           questionPending = yield* orchestrator
-            .recoveredQuestionPending(input.threadId, latest)
+            .recoveredQuestionPending(input.threadId, cut)
             .pipe(Effect.mapError(loadError));
-          const answered = yield* readAnswerRuns(latest);
+          const answered = yield* readAnswerRuns(cut);
           if (answered !== undefined && !followed.has(answered.answer.id)) {
             questionPending = false;
             chain = answered.runs;
             latest = answered.answer;
             followed.add(latest.id);
-            continue;
+            continue follow;
           }
-          if (questionPending) break;
+          if (questionPending) {
+            latest = cut;
+            break;
+          }
         }
-        if (next === undefined || followed.has(next.id)) break;
-        followed.add(next.id);
-        latest = next;
+        break;
       }
       if (questionPending) watchRunInterrupt(latest);
       if (input.runId !== undefined && owesOutput(latest)) {

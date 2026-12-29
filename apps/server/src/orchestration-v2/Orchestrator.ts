@@ -190,6 +190,7 @@ import {
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
+  claimsOutput,
   isActiveRun,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
@@ -9224,8 +9225,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const cutRunIsCarriedOn = Effect.fn("Orchestrator.cutRunIsCarriedOn")(function* (
     cut: OrchestrationV2Run,
   ) {
-    const claimed = (run: OrchestrationV2Run) =>
-      run.output !== undefined || run.status === "queued" || isLiveRun(run);
     const { runs, turnItems } = yield* projectionStore.getThreadRecords(
       cut.threadId,
       ["runs", "turnItems"],
@@ -9237,7 +9236,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemStatuses: ["completed"],
       },
     );
-    if (runs.some(claimed)) return true;
+    if (runs.some(claimsOutput)) return true;
     const continued = latestRestartContinuation(runs, cut);
     if (
       continued !== cut &&
@@ -9270,7 +9269,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         answerRunIds.has(run.restartContinuationOfRunId);
       if (!answered && !resumed) continue;
       answerRunIds.add(run.id);
-      if (claimed(run) || (yield* projectionStore.hasRunInterruptRequest(cut.threadId, run.id)))
+      if (
+        claimsOutput(run) ||
+        (yield* projectionStore.hasRunInterruptRequest(cut.threadId, run.id))
+      )
         return true;
     }
     return false;

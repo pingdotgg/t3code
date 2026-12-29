@@ -915,7 +915,12 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("waitForThread returns the result of the turn that answered a cut run's question", () =>
+it.effect.each([
+  { status: "completed", retry: false },
+  { status: "failed", retry: false },
+  { status: "completed", retry: true },
+  { status: "failed", retry: true },
+] as const)("waitForThread after a $status continuation (retry $retry)", ({ status, retry }) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -994,6 +999,7 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
       threadId: thread.id,
       projectId: thread.projectId,
       runId: cut.id,
+      untilOutput: true,
       timeoutMs: 15_000,
     });
     const unanswered = yield* wait.pipe(Effect.forkChild);
@@ -1003,10 +1009,27 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
     // The restart continued the turn, but the agent still needed the user's answer.
     const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
       ordinal: 2,
+      status,
+      completedAt: now,
       restartContinuationOfRunId: cut.id,
       outputSchema: { type: "object" },
     });
     yield* sink.write({ events: [runEvent("continued", "run.created", continuation)] });
+    if (retry) {
+      const result = makeRun(thread.id, RunId.make("retry"), now, {
+        ordinal: 3,
+        restartContinuationOfRunId: continuation.id,
+        output: { value: { color: "Teal" }, submittedAt: DateTime.formatIso(now) },
+      });
+      yield* sink.write({ events: [runEvent("retry", "run.created", result)] });
+      const pending = yield* wait.pipe(Effect.forkChild);
+      yield* TestClock.adjust(15_000);
+      expect(yield* Fiber.join(pending)).toMatchObject({
+        timedOut: false,
+        run: { id: result.id },
+      });
+      return;
+    }
     const waiter = yield* wait.pipe(Effect.forkChild);
     yield* TestClock.adjust(0);
     yield* orchestrator.dispatch({
