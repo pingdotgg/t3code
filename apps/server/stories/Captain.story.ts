@@ -324,6 +324,47 @@ describe("Spec: Captains", () => {
       ),
     );
 
+    it.effect("a captain that had not run yet hears how a thread moved to it ends", () =>
+      story(
+        Story.when(Thread.create(captain, { captain: true })),
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.send(captain, "watch it")),
+        Story.turnStarts(captain, /assigned these threads to you/),
+        Story.emit(sent("watching", "Watching it.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.emit(Provider.assistantMessage(thread, "The crash is fixed.")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(captain, /The crash is fixed/),
+      ),
+    );
+
+    it.effect.each([{ during: "its first run" }, { during: "no run" }])(
+      "Stop during $during is final for a captain that had not run when it took a thread over",
+      ({ during }) => {
+        const idle = during === "no run";
+        const end = Story.emit(Provider.turnCompleted(captain));
+        return story(
+          Story.when(Thread.create(captain, { captain: true })),
+          Story.runningTurn(thread, "fix the login crash"),
+          Story.when(Thread.moveToCaptain(thread, captain)),
+          Story.when(Thread.send(captain, "watch it")),
+          Story.turnStarts(captain, /assigned these threads to you/),
+          Story.emit(sent("watching", "Watching it.")),
+          ...(idle ? [end] : []),
+          Story.when(Thread.stop(captain)),
+          Story.call(Provider.interruptTurn, { threadId: captain }),
+          Story.succeed(Provider.interruptTurn),
+          ...(idle ? [] : [Story.emit(Provider.turnInterrupted(captain))]),
+          Story.call(Provider.interruptTurn, { threadId: thread }),
+          Story.succeed(Provider.interruptTurn),
+          Story.emit(Provider.turnInterrupted(thread)),
+          Story.runs(thread, ["interrupted"]),
+          Story.runs(captain, [idle ? "completed" : "interrupted"]),
+        );
+      },
+    );
+
     it.effect("a thread moved to a captain that is stopping goes on", () =>
       story(
         ...startCaptain,
