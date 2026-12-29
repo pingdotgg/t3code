@@ -56,6 +56,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
+  IMAGE_PREPARATION_TIMEOUT_MS,
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
@@ -72,6 +73,21 @@ import {
   movedPreparingImageThread,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
+
+/** Thumbnail and byte reads can also hang on a dataless file after compression succeeded. */
+async function settlePreparedImageReads(reads: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reads.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), IMAGE_PREPARATION_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export interface LocalFilePathFallbackEntry {
   readonly path: string;
@@ -594,8 +610,16 @@ export function useComposerAttachmentIntake(input: {
         );
         continue;
       }
-      await inheritComposerImageThumbnail(file, result.file);
-      await readComposerImageBytes(result.file);
+      const settled = await settlePreparedImageReads(
+        Promise.all([
+          inheritComposerImageThumbnail(file, result.file),
+          readComposerImageBytes(result.file),
+        ]),
+      );
+      if (!settled) {
+        compressionErrors.set(id, m(msg`'${{ name: file.name }}' could not be read as an image.`));
+        continue;
+      }
       rememberComposerImageSource(file, result.file);
       compressed.push({ id, file: result.file });
     }

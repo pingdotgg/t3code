@@ -40,6 +40,17 @@ const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
 /** A dataless file (for example one iCloud has not downloaded) can leave a read pending forever. */
 export const IMAGE_PREPARATION_TIMEOUT_MS = 30_000;
 
+const IMAGE_WORKER_TIMEOUT_ERROR = "ImageWorkerTimeoutError";
+
+function imageWorkerTimeoutError() {
+  const error = new Error("The image worker timed out.");
+  error.name = IMAGE_WORKER_TIMEOUT_ERROR;
+  return error;
+}
+
+const isImageWorkerTimeoutError = (error: unknown): boolean =>
+  error instanceof Error && error.name === IMAGE_WORKER_TIMEOUT_ERROR;
+
 export interface CompressedStashImage {
   imageSize?: ImageSize;
   dataUrl: string;
@@ -260,13 +271,19 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
   const response = await new Promise<ImageWorkerResponse | null>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingImageWorkerTasks.delete(id);
-      reject(new Error("The image worker timed out."));
+      reject(imageWorkerTimeoutError());
     }, IMAGE_PREPARATION_TIMEOUT_MS);
     pendingImageWorkerTasks.set(id, (response) => {
       clearTimeout(timer);
       resolve(response);
     });
-    worker.postMessage({ id, task }, transfer);
+    try {
+      worker.postMessage({ id, task }, transfer);
+    } catch (error) {
+      clearTimeout(timer);
+      pendingImageWorkerTasks.delete(id);
+      reject(error);
+    }
   });
   return response && "value" in response
     ? { value: response.value as ImageWorkerResults[Task["kind"]] }
@@ -446,7 +463,8 @@ async function reencodeWithinBudget(
           budgetChars,
           preferredMimeType,
         );
-      } catch {
+      } catch (error) {
+        if (isImageWorkerTimeoutError(error)) return { ok: false, reason: "unreadable" };
         encodeFailed = true;
         continue;
       }
@@ -524,7 +542,8 @@ async function fitImageFileToMaxEdge(
       }),
       imageSize: fitted.value.imageSize,
     };
-  } catch {
+  } catch (error) {
+    if (isImageWorkerTimeoutError(error)) throw error;
     return null;
   }
 }
@@ -549,7 +568,15 @@ export async function compressImageToByteLimit(
 ): Promise<CompressImageFileResult> {
   if (file.size === 0) return { ok: false, reason: "unreadable" };
   const resize = options?.resize ?? true;
-  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
+  let fitted: { file: File; imageSize: ImageSize } | null = null;
+  if (resize) {
+    try {
+      fitted = await fitImageFileToMaxEdge(file);
+    } catch (error) {
+      if (isImageWorkerTimeoutError(error)) return { ok: false, reason: "unreadable" };
+      throw error;
+    }
+  }
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
@@ -680,9 +707,13 @@ async function convertHeicImage(
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!surface) return { ok: false, reason: "unreadable" };
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
+    const thumbnail = renderComposerImageThumbnailFromBitmap(bitmap, colorSpace).then(onThumbnail);
+    // Both canvases hold their own pixels, so the source bitmap can close before encoding waits.
+    bitmap.close();
+    bitmap = undefined;
     const [converted] = await Promise.all([
       encodeCanvas(surface.canvas, colorSpace, QUALITY_STEPS[0], "image/jpeg"),
-      renderComposerImageThumbnailFromBitmap(bitmap, colorSpace).then(onThumbnail),
+      thumbnail,
     ]);
     if (!converted) return { ok: false, reason: "unreadable" };
     return {

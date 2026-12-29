@@ -628,6 +628,32 @@ describe("attachment preparation timeout", () => {
     expect(mocks.heicTo).not.toHaveBeenCalled();
   });
 
+  it("times out a worker task without starting a fallback decode", async () => {
+    vi.useFakeTimers();
+    let posted = 0;
+    vi.stubGlobal(
+      "Worker",
+      class {
+        addEventListener() {}
+        postMessage() {
+          posted += 1;
+        }
+        terminate() {}
+      },
+    );
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 10, height: 10, close() {} })),
+    );
+    vi.stubGlobal("OffscreenCanvas", vi.fn());
+
+    const pending = compressImageToByteLimit(makeFile(64, "image/jpeg"), 10 * 1024 * 1024);
+    await vi.advanceTimersByTimeAsync(IMAGE_PREPARATION_TIMEOUT_MS);
+
+    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
+    expect(posted).toBe(1);
+  });
+
   it("reports an unreadable image when the worker never answers a pending read", async () => {
     vi.useFakeTimers();
     // A dataless file leaves the worker's read pending forever, so no response is ever posted.
