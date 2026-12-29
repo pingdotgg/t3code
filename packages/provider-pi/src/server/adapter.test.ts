@@ -409,15 +409,16 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const fs = yield* FileSystem.FileSystem;
-      const writeImg = Effect.fn("PiTest.writeImg")(function* (
+      const writeAttachment = Effect.fn("PiTest.writeAttachment")(function* (
         id: string,
+        type: "image" | "file",
         name: string,
         mimeType: string,
         bytes: Uint8Array,
       ) {
         const attachment: ChatAttachment = {
           id: ChatAttachmentId.make(id),
-          type: "image",
+          type,
           name,
           mimeType,
           sizeBytes: bytes.byteLength,
@@ -426,20 +427,35 @@ describe("PiAdapter", () => {
         yield* fs.writeFile(filePath, bytes);
         return { attachment, filePath };
       });
-      const png = yield* writeImg("image", "image.png", "image/png", new Uint8Array([1, 2, 3]));
-      const mislabelled = yield* writeImg(
+      const png = yield* writeAttachment(
+        "image",
+        "image",
+        "image.png",
+        "image/png",
+        new Uint8Array([1, 2, 3]),
+      );
+      const mislabelled = yield* writeAttachment(
         "mislabelled",
+        "image",
         "screenshot.jpg",
         "image/jpeg",
         new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       );
+      const fileImage = yield* writeAttachment(
+        "large-png",
+        "file",
+        "large.png",
+        "image/png",
+        new Uint8Array([4, 5, 6]),
+      );
       const { fake, thread } = yield* openPi();
       yield* thread.startTurn("Hello pi", {
-        attachments: [png.attachment, mislabelled.attachment],
+        attachments: [png.attachment, mislabelled.attachment, fileImage.attachment],
       });
       const prompt = yield* fake.takeRequest("prompt");
       assert.include(String(prompt["message"]), png.filePath);
       assert.include(String(prompt["message"]), mislabelled.filePath);
+      assert.include(String(prompt["message"]), fileImage.filePath);
       assert.deepEqual(prompt["images"], [
         { type: "image", data: "AQID", mimeType: "image/png" },
         { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
