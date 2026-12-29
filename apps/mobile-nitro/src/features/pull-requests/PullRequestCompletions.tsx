@@ -122,6 +122,11 @@ export function usePullRequestCompletions(input: {
       // setText keeps the old caret; put it after the insertion.
       setFocusedTextSelection(next.cursor);
     },
+    reset: () => {
+      ref.current?.setText("");
+      setCaret(null);
+      setClosed(null);
+    },
   };
 }
 

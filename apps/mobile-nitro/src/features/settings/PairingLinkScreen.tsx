@@ -38,7 +38,7 @@ import { readEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { ChoiceRow, FieldRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceMenuRow, FieldRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { accessEnvironmentsAtom } from "./accessClients.ts";
 import { PairingLinkDetails } from "./PairingLinkDetails.tsx";
 import { useEnvironmentAccess } from "./environmentAccess.ts";
@@ -119,23 +119,20 @@ export function PairingLinkScreen() {
               onChange={form.setLabel}
             />
           </GroupedSection>
-          <GroupedSection
-            key="preset"
-            title={m(msg("Permissions"))}
-            footer={m(msg("Limit what the paired client can do."))}
-            separated
-          >
-            <ChoiceRow
-              title={m(msg({ context: "standard permission preset" })`Standard`)}
-              selected={preset === "standard"}
+          <GroupedSection key="preset" footer={m(msg("Limit what the paired client can do."))}>
+            <ChoiceMenuRow
+              label={m(msg("Permissions"))}
+              options={[
+                {
+                  id: "standard",
+                  title: msg({ context: "standard permission preset" })`Standard`,
+                },
+                { id: "read-only", title: msg("Read only") },
+              ]}
+              selected={preset}
+              unselected={m(msg("Custom"))}
               disabled={creating}
-              onPress={() => setSelected(pairingScopePreset("standard", delegatable))}
-            />
-            <ChoiceRow
-              title={m(msg("Read only"))}
-              selected={preset === "read-only"}
-              disabled={creating}
-              onPress={() => setSelected(pairingScopePreset("read-only", delegatable))}
+              onSelect={(id) => setSelected(pairingScopePreset(id, delegatable))}
             />
           </GroupedSection>
           <GroupedSection

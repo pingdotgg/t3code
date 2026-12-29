@@ -17,8 +17,15 @@ import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  TextInput,
+  View,
+  type ViewRef,
+} from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
@@ -44,7 +51,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
-import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { MarkdownImageLayoutContext, MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NOOP_SELECT = () => {};
 
@@ -376,6 +383,7 @@ export function PendingUserInputCard(props: {
   const m = useMessages();
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
+  const footer = useRef<ViewRef>(null);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
@@ -454,12 +462,16 @@ export function PendingUserInputCard(props: {
         layout={{ flex: undefined, flexShrink: 1 }}
       >
         <ScrollViewContent layout={{ gap: 10 }}>
-          {request.questions.map((question) => {
+          {request.questions.map((question, index) => {
             const draft = drafts[question.id];
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
             return (
-              <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
-                <MessageMarkdown threadRef={props.threadRef} text={question.question} />
+              <QuestionLayout
+                key={question.id}
+                footer={footer}
+                hasNext={index < request.questions.length - 1}
+                text={<MessageMarkdown threadRef={props.threadRef} text={question.question} />}
+              >
                 {question.header.trim() && question.header.trim() !== question.question.trim() ? (
                   <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
                     {question.header}
@@ -564,51 +576,53 @@ export function PendingUserInputCard(props: {
                     }}
                   />
                 ) : null}
-              </View>
+              </QuestionLayout>
             );
           })}
         </ScrollViewContent>
       </ScrollView>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View
-          layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          style={{ background: theme.subtle, cornerRadius: 22 }}
-        >
-          <Icon name="chevron.down" size={16} color={theme.icon} />
-          <MenuOverlay
-            items={[]}
-            onSelect={NOOP_SELECT}
-            accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
-          />
+      <View ref={footer} layout={{ gap: 10 }}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View
+            layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            style={{ background: theme.subtle, cornerRadius: 22 }}
+          >
+            <Icon name="chevron.down" size={16} color={theme.icon} />
+            <MenuOverlay
+              items={[]}
+              onSelect={NOOP_SELECT}
+              accessibilityTitle={m(msg("Collapse user input"))}
+              onPress={() => setCollapsed(true)}
+            />
+          </View>
+          <View layout={{ flex: 1 }}>
+            <Button
+              label={
+                request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
+              }
+              fullWidth
+              tone={answers ? "primary" : "secondary"}
+              disabled={!props.canOperate || disabled || answers === null}
+              onPress={() => void submitUserInput(props.threadRef, request)}
+            />
+          </View>
+          {stop}
         </View>
-        <View layout={{ flex: 1 }}>
+        {request.dismissible ? (
           <Button
-            label={
-              request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
-            }
+            label={m(msg("Dismiss without answering"))}
+            tone="text"
             fullWidth
-            tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
+            disabled={responding}
+            onPress={() => void dismissUserInput(props.threadRef, request)}
           />
-        </View>
-        {stop}
+        ) : null}
+        {props.canOperate ? null : (
+          <Text fontSize={12} color={theme.tertiary}>
+            {m(msg("This connection cannot submit answers."))}
+          </Text>
+        )}
       </View>
-      {request.dismissible ? (
-        <Button
-          label={m(msg("Dismiss without answering"))}
-          tone="text"
-          fullWidth
-          disabled={responding}
-          onPress={() => void dismissUserInput(props.threadRef, request)}
-        />
-      ) : null}
-      {props.canOperate ? null : (
-        <Text fontSize={12} color={theme.tertiary}>
-          {m(msg("This connection cannot submit answers."))}
-        </Text>
-      )}
     </ScreenBoundCard>
   );
 }
@@ -616,6 +630,57 @@ export function PendingUserInputCard(props: {
 // The composer pill at its largest, its bottom gutter, and the gaps around the card.
 const COMPOSER_RESERVE = 96;
 const MIN_CARD_HEIGHT = 200;
+// Card padding, border and the gaps around the question text and the footer.
+const QUESTION_CARD_SPACING = 56;
+const QUESTION_TEXT_MIN_HEIGHT = 80;
+const NEXT_QUESTION_PEEK = 40;
+
+const CardMaxHeightContext = createContext(0);
+
+/** A long question scrolls in the room its answers leave, so they stay in view. */
+function QuestionLayout(props: {
+  readonly text: React.ReactNode;
+  readonly footer: React.RefObject<ViewRef | null>;
+  readonly hasNext: boolean;
+  readonly children: React.ReactNode;
+}) {
+  const { footer } = props;
+  const cardMaxHeight = useContext(CardMaxHeightContext);
+  const answers = useRef<ViewRef>(null);
+  const [reserved, setReserved] = useState(0);
+  // Nitro views report no layout events, so read the native frames after each commit.
+  const measure = useCallback(() => {
+    const frame = requestAnimationFrame(() => {
+      if (answers.current === null || footer.current === null) return;
+      setReserved(answers.current.getFrame().height + footer.current.getFrame().height);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [footer]);
+  useEffect(() => measure());
+  return (
+    <View layout={{ gap: 8, paddingTop: 4 }}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="never"
+        isNestedScrollingEnabled
+        layout={{
+          flex: undefined,
+          maxHeight: Math.max(
+            QUESTION_TEXT_MIN_HEIGHT,
+            cardMaxHeight -
+              reserved -
+              QUESTION_CARD_SPACING -
+              (props.hasNext ? NEXT_QUESTION_PEEK : 0),
+          ),
+        }}
+      >
+        <ScrollViewContent>{props.text}</ScrollViewContent>
+      </ScrollView>
+      <View ref={answers} layout={{ gap: 8 }}>
+        <MarkdownImageLayoutContext value={measure}>{props.children}</MarkdownImageLayoutContext>
+      </View>
+    </View>
+  );
+}
 
 /**
  * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
@@ -632,7 +697,7 @@ function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
       layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
-      {props.children}
+      <CardMaxHeightContext value={maxHeight}>{props.children}</CardMaxHeightContext>
     </View>
   );
 }
