@@ -830,6 +830,22 @@ describe("evaluatePullRequestWatch", () => {
       { kind: "checks-finished", passed: 1, failing: [labels] },
     ]);
 
+    // Filtering out the recovered check must not consume the completion wake.
+    const deferred = evaluatePullRequestWatch(
+      { ...failed.next, wakeOn: "reviews" },
+      recovered,
+      noRemarks,
+    );
+    assert.deepEqual(deferred.changes, []);
+    assert.deepEqual(deferred.next.failedChecks, ["labels"]);
+    const widened = evaluatePullRequestWatch(
+      { ...deferred.next, wakeOn: "checks" },
+      recovered,
+      noRemarks,
+    );
+    assert.deepEqual(widened.changes, [{ kind: "checks-finished", passed: 1, failing: [labels] }]);
+    assert.deepEqual(evaluatePullRequestWatch(widened.next, recovered, noRemarks).changes, []);
+
     const pushed = detail({ ...recovered, headSha: "bbbbbbbbbb" });
     assert.deepEqual(evaluatePullRequestWatch(rerun.next, pushed, noRemarks).changes, [
       { kind: "checks-failed", failed: [labels] },

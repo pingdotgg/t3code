@@ -277,7 +277,8 @@ function withholdNews(
         ),
         passed: told.passed,
         passedChecks: told.passedChecks,
-        owedChecks: told.owedChecks ?? [],
+        // Dropping a recovered failure also drops the evidence of a completed rerun.
+        owedChecks: withheld.has("checks-finished") ? next.failedChecks : (told.owedChecks ?? []),
         awaitingApproval: (next.awaitingApproval ?? []).filter((key) =>
           told.awaitingApproval?.includes(key),
         ),

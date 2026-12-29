@@ -766,7 +766,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         Effect.exit(
           plan.activity
             ? pullRequests.activity(reference, pending?.next ?? "conversation").pipe(Effect.asSome)
-            : Effect.succeed(Option.none<ProviderChangeRequestActivity>()),
+            : Effect.succeedNone,
         ),
       ],
       { concurrency: 2 },
@@ -916,7 +916,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       checksReadAt: detail.observedAt ?? now,
       ...(reviewsRead && {
         reviewsReadAt:
-          page?.remarksReadAt ?? (plan.activity ? now : (fingerprint?.observedAt ?? now)),
+          page?.remarksReadAt ??
+          page?.observedAt ??
+          (plan.activity ? now : (fingerprint?.observedAt ?? now)),
       }),
       failure: reviewsFailure,
     });
