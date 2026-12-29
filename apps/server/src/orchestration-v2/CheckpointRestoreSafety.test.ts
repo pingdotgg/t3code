@@ -270,7 +270,6 @@ const seedRealGitRollbackThread = (input: {
   readonly providerSessionId: ProviderSessionId;
   readonly scopeId: CheckpointScopeId;
   readonly checkpointId: CheckpointId;
-  readonly createdIn?: string | null;
   readonly worktreePath: string;
   readonly branch: string | null;
 }) =>
@@ -311,25 +310,19 @@ const seedRealGitRollbackThread = (input: {
         updatedAt: DateTime.formatIso(NOW),
       },
     });
-    const created = threadCreatedEvent(
-      `seed:${input.prefix}:thread`,
-      makeThread(input.threadId, NOW, {
-        projectId: input.projectId,
-        providerInstanceId: input.instanceId,
-        modelSelection,
-        worktreePath: input.worktreePath,
-        branch: input.branch,
-        activeProviderThreadId: input.providerThreadId,
-      }),
-    );
     yield* eventSink.write({
       events: [
-        ...(input.createdIn === undefined
-          ? [created]
-          : [
-              { ...created, payload: { ...created.payload, worktreePath: input.createdIn } },
-              { ...created, type: "thread.metadata-updated" as const, id: EventId.make("assign") },
-            ]),
+        threadCreatedEvent(
+          `seed:${input.prefix}:thread`,
+          makeThread(input.threadId, NOW, {
+            projectId: input.projectId,
+            providerInstanceId: input.instanceId,
+            modelSelection,
+            worktreePath: input.worktreePath,
+            branch: input.branch,
+            activeProviderThreadId: input.providerThreadId,
+          }),
+        ),
         providerThreadUpdatedEvent(
           `seed:${input.prefix}:provider-thread`,
           makeProviderThread(input.threadId, input.providerThreadId, NOW, {
@@ -395,10 +388,9 @@ it.live.each(["current", "legacy"] as const)(
         const git = yield* initGitRepo(repo, { "file.txt": "original" });
         yield* git("worktree", "add", "-b", "first", first);
         yield* git("worktree", "add", "-b", "second", second);
+        yield* git("-C", first, "commit", "--allow-empty", "-m", "first's own commit");
         yield* fs.writeFileString(path.join(second, "file.txt"), "local edit");
         yield* fs.writeFileString(path.join(second, "notes.txt"), "untracked");
-        // Project moves can change the path and then move it back without command receipts.
-        const createdIn = version === "legacy" ? second : null;
         yield* seedRealGitRollbackThread({
           prefix: "moved",
           threadId,
@@ -409,25 +401,43 @@ it.live.each(["current", "legacy"] as const)(
           providerSessionId: ProviderSessionId.make("session"),
           scopeId,
           checkpointId,
-          createdIn,
           worktreePath: first,
           branch: "first",
         });
-        if (version === "legacy") {
-          const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
-            scopeId,
-            ordinalWithinScope: 0,
-          });
-          yield* git("update-ref", ref, "HEAD");
-        }
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const target = { threadId, providerThreadId, checkpointId, scopeId };
-        const context = yield* projections.getCheckpointRollbackContext(threadId, {
-          ...target,
-          verifyLegacyWorktree: true,
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId,
+          ordinalWithinScope: 0,
         });
-        assert.equal(context.legacyWorktreeVerified, createdIn === null);
-        const thread = context.thread;
+        if (version === "legacy") {
+          const vcsProcess = yield* VcsProcess.VcsProcess;
+          const readGit = (...args: ReadonlyArray<string>) =>
+            vcsProcess
+              .run({ operation: "test.legacy", command: "git", cwd: first, args })
+              .pipe(Effect.map(({ stdout }) => stdout.trim()));
+          const message = (yield* readGit("log", "-1", "--format=%B", ref))
+            .split("\n")
+            .filter((line) => !line.startsWith("T3-Worktree:"))
+            .join("\n");
+          const parent = yield* readGit("rev-parse", `${ref}^1`);
+          const tree = `${ref}^{tree}`;
+          const legacy = yield* readGit("commit-tree", tree, "-p", parent, "-m", message);
+          yield* git("update-ref", ref, legacy);
+        }
+        const target = { threadId, providerThreadId, checkpointId, scopeId };
+        const { thread } =
+          yield* (yield* ProjectionStore.ProjectionStoreV2).getCheckpointRollbackContext(
+            threadId,
+            target,
+          );
+        yield* checkpoints.validateRestore({
+          targets: [
+            {
+              scope: { id: scopeId, cwd: first },
+              checkpoint: { ordinalWithinScope: 0, ref, status: "ready", runId: null },
+            },
+          ],
+        });
         const sink = yield* EventSink.EventSinkV2;
         const scope = makeCheckpointScope(threadId, scopeId, NOW, {
           cwd: second,
@@ -445,7 +455,6 @@ it.live.each(["current", "legacy"] as const)(
             checkpointScopeCreatedEvent("second-scope", scope),
           ],
         });
-        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
         yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
         yield* fs.writeFileString(path.join(second, "agent.txt"), "new");
         const turn = yield* checkpoints.capture({

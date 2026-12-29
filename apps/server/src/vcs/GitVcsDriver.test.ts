@@ -19,7 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
 
-import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import { CheckpointRef, RunId } from "@t3tools/contracts/baseSchemas";
 import { GitCommandError } from "@t3tools/contracts/git";
 import { type VcsError, VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -2631,8 +2631,19 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       path.join(root, file),
     );
     const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules");
+    const runId = RunId.make("run");
     yield* fileSystem.writeFileString(files[1]!, "captured\n");
-    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef, runId });
+    // A rewind checks a submodule's own ref against the run, too.
+    const libraryCheckout = path.join(root, "library");
+    assert.isTrue(
+      yield* driver.checkpoints.hasCheckpointRef({
+        cwd: libraryCheckout,
+        checkpointRef,
+        sameWorktree: true,
+        runId,
+      }),
+    );
     // The root ref alone would not carry the submodules' own refs.
     const copyRef = CheckpointRef.make("refs/t3/checkpoints/submodules-copy");
     assert.isFalse(
@@ -2687,7 +2698,6 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
     // Under submodule.recurse, a submodule removed since the capture comes back with its edits.
-    const libraryCheckout = path.join(root, "library");
     yield* git(root, ["config", "submodule.recurse", "true"]);
     for (const removed of [path.join(libraryCheckout, "nested"), libraryCheckout]) {
       yield* fileSystem.remove(removed, { recursive: true });

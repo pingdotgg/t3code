@@ -133,7 +133,6 @@ import {
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
-import { EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -576,7 +575,6 @@ const RollbackTargetAttempts = Schema.Array(
 const decodeRollbackTargetAttempts = Schema.decodeUnknownEffect(RollbackTargetAttempts);
 
 export interface ProjectionCheckpointRollbackContext {
-  readonly legacyWorktreeVerified: boolean;
   readonly rewindHandoff?: OrchestrationV2ThreadProjection["contextHandoffs"][number] | undefined;
   readonly discardedInlineHandoffs?: ReadonlyArray<
     OrchestrationV2ThreadProjection["contextHandoffs"][number]
@@ -1347,7 +1345,6 @@ export interface ProjectionStoreV2Shape {
       readonly providerThreadId: ProviderThreadId;
       readonly checkpointId: CheckpointId;
       readonly scopeId: CheckpointScopeId;
-      readonly verifyLegacyWorktree?: boolean;
     },
   ) => Effect.Effect<ProjectionCheckpointRollbackContext, ProjectionStoreV2Error>;
   readonly getRunMessage: (
@@ -9985,7 +9982,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(
           Effect.gen(function* () {
             const thread = yield* getThread(threadId);
-            const [providerRows, checkpointRows, scopeRows, legacyWorktree] = yield* Effect.all([
+            const [providerRows, checkpointRows, scopeRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${target.providerThreadId}
               AND (thread_id = ${threadId}
@@ -9995,28 +9992,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
-              // A worktree can be assigned after creation. Project moves write metadata events
-              // without command receipts, so legacy snapshots need the unpruned path history.
-              target.verifyLegacyWorktree && thread.worktreePath !== null
-                ? sql`WITH history AS (
-              SELECT sequence, event_type, json_extract(payload_json, '$.worktreePath') AS path
-              FROM orchestration_events
-              WHERE stream_id = ${threadId} AND application_event_version = 2
-                AND aggregate_kind = 'thread'
-                AND event_type IN ('thread.created', 'thread.metadata-updated', 'checkpoint-scope.created')
-                AND sequence > COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
-                  WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}), 0)
-            ), first_worktree AS (
-              SELECT MIN(sequence) AS bound FROM history WHERE path IS NOT NULL
-            )
-            SELECT 1 FROM history, first_worktree
-            WHERE event_type = 'thread.created'
-              AND bound < (SELECT MIN(sequence) FROM history WHERE event_type = 'checkpoint-scope.created')
-              AND NOT EXISTS (
-                SELECT 1 FROM history WHERE sequence >= bound
-                  AND event_type <> 'checkpoint-scope.created' AND path IS NOT ${thread.worktreePath}
-              )`
-                : Effect.succeed([]),
             ]);
             const providerThread =
               providerRows[0] === undefined
@@ -10031,7 +10006,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? undefined
                 : yield* decodeCheckpointScopePayload(scopeRows[0].payload_json);
             const context: ProjectionCheckpointRollbackContext = {
-              legacyWorktreeVerified: legacyWorktree.length > 0,
               thread,
               providerThread,
               checkpoint,

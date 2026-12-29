@@ -138,7 +138,6 @@ type CheckpointRestoreTarget = {
     OrchestrationV2Checkpoint,
     "ordinalWithinScope" | "ref" | "status" | "runId"
   >;
-  readonly allowLegacy?: boolean;
 };
 
 /**
@@ -637,7 +636,7 @@ export const layer: Layer.Layer<
       ref: CheckpointRef,
     ) =>
       checkpointStore
-        .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: ref, worktree: "require-origin" })
+        .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: ref, sameWorktree: true })
         .pipe(
           Effect.map((exists) => (exists ? null : ref)),
           Effect.catchIf(
@@ -1116,7 +1115,7 @@ export const layer: Layer.Layer<
       checkpointStore.hasCheckpointRef({
         cwd: target.scope.cwd,
         checkpointRef,
-        worktree: target.allowLegacy ? "allow-legacy" : "require-origin",
+        sameWorktree: true,
         runId: checkpointRef === target.checkpoint.ref ? target.checkpoint.runId : null,
       });
 

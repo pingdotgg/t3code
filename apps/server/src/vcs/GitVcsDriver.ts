@@ -872,6 +872,17 @@ const WORKTREE_TRAILER = "T3-Worktree";
 const checkpointWorktree = (message: string) =>
   message.split("\n").find((line) => line.startsWith(`${WORKTREE_TRAILER}:`));
 const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
+// Older snapshots don't name their worktree, but each worktree has its own HEAD reflog, so the
+// move a snapshot recorded is only in the one it was taken in.
+const recordedHeadMove = (
+  message: string,
+  head: string,
+  headMoves: ReadonlyArray<{ readonly to: string; readonly at: string }>,
+) => {
+  const [, at, count] = HEAD_MARK_TRAILER_PATTERN.exec(message) ?? [];
+  const move = headMoves.filter((candidate) => candidate.at === at).at(-Number(count));
+  return move !== undefined && move.to === head;
+};
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -1600,7 +1611,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const [commit] = from.split(" ", 1);
         if (!commit || commit === start) return Effect.succeed(input.fromCheckpointRef);
         const origin = checkpointWorktree(to);
-        if (input.turnStartRef && origin !== undefined && origin !== checkpointWorktree(from)) {
+        const fromOrigin = checkpointWorktree(from);
+        if (input.turnStartRef && origin && fromOrigin && origin !== fromOrigin) {
           return Effect.fail(
             new VcsUnsupportedOperationError({
               operation: "GitVcsDriver.checkpoints.resolveTurnStart",
@@ -2958,10 +2970,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 Effect.map((result) => {
                   if (result.exitCode !== 0) return null;
                   const [message = ""] = result.stdout.split("\0", 1);
-                  if (checkpointWorktree(message) !== worktree) return null;
                   const [commit = "", tree = "", capturedAt = "", head = ""] = message
                     .slice(0, message.indexOf("\n"))
                     .split(" ");
+                  const origin = checkpointWorktree(message);
+                  if (
+                    origin === undefined
+                      ? !recordedHeadMove(message, head, headMoves)
+                      : origin !== worktree
+                  )
+                    return null;
                   return commit === "" || tree === ""
                     ? null
                     : { commit, tree, capturedAt, head, message };
@@ -3184,6 +3202,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 .captureCheckpoint({
                   cwd,
                   checkpointRef: input.checkpointRef,
+                  ...(input.runId ? { runId: input.runId } : {}),
                   ...(input.anySize ? { anySize: true } : {}),
                 })
                 .pipe(
@@ -3628,7 +3647,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const worktreeCheckpoint = Effect.fnUntraced(function* (
     cwd: string,
     ref: string,
-    allowLegacy = false,
     runId?: string | null,
   ) {
     const operation = "GitVcsDriver.checkpoints.hasCheckpointRef";
@@ -3643,10 +3661,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     if (stdout === `${ref} missing\n` && !hasStderrLine(stderr, ["error:", "fatal:"])) return null;
     const origin = checkpointWorktree(stdout);
     const commit = /^commit ([0-9a-f]+)\n/.exec(stdout)?.[1];
+    const head = /^parent ([0-9a-f]+)$/m.exec(stdout)?.[1] ?? "";
     // Another repository can reuse a missing turn ref for its next baseline.
     const matches =
       origin === undefined
-        ? allowLegacy
+        ? recordedHeadMove(stdout, head, yield* readHeadMoves(cwd))
         : origin === (yield* worktreeTrailer(cwd)) &&
           (runId == null || stdout.includes(`${yield* runTrailer(runId)}\n`));
     if (commit && matches) return commit;
@@ -3751,10 +3770,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       },
     ),
 
-    hasCheckpointRef: ({ cwd, checkpointRef, worktree, runId }) =>
-      (worktree === undefined
-        ? resolveCheckpointCommit(cwd, checkpointRef)
-        : worktreeCheckpoint(cwd, checkpointRef, worktree === "allow-legacy", runId)
+    hasCheckpointRef: ({ cwd, checkpointRef, sameWorktree, runId }) =>
+      (sameWorktree
+        ? worktreeCheckpoint(cwd, checkpointRef, runId)
+        : resolveCheckpointCommit(cwd, checkpointRef)
       ).pipe(Effect.map((commit) => commit !== null)),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {

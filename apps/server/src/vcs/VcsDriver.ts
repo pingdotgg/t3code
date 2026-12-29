@@ -141,8 +141,9 @@ export interface VcsCheckpointOps {
   }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead"> & {
-      /** Worktrees share refs. A baseline or file restore must check which checkout wrote it. */
-      readonly worktree?: "allow-legacy" | "require-origin";
+      /** Worktrees share refs. Fails with `CHECKPOINT_WORKTREE_MISMATCH` when another one wrote it. */
+      readonly sameWorktree?: boolean;
+      /** With `sameWorktree`: also fails when the ref no longer holds this run's snapshot. */
       readonly runId?: RunId | null;
     },
   ) => Effect.Effect<boolean, VcsError>;

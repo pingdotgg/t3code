@@ -210,11 +210,7 @@ export const layer: Layer.Layer<
           ),
         );
       });
-      const restoreFiles = input.restoreFiles !== false;
-      const context = yield* projections.getCheckpointRollbackContext(input.threadId, {
-        ...input,
-        verifyLegacyWorktree: restoreFiles,
-      });
+      const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
       if (context.thread.deletedAt !== null) return;
       if (context.hasActiveRun === true) {
         return yield* new CheckpointRollbackExecutionError({
@@ -225,6 +221,7 @@ export const layer: Layer.Layer<
         });
       }
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback } = context;
+      const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
@@ -462,7 +459,7 @@ export const layer: Layer.Layer<
       const restoreTargets = [
         ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
-      ].map((target) => ({ ...target, allowLegacy: context.legacyWorktreeVerified }));
+      ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {
