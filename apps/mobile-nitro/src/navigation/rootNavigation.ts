@@ -407,7 +407,16 @@ export function openAppLink(link: AppLink): void {
   }
   switch (link.kind) {
     case "chats":
-      container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
+      if (hasTab("Chats")) {
+        container.navigate("Tabs", { screen: "Chats" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowChats" },
+          [],
+          (route) => route.name === "OverflowChats",
+        );
+      }
       return;
     case "wrapped":
       if (hasTab("UsageTab")) {
@@ -435,10 +444,17 @@ export function openAppLink(link: AppLink): void {
       }
       return;
     case "workflows":
-      selectForgeList("workflows");
-      container.navigate("Tabs", {
-        screen: hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
-      });
+      if (hasTab("PullRequests")) {
+        selectForgeList("workflows");
+        container.navigate("Tabs", { screen: "PullRequests" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "Workflows" },
+          [],
+          (route) => route.name === "Workflows",
+        );
+      }
       return;
     case "workflow-run": {
       const params = {
