@@ -247,7 +247,7 @@ export function isSlashCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
-  return message.attachments.length === 0 && /^\/[\w.:-]+(?:\s|$)/u.test(message.text.trim());
+  return message.attachments.length === 0 && /^\/[\w:-][\w.:-]*(?:\s|$)/u.test(message.text.trim());
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */
