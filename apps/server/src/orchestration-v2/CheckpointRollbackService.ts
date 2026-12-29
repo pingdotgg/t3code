@@ -86,11 +86,12 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
+ * The message clients see when a rollback fails. Failures the user can act on
+ * keep their own explanation; other reasons carry internal ids or raw Git
  * output, so they fall back to the generic message.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
+  if (error.reason === "shared-workspace") return error.message;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
@@ -442,6 +443,10 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
+      if (restoreFiles) {
+        yield* checkpoints.validateRestore({ targets: restoreTargets });
+      }
 
       // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
       const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);

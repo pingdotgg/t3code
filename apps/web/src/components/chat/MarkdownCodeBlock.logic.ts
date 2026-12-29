@@ -1,5 +1,9 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
+import {
+  INLINE_CODE_POSITION_PATTERN,
+  inlineCodeFilePathCandidate,
+} from "@t3tools/shared/markdownLinks";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -56,6 +60,12 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
+    // Last, so a plain name wins. Without a folder, `example.com:8080` may be a host and port.
+    tokens.find((token) => {
+      const name = fencePathToken(token.replace(INLINE_CODE_POSITION_PATTERN, ""));
+      const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
+      return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
+    }) ??
     null
   );
 }
