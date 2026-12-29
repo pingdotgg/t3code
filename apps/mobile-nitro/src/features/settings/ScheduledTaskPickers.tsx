@@ -104,13 +104,11 @@ export function useScheduledTaskBranches(
   cwd: string | null,
   query: string,
 ) {
-  const trimmedQuery = trimAsciiWhitespace(query);
-  const scopeKey = `${environmentId ?? ""}\u0000${cwd ?? ""}\u0000${trimmedQuery}`;
   const [pagination, setPagination] = useState<{
-    readonly scopeKey: string;
+    readonly query: string;
     readonly cursors: ReadonlyArray<number | undefined>;
-  }>({ scopeKey, cursors: FIRST_PAGE });
-  const cursors = pagination.scopeKey === scopeKey ? pagination.cursors : FIRST_PAGE;
+  }>({ query, cursors: FIRST_PAGE });
+  const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
   const pagesAtom = useMemo(
     () =>
       environmentId === null || cwd === null || cwd === ""
@@ -123,14 +121,14 @@ export function useScheduledTaskBranches(
                   input: {
                     cwd,
                     limit: PAGE_SIZE,
-                    ...(trimmedQuery.length > 0 ? { query: trimmedQuery } : {}),
+                    ...(query.length > 0 ? { query } : {}),
                     ...(cursor === undefined ? {} : { cursor }),
                   },
                 }),
               ),
             ),
           ),
-    [cursors, cwd, environmentId, trimmedQuery],
+    [cursors, cwd, environmentId, query],
   );
   const results = useAtomValue(pagesAtom);
   const pages = results.flatMap((result) => {
@@ -147,13 +145,7 @@ export function useScheduledTaskBranches(
     loadMore:
       nextCursor === null
         ? null
-        : () =>
-            setPagination((current) => {
-              const currentCursors = current.scopeKey === scopeKey ? current.cursors : FIRST_PAGE;
-              return currentCursors.includes(nextCursor)
-                ? current
-                : { scopeKey, cursors: [...currentCursors, nextCursor] };
-            }),
+        : () => setPagination({ query, cursors: [...cursors, nextCursor] }),
   };
 }
 
