@@ -1061,6 +1061,9 @@ function stripMarkdownLinks(text: string): string {
   return out + text.slice(cursor);
 }
 
+// An indented line or a list item ends a table, even with a pipe in it.
+const NOT_TABLE_ROW_PATTERN = /^(?: {4}| {0,3}(?:\t|(?:[-*+]|\d{1,9}[.)])[ \t]))/;
+
 /**
  * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
  * code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links read as words.
@@ -1098,17 +1101,14 @@ export function workflowOneLine(text: string): string {
         }
         // A table can omit its outer pipes. A pipe in prose alone does not start a table.
         const next = lines[index + 1];
-        const isIndented = /^(?: {4}| {0,3}\t)/.test(content);
+        const delimiter = next?.startsWith(quote) ? next.slice(quote.length) : "";
         const inTable =
           content.includes("|") &&
+          !NOT_TABLE_ROW_PATTERN.test(content) &&
           (tableQuoteDepth === quoteDepth ||
-            (!isIndented &&
-              next?.startsWith(quote) &&
-              next.includes("|") &&
-              isTableDelimiter(
-                content.trimStart(),
-                next.slice(quote.length).trimStart().replaceAll("\t", " "),
-              )));
+            (delimiter.includes("|") &&
+              !NOT_TABLE_ROW_PATTERN.test(delimiter) &&
+              isTableDelimiter(content.trimStart(), delimiter.trimStart().replaceAll("\t", " "))));
         tableQuoteDepth = inTable ? quoteDepth : null;
         if (
           inTable ||
@@ -1117,7 +1117,7 @@ export function workflowOneLine(text: string): string {
           /^[ \t]*\|/.test(candidate)
         )
           return false;
-        if (!isIndented) return true;
+        if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
         indented ??= candidate;
         return false;
       })
