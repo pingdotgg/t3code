@@ -198,6 +198,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   private var tokensShared = false
   val tokensByRowId: Map<String, List<DiffToken>> get() = tokens
 
+  @Synchronized
   fun updateTokens(
     value: MutableMap<String, List<DiffToken>>,
     isPatch: Boolean,
@@ -220,6 +221,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   var codeLayouts = CodeLayoutCache()
 
   /** Capture paint on the UI thread; the decode worker owns the new cache until publication. */
+  @Synchronized
   fun prepareRows(
     style: DiffStyle,
     width: Int,
