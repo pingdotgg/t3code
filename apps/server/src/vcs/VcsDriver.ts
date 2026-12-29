@@ -14,7 +14,9 @@ import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 export const CHECKPOINT_ELSEWHERE_DETAIL =
-  "This checkpoint was saved in a different worktree, so its files cannot be restored here. Rewind the conversation without reverting files instead.";
+  "This checkpoint cannot be shown to come from this worktree, so its files cannot be restored here. Rewind the conversation without reverting files instead.";
+export const CHECKPOINT_NO_TURN_START_DETAIL =
+  "This turn began in another worktree and no snapshot of its start here was saved, so its changes cannot be shown.";
 
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
@@ -149,14 +151,13 @@ export interface VcsCheckpointOps {
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Whether the checkout at `cwd` captured a checkpoint: linked worktrees share refs, so a moved
-   * thread finds another's. A worktree moved or recreated at its folder is still "here". "unknown"
-   * for one saved before checkpoints named their checkout, unless `capturedIn` gives its folder.
+   * thread finds another's. "here" needs proof: the folder the checkpoint names, or its HEAD move
+   * in this checkout's own reflog, which a moved worktree keeps and no other checkout has.
    */
   readonly checkpointCheckout?: (input: {
     readonly cwd: string;
     readonly checkpointRef: CheckpointRef;
-    readonly capturedIn?: string;
-  }) => Effect.Effect<"absent" | "here" | "elsewhere" | "unknown", VcsError>;
+  }) => Effect.Effect<"absent" | "here" | "elsewhere", VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).

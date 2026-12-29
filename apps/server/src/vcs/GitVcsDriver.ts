@@ -866,28 +866,41 @@ const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d
 // Epoch milliseconds. The commit's own date has only seconds, and links made just before and just
 // after a snapshot have to be told apart.
 const CAPTURED_AT_TRAILER = "T3-Captured-At";
-// The checkout a checkpoint was captured in: its folder, and which of the repository's worktrees
-// it is (null where the capture did not ask Git). JSON, as a folder name can hold any character.
+// The folder a checkpoint was captured in. JSON, as a folder name can hold any character.
 const CHECKOUT_TRAILER = "T3-Checkout";
-const checkoutTrailer = (cwd: string, name: string | undefined) =>
-  `${CHECKOUT_TRAILER}: ${JSON.stringify([cwd, name ?? null])}`;
-const CHECKOUT_TRAILER_PATTERN = new RegExp(`^${CHECKOUT_TRAILER}: (\\[.*\\])$`, "m");
-function parseCheckoutTrailer(message: string) {
+const checkoutTrailer = (cwd: string) => `${CHECKOUT_TRAILER}: ${JSON.stringify(cwd)}`;
+const CHECKOUT_TRAILER_PATTERN = new RegExp(`^${CHECKOUT_TRAILER}: (".*")$`, "m");
+function parseCheckoutTrailer(message: string): string | null {
   const json = CHECKOUT_TRAILER_PATTERN.exec(message)?.[1];
   if (json === undefined) return null;
   try {
-    const [folder, name]: ReadonlyArray<unknown> = JSON.parse(json);
-    return typeof folder === "string"
-      ? { path: folder, name: typeof name === "string" ? name : undefined }
-      : null;
+    const folder: unknown = JSON.parse(json);
+    return typeof folder === "string" ? folder : null;
   } catch {
     return null;
   }
 }
-// Git keeps a linked worktree's state in `<common dir>/worktrees/<name>`, named after the folder
-// it was created in and unchanged by `git worktree move`. Anything else is its own main checkout.
-const checkoutName = (pathApi: Path.Path, gitDir: string) =>
-  pathApi.basename(pathApi.dirname(gitDir)) === "worktrees" ? pathApi.basename(gitDir) : ".";
+/**
+ * Whether a checkpoint was captured in the checkout at `cwd`: it names that folder, or the HEAD
+ * move it marks is in that checkout's own reflog (`headMoves`). A worktree moved on disk keeps its
+ * reflog; a worktree created under a reused name or at the same commit starts another.
+ */
+function capturedIn(
+  cwd: string,
+  message: string,
+  head: string,
+  headMoves: ReadonlyArray<{ readonly to: string; readonly at: string }>,
+) {
+  if (parseCheckoutTrailer(message) === cwd) return true;
+  const markedAt = HEAD_MARK_TRAILER_PATTERN.exec(message)?.[1];
+  return (
+    markedAt !== undefined && headMoves.some((move) => move.at === markedAt && move.to === head)
+  );
+}
+// On a checkpoint whose turn began in another checkout with no start saved: nothing to compare.
+const NO_TURN_START_TRAILER = "T3-Turn-Start: none";
+// Old checkpoints are looked up in the reflog on a rewind, far past the moves of one turn.
+const CHECKOUT_PROOF_SCAN_LIMIT = 8192;
 const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
@@ -1274,7 +1287,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "rev-parse",
         "--path-format=absolute",
         "--git-common-dir",
-        "--git-dir",
         "--git-path",
         "index",
         "--show-toplevel",
@@ -1288,12 +1300,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const headExists = result.exitCode === 0;
     const headChecked = headExists || result.exitCode === 1;
     const lines = result.stdout.split("\n");
-    const [gitCommonDir = "", gitDir = "", indexPath = "", topLevel = "", prefix = "", head = ""] =
-      lines;
-    if (headChecked && lines.length === (headExists ? 7 : 6) && lines.at(-1) === "") {
+    const [gitCommonDir = "", indexPath = "", topLevel = "", prefix = "", head = ""] = lines;
+    if (headChecked && lines.length === (headExists ? 6 : 5) && lines.at(-1) === "") {
       return {
         gitCommonDir,
-        gitDir,
         indexPath,
         topLevel,
         prefix,
@@ -1311,7 +1321,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     });
     return {
       gitCommonDir: fallbackCommonDir,
-      gitDir: undefined,
       indexPath: undefined,
       topLevel: undefined,
       prefix: prefixResult.stdout.replace(/\n$/, ""),
@@ -1547,7 +1556,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   }, Effect.scoped);
 
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
-  const readHeadMoves = (cwd: string) =>
+  const readHeadMoves = (cwd: string, limit = HEAD_MOVES_SCAN_LIMIT) =>
     execute({
       operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
       cwd,
@@ -1557,7 +1566,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "log",
         "--walk-reflogs",
         "-n",
-        String(HEAD_MOVES_SCAN_LIMIT),
+        String(limit),
         "--date=unix",
         "--format=%H %gd %gs",
         "HEAD",
@@ -1589,18 +1598,36 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "log.showSignature=false",
         "log",
         "--no-walk=unsorted",
-        "--format=%H %P",
+        "--ignore-missing",
+        "-z",
+        "--format=%H %P%n%B",
+        `${input.toCheckpointRef}^{commit}`,
         `${input.fromCheckpointRef}^{commit}`,
         `${input.toCheckpointRef}^2`,
+        "--",
       ],
       allowNonZeroExit: true,
     }).pipe(
-      Effect.map((result): string => {
-        const [fromLine = "", startLine = ""] = result.stdout.trimEnd().split("\n");
-        const [start = "", , startedFrom] = startLine.split(" ");
-        return result.exitCode === 0 && startedFrom === fromLine.split(" ")[0]
-          ? start
-          : input.fromCheckpointRef;
+      Effect.flatMap((result): Effect.Effect<string, VcsUnsupportedOperationError> => {
+        const [to = "", from = "", turnStart = ""] = result.stdout.split("\0");
+        // Comparing with the checkpoint before it would list another checkout's files.
+        if (to.split("\n").includes(NO_TURN_START_TRAILER)) {
+          return Effect.fail(
+            new VcsUnsupportedOperationError({
+              operation: "GitVcsDriver.checkpoints.resolveTurnStart",
+              kind: "git",
+              detail: VcsDriver.CHECKPOINT_NO_TURN_START_DETAIL,
+            }),
+          );
+        }
+        const [start = "", , startedFrom] = turnStart.slice(0, turnStart.indexOf("\n")).split(" ");
+        return Effect.succeed(
+          result.exitCode === 0 &&
+            startedFrom !== undefined &&
+            startedFrom === from.slice(0, from.indexOf("\n")).split(" ")[0]
+            ? start
+            : input.fromCheckpointRef,
+        );
       }),
     );
 
@@ -2035,7 +2062,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? undefined
           : yield* filterIgnoredPaths(input.cwd, input.excludePaths),
       );
-      const { gitCommonDir, gitDir, indexPath, topLevel, prefix, headExists, head } =
+      const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
         yield* resolveCaptureRepository(input.cwd);
       const preparing = input.prepareObjectsIn !== undefined;
       if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
@@ -2977,17 +3004,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
         // Without a start of its own, a turn has no range against another checkout's snapshot.
-        const previousCheckout =
-          readPrevious === null || movedStart !== null
-            ? null
-            : parseCheckoutTrailer(readPrevious.message);
-        const previous =
-          previousCheckout?.name !== undefined &&
-          gitDir !== undefined &&
-          previousCheckout.path !== input.cwd &&
-          previousCheckout.name !== checkoutName(path, gitDir)
-            ? null
-            : readPrevious;
+        const startElsewhere =
+          readPrevious !== null &&
+          movedStart === null &&
+          !capturedIn(input.cwd, readPrevious.message, readPrevious.head, headMoves);
+        const previous = startElsewhere ? null : readPrevious;
         // The thread moved here from another checkout: the turn started at the snapshot taken of
         // this one, recorded like a branch switch's start so every later diff finds it.
         const startAfterMove =
@@ -3144,10 +3165,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
         const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${checkoutTrailer(
           input.cwd,
-          gitDir === undefined ? undefined : checkoutName(path, gitDir),
         )}\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
           headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
-        }`;
+        }${startElsewhere ? `\n${NO_TURN_START_TRAILER}` : ""}`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
           !headExists || head !== undefined
@@ -3692,13 +3712,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return true;
   });
 
-  const resolveCheckoutGitDir = (cwd: string) =>
-    execute({
-      operation: "GitVcsDriver.checkpoints.checkpointCheckout",
-      cwd,
-      args: ["rev-parse", "--absolute-git-dir"],
-    }).pipe(Effect.map((result) => result.stdout.replace(/\r?\n$/, "")));
-
   // The commit a checkpoint ref names with its message, or null: one process, as a bare lookup.
   const readCheckpoint = Effect.fnUntraced(function* (cwd: string, checkpointRef: string) {
     const operation = "GitVcsDriver.checkpoints.checkpointCheckout";
@@ -3724,32 +3737,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   });
 
   // The folder check comes first and asks Git nothing: a thread that stayed put pays no more than
-  // the read of the ref it already made.
-  const capturedHere = Effect.fnUntraced(function* (
-    cwd: string,
-    message: string,
-    capturedIn?: string,
-  ) {
-    const recorded =
-      parseCheckoutTrailer(message) ??
-      (capturedIn === undefined ? null : { path: capturedIn, name: undefined });
-    if (recorded === null) return "unknown" as const;
-    if (recorded.path === cwd) return "here" as const;
-    const gitDir = yield* resolveCheckoutGitDir(cwd);
-    const current = checkoutName(path, gitDir);
-    if (recorded.name !== undefined) {
-      return recorded.name === current ? ("here" as const) : ("elsewhere" as const);
-    }
-    // No worktree name on record. A folder that is still a checkout answers for itself; one that
-    // is gone was this worktree only if Git still knows this worktree by that folder's name.
-    const there = yield* resolveCheckoutGitDir(recorded.path).pipe(
-      Effect.orElseSucceed(() => null),
-    );
-    const same =
-      there === null
-        ? current !== "." && current === path.basename(recorded.path)
-        : there === gitDir;
-    return same ? ("here" as const) : ("elsewhere" as const);
+  // the read of the ref it already made. Only another folder, or none on record, reads the reflog.
+  const capturedHere = Effect.fnUntraced(function* (cwd: string, commit: string) {
+    if (parseCheckoutTrailer(commit) === cwd) return true;
+    const head = /^parent ([0-9a-f]+)$/m.exec(commit)?.[1];
+    if (head === undefined || !HEAD_MARK_TRAILER_PATTERN.test(commit)) return false;
+    return capturedIn(cwd, commit, head, yield* readHeadMoves(cwd, CHECKOUT_PROOF_SCAN_LIMIT));
   });
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
@@ -3816,7 +3809,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             input.head,
             "-m",
-            `t3 checkpoint ref=${input.checkpointRef}\n\n${checkoutTrailer(input.cwd, undefined)}${
+            `t3 checkpoint ref=${input.checkpointRef}\n\n${checkoutTrailer(input.cwd)}${
               headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
             }`,
           ],
@@ -3853,15 +3846,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     checkpointCheckout: Effect.fn("GitVcsDriver.checkpoints.checkpointCheckout")(function* (input) {
       const read = yield* readCheckpoint(input.cwd, input.checkpointRef);
-      return read === null
-        ? ("absent" as const)
-        : yield* capturedHere(input.cwd, read.message, input.capturedIn);
+      if (read === null) return "absent" as const;
+      return (yield* capturedHere(input.cwd, read.message)) ? ("here" as const) : "elsewhere";
     }),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const read = yield* readCheckpoint(input.cwd, input.fromCheckpointRef);
       // Another checkout's snapshot is no baseline for this one.
-      if (read === null || (yield* capturedHere(input.cwd, read.message)) === "elsewhere") {
+      if (read === null || !(yield* capturedHere(input.cwd, read.message))) {
         return false;
       }
       const { commit } = read;

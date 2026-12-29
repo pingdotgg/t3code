@@ -27,7 +27,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -41,7 +40,6 @@ import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
-import * as EventStore from "./EventStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -243,7 +241,6 @@ const makeRealGitRollbackLayer = (options: {
     projectStoreLayer,
     runtimeLayer,
     checkpointsLayer,
-    databaseLayer,
     Layer.fresh(CheckpointRollbackService.layer).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -257,7 +254,6 @@ const makeRealGitRollbackLayer = (options: {
           projectStoreLayer,
           runtimeLayer,
           checkpointsLayer,
-          EventStore.layer.pipe(Layer.provide(databaseLayer)),
         ),
       ),
       Layer.provide(NodeCrypto.layer),
@@ -277,8 +273,6 @@ const seedRealGitRollbackThread = (input: {
   readonly checkpointId: CheckpointId;
   readonly worktreePath: string;
   readonly branch: string | null;
-  /** The folder an earlier run of the thread had, before it moved to `worktreePath`. */
-  readonly movedFrom?: string;
 }) =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -343,15 +337,6 @@ const seedRealGitRollbackThread = (input: {
             },
           }),
         ),
-        ...(input.movedFrom === undefined
-          ? []
-          : [
-              checkpointScopeCreatedEvent(`seed:${input.prefix}:earlier-scope`, {
-                ...scope,
-                nodeId: NodeId.make(`${input.prefix}-earlier-node`),
-                cwd: input.movedFrom,
-              }),
-            ]),
         checkpointScopeCreatedEvent(`seed:${input.prefix}:scope`, scope),
         checkpointCapturedEvent(
           `seed:${input.prefix}:checkpoint`,
@@ -1119,7 +1104,7 @@ it.effect.each([
   { mode: "missing-ref", restoreFiles: true },
   { mode: "index-lock", restoreFiles: true },
   { mode: "other-worktree", restoreFiles: true },
-  { mode: "unnamed-after-prune", restoreFiles: true },
+  { mode: "unnamed-other-worktree", restoreFiles: true },
   { mode: "conversation-only", restoreFiles: false },
 ] as const)(
   "validates restore preconditions before provider rollback, mode=$mode",
@@ -1158,7 +1143,6 @@ it.effect.each([
           checkpointId,
           worktreePath,
           branch: "feature",
-          ...(mode === "unnamed-after-prune" ? { movedFrom: other } : {}),
         });
 
         const baselineRef = yield* CheckpointService.checkpointRefForScopeOrdinal({
@@ -1168,14 +1152,29 @@ it.effect.each([
         if (mode === "missing-ref" || mode === "conversation-only") {
           yield* git("update-ref", "-d", baselineRef);
         }
-        if (mode === "unnamed-after-prune") {
-          // Saved by a version that named no checkout, in the folder the thread had first. Event
-          // history is pruned after a day; the checkpoint and its ref are not.
+        if (mode === "unnamed-other-worktree") {
+          // Saved by a version that named no folder, before the thread moved here. The thread's
+          // stored scope names only this worktree and the events of the move are long pruned.
           yield* git("worktree", "add", "-b", "other", other);
-          yield* git("-C", other, "commit", "--allow-empty", "-m", "t3 checkpoint");
+          yield* fs.writeFileString(path.join(other, "other.txt"), "other\n");
+          yield* git("-C", other, "add", ".");
+          yield* git("-C", other, "commit", "-m", "other");
+          const vcsProcess = yield* VcsProcess.VcsProcess;
+          const moved = yield* vcsProcess.run({
+            operation: "CheckpointRestoreSafety.test.git",
+            command: "git",
+            cwd: other,
+            args: ["log", "-g", "-n", "1", "--date=unix", "--format=%gd", "HEAD"],
+          });
+          yield* git(
+            "-C",
+            other,
+            "commit",
+            "--allow-empty",
+            "-m",
+            `t3 checkpoint ref=${baselineRef}\n\nT3-Head-Moved-At: ${/\{(\d+)\}/.exec(moved.stdout)?.[1]} 1`,
+          );
           yield* git("update-ref", baselineRef, "refs/heads/other");
-          const sql = yield* SqlClient.SqlClient;
-          yield* sql`DELETE FROM orchestration_events WHERE event_type = 'checkpoint-scope.created'`;
         }
         if (mode === "other-worktree") {
           // Linked worktrees share refs: the thread's ref now names a snapshot taken in another.
@@ -1186,7 +1185,7 @@ it.effect.each([
             "commit",
             "--allow-empty",
             "-m",
-            `t3 checkpoint ref=${baselineRef}\n\nT3-Checkout: ${JSON.stringify([other, "other"])}`,
+            `t3 checkpoint ref=${baselineRef}\n\nT3-Checkout: ${JSON.stringify(other)}`,
           );
           yield* git("update-ref", baselineRef, "refs/heads/other");
         }
@@ -1212,7 +1211,7 @@ it.effect.each([
           CheckpointRollbackService.rollbackFailureClientMessage(error),
           mode === "index-lock"
             ? VcsProcess.GIT_INDEX_LOCKED_DETAIL
-            : mode === "other-worktree" || mode === "unnamed-after-prune"
+            : mode === "other-worktree" || mode === "unnamed-other-worktree"
               ? CHECKPOINT_ELSEWHERE_DETAIL
               : CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
         );

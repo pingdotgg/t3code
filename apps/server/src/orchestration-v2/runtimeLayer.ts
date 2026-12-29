@@ -215,7 +215,6 @@ const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.p
       ProjectStore.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
-      layerEventStoreProvided,
       IdAllocator.layer,
       layerProviderSessionManagerProvided,
       ThreadCommandExecutor.layer,

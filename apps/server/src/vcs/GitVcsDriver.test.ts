@@ -28,6 +28,7 @@ import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.t
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
@@ -3507,76 +3508,78 @@ const makeWorktreeFixture = Effect.fn("makeWorktreeFixture")(function* () {
   yield* fileSystem.writeFileString(path.join(main, "shared.txt"), "base\n");
   yield* git(main, ["add", "."]);
   yield* git(main, ["commit", "-m", "base"]);
-  const addWorktree = Effect.fnUntraced(function* (name: string, file: string) {
-    const cwd = path.join(root, name);
-    yield* git(main, ["worktree", "add", "-b", name, cwd]);
-    yield* fileSystem.writeFileString(path.join(cwd, file), `${name}\n`);
+  // Each on a commit of its own, as two checkouts at one commit made in one second look alike.
+  const addWorktree = Effect.fnUntraced(function* (name: string, cwd = path.join(root, name)) {
+    yield* git(main, ["worktree", "add", "-B", name, cwd, "main"]);
+    yield* fileSystem.writeFileString(path.join(cwd, `${name}.txt`), `${name}\n`);
     yield* git(cwd, ["add", "."]);
     yield* git(cwd, ["commit", "-m", name]);
     return cwd;
   });
   const ref = (name: string) => CheckpointRef.make(`refs/t3/checkpoints/worktrees/${name}`);
-  // As saved before checkpoints named their checkout.
-  const captureUnnamed = Effect.fnUntraced(function* (cwd: string, checkpointRef: CheckpointRef) {
-    const commit = yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "t3"]);
+  // As saved before checkpoints named their folder: HEAD as the parent, and its last move marked.
+  const captureUnnamed = Effect.fnUntraced(function* (
+    cwd: string,
+    checkpointRef: CheckpointRef,
+    marked = true,
+  ) {
+    const move = yield* git(cwd, ["log", "-g", "-n", "1", "--date=unix", "--format=%gd", "HEAD"]);
+    const at = /\{(\d+)\}/.exec(move.stdout)?.[1];
+    const message = `t3 checkpoint ref=${checkpointRef}\n\nT3-Captured-At: 1${
+      marked ? `\nT3-Head-Moved-At: ${at} 1` : ""
+    }`;
+    const commit = yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", message]);
     yield* git(cwd, ["update-ref", checkpointRef, commit.stdout.trim()]);
   });
-  const checkout = (cwd: string, checkpointRef: CheckpointRef, capturedIn?: string) =>
-    driver.checkpoints.checkpointCheckout!({
-      cwd,
-      checkpointRef,
-      ...(capturedIn === undefined ? {} : { capturedIn }),
-    });
+  const checkout = (cwd: string, checkpointRef: CheckpointRef) =>
+    driver.checkpoints.checkpointCheckout!({ cwd, checkpointRef });
   return { fileSystem, path, driver, root, main, git, addWorktree, ref, captureUnnamed, checkout };
 });
 
-// "unnamed": the last turn's snapshot was saved before checkpoints named their checkout.
+// "unnamed": the last turn's snapshot was saved before checkpoints named their folder.
 it.effect.each(["named", "unnamed"] as const)(
   "a turn after a move to another worktree starts from that worktree's own files (%s last turn)",
   (lastTurnSnapshot) =>
     Effect.gen(function* () {
-      const {
-        fileSystem,
-        path,
-        driver,
-        git,
-        addWorktree,
-        ref,
-        captureUnnamed,
-        checkout: at,
-      } = yield* makeWorktreeFixture();
-      const first = yield* addWorktree("first", "first.txt");
-      const second = yield* addWorktree("second", "second.txt");
+      const { fileSystem, path, driver, git, addWorktree, ref, captureUnnamed, checkout } =
+        yield* makeWorktreeFixture();
+      const first = yield* addWorktree("first");
+      const second = yield* addWorktree("second");
       const [lastTurn, turn, start] = [ref("1"), ref("2"), ref("2-moved-start")];
-      const named = lastTurnSnapshot === "named";
-      yield* named
+      yield* lastTurnSnapshot === "named"
         ? driver.checkpoints.captureCheckpoint({ cwd: first, checkpointRef: lastTurn })
         : captureUnnamed(first, lastTurn);
-      // The folder the thread's scope first had stands in for the name an older snapshot lacks.
-      const checkout = (cwd: string, checkpointRef: CheckpointRef) =>
-        at(cwd, checkpointRef, named ? undefined : first);
 
       assert.strictEqual(yield* checkout(first, lastTurn), "here");
       assert.strictEqual(yield* checkout(second, lastTurn), "elsewhere");
       assert.strictEqual(yield* checkout(second, start), "absent");
-      if (named) {
-        assert.isFalse(
-          yield* driver.checkpoints.copyCheckpointRef({
-            cwd: second,
-            fromCheckpointRef: lastTurn,
-            toCheckpointRef: ref("copy"),
-          }),
-        );
-        // A turn whose own start was never saved has no range against the other worktree's files.
-        assert.isNull(
-          yield* driver.checkpoints.captureCheckpoint({
-            cwd: second,
-            checkpointRef: ref("no-start"),
-            previousCheckpointRef: lastTurn,
-            startCheckpointRef: start,
-          }),
-        );
-      }
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRef({
+          cwd: second,
+          fromCheckpointRef: lastTurn,
+          toCheckpointRef: ref("copy"),
+        }),
+      );
+      // A turn whose own start was never saved has no file list and no diff against the other
+      // worktree's files.
+      const noStart = ref("no-start");
+      assert.isNull(
+        yield* driver.checkpoints.captureCheckpoint({
+          cwd: second,
+          checkpointRef: noStart,
+          previousCheckpointRef: lastTurn,
+          startCheckpointRef: start,
+        }),
+      );
+      const unavailable = yield* driver.checkpoints
+        .diffCheckpoints({
+          cwd: second,
+          fromCheckpointRef: lastTurn,
+          toCheckpointRef: noStart,
+          ignoreWhitespace: false,
+        })
+        .pipe(Effect.flip);
+      assert.include(unavailable.message, VcsDriver.CHECKPOINT_NO_TURN_START_DETAIL);
 
       yield* driver.checkpoints.captureCheckpoint({ cwd: second, checkpointRef: start });
       yield* fileSystem.writeFileString(path.join(second, "agent.txt"), "agent\n");
@@ -3587,6 +3590,7 @@ it.effect.each(["named", "unnamed"] as const)(
         startCheckpointRef: start,
       });
 
+      // With the capture's range, as the turn's file list reads it, and without, as a reopened diff.
       const refs = { cwd: second, fromCheckpointRef: lastTurn, toCheckpointRef: turn };
       for (const input of [refs, { ...refs, ...(range === null ? {} : { range }) }]) {
         const files = yield* driver.checkpoints.diffCheckpoints({
@@ -3605,52 +3609,59 @@ it.effect.each(["named", "unnamed"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("a worktree keeps its checkpoints when it is moved or recreated", () =>
-  Effect.gen(function* () {
-    const { path, driver, root, main, git, addWorktree, ref, checkout } =
-      yield* makeWorktreeFixture();
-    const first = yield* addWorktree("first", "first.txt");
-    const second = yield* addWorktree("second", "second.txt");
-    const head = (yield* git(first, ["rev-parse", "HEAD"])).stdout.trim();
-    const [captured, cleanHead] = [ref("captured"), ref("clean-head")];
-    yield* driver.checkpoints.captureCheckpoint({ cwd: first, checkpointRef: captured });
-    yield* driver.checkpoints.captureHeadCheckpoint({ cwd: first, checkpointRef: cleanHead, head });
-    assert.strictEqual(yield* checkout(second, cleanHead), "elsewhere");
+it.effect(
+  "a worktree keeps its checkpoints when moved or recreated, not when its name is reused",
+  () =>
+    Effect.gen(function* () {
+      const { path, driver, root, main, git, addWorktree, ref, captureUnnamed, checkout } =
+        yield* makeWorktreeFixture();
+      const first = yield* addWorktree("first");
+      const second = yield* addWorktree("second");
+      const head = (yield* git(first, ["rev-parse", "HEAD"])).stdout.trim();
+      const refs = [ref("captured"), ref("clean-head"), ref("unnamed")] as const;
+      yield* driver.checkpoints.captureCheckpoint({ cwd: first, checkpointRef: refs[0] });
+      yield* driver.checkpoints.captureHeadCheckpoint({ cwd: first, checkpointRef: refs[1], head });
+      yield* captureUnnamed(first, refs[2]);
+      const all = (cwd: string) =>
+        Effect.forEach(refs, (checkpointRef) => checkout(cwd, checkpointRef));
+      const [here, elsewhere] = [
+        ["here", "here", "here"],
+        ["elsewhere", "elsewhere", "elsewhere"],
+      ];
+      assert.deepEqual(yield* all(second), elsewhere);
 
-    // Cleanup removed it; the thread's folder was then created again from another branch.
-    yield* git(main, ["worktree", "remove", "--force", first]);
-    yield* git(main, ["worktree", "add", "-b", "again", first, "second"]);
-    assert.strictEqual(yield* checkout(first, captured), "here");
-    assert.strictEqual(yield* checkout(first, cleanHead), "here");
+      // `git worktree move` keeps the worktree's reflog, which holds the HEAD move each one marks.
+      const renamed = path.join(root, "renamed");
+      yield* git(main, ["worktree", "move", first, renamed]);
+      assert.deepEqual(yield* all(renamed), here);
+      assert.deepEqual(yield* all(second), elsewhere);
 
-    const renamed = path.join(root, "renamed");
-    yield* git(main, ["worktree", "move", first, renamed]);
-    assert.strictEqual(yield* checkout(renamed, captured), "here");
-    assert.strictEqual(yield* checkout(renamed, cleanHead), "here");
-    assert.strictEqual(yield* checkout(second, captured), "elsewhere");
-    assert.strictEqual(yield* checkout(second, cleanHead), "elsewhere");
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+      // Git gives a new worktree the name a removed one had: another folder, another checkout.
+      yield* git(main, ["worktree", "remove", "--force", renamed]);
+      const reused = yield* addWorktree("reused", path.join(root, "other", "first"));
+      assert.deepEqual(yield* all(reused), elsewhere);
+
+      // Cleanup removed the thread's folder and it was created again: the folder is its own proof,
+      // which a checkpoint that names none does not have.
+      yield* git(main, ["worktree", "remove", "--force", reused]);
+      yield* git(main, ["worktree", "add", "-B", "again", first, "second"]);
+      assert.deepEqual(yield* all(first), ["here", "here", "elsewhere"]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("an older checkpoint belongs to the folder the thread's history names", () =>
+it.effect("an older checkpoint is this worktree's only where its HEAD move is on record", () =>
   Effect.gen(function* () {
-    const { path, root, main, git, addWorktree, ref, captureUnnamed, checkout } =
-      yield* makeWorktreeFixture();
-    const first = yield* addWorktree("first", "first.txt");
-    const second = yield* addWorktree("second", "second.txt");
-    const older = ref("older");
-    yield* captureUnnamed(first, older);
+    const { main, addWorktree, ref, captureUnnamed, checkout } = yield* makeWorktreeFixture();
+    const first = yield* addWorktree("first");
+    const second = yield* addWorktree("second");
+    const [marked, unmarked] = [ref("marked"), ref("unmarked")];
+    yield* captureUnnamed(first, marked);
+    yield* captureUnnamed(first, unmarked, false);
 
-    assert.strictEqual(yield* checkout(second, older), "unknown");
-    assert.strictEqual(yield* checkout(first, older, first), "here");
-    assert.strictEqual(yield* checkout(second, older, first), "elsewhere");
-    assert.strictEqual(yield* checkout(main, older, first), "elsewhere");
-
-    // The folder is gone: Git still knows a moved worktree by the name of the folder it had.
-    const renamed = path.join(root, "renamed");
-    yield* git(main, ["worktree", "move", first, renamed]);
-    assert.strictEqual(yield* checkout(renamed, older, first), "here");
-    assert.strictEqual(yield* checkout(second, older, first), "elsewhere");
-    assert.strictEqual(yield* checkout(main, older, first), "elsewhere");
+    assert.strictEqual(yield* checkout(first, marked), "here");
+    assert.strictEqual(yield* checkout(second, marked), "elsewhere");
+    assert.strictEqual(yield* checkout(main, marked), "elsewhere");
+    // Nothing says where it was taken, so nowhere may restore it.
+    assert.strictEqual(yield* checkout(first, unmarked), "elsewhere");
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

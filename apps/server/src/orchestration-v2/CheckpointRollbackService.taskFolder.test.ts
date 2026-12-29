@@ -41,7 +41,6 @@ import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
-import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -190,7 +189,6 @@ const layerFor = (state: State) => {
           layerCheckpoints,
           layerEventSink,
           layerWorkflow,
-          EventStore.layer.pipe(Layer.provide(layerDatabase)),
           IdAllocator.layer,
           layerProjects,
           layerTaskFolders,

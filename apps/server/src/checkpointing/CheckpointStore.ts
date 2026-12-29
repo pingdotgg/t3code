@@ -107,7 +107,7 @@ export class CheckpointStore extends Context.Service<
     /** As the driver's `checkpointCheckout`; a driver without one only says whether the ref exists. */
     readonly checkpointCheckout: (
       input: Parameters<NonNullable<VcsCheckpointOps["checkpointCheckout"]>>[0],
-    ) => Effect.Effect<"absent" | "here" | "elsewhere" | "unknown", CheckpointStoreError>;
+    ) => Effect.Effect<"absent" | "here" | "elsewhere", CheckpointStoreError>;
 
     readonly markCheckpointScope: VcsCheckpointOps["markCheckpointScope"];
 
@@ -210,7 +210,7 @@ export const make = Effect.gen(function* () {
     if (checkpoints.checkpointCheckout !== undefined) {
       return yield* checkpoints.checkpointCheckout(input);
     }
-    return (yield* checkpoints.hasCheckpointRef(input)) ? "unknown" : "absent";
+    return (yield* checkpoints.hasCheckpointRef(input)) ? "here" : "absent";
   });
 
   const hasCheckpointRef: CheckpointStore["Service"]["hasCheckpointRef"] = Effect.fn(

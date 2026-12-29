@@ -170,7 +170,7 @@ export function checkpointStoreTestLayer(
     // As a driver that cannot tell checkouts apart: the ref exists or it does not.
     checkpointCheckout: (input) =>
       (overrides.hasCheckpointRef?.(input) ?? Effect.succeed(false)).pipe(
-        Effect.map((exists) => (exists ? "unknown" : "absent")),
+        Effect.map((exists) => (exists ? "here" : "absent")),
       ),
     ...overrides,
   });

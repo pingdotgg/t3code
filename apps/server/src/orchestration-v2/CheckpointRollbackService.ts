@@ -20,7 +20,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
@@ -38,7 +37,6 @@ import {
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
-import { EventStoreV2 } from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { CHECKPOINT_ELSEWHERE_DETAIL } from "../vcs/VcsDriver.ts";
@@ -83,8 +81,6 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
     }
   }
 }
-
-const SCOPE_CREATED = "checkpoint-scope.created";
 
 const isCheckpointRollbackExecutionError = Schema.is(CheckpointRollbackExecutionError);
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
@@ -135,7 +131,6 @@ export const layer: Layer.Layer<
   | CheckpointServiceV2
   | GitWorkflowService.GitWorkflowService
   | EventSinkV2
-  | EventStoreV2
   | IdAllocator.IdAllocatorV2
   | ProjectionStoreV2
   | ProviderSessionManagerV2
@@ -153,7 +148,6 @@ export const layer: Layer.Layer<
     const checkpoints = yield* CheckpointServiceV2;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const eventSink = yield* EventSinkV2;
-    const eventStore = yield* EventStoreV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStoreV2;
     const sessions = yield* ProviderSessionManagerV2;
@@ -469,32 +463,12 @@ export const layer: Layer.Layer<
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
-      // Unreadable history leaves older checkpoints trusted as they always were.
-      const scopeHistory = restoreFiles
-        ? yield* eventStore.read({ threadId: input.threadId, eventType: SCOPE_CREATED }).pipe(
-            Stream.runCollect,
-            Effect.map((events) =>
-              Array.from(events).flatMap(({ event }) =>
-                event.type === SCOPE_CREATED
-                  ? [{ ...event.payload, scopeId: event.payload.id }]
-                  : [],
-              ),
-            ),
-            Effect.catch((cause) =>
-              Effect.logWarning("Edit from here could not read the thread's folder history", {
-                threadId: input.threadId,
-                cause,
-              }).pipe(Effect.as([])),
-            ),
-          )
-        : [];
       if (restoreFiles) {
         yield* checkpoints.validateRestore({
           targets: [
             ...restoreTargets,
             ...restoredWithWorktree.map((submodule) => ({ scope: submodule, checkpoint })),
           ],
-          scopeHistory,
         });
       }
 
@@ -591,11 +565,7 @@ export const layer: Layer.Layer<
                 restoreFiles,
               });
       if (restoreFiles) {
-        yield* checkpoints.restore({
-          targets: restoreTargets,
-          scopes: [scope, ...ownTargets],
-          scopeHistory,
-        });
+        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...ownTargets] });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(

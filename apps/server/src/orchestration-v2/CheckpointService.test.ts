@@ -730,8 +730,7 @@ it.effect(
       const scope = scopeFor("moved", "/repo/second");
       const captures = yield* Ref.make<ReadonlyArray<string>>([]);
       const turnStarts = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
-      const askedWith = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
-      let checkout: "here" | "elsewhere" | "unknown" = "elsewhere";
+      let checkout: "here" | "elsewhere" = "elsewhere";
       const layerTest = CheckpointService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -739,17 +738,7 @@ it.effect(
             layerNoTrackedFolders,
             checkpointStoreTestLayer({
               isGitRepository: () => Effect.succeed(true),
-              checkpointCheckout: ({ capturedIn }) =>
-                Ref.update(askedWith, (asked) => [...asked, capturedIn]).pipe(
-                  // As the driver: a checkout the checkpoint names outweighs the folder on record.
-                  Effect.as(
-                    checkout !== "unknown" || capturedIn === undefined
-                      ? checkout
-                      : capturedIn === scope.cwd
-                        ? "here"
-                        : "elsewhere",
-                  ),
-                ),
+              checkpointCheckout: () => Effect.sync(() => checkout),
               copyCheckpointRef: () => Effect.succeed(true),
               captureCheckpoint: ({ checkpointRef, startCheckpointRef }) =>
                 Effect.all([
@@ -780,53 +769,15 @@ it.effect(
         assert.deepEqual(yield* Ref.get(captures), ["2-moved-start", "2"]);
         assert.deepEqual(yield* Ref.get(turnStarts), [undefined, "2-moved-start"]);
 
-        const validate = (
-          target: Partial<OrchestrationV2CheckpointScope> = {},
-          scopeHistory: ReadonlyArray<CheckpointService.CheckpointScopeFolder> = [],
-        ) =>
-          checkpoints
-            .validateRestore({
-              targets: [{ scope: { ...scope, ...target }, checkpoint: turn }],
-              scopeHistory,
-            })
-            .pipe(
-              Effect.result,
-              Effect.map((result) => result._tag),
-            );
-        assert.strictEqual(yield* validate(), "Failure");
-
-        // An older checkpoint names no checkout. The folder its scope first had answers for it
-        // once the events are pruned; a kept event of its own run answers before that.
-        checkout = "unknown";
-        const ran = (cwd: string) => ({
-          scopeId: scope.id,
-          runId: turn.runId,
-          nodeId: scope.nodeId,
-          cwd,
-        });
-        yield* Ref.set(askedWith, []);
-        assert.strictEqual(yield* validate(), "Success");
-        assert.strictEqual(yield* validate({ originCwd: "/repo/first" }), "Failure");
-        assert.strictEqual(
-          yield* validate({ originCwd: "/repo/first" }, [ran(scope.cwd)]),
-          "Success",
-        );
-        assert.strictEqual(yield* validate({}, [ran("/repo/first")]), "Failure");
-        assert.deepEqual(yield* Ref.get(askedWith), [
-          scope.cwd,
-          "/repo/first",
-          scope.cwd,
-          "/repo/first",
-        ]);
-
-        // The same at turn start: the last turn's unnamed checkpoint is the first folder's.
-        yield* Ref.set(captures, []);
-        yield* checkpoints.captureBaseline({
-          scope: { ...scope, originCwd: "/repo/first" },
-          ordinalWithinScope: 2,
-        });
-        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 2 });
-        assert.deepEqual(yield* Ref.get(captures), ["3-moved-start"]);
+        const validate = checkpoints
+          .validateRestore({ targets: [{ scope, checkpoint: turn }] })
+          .pipe(
+            Effect.result,
+            Effect.map((result) => result._tag),
+          );
+        assert.strictEqual(yield* validate, "Failure");
+        checkout = "here";
+        assert.strictEqual(yield* validate, "Success");
       }).pipe(Effect.provide(layerTest));
     }),
 );

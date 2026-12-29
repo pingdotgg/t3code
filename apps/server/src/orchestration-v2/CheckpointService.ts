@@ -129,10 +129,8 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 
 type CheckpointRestoreTarget = {
-  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd"> &
-    Pick<Partial<OrchestrationV2CheckpointScope>, "originCwd">;
-  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status"> &
-    Partial<Pick<OrchestrationV2Checkpoint, "runId" | "nodeId">>;
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
 };
 
 /**
@@ -186,15 +184,6 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   }
   return nested as NestedScopePaths;
 });
-
-/**
- * The folder a scope had for one run, from the thread's kept `checkpoint-scope.created` events: the
- * only record of where a checkpoint saved before checkpoints named their checkout was taken.
- */
-export type CheckpointScopeFolder = Pick<
-  OrchestrationV2CheckpointScope,
-  "cwd" | "nodeId" | "runId"
-> & { readonly scopeId: CheckpointScopeId };
 
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
@@ -296,7 +285,6 @@ export interface CheckpointServiceV2Shape {
    */
   readonly validateRestore: (input: {
     readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
-    readonly scopeHistory?: ReadonlyArray<CheckpointScopeFolder>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
@@ -307,7 +295,6 @@ export interface CheckpointServiceV2Shape {
     readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
-    readonly scopeHistory?: ReadonlyArray<CheckpointScopeFolder>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -343,10 +330,6 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
 // Storage cleanup knows the name: a mark left behind would keep a deleted thread's snapshot.
 const refusedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
   scopeRef(scopeId, `ordinal/${turnOrdinal}-refused-start`);
-
-// For a checkpoint that names no checkout: the folder its scope had before it first moved.
-const capturedInOrigin = (scope: Pick<OrchestrationV2CheckpointScope, "originCwd">) =>
-  scope.originCwd === undefined ? {} : { capturedIn: scope.originCwd };
 
 // Where a turn that began after the thread moved to another checkout started; see `capture`.
 const movedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
@@ -672,9 +655,8 @@ export const layer: Layer.Layer<
           const checkout = yield* checkpointStore.checkpointCheckout({
             cwd: input.scope.cwd,
             checkpointRef,
-            ...capturedInOrigin(input.scope),
           });
-          if (checkout === "here" || checkout === "unknown") {
+          if (checkout === "here") {
             return;
           }
           // The thread moved here from another checkout sharing these refs. The last turn's
@@ -766,9 +748,8 @@ export const layer: Layer.Layer<
             const checkout = yield* checkpointStore.checkpointCheckout({
               cwd,
               checkpointRef,
-              ...capturedInOrigin(input.scope),
             });
-            if (checkout === "absent" || checkout === "elsewhere") {
+            if (checkout !== "here") {
               if (checkout === "elsewhere") movedRepositoryStarts.add(id);
               yield* checkpointStore
                 .captureCheckpoint({
@@ -1130,7 +1111,6 @@ export const layer: Layer.Layer<
 
     const requireSnapshots = Effect.fnUntraced(function* (
       targets: ReadonlyArray<CheckpointRestoreTarget>,
-      scopeHistory: ReadonlyArray<CheckpointScopeFolder> = [],
     ) {
       for (const target of targets) {
         if (target.checkpoint.status !== "ready") {
@@ -1144,18 +1124,9 @@ export const layer: Layer.Layer<
         (target) =>
           Effect.gen(function* () {
             const { scope, checkpoint } = target;
-            // An older checkpoint names no checkout. Its run's scope event says where it was
-            // taken while that event is kept; after pruning, the folder the scope first had does.
-            const ran = scopeHistory.find(
-              (entry) =>
-                entry.scopeId === scope.id &&
-                ((checkpoint.runId != null && entry.runId === checkpoint.runId) ||
-                  (checkpoint.nodeId !== undefined && entry.nodeId === checkpoint.nodeId)),
-            );
             const checkout = yield* checkpointStore.checkpointCheckout({
               cwd: scope.cwd,
               checkpointRef: checkpoint.ref,
-              capturedIn: ran?.cwd ?? scope.originCwd ?? scope.cwd,
             });
             if (checkout === "absent") return yield* Effect.fail("Checkpoint ref is unavailable.");
             if (checkout === "elsewhere") {
@@ -1176,7 +1147,7 @@ export const layer: Layer.Layer<
     const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
       "CheckpointService.validateRestore",
     )(function* (input) {
-      yield* requireSnapshots(input.targets, input.scopeHistory);
+      yield* requireSnapshots(input.targets);
       yield* Effect.forEach(
         input.targets,
         (target) =>
@@ -1207,7 +1178,7 @@ export const layer: Layer.Layer<
       function* (input) {
         const { nested } = yield* Effect.all(
           {
-            validated: requireSnapshots(input.targets, input.scopeHistory),
+            validated: requireSnapshots(input.targets),
             nested: resolveNestedScopePaths(input.scopes),
           },
           { concurrency: "unbounded" },
@@ -1494,12 +1465,11 @@ export const layer: Layer.Layer<
             .checkpointCheckout({
               cwd,
               checkpointRef: baselineRef,
-              ...capturedInOrigin(input.scope),
             })
             .pipe(Effect.orElseSucceed(() => "absent" as const));
           // Another checkout's snapshot is no start for this one: the turn's own is kept apart.
           const moved = baselineCheckout === "elsewhere" || movedRepositoryStarts.has(id);
-          const baselineExists = baselineCheckout !== "absent" && !moved;
+          const baselineExists = baselineCheckout === "here" && !moved;
           // The turn before this one was recorded without its snapshot, or this one started without
           // one. Such a turn is always recorded: a rewind reads no record as no change, and would
           // restore a later turn's files. The record outlives a restart and a retry; the set doesn't.
