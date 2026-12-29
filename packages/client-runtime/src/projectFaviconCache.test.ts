@@ -13,8 +13,19 @@ import {
 
 const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
 const url = "https://remote.test/api/assets/token-a/vabc-icon.svg";
+const fallbackUrl = "https://remote.test/api/assets/token-a/project-favicon-missing";
 const image = "data:image/png;base64,aWNvbg==";
 const signal = () => new AbortController().signal;
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function fixture() {
   const records = new Map<string, ProjectFaviconEntry>();
@@ -133,5 +144,217 @@ describe("persistent project favicon cache", () => {
     await cache.flush();
     expect(cache.peek(target)).toBeNull();
     expect(records.size).toBe(0);
+  });
+
+  it("serializes per-key storage writes so an in-flight put cannot resurrect a removed or cleared icon", async () => {
+    const records = new Map<string, ProjectFaviconEntry>();
+    const operations: Array<string> = [];
+    const putStarted = deferred();
+    const releasePut = deferred();
+    let blockFirstPut = true;
+    const storage: ProjectFaviconStorage = {
+      list: async () => [...records.values()],
+      put: async (key, entry) => {
+        operations.push(`put:start:${entry.dataUrl}`);
+        if (blockFirstPut) {
+          blockFirstPut = false;
+          putStarted.resolve();
+          await releasePut.promise;
+        }
+        records.set(key, entry);
+        operations.push(`put:end:${entry.dataUrl}`);
+      },
+      remove: async (key) => {
+        operations.push("remove");
+        records.delete(key);
+      },
+    };
+    const cache = createProjectFaviconCache({ storage, load: async () => image });
+
+    expect(await cache.resolve(target, url, signal())).toBe(image);
+    await putStarted.promise;
+
+    expect(await cache.resolve(target, fallbackUrl, signal())).toBeNull();
+    expect(operations).toEqual([`put:start:${image}`]);
+
+    releasePut.resolve();
+    await cache.flush();
+
+    expect(operations).toEqual([`put:start:${image}`, `put:end:${image}`, "remove"]);
+    expect(cache.peek(target)).toBeNull();
+    expect(records.size).toBe(0);
+
+    // Also ensure an older slow put cannot overwrite a newer put for the same key.
+    const imageV2 = "data:image/png;base64,bmV3";
+    const put2Started = deferred();
+    const releasePut2 = deferred();
+    let blockNextPut = true;
+    const orderedRecords = new Map<string, ProjectFaviconEntry>();
+    const orderedCache = createProjectFaviconCache({
+      storage: {
+        list: async () => [...orderedRecords.values()],
+        put: async (key, entry) => {
+          if (blockNextPut) {
+            blockNextPut = false;
+            put2Started.resolve();
+            await releasePut2.promise;
+          }
+          orderedRecords.set(key, entry);
+        },
+        remove: async (key) => {
+          orderedRecords.delete(key);
+        },
+      },
+      load: async (requestedUrl) => (requestedUrl === url ? image : imageV2),
+    });
+
+    expect(await orderedCache.resolve(target, url, signal())).toBe(image);
+    await put2Started.promise;
+    const urlV2 = url.replace("vabc", "v2");
+    expect(await orderedCache.resolve(target, urlV2, signal())).toBe(imageV2);
+    releasePut2.resolve();
+    await orderedCache.flush();
+    expect([...orderedRecords.values()].map((entry) => entry.dataUrl)).toEqual([imageV2]);
+  });
+
+  it("waits for every overlapping clear before resolving a queued icon", async () => {
+    const records = new Map<string, ProjectFaviconEntry>();
+    const otherTarget = { environmentId: EnvironmentId.make("other"), cwd: "/other" };
+    const remove1Started = deferred();
+    const releaseRemove1 = deferred();
+    const remove2Started = deferred();
+    const releaseRemove2 = deferred();
+    let removeCount = 0;
+    const storage: ProjectFaviconStorage = {
+      list: async () => [...records.values()],
+      put: async (key, entry) => {
+        records.set(key, entry);
+      },
+      remove: async (key) => {
+        removeCount += 1;
+        if (removeCount === 1) {
+          remove1Started.resolve();
+          await releaseRemove1.promise;
+        } else if (removeCount === 2) {
+          remove2Started.resolve();
+          await releaseRemove2.promise;
+        }
+        records.delete(key);
+      },
+    };
+    const imageV2 = "data:image/png;base64,bmV3";
+    const load = vi.fn(async () => image);
+    const cache = createProjectFaviconCache({ storage, load });
+
+    await cache.resolve(target, url, signal());
+    await cache.resolve(otherTarget, url, signal());
+    await cache.flush();
+    load.mockClear();
+    load.mockResolvedValue(imageV2);
+
+    const clear1 = cache.clearEnvironment(target.environmentId);
+    await remove1Started.promise;
+
+    const urlV2 = url.replace("vabc", "v2");
+    const queuedResolve = cache.resolve(target, urlV2, signal());
+    const clear2 = cache.clearAll();
+
+    releaseRemove1.resolve();
+    await remove2Started.promise;
+    // While clear2 is still running, the queued resolve must not have started loading or writing.
+    expect(load).not.toHaveBeenCalled();
+    expect(cache.peek(target)).toBeNull();
+
+    releaseRemove2.resolve();
+    await Promise.all([clear1, clear2]);
+    expect(await queuedResolve).toBe(imageV2);
+    await cache.flush();
+    expect(cache.peek(target)).toBe(imageV2);
+    expect([...records.values()].map((entry) => entry.dataUrl)).toEqual([imageV2]);
+  });
+
+  it("ignores stale concurrent resolves for the same target", async () => {
+    const { storage, records } = fixture();
+    const slowLoadStarted = deferred();
+    const slowLoad = deferred<string | null>();
+    const imageV1 = "data:image/png;base64,b2xk";
+    const imageV2 = "data:image/png;base64,bmV3";
+    const urlV2 = url.replace("vabc", "v2");
+    const load = vi.fn(async (requestedUrl: string) => {
+      if (requestedUrl === url) {
+        slowLoadStarted.resolve();
+        return await slowLoad.promise;
+      }
+      return imageV2;
+    });
+    const cache = createProjectFaviconCache({ storage, load });
+
+    const first = cache.resolve(target, url, signal());
+    await slowLoadStarted.promise;
+    const second = cache.resolve(target, urlV2, signal());
+    expect(await second).toBe(imageV2);
+
+    slowLoad.resolve(imageV1);
+    expect(await first).toBe(imageV2);
+    await cache.flush();
+    expect(cache.peek(target)).toBe(imageV2);
+    expect([...records.values()].map((entry) => entry.dataUrl)).toEqual([imageV2]);
+
+    // A slow resolve must not resurrect an icon removed by a concurrent fallback URL.
+    const slowLoad2Started = deferred();
+    const slowLoad2 = deferred<string | null>();
+    const urlV3 = url.replace("vabc", "v3");
+    load.mockImplementationOnce(async () => {
+      slowLoad2Started.resolve();
+      return await slowLoad2.promise;
+    });
+    const staleBeforeFallback = cache.resolve(target, urlV3, signal());
+    await slowLoad2Started.promise;
+    expect(await cache.resolve(target, fallbackUrl, signal())).toBeNull();
+    slowLoad2.resolve(imageV1);
+    expect(await staleBeforeFallback).toBeNull();
+    await cache.flush();
+    expect(cache.peek(target)).toBeNull();
+    expect(records.size).toBe(0);
+  });
+
+  it("refreshes LRU order when updating an existing entry so trim keeps the updated icon", async () => {
+    const { storage, records } = fixture();
+    const imageV2 = "data:image/png;base64,bmV3";
+    const updateStarted = deferred();
+    const releaseUpdate = deferred<string | null>();
+    const urlV2 = url.replace("vabc", "v2");
+    const load = vi.fn(async (requestedUrl: string) => {
+      if (requestedUrl === urlV2) {
+        updateStarted.resolve();
+        return await releaseUpdate.promise;
+      }
+      return image;
+    });
+    const cache = createProjectFaviconCache({ storage, load });
+
+    for (let i = 0; i < PROJECT_FAVICON_CACHE_MAX_ENTRIES; i++) {
+      await cache.resolve({ ...target, cwd: `/repo-${i}` }, url, signal());
+    }
+
+    const repo0 = { ...target, cwd: "/repo-0" };
+    const repo1 = { ...target, cwd: "/repo-1" };
+    const updatePromise = cache.resolve(repo0, urlV2, signal());
+    await updateStarted.promise;
+
+    // Touch every other entry while repo-0 is downloading so repo-0 returns to the oldest slot.
+    for (let i = 1; i < PROJECT_FAVICON_CACHE_MAX_ENTRIES; i++) {
+      expect(await cache.resolve({ ...target, cwd: `/repo-${i}` }, url, signal())).toBe(image);
+    }
+
+    releaseUpdate.resolve(imageV2);
+    expect(await updatePromise).toBe(imageV2);
+
+    // Adding one more entry must evict repo-1 (oldest), not the freshly updated repo-0.
+    await cache.resolve({ ...target, cwd: "/repo-new" }, url, signal());
+    await cache.flush();
+    expect(cache.peek(repo0)).toBe(imageV2);
+    expect(cache.peek(repo1)).toBeNull();
+    expect(records.size).toBe(PROJECT_FAVICON_CACHE_MAX_ENTRIES);
   });
 });

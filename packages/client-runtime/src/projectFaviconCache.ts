@@ -124,23 +124,33 @@ export function createProjectFaviconCache(input: {
 }) {
   const entries = new Map<string, ProjectFaviconEntry>();
   const environmentRevisions = new Map<EnvironmentId, number>();
+  const keyRevisions = new Map<string, number>();
+  const writes = new Map<string, Promise<void>>();
   let generation = 0;
   let hydration: Promise<void> | undefined;
   let clearing: Promise<void> | undefined;
-  const pending = new Set<Promise<void>>();
 
-  const persist = (operation: () => Promise<void>) => {
-    const task: Promise<void> = operation()
+  const setEntry = (key: string, entry: ProjectFaviconEntry) => {
+    entries.delete(key);
+    entries.set(key, entry);
+  };
+
+  const persist = (key: string, operation: () => Promise<void>) => {
+    const previous = writes.get(key) ?? Promise.resolve();
+    const task: Promise<void> = previous
+      .then(operation)
       .catch(() => {})
-      .finally(() => pending.delete(task));
-    pending.add(task);
+      .finally(() => {
+        if (writes.get(key) === task) writes.delete(key);
+      });
+    writes.set(key, task);
   };
 
   const remove = (key: string) => {
     const entry = entries.get(key);
     if (!entry) return;
     entries.delete(key);
-    persist(() => input.storage.remove(key, entry));
+    persist(key, () => input.storage.remove(key, entry));
   };
 
   const trim = () => {
@@ -163,11 +173,10 @@ export function createProjectFaviconCache(input: {
       const loaded = [...entries];
       for (const record of records) {
         const entry = decodeEntry(record);
-        if (Option.isSome(entry)) entries.set(keyFor(entry.value), entry.value);
+        if (Option.isSome(entry)) setEntry(keyFor(entry.value), entry.value);
       }
       // Icons loaded while storage was failing are newer than their saved copies.
-      for (const [key] of loaded) entries.delete(key);
-      for (const [key, entry] of loaded) entries.set(key, entry);
+      for (const [key, entry] of loaded) setEntry(key, entry);
       trim();
     })().catch(() => (hydration = undefined)));
 
@@ -178,12 +187,27 @@ export function createProjectFaviconCache(input: {
     url: string | null,
     signal: AbortSignal,
   ): Promise<string | null> => {
-    await clearing;
+    while (clearing) {
+      await clearing;
+      if (signal.aborted) return peek(target);
+    }
     const startGeneration = generation;
     const startRevision = environmentRevisions.get(target.environmentId) ?? 0;
-    await hydrate();
-    if (signal.aborted || url === null) return peek(target);
+    if (signal.aborted) return peek(target);
+    if (url === null) {
+      await hydrate();
+      return peek(target);
+    }
     const key = keyFor(target);
+    const startVersion = (keyRevisions.get(key) ?? 0) + 1;
+    keyRevisions.set(key, startVersion);
+    const isStale = () =>
+      signal.aborted ||
+      startGeneration !== generation ||
+      startRevision !== (environmentRevisions.get(target.environmentId) ?? 0) ||
+      keyRevisions.get(key) !== startVersion;
+    await hydrate();
+    if (isStale()) return peek(target);
     if (isProjectFaviconFallbackUrl(url)) {
       remove(key);
       return null;
@@ -191,19 +215,12 @@ export function createProjectFaviconCache(input: {
     const revision = getProjectFaviconCacheKey(target.environmentId, target.cwd, url);
     const cached = entries.get(key);
     if (cached) {
-      entries.delete(key);
-      entries.set(key, cached);
+      setEntry(key, cached);
       if (cached.revision === revision) return cached.dataUrl;
     }
     try {
       const dataUrl = await input.load(url, signal);
-      if (
-        signal.aborted ||
-        startGeneration !== generation ||
-        startRevision !== (environmentRevisions.get(target.environmentId) ?? 0)
-      ) {
-        return peek(target);
-      }
+      if (isStale()) return peek(target);
       if (isImageDataUrl(dataUrl)) {
         const entry = {
           environmentId: target.environmentId,
@@ -212,26 +229,29 @@ export function createProjectFaviconCache(input: {
           revision,
           dataUrl,
         };
-        entries.set(key, entry);
-        persist(() => input.storage.put(key, entry));
+        setEntry(key, entry);
+        persist(key, () => input.storage.put(key, entry));
         trim();
         return dataUrl;
       }
       if (cached && entries.get(key) === cached) remove(key);
       return url;
     } catch {}
+    if (isStale()) return peek(target);
     return peek(target) ?? url;
   };
 
   const flush = async () => {
-    await Promise.all(pending);
+    while (writes.size > 0) await Promise.all(writes.values());
   };
 
   // A download that started before the clear sees the revision change and is discarded;
   // one that starts during the clear waits for it, so it cannot repopulate storage.
   const clear = async (environmentId?: EnvironmentId) => {
-    if (environmentId === undefined) generation += 1;
-    else
+    if (environmentId === undefined) {
+      generation += 1;
+      keyRevisions.clear();
+    } else
       environmentRevisions.set(environmentId, (environmentRevisions.get(environmentId) ?? 0) + 1);
     const previous = clearing;
     const task = (async () => {
