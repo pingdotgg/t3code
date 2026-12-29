@@ -7,12 +7,11 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-// A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
-// leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
-// unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the
-// wrapper's closing quote in `-lc "gh pr merge 19" > "log"` still ends the word `19`.
-const SHELL_WORD =
-  /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)/gu;
+// Tokenizes separators together with quotes so punctuation and newlines inside option values
+// stay intact while unquoted separators still end the command.
+const SHELL_TOKEN =
+  /(\\\r?\n)|([;&|\n])|\$'((?:\\[\s\S]|[^'\\])*)'?|"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\(?!\r?\n)[\s\S]|[^\s"'\\;&|$]|\$(?!'))+(?:(?<==)(?:\$'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)/gu;
+const SCRIPT_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/gu;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
@@ -20,6 +19,55 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
+
+/**
+ * Slices `command` from a matched close command. When the match sits inside an outer quoted
+ * wrapper (such as `cd x && /bin/zsh -lc "gh pr merge ..." > log`), unwraps only up to its
+ * closing quote so following commands cannot bleed into this match.
+ */
+function sliceMatchedCommand(command: string, start: number): string {
+  let quote: '"' | "'" | "$'" | null = null;
+  for (let i = 0; i < start; i++) {
+    const ch = command[i];
+    if (quote === null) {
+      if (ch === "\\") {
+        i++;
+      } else if (ch === "#" && (i === 0 || /[\s;&|]/u.test(command[i - 1]!))) {
+        const newline = command.indexOf("\n", i + 1);
+        if (newline === -1) break;
+        i = newline;
+      } else if (ch === "$" && command[i + 1] === "'") {
+        quote = "$'";
+        i++;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      }
+    } else if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = null;
+    } else if (quote === "$'") {
+      if (ch === "\\") i++;
+      else if (ch === "'") quote = null;
+    } else if (ch === "'") {
+      quote = null;
+    }
+  }
+  if (quote === null) return command.slice(start);
+  const closing = quote === '"' ? '"' : "'";
+  const escapes = quote === '"' || quote === "$'";
+  let end = start;
+  while (end < command.length) {
+    const ch = command[end];
+    if (escapes && ch === "\\") {
+      end += 2;
+      continue;
+    }
+    if (ch === closing) break;
+    end++;
+  }
+  const inner = command.slice(start, end);
+  return quote === '"' ? inner.replace(/\\([\\"$`])/gu, "$1") : inner;
+}
 
 /**
  * The change request numbers a merge or close command names, or "any" when one names none, as a
@@ -31,7 +79,7 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
     script === undefined
       ? input
       : Array.from(
-          script.matchAll(SHELL_WORD),
+          script.matchAll(SCRIPT_PIECE),
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
@@ -39,20 +87,33 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
-      const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
+      const args = sliceMatchedCommand(command, match.index);
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
-      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
-        SHELL_WORD,
-      )) {
+      for (const {
+        0: fragment,
+        1: lineContinuation,
+        2: separator,
+        3: ansiSingle,
+        4: double,
+        5: single,
+        6: bare,
+        index,
+      } of args.matchAll(SHELL_TOKEN)) {
+        if (lineContinuation !== undefined) {
+          if (index === end) end = index + fragment.length;
+          continue;
+        }
+        if (separator !== undefined) break;
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = index === end;
         end = index + fragment.length;
         if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
-        const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
+        const word =
+          ansiSingle ?? double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
         target = number ?? url;
         if (target !== undefined) break;

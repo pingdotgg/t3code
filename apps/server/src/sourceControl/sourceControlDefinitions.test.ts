@@ -40,6 +40,19 @@ it.each([
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
   [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
   [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
+  ['gh pr merge --squash --subject "Auth & billing" --body="a; b | c" 42', [42]],
+  ['gh pr merge --squash --body "Line 1\nLine 2" 42', [42]],
+  ["gh pr merge --squash --body $'it\\'s; line 1\nline 2' 42", [42]],
+  ["gh pr merge --squash --body=$'it\\'s; fine' 42", [42]],
+  ["gh pr merge \\\n  --squash \\\n  42", [42]],
+  [`/bin/zsh -lc "gh pr merge --squash --body \\"Fix A; fix B\\" 42"`, [42]],
+  [`cd x && /bin/zsh -lc "gh pr merge --squash --body \\"Fix A; fix B\\" 42" > "merge.log"`, [42]],
+  [`cd x && /bin/zsh -lc "gh pr merge --squash" && echo "x 99"`, "any"],
+  ['gh pr merge --body "Fix A; fix B"; echo 99', "any"],
+  ["gh pr merge --squash&&echo 99", "any"],
+  ["gh pr merge 19&&gh pr merge 20", [19, 20]],
+  ["# don't touch\ngh pr merge 42", [42]],
+  ['az repos pr update --description "Line 1\nLine 2" --id 19 --status completed', [19]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);
