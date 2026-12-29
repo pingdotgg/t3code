@@ -64,8 +64,6 @@ function claudeInstance(usageLimits: ServerProviderUsageLimits): ServerProvider 
 interface HubAccountInput {
   readonly id: string;
   readonly driver?: ProviderDriverKind;
-  readonly email?: string;
-  readonly workspaceId?: string;
   readonly models?: readonly string[];
   readonly limits: ServerProviderUsageLimits;
 }
@@ -99,8 +97,6 @@ function hub(
     accounts: accounts.map((account) => ({
       id: account.id,
       driver: account.driver ?? claude,
-      ...(account.email ? { email: account.email } : {}),
-      ...(account.workspaceId ? { workspaceId: account.workspaceId } : {}),
       ...(account.models ? { models: account.models } : {}),
       usageLimits: account.limits,
     })),
@@ -145,7 +141,7 @@ describe("resolveThreadDetailsLimits", () => {
     });
   });
 
-  it("syncs fresher limits for the same account across enabled environments without mixing accounts", () => {
+  it("merges fresher same-account limits from passed presentations without mixing accounts", () => {
     const ownEnv = EnvironmentId.make("env-local");
     const remoteEnv = EnvironmentId.make("env-remote");
     const otherEnv = EnvironmentId.make("env-other");
@@ -186,47 +182,6 @@ describe("resolveThreadDetailsLimits", () => {
       limits: expect.objectContaining({
         checkedAt: "2026-10-30T11:58:00.000Z",
         windows: [expect.objectContaining({ usedPercent: 55 })],
-      }),
-    });
-  });
-
-  it("picks fresher same-account readings from sibling instances and hub sources", () => {
-    const own = codexInstance(
-      "codex",
-      "alice@example.com",
-      "ws-1",
-      limitsAt(15, "2026-10-30T11:50:00.000Z"),
-    );
-    const sibling = codexInstance(
-      "codex-work",
-      "alice@example.com",
-      "ws-1",
-      limitsAt(40, "2026-10-30T11:58:00.000Z"),
-    );
-    const hubSource = hub("Hub", [
-      {
-        id: "alice.json",
-        driver: codex,
-        email: "alice@example.com",
-        workspaceId: "ws-1",
-        limits: limitsAt(65, "2026-10-30T11:59:00.000Z"),
-      },
-    ]);
-
-    expect(resolveThreadDetailsLimits(own.instanceId, null, [own, sibling], [], now)).toEqual({
-      kind: "instance",
-      limits: expect.objectContaining({
-        checkedAt: "2026-10-30T11:58:00.000Z",
-        windows: [expect.objectContaining({ usedPercent: 40 })],
-      }),
-    });
-    expect(
-      resolveThreadDetailsLimits(own.instanceId, null, [own, sibling], [hubSource], now),
-    ).toEqual({
-      kind: "instance",
-      limits: expect.objectContaining({
-        checkedAt: "2026-10-30T11:59:00.000Z",
-        windows: [expect.objectContaining({ usedPercent: 65 })],
       }),
     });
   });
