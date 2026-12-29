@@ -3526,17 +3526,21 @@ const make = Effect.gen(function* () {
               ? ServerBrowserPage.snapshotPixels(rendering)
               : ServerBrowserPage.snapshot(rendering),
         );
-        // Any navigation the server heard start is recorded in full.
-        if ((tab.desktop || tab.openerTabId !== undefined) && tab.navigationGeneration === 0) {
-          const earlier = await ServerBrowserPage.earlierRequests(tab.page, tab.networkEntries);
-          if (earlier && tab.navigationGeneration === 0) tab.earlierRequests = earlier;
+        let complete = snapshot;
+        // A screenshot-only snapshot has no page details to complete.
+        if ("networkEntries" in snapshot) {
+          // Any navigation the server heard start is recorded in full.
+          if ((tab.desktop || tab.openerTabId !== undefined) && tab.navigationGeneration === 0) {
+            const earlier = await ServerBrowserPage.earlierRequests(tab.page, tab.networkEntries);
+            if (earlier && tab.navigationGeneration === 0) tab.earlierRequests = earlier;
+          }
+          complete = {
+            ...snapshot,
+            networkEntries: [...tab.earlierRequests, ...snapshot.networkEntries].slice(
+              -ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT,
+            ),
+          };
         }
-        const complete = {
-          ...snapshot,
-          networkEntries: [...tab.earlierRequests, ...snapshot.networkEntries].slice(
-            -ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT,
-          ),
-        };
         const loadError = loadErrorOf(tab);
         return loadError ? { ...complete, url: loadError.url, loadError } : complete;
       }
