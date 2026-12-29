@@ -159,6 +159,7 @@ function LinkedEnvironments({ environmentId, environmentLabel }: SectionProps) {
 
   return (
     <GroupedSection
+      separated
       footer={m(msg`Agents on ${{ environment: environmentLabel }} can work with threads there.`)}
     >
       {result._tag === "Failure" ? (

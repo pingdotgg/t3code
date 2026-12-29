@@ -14,7 +14,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { Switch } from "../../ui/Switch.tsx";
-import { rem } from "../../ui/typography.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 
@@ -422,6 +422,8 @@ export function FieldRow(props: {
   readonly disabled?: boolean;
   /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
+  /** Lines a row with a label up with `GroupedRow`s in the same card. */
+  readonly grouped?: boolean;
   /** Masks the text, with an eye to show it. */
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
@@ -442,6 +444,8 @@ export function FieldRow(props: {
     if (autoFocus) focus.current?.();
   }, [autoFocus]);
   const { label } = props;
+  const body = useTextRoles()("body");
+  const side = props.grouped === true ? rem(1) : 18;
   const multiline = props.multiline === true;
   const disabled = props.disabled === true;
   const placeholder =
@@ -466,6 +470,7 @@ export function FieldRow(props: {
         placeholder={placeholder}
         multiline={multiline}
         verbatim={props.verbatim}
+        {...(props.grouped === true ? { fontSize: body } : {})}
         onTextChanged={(change) => props.onChange(change.text)}
         {...(disabled || props.verbatim === true
           ? {
@@ -505,7 +510,14 @@ export function FieldRow(props: {
     );
   }
   return (
-    <View layout={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingRight: 18 }}>
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        minHeight: props.grouped === true ? rem(3.5) : 48,
+        paddingRight: side,
+      }}
+    >
       <Pressable
         disabled={disabled}
         onPress={() => focus.current?.()}
@@ -513,13 +525,17 @@ export function FieldRow(props: {
           width: 134,
           minHeight: 48,
           justifyContent: "center",
-          paddingLeft: 18,
+          paddingLeft: side,
           paddingRight: 12,
           paddingTop: 6,
           paddingBottom: 6,
         }}
       >
-        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
+        <Text
+          fontSize={props.grouped === true ? body : 17}
+          color={theme.foreground}
+          numberOfLines={0}
+        >
           {label}
         </Text>
       </Pressable>

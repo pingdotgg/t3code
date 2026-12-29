@@ -59,7 +59,7 @@ function Diagnosis({ presentation }: { readonly presentation: EnvironmentPresent
       <Text fontSize={20} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
         {diagnosis.headline}
       </Text>
-      <GroupedSection>
+      <GroupedSection separated>
         {diagnosis.hops.map(({ hop, label, result }) => (
           <StatusRow
             key={hop}
@@ -89,7 +89,7 @@ function Diagnosis({ presentation }: { readonly presentation: EnvironmentPresent
       <GroupedSection title={m(msg({ context: "facts about a failed connection" })`Details`)}>
         <TextBlock lines={diagnosis.facts.map(([label, value]) => `${label}: ${value}`)} />
       </GroupedSection>
-      <GroupedSection>
+      <GroupedSection separated>
         <ActionRow
           icon="arrow.clockwise"
           title={m(msg("Try now"))}

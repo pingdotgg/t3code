@@ -129,7 +129,7 @@ function Diagnosis({ presentation }: { readonly presentation: EnvironmentPresent
   return (
     <>
       <Text className="px-2 text-xl font-t3-bold text-foreground">{diagnosis.headline}</Text>
-      <SettingsSection>
+      <SettingsSection separated>
         {diagnosis.hops.map((hop) => (
           <ListRowLayout
             key={hop.hop}
@@ -160,7 +160,7 @@ function Diagnosis({ presentation }: { readonly presentation: EnvironmentPresent
           {diagnosis.facts.map(([name, value]) => `${name}: ${value}`).join("\n")}
         </Text>
       </SettingsSection>
-      <SettingsSection>
+      <SettingsSection separated>
         <ListActionRow
           icon="arrow.clockwise"
           label={gt`Try now`}

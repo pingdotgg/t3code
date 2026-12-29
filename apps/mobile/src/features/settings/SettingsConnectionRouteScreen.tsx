@@ -179,6 +179,7 @@ function Route(props: {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection
+          separated
           footer={
             isPairedOverConnect(route)
               ? gt`Removed when you sign out of T3 Connect or switch accounts.`

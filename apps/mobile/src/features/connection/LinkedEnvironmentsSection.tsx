@@ -146,6 +146,7 @@ export function LinkedEnvironmentsSection(props: {
 
   return (
     <SettingsSection
+      separated
       footer={gt`Agents on ${{ environment: props.environmentLabel }} can work with threads there.`}
     >
       {links.error ? (
