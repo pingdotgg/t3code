@@ -728,6 +728,53 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect("[#68572] a result an earlier answer gave is not asked for again", () => {
+    const thread = Thread.ref("result-given");
+    const outputSchema = { type: "object" };
+    const submitResult = {
+      _tag: "CommandBuilder" as const,
+      label: "run.output.submit",
+      threadId: thread,
+      build: (
+        ctx: Parameters<ReturnType<typeof Thread.send>["build"]>[0],
+        threadId: typeof thread,
+      ) =>
+        Effect.map(Effect.orDie(ctx.orchestrator.getThreadProjection(threadId)), (p) => ({
+          type: "run.output.submit" as const,
+          commandId: ctx.nextCommandId("submit"),
+          threadId,
+          runId: p.runs.at(-1)?.id ?? RunId.make("run:none"),
+          value: { color: "Teal" },
+        })),
+    };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      Story.when(submitResult),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "unrelated")),
+      Story.turnStarts(thread, /unrelated/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
+        const continuation = p.runs.find((run) => run.restartContinuationOfRunId !== undefined);
+        // A wait on the cut run stops at its continuation, so the result is stored there too.
+        assert.deepEqual(continuation?.output?.value, { color: "Teal" });
+        assert.equal(p.runs.at(-1)?.outputSchema, undefined);
+      }),
+    );
+  });
+
   it.effect("[#68572] an answer that missed the turn owing the result still owes it", () => {
     const thread = Thread.ref("missed-answer");
     const outputSchema = { type: "object" };
