@@ -1604,7 +1604,8 @@ const make = Effect.gen(function* () {
           latest = next;
           continue;
         }
-        if (claimsOutput(latest)) break;
+        // After a stop, no answer owes the result.
+        if (claimsOutput(latest) || latest.status === "interrupted") break;
         // The continuations ended without the result, so the answer to a cut run's question owes
         // it. A newer open question must not hide the answer to an older one.
         for (let cut = cuts.pop(); cut !== undefined; cut = cuts.pop()) {

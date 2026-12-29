@@ -1107,36 +1107,45 @@ it.effect("waitForThread follows a retried continuation past the cut run's open 
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("waitForThread ends when the question left by an empty continuation is dismissed", () =>
-  Effect.gen(function* () {
-    const { threads, orchestrator, sink, now, thread, continuation, wait } =
-      yield* runCutOnQuestion;
-    yield* sink.write({
-      events: [
-        runEvent("continued", "run.created", {
-          ...continuation,
-          status: "running",
-          completedAt: null,
-        }),
-      ],
-    });
-    const waiter = yield* threads.waitForThread(wait).pipe(Effect.forkChild);
-    yield* TestClock.adjust(0);
-    yield* sink.write({
-      events: [runEvent("continuation-done", "run.updated", { ...continuation, completedAt: now })],
-    });
-    yield* TestClock.adjust(0);
-    yield* orchestrator.dispatch({
-      type: "thread.user-input.dismiss",
-      commandId: CommandId.make("dismiss"),
-      threadId: thread.id,
-      requestId: RuntimeRequestId.make("request:color"),
-    });
-    expect(yield* Fiber.join(waiter)).toMatchObject({
-      timedOut: false,
-      run: { id: continuation.id },
-    });
-  }).pipe(Effect.provide(makeLayer())),
+it.effect.each(["dismissed", "stopped"] as const)(
+  "waitForThread ends a cut run's open question when %s",
+  (end) =>
+    Effect.gen(function* () {
+      const { threads, orchestrator, sink, thread, continuation, wait } = yield* runCutOnQuestion;
+      yield* sink.write({
+        events: [
+          runEvent("continued", "run.created", {
+            ...continuation,
+            status: "running",
+            completedAt: null,
+          }),
+        ],
+      });
+      const waiter = yield* threads.waitForThread(wait).pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      yield* sink.write({
+        events: [
+          runEvent("continuation-done", "run.updated", {
+            ...continuation,
+            status: end === "stopped" ? "interrupted" : "completed",
+          }),
+        ],
+      });
+      yield* TestClock.adjust(0);
+      if (end === "dismissed") {
+        yield* orchestrator.dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make("dismiss"),
+          threadId: thread.id,
+          requestId: RuntimeRequestId.make("request:color"),
+        });
+      }
+      yield* TestClock.adjust(15_000);
+      expect(yield* Fiber.join(waiter)).toMatchObject({
+        timedOut: false,
+        run: { id: continuation.id },
+      });
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("waitForThread holds a cut run with a result while its continuation still works", () =>
