@@ -8491,7 +8491,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           env: { ...options?.env, ...untracked.env },
         },
       );
-    let base = mergeBase;
+    // The commit status saw, so totals shared within one read keep one base if HEAD moves.
+    let base = mergeBase === "HEAD" ? (options?.headOid ?? mergeBase) : mergeBase;
     let result = yield* readNumstat(base).pipe(
       Effect.tapError((error) =>
         Effect.gen(function* () {
