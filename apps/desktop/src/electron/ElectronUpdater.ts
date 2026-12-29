@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,7 +18,7 @@ import {
 } from "electron-updater";
 
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
-import { LinuxRelaunch, resolveLinuxRelaunchTarget } from "./linuxRelaunch.ts";
+import { relaunchOnLinux } from "./linuxRelaunch.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -53,27 +52,6 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-class DebCommandError extends Schema.TaggedError<DebCommandError>()("DebCommandError", {
-  cmd: Schema.String,
-  status: Schema.NullOr(Schema.Number),
-  stderr: Schema.String,
-}) {
-  override get message(): string {
-    const detail = this.stderr.trim();
-    return detail
-      ? `Command ${this.cmd} exited with code ${this.status}: ${detail}`
-      : `Command ${this.cmd} exited with code ${this.status}`;
-  }
-}
-
-// pkexec exits 126 when the user cancels authentication and 127 when authentication or
-// elevation itself fails (e.g. "pkexec must be setuid root"); retrying with apt-get cannot help.
-const isDebCommandError = Schema.is(DebCommandError);
-const isPkexecElevationError = (error: unknown): boolean =>
-  isDebCommandError(error) &&
-  /pkexec/i.test(error.cmd) &&
-  (error.status === 126 || error.status === 127);
-
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
@@ -91,7 +69,7 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<{ cmd: string; status: number | null }>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
@@ -103,9 +81,8 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     });
     child.once("error", reject);
     child.once("close", (status) => {
-      if (status === 0) return resolve();
-      updater._logger.error(stderr);
-      reject(new DebCommandError({ cmd, status, stderr }));
+      if (status !== 0) updater._logger.error(stderr);
+      resolve({ cmd, status });
     });
   });
 };
@@ -114,7 +91,6 @@ const installDebInBackground = async (
   updater: DebUpdaterInternals,
   isSilent: boolean,
   isForceRunAfter: boolean,
-  relaunch: () => void,
 ) => {
   if (updater.quitAndInstallCalled) return;
   const installerPath = updater.installerPath;
@@ -136,21 +112,27 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg" || isPkexecElevationError(error)) throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
+    let result = await runWithSudoInBackground(updater, install!);
+    // pkexec exits 126 or 127 when the prompt is dismissed or it cannot elevate. dpkg never ran, and
+    // apt-get would prompt again, succeed with nothing to fix, and restart into the old version.
+    const notElevated =
+      /pkexec/i.test(result.cmd) && (result.status === 126 || result.status === 127);
+    if (result.status !== 0 && install![0] === "dpkg" && !notElevated) {
+      updater._logger.warn(`Command ${result.cmd} exited with code ${result.status}`);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+    }
+    if (result.status !== 0) {
+      throw new Error(`Command ${result.cmd} exited with code ${result.status}`);
+    }
   } finally {
     updater.quitAndInstallCalled = false;
   }
-  // The package is installed; relaunch without Electron's Linux relauncher (which sets
-  // PR_SET_NO_NEW_PRIVS) and let electron-updater's quitAndInstall finish quitting.
+  // The package is installed; let electron-updater's own quitAndInstall quit.
   updater.doInstall = function ({ isForceRunAfter }) {
-    if (isForceRunAfter) relaunch();
+    if (isForceRunAfter) relaunchOnLinux(process.execPath, process.argv.slice(1));
     return true;
   };
   try {
@@ -378,25 +360,28 @@ export const make = ElectronUpdater.of({
     });
   }),
   prepareInstall: prepareInstall(),
-  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function* ({
+  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
     isForceRunAfter,
   }) {
-    const channel = autoUpdater.channel;
-    if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
-    if (autoUpdater instanceof DebUpdater) {
-      const updater = autoUpdater as unknown as DebUpdaterInternals;
-      const executablePath = yield* HostProcess.ExecutablePath;
-      const argv = yield* HostProcess.Arguments;
-      const cwd = yield* HostProcess.WorkingDirectory;
-      const env = yield* HostProcess.Environment;
-      const relaunch = yield* LinuxRelaunch;
-      const target = resolveLinuxRelaunchTarget({ executablePath, argv, env });
-      yield* Effect.tryPromise({
-        try: () =>
-          installDebInBackground(updater, isSilent, isForceRunAfter, () => {
-            relaunch({ ...target, cwd, env });
-          }),
+    return Effect.suspend(() => {
+      const channel = autoUpdater.channel;
+      if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
+      if (autoUpdater instanceof DebUpdater) {
+        const updater = autoUpdater as unknown as DebUpdaterInternals;
+        return Effect.tryPromise({
+          try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause,
+            }),
+        });
+      }
+      return Effect.try({
+        try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
         catch: (cause) =>
           new ElectronUpdaterQuitAndInstallError({
             channel,
@@ -405,17 +390,6 @@ export const make = ElectronUpdater.of({
             cause,
           }),
       });
-      return;
-    }
-    yield* Effect.try({
-      try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
-      catch: (cause) =>
-        new ElectronUpdaterQuitAndInstallError({
-          channel,
-          isSilent,
-          isForceRunAfter,
-          cause,
-        }),
     });
   }),
   on: Effect.fn("ElectronUpdater.on")(function (eventName, listener) {
