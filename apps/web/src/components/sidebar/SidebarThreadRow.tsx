@@ -1022,7 +1022,6 @@ function titleWarningButton(
   thread: SidebarThreadSummary,
   m: MessageResolver,
   menu: SidebarThreadRowProps["onContextMenu"],
-  compact = true,
 ) {
   const warning = threadTitleWarning(thread, m);
   if (!warning) return null;
@@ -1033,12 +1032,12 @@ function titleWarningButton(
     menu(ref, { x, y, titleWarning: warning }, contextMenuSourceOf(event));
   };
   const className =
-    "inline-flex min-w-3.5 cursor-pointer items-center gap-1 text-xs text-warning-foreground";
+    "inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs text-warning-foreground";
   const button = <button type="button" className={className} aria-label={warning} onClick={open} />;
   return (
     <SharedTooltipTrigger label={warning} render={button}>
       <CircleAlertIcon className="size-3.5 shrink-0" />
-      {!compact && <span className="truncate">{m(msg("Title generation failed."))}</span>}
+      {m(msg("Name"))}
     </SharedTooltipTrigger>
   );
 }
@@ -1890,9 +1889,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
   const inlineWarning = variant !== "card" || bottomFolds || titleLine === "bottom";
   const titleWarning =
-    !isRenaming &&
-    !props.preview &&
-    titleWarningButton(thread, messages, onContextMenu, inlineWarning);
+    !isRenaming && !props.preview && titleWarningButton(thread, messages, onContextMenu);
   const metaLine = bottomFolds ? null : (
     <div
       className={cn(

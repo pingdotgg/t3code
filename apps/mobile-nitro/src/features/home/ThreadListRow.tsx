@@ -1643,13 +1643,9 @@ function ThreadListRowView(props: ThreadRowData) {
     titleWarning:
       warning && !selectionMode ? (
         <Pressable accessibilityTitle={warning} onPress={openTitleActions} layout={{ padding: 3 }}>
-          {variant === "card" ? (
-            <Text fontSize={12} color={theme.warningForeground} numberOfLines={1}>
-              {m(msg("Title generation failed."))}
-            </Text>
-          ) : (
-            <Icon name="exclamationmark.circle" size={14} color={theme.warningForeground} />
-          )}
+          <Text fontSize={12} color={theme.warningForeground} numberOfLines={1}>
+            {variant === "card" ? m(msg("Title generation failed.")) : "⚠︎ " + m(msg("Name"))}
+          </Text>
         </Pressable>
       ) : null,
     hostPressure,

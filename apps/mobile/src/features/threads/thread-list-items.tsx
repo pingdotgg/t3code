@@ -2444,18 +2444,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         hitSlop={8}
         onPress={showTitleActions}
       >
-        {variant === "card" ? (
-          <Text
-            className="text-xs text-warning-foreground"
-            numberOfLines={1}
-          >{gt`Title generation failed.`}</Text>
-        ) : (
-          <SymbolView
-            name="exclamationmark.circle"
-            size={14}
-            tintColorClassName="accent-warning-foreground"
-          />
-        )}
+        <Text className="text-xs text-warning-foreground" numberOfLines={1}>
+          {variant === "card" ? m(msg("Title generation failed.")) : "⚠︎ " + m(msg("Name"))}
+        </Text>
       </Pressable>
     ) : null;
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
