@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 
 object ReadNotifications {
+  const val ALERT_TAG = "t3-agent-alert"
   private const val READ_TIMES = "threadReadTimes"
 
   fun group(environmentId: String, threadId: String): String =
@@ -18,8 +19,22 @@ object ReadNotifications {
   private fun Map<String, Long>.allRead(reads: Map<String, Long>) =
     isNotEmpty() && all { (group, at) -> at <= (reads[group] ?: Long.MIN_VALUE) }
 
-  fun covered(prefs: SharedPreferences, members: String?): Boolean =
-    members != null && times(members).allRead(times(prefs.getString(READ_TIMES, null)))
+  fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
+    val members = data["alert_members"]
+    val read = members != null && times(members).allRead(times(prefs.getString(READ_TIMES, null)))
+    val group = data["alert_group"]?.takeIf { it.isNotBlank() }
+    val at = data["updated_at"]?.toLongOrNull()
+    if (read || group == null || at == null) return !read
+
+    // updated_at is the relay's snapshot time, independent of the turn's own timestamp.
+    val previous = times(prefs.getString("threadAlertTimes", null))
+    val late = at < (previous[group] ?: Long.MIN_VALUE)
+    if (!late) {
+      val kept = (previous - group).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
+      prefs.edit().putString("threadAlertTimes", (kept + "$at\t$group").joinToString("\n")).apply()
+    }
+    return !late
+  }
 
   fun groups(manager: NotificationManager): Array<String> =
     manager.activeNotifications.flatMap {
@@ -31,7 +46,6 @@ object ReadNotifications {
     prefs: SharedPreferences,
     group: String,
     through: Long,
-    alertTag: String,
     oldest: Long
   ) {
     val reads = times(prefs.getString(READ_TIMES, null)).toMutableMap()
@@ -45,13 +59,13 @@ object ReadNotifications {
     reads[group] = through
     val encoded = reads.entries.joinToString("\n") { "${it.value}\t${it.key}" }
     prefs.edit().putString(READ_TIMES, encoded).apply()
-    var grouped = alerts.keys.count { it.tag == alertTag }
+    var grouped = alerts.keys.count { it.tag == ALERT_TAG }
     for ((alert, members) in alerts) {
       if (group !in members || !members.allRead(reads)) continue
       manager.cancel(alert.tag, alert.id)
-      if (alert.tag == alertTag) {
+      if (alert.tag == ALERT_TAG) {
         grouped--
-        if (grouped == 0) manager.cancel("$alertTag-summary:$alertTag", 0)
+        if (grouped == 0) manager.cancel("$ALERT_TAG-summary:$ALERT_TAG", 0)
       }
     }
   }

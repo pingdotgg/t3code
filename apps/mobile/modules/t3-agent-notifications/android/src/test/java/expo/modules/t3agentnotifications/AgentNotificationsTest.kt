@@ -85,14 +85,20 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   fun readClearsOnlyCoveredAlertsAndBlocksLateDelivery() {
     val read = update("", false).filterKeys { !it.startsWith("alert_") } +
       mapOf("dismiss_group" to "environment/thread", "dismiss_through" to "42")
-    AgentNotifications.receive(context, update("grouped", false) + ("alert_members" to "43\tenvironment/thread"))
+    AgentNotifications.receive(
+      context,
+      update("grouped", false) + ("alert_members" to "43\tenvironment/thread")
+    )
     AgentNotifications.receive(context, read)
     assertEquals("environment/thread", manager.activeNotifications.single().notification.group)
     val through = System.currentTimeMillis().toString()
     AgentNotifications.receive(context, read + ("dismiss_through" to through))
     assertTrue(manager.activeNotifications.isEmpty())
     repeat(64) { AgentNotifications.receive(context, read + ("dismiss_group" to "other-$it")) }
-    AgentNotifications.receive(context, update("late", true) + ("alert_members" to "$through\tenvironment/thread"))
+    AgentNotifications.receive(
+      context,
+      update("late", true) + ("alert_members" to "$through\tenvironment/thread")
+    )
     AgentNotifications.receive(context, read + ("active" to "true"))
     assertEquals("t3-agent-activity", manager.activeNotifications.single().tag)
   }
