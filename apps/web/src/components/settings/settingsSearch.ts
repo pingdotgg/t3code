@@ -697,7 +697,11 @@ const SETTINGS_ROWS = [
     to: "/settings/labs",
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
-    searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+    searchTerms: [
+      msg(
+        "beta fast worktree checkout clone apfs refs copy-on-write cache macos windows dev drive speed",
+      ),
+    ],
   },
   {
     id: "delete-old-tool-calls",

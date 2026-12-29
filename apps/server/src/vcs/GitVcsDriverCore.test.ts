@@ -1857,7 +1857,11 @@ describe("pullCurrentBranch", () => {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             if (command.command.endsWith("reference-transaction")) noexec(command.command);
             for (const arg of command.args.map(String)) {
-              if (arg.startsWith("core.hooksPath=") && arg !== "core.hooksPath=/dev/null") {
+              if (
+                arg.startsWith("core.hooksPath=") &&
+                arg !== "core.hooksPath=/dev/null" &&
+                arg !== "core.hooksPath=//./NUL"
+              ) {
                 noexec(`${arg.slice("core.hooksPath=".length)}/reference-transaction`);
               }
             }
