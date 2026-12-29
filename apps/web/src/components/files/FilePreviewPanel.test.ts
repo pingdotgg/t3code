@@ -947,6 +947,26 @@ describe("document preview contents", () => {
     expect(result.pages.map((page) => page.html)).toEqual(["<p>Visible slide text</p>"]);
   });
 
+  it("shows the words typed on an ODP picture", async () => {
+    // Impress saves them inside the picture, and an empty paragraph in a picture without any.
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const picture = (words: string) =>
+      `<draw:frame><draw:image xlink:href="Pictures/photo.png" draw:mime-type="image/png">${words}</draw:image></draw:frame>`;
+    const archive = new JSZip()
+      .file("Pictures/photo.png", png, { base64: true })
+      .file(
+        "content.xml",
+        `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:presentation><draw:page draw:name="page1">${picture("<text:p>North entrance</text:p><text:p>Opens in May</text:p>")}${picture("<text:p/>")}</draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    const image = `<img src="data:image/png;base64,${png}" alt="">`;
+    expect(result.pages.map((page) => page.html)).toEqual([
+      `${image}<p>North entrance</p><p>Opens in May</p>${image}`,
+    ]);
+  });
+
   it("shows each ODP slide's name for a slide name field", async () => {
     // Impress saves the field as the placeholder "<slide-name>" and an unnamed slide as "page2".
     const field = "<loext:page-name>&lt;slide-name&gt;</loext:page-name>";
