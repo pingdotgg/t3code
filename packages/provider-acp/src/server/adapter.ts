@@ -3677,7 +3677,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           new Map(),
         );
         // Commands detached when their post-settle hold expired. Their exit may never be reported,
-        // so they keep agy from being recycled but do not count as pending background work.
+        // so they keep agy from being recycled but, until awaited again, are not pending work.
         const holdExpiredCommandIds = new Set<string>();
         // Detached outliving commands that were still awaited when the turn settled post-reply,
         // each with the clock millis of its latest progress.
@@ -3710,9 +3710,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options?: { readonly excludeHoldExpired?: boolean; readonly commandsOnly?: boolean },
         ) {
           const detached = yield* Ref.get(detachedUnawaitedTools);
+          const awaitedIds = yield* Ref.get(detachedAwaitedToolIds);
           for (const [toolCallId, owner] of detached) {
             if (sessionId !== null && owner.nativeThreadId !== sessionId) continue;
-            if (options?.excludeHoldExpired === true && holdExpiredCommandIds.has(toolCallId)) {
+            if (
+              options?.excludeHoldExpired === true &&
+              holdExpiredCommandIds.has(toolCallId) &&
+              !awaitedIds.has(toolCallId)
+            ) {
               continue;
             }
             const tool = owner.tools.get(toolCallId);
@@ -11554,6 +11559,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        /** Waits on tools an ended turn left running; waiting again restarts their silence hold. */
+        const awaitDetachedTools = Effect.fnUntraced(function* (
+          toolCallIds: ReadonlyArray<string>,
+        ) {
+          const awaitedAt = yield* Clock.currentTimeMillis;
+          const added = yield* Ref.modify(detachedAwaitedToolIds, (current) => [
+            toolCallIds.filter((id) => !current.has(id)),
+            new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
+          ]);
+          if (added.length === 0) return;
+          yield* releaseSilentDetachedAwaitedCommands(added).pipe(Effect.forkIn(sessionScope));
+        });
+
         /** Lists tools that outlive this turn as pending work until they end. */
         const keepAwaitingTools = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -11565,16 +11583,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : [],
           );
           if (toolCallIds.length === 0) return;
-          const awaitedAt = yield* Clock.currentTimeMillis;
           for (const toolCallId of toolCallIds) context.unawaitedToolCallIds.add(toolCallId);
-          yield* Ref.update(
-            detachedAwaitedToolIds,
-            (current) =>
-              new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
-          );
-          yield* releaseSilentDetachedAwaitedCommands(toolCallIds).pipe(
-            Effect.forkIn(sessionScope),
-          );
+          yield* awaitDetachedTools(toolCallIds);
         });
 
         // agy can answer a steer in one reply, with no step boundary that releases it.
@@ -13968,8 +13978,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               ),
           ),
-          // The held turn already waits on these commands; their tool calls carry no task id,
-          // so any id matches while one runs on this thread.
+          // Tool calls carry no task id, so any id matches while a command runs on this thread. It
+          // is read as naming work already waited on, so a released dev server stays released.
           ...(flavor.toolOutlivesPrompt === undefined
             ? {}
             : {
@@ -13993,17 +14003,47 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const runningOutliving = [...context.tools.values()].filter(
                     (tool) => toolStatus(tool.status) === "running" && outlives(tool),
                   );
+                  const awaitedDetached = yield* Ref.get(detachedAwaitedToolIds);
+                  const runningDetachedIds = [...(yield* Ref.get(detachedUnawaitedTools))].flatMap(
+                    ([toolCallId, owner]) => {
+                      const tool = owner.tools.get(toolCallId);
+                      return owner.nativeThreadId === context.nativeThreadId &&
+                        tool !== undefined &&
+                        toolStatus(tool.status) === "running" &&
+                        outlives(tool)
+                        ? [toolCallId]
+                        : [];
+                    },
+                  );
+                  const awaitedDetachedIds = runningDetachedIds.filter((id) =>
+                    awaitedDetached.has(id),
+                  );
                   if (awaited) {
-                    if (runningOutliving.length === 0) return { matched: [] };
-                    for (const tool of runningOutliving) {
-                      context.unawaitedToolCallIds.delete(tool.toolCallId);
+                    if (runningOutliving.length > 0) {
+                      for (const tool of runningOutliving) {
+                        context.unawaitedToolCallIds.delete(tool.toolCallId);
+                      }
+                    } else if (runningDetachedIds.length > 0) {
+                      yield* awaitDetachedTools(
+                        awaitedDetachedIds.length > 0 ? awaitedDetachedIds : runningDetachedIds,
+                      );
+                    } else {
+                      return { matched: [] };
                     }
                     return { matched: [...new Set(taskIds)] };
                   }
                   const held = runningOutliving.filter(
                     (tool) => !context.unawaitedToolCallIds.has(tool.toolCallId),
                   );
-                  if (held.length === 0) return { matched: [] };
+                  if (held.length === 0) {
+                    if (awaitedDetachedIds.length === 0) return { matched: [] };
+                    yield* Ref.update(detachedAwaitedToolIds, (current) => {
+                      const next = new Map(current);
+                      for (const toolCallId of awaitedDetachedIds) next.delete(toolCallId);
+                      return next;
+                    });
+                    return { matched: [...new Set(taskIds)] };
+                  }
                   for (const tool of held) {
                     context.unawaitedToolCallIds.add(tool.toolCallId);
                   }
