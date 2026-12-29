@@ -151,7 +151,7 @@ interface ActiveOpenCodeRetry {
 
 const isUsageLimitMessage = (message: string) =>
   /^You've hit your [^\n·]*\blimit\b/.test(message) ||
-  /\b(?:usage|rate)[ _-]?limit\b|\btoo[ _]many[ _]requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b/iu.test(
+  /\b(?:usage|rate)[ _-]?limit\b|\btoo[ _]many[ _]requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b|\blimit is used up\b/iu.test(
     message,
   );
 
