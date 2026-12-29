@@ -303,6 +303,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       workspaceMode: "local",
       baseBranch: null,
       repositories: null,
+      secondaryModel: false,
     });
   };
   const openPicker = (
