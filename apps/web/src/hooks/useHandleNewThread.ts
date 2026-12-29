@@ -292,13 +292,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
     const group = options?.group;
-    // A draft leaving the secondary model also leaves the machine chosen for it.
-    const environmentOverrideFor = (draft: DraftThreadState | null) =>
-      options?.environmentSelection
-        ? { environmentSelection: options.environmentSelection }
-        : draft?.secondaryModel && !secondaryModel
-          ? { environmentSelection: "auto" as const }
-          : {};
+    const environmentOverride = options?.environmentSelection
+      ? { environmentSelection: options.environmentSelection }
+      : {};
     const applyModelSelection = (draftId: DraftId) => {
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
@@ -373,7 +369,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           {
             threadId: emptyStoredDraftThread.threadId,
             ...workspaceContext,
-            ...environmentOverrideFor(emptyStoredDraftThread),
+            ...environmentOverride,
             secondaryModel,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
@@ -428,7 +424,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
-        ...environmentOverrideFor(latestActiveDraftThread),
+        ...environmentOverride,
         secondaryModel,
         ...pickExplicitWorkspaceOptions(options),
       });
@@ -456,7 +452,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           ? { workspaceExplicit: true }
           : {}),
         runtimeMode: defaultRuntimeMode,
-        ...environmentOverrideFor(null),
+        ...environmentOverride,
         secondaryModel,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),

@@ -363,6 +363,7 @@ const SETTINGS_ROWS = [
     id: "secondary-machine",
     title: msg("Secondary machine"),
     to: "/settings/threads",
+    scope: "environment-defaults",
     searchTerms: [msg("second default machine host without a project shortcut new thread")],
     multipleEnvironmentsOnly: true,
   },

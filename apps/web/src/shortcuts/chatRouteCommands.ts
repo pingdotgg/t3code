@@ -1,4 +1,4 @@
-import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -170,7 +170,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           environments,
           chosenEnvironmentId: getClientSettings().secondaryThreadEnvironmentId,
           usualEnvironmentId: readScratchEnvironmentId(),
-          isReady: (entry) => scratch.scratchWorkspaceRootFor(entry.environmentId) !== null,
+          isReady: ({ environmentId }) =>
+            scratch.scratchWorkspaceRootFor(environmentId) !== null &&
+            readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
         });
         if (environmentId === null) return;
         claim(event);
@@ -184,12 +186,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
             ),
           });
         }
-        void scratch.startScratchThread(environmentId, {
-          secondaryModel: true,
-          ...(environmentId === getClientSettings().secondaryThreadEnvironmentId
-            ? { environmentSelection: "manual" }
-            : {}),
-        });
+        void scratch.startScratchThread(environmentId, { secondaryModel: true });
       },
       "chat.new": (event) => {
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
