@@ -8517,5 +8517,15 @@
   "57cdf8a072906efa": ["Mixte · vérification impossible : ", ["environment"]],
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
-  "e093287cf174e3bb": "Pas d'autorisation de le modifier"
+  "e093287cf174e3bb": "Pas d'autorisation de le modifier",
+  "aa0ab5e60ad6bd78": "Ignorer les espaces",
+  "2c6680d736cab92a": "Réduire les fichiers",
+  "7be755d463d8e89c": "Couleurs du diff",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Rouge et vert",
+  "18b4948181700915": "Bleu et orange",
+  "9ccddfede1724878": "espaces",
+  "e3b04ad131fd5924": "réduire les fichiers",
+  "427c3fd406560dff": "daltonisme",
+  "3e97b85dbe7cd3ff": "revue"
 }

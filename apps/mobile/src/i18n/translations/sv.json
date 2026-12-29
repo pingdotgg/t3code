@@ -8257,5 +8257,15 @@
   "57cdf8a072906efa": ["Blandat · kunde inte kontrollera ", ["environment"]],
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
-  "e093287cf174e3bb": "Ingen behörighet att ändra"
+  "e093287cf174e3bb": "Ingen behörighet att ändra",
+  "aa0ab5e60ad6bd78": "Ignorera blanksteg",
+  "2c6680d736cab92a": "Fäll ihop filer",
+  "7be755d463d8e89c": "Diff-färger",
+  "f3a2a928169c154f": "Diffar",
+  "fe215b38cb1b07f6": "Rött och grönt",
+  "18b4948181700915": "Blått och orange",
+  "9ccddfede1724878": "blanksteg",
+  "e3b04ad131fd5924": "fäll ihop filer",
+  "427c3fd406560dff": "färgblind",
+  "3e97b85dbe7cd3ff": "granskning"
 }
