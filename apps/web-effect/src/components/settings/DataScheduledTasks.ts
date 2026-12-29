@@ -22,6 +22,7 @@ import {
   ScheduledTaskSendMode,
   ScheduledTaskThreadMode,
   scheduledTaskThreadMode,
+  scheduledTaskEffectiveIntervalMs,
   isWebhookDedupeTemplate,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ScheduledTask,
@@ -249,7 +250,9 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
     savedScheduleType: schedule.type,
     intervalMinutes:
-      schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
+      schedule.type === "interval"
+        ? String(scheduledTaskEffectiveIntervalMs(schedule.everyMs) / 60_000)
+        : "15",
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     weekdays:
       schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
@@ -525,10 +528,11 @@ export function scheduleLabel(
     );
   }
   if (schedule.type === "interval") {
-    const minutes = schedule.everyMs / 60_000;
+    const everyMs = scheduledTaskEffectiveIntervalMs(schedule.everyMs);
+    const minutes = everyMs / 60_000;
     return Number.isInteger(minutes)
       ? resolve(msg`Every ${{ minutes }} min`)
-      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
+      : resolve(msg`Every ${{ seconds: Math.round(everyMs / 1000) }} sec`);
   }
   const weekdays = schedule.weekdays ?? [];
   const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);

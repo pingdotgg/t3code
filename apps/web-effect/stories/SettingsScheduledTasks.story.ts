@@ -1,5 +1,6 @@
 import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -420,4 +421,48 @@ it.effect("a task bound to a thread shows the thread's model in its picker, as a
       ),
     ),
   ),
+);
+
+const checkIn = {
+  id: ScheduledTaskId.make("task-1"),
+  title: "Check in",
+  prompt: "How is it going?",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 3_600_000 },
+  projectId: ProjectId.make("proj-1"),
+  threadId: null,
+  sendMode: "queue",
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+  nextRunAt: null,
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+} satisfies ScheduledTask;
+
+it.effect(
+  "a task saved with an interval under a minute shows and edits the minute it runs at, as apps/web (#68165)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Every 1 min", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Check in" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      yield* play.expect(HtmlLocator.label("Run every")).toHaveValue("1");
+    }).pipe(
+      Effect.provide(
+        tasksApp({
+          scheduledTasks: {
+            tasks: [{ ...checkIn, schedule: { type: "interval", everyMs: 30_000 } }],
+          },
+        }),
+      ),
+    ),
 );
