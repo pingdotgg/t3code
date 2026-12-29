@@ -2023,8 +2023,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
-      const scheduledRetryAt = interruptedRetryAt;
-      interruptedRetryAt = undefined;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
@@ -2034,7 +2032,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             latestFailure,
             pendingRetry,
             ignoreOffline,
-            scheduledRetryAt,
+            interruptedRetryAt,
           ).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
@@ -2064,6 +2062,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         backgroundWorkChanged = false;
         resetRetryLadder();
       }
+      const scheduledRetryAt = interruptedRetryAt;
+      interruptedRetryAt = undefined;
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
