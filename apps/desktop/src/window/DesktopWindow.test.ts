@@ -1274,6 +1274,56 @@ describe("DesktopWindow", () => {
     }),
   );
 
+  it.effect("opens a thread pop-out beside the ones already open, inside the work area", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow) {
+          return yield* Effect.die("did-create-window listener was not registered");
+        }
+        const getDisplayMatching = vi.mocked(Electron.screen.getDisplayMatching);
+        const display = getDisplayMatching.getMockImplementation()!;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => getDisplayMatching.mockImplementation(display)),
+        );
+        getDisplayMatching.mockReturnValue({
+          workArea: { x: 0, y: 25, width: 1920, height: 870 },
+        } as Electron.Display);
+
+        const open = (index: number) => {
+          const popout = makeFakeBrowserWindow();
+          let bounds = { x: 420, y: 60, width: 1080, height: 800 };
+          popout.getBounds.mockImplementation(() => bounds);
+          popout.setBounds.mockImplementation((next: typeof bounds) => {
+            bounds = next;
+          });
+          didCreateWindow(popout.window, { frameName: `t3-thread-popout:${index}` });
+          return { x: bounds.x, y: bounds.y };
+        };
+
+        // The third has no room left below, so it starts again from the top.
+        assert.deepEqual(
+          [open(1), open(2), open(3)],
+          [
+            { x: 420, y: 60 },
+            { x: 448, y: 88 },
+            { x: 476, y: 25 },
+          ],
+        );
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect("handles the quit shortcut only from a focused Browser page", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();
