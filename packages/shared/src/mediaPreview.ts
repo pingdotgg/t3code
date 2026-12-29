@@ -65,6 +65,8 @@ const AUDIO_MIME_TYPE_BY_EXTENSION = new Map([
   [".flac", "audio/flac"],
   [".aac", "audio/aac"],
   [".m4a", "audio/mp4"],
+  [".m4b", "audio/mp4"],
+  [".m4r", "audio/mp4"],
   [".opus", "audio/ogg"],
   [".aiff", "audio/aiff"],
   [".webm-audio", "audio/webm"],
