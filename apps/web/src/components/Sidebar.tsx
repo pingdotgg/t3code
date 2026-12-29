@@ -2672,7 +2672,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      ? projectFolders !== null
+        ? (planDrop(String(event.active.id), String(event.over.id))?.target ?? null)
+        : resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
       : null;
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
@@ -2794,6 +2796,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return null;
     }
+    if (projectFolders !== null && plan.kind !== "reorder-pinned") return null;
     return { target, thread, source, group, plan };
   };
   const dndCollisionDetection =
@@ -2809,7 +2812,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
     if (planned === null) return;
     const { plan, target, thread: activeThread, group } = planned;
-    if (projectFolders !== null && plan.kind !== "reorder-pinned") return;
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
