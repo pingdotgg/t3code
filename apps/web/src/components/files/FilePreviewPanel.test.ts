@@ -8,6 +8,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
+  relocateFileCommentAnnotationsOnReload,
   remapFileCommentAnnotations,
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
@@ -120,6 +121,78 @@ describe("file comment annotations", () => {
     expect(remapFileCommentAnnotations(current, current, changes, editedText)).toEqual(
       expected ? annotated(expected[0], expected[1]) : [],
     );
+  });
+
+  it("splits annotation groups whose relocated end lines diverge on disk reload without shifting drafts", () => {
+    const before = "alpha\nbeta\ngamma\n";
+    const prependedAndEdited = "one\ntwo\nthree\nALPHA\nbeta\ngamma\n";
+    const withDraft = [
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            { id: "c1", kind: "comment" as const, startLine: 2, endLine: 2, text: "Check beta" },
+            { id: "d1", kind: "draft" as const, startLine: 1, endLine: 2, text: "" },
+          ],
+        },
+      },
+    ];
+    expect(relocateFileCommentAnnotationsOnReload(withDraft, before, prependedAndEdited)).toEqual([
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [{ id: "d1", kind: "draft", startLine: 1, endLine: 2, text: "" }],
+        },
+      },
+      {
+        lineNumber: 5,
+        metadata: {
+          entries: [{ id: "c1", kind: "comment", startLine: 5, endLine: 5, text: "Check beta" }],
+        },
+      },
+    ]);
+
+    const braceBefore = "fn a() {\n}\n";
+    const braceAfter = "fn x() {\n}\nfn a() {\n}\n";
+    const twoCommentsAndLaterDraft = [
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            { id: "range", kind: "comment" as const, startLine: 1, endLine: 2, text: "Whole fn" },
+            { id: "brace", kind: "comment" as const, startLine: 2, endLine: 2, text: "Closing" },
+          ],
+        },
+      },
+      {
+        lineNumber: 1,
+        metadata: {
+          entries: [{ id: "d2", kind: "draft" as const, startLine: 1, endLine: 1, text: "" }],
+        },
+      },
+    ];
+    expect(
+      relocateFileCommentAnnotationsOnReload(twoCommentsAndLaterDraft, braceBefore, braceAfter),
+    ).toEqual([
+      {
+        lineNumber: 4,
+        metadata: {
+          entries: [{ id: "range", kind: "comment", startLine: 3, endLine: 4, text: "Whole fn" }],
+        },
+      },
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [{ id: "d2", kind: "draft", startLine: 3, endLine: 3, text: "" }],
+        },
+      },
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [{ id: "brace", kind: "comment", startLine: 2, endLine: 2, text: "Closing" }],
+        },
+      },
+    ]);
   });
 });
 

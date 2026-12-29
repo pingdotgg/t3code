@@ -21,6 +21,7 @@ import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contr
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import {
+  buildFileReviewRows,
   clampReviewCommentSectionId,
   clampReviewCommentShortString,
   FILE_COMMENT_SECTION_TITLE,
@@ -930,19 +931,38 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const draft = useComposerDraft(threadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed file moves the lines they quote, so their chip, range and excerpt follow
   useEffect(() => {
-    if (!threadKey || relativePath === null || fileTruncated) return;
-    const sourceCommentLines = sourceCommentData.commentTargetsByRowId.values().next().value?.lines;
-    if (!sourceCommentLines) return;
-    const moved = relocateDraftReviewComments(
-      draft.text,
-      draft.context,
-      clampReviewCommentSectionId(`file:${relativePath}`),
-      [{ path: clampReviewCommentShortString(relativePath), rows: sourceCommentLines }],
-    );
+    if (!threadKey || relativePath === null || fileContents === null || fileTruncated) return;
+    const sectionId = clampReviewCommentSectionId(`file:${relativePath}`);
+    const clampedPath = clampReviewCommentShortString(relativePath);
+    if (
+      !draft.context?.records.some(
+        (record) =>
+          record.kind === "review-comment" &&
+          !("payload" in record) &&
+          record.sectionId === sectionId &&
+          record.filePath === clampedPath,
+      )
+    ) {
+      return;
+    }
+    const rows =
+      sourceCommentData.commentTargetsByRowId.values().next().value?.lines ??
+      buildFileReviewRows(fileContents);
+    const moved = relocateDraftReviewComments(draft.text, draft.context, sectionId, [
+      { path: clampedPath, rows },
+    ]);
     if (!moved) return;
     setComposerDraftContext(threadKey, moved.context);
     setComposerDraftText(threadKey, moved.text);
-  }, [draft.context, draft.text, fileTruncated, relativePath, sourceCommentData, threadKey]);
+  }, [
+    draft.context,
+    draft.text,
+    fileContents,
+    fileTruncated,
+    relativePath,
+    sourceCommentData,
+    threadKey,
+  ]);
   const [quotedToastCount, setQuotedToastCount] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
   useEffect(() => {

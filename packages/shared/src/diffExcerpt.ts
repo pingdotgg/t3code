@@ -19,10 +19,9 @@ export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
 }
 
 /**
- * Finds the rows a formatted excerpt quotes, preferring `nearIndex` and then the copy nearest it,
- * so a comment can follow its code after a refresh. Null when the quoted rows are gone.
- * A truncated excerpt holds only the first of the `expectedLineCount` rows it stands for, so the
- * match extends to that count, and copies with room for all of them win.
+ * Finds the rows an excerpt quotes, preferring `nearIndex` then the unique copy nearest it; null
+ * when gone or equidistant copies tie. Truncated excerpts extend to `expectedLineCount`, and
+ * copies with room for the full span win.
  */
 export function findDiffExcerpt(
   lines: ReadonlyArray<Pick<DiffExcerptLine, "change" | "content">>,
@@ -60,12 +59,20 @@ export function findDiffExcerpt(
   const span = truncated ? Math.max(quoted.length, expectedLineCount ?? 0) : quoted.length;
   const fitsSpan = (index: number) => index + span <= lines.length;
   let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;
+  let ambiguous = false;
   for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
     if (match >= 0 && fitsSpan(match) && !fitsSpan(index)) break;
     if (!matchesAt(index)) continue;
-    if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
+    const distance = Math.abs(index - nearIndex);
+    const bestDistance = match < 0 ? Number.POSITIVE_INFINITY : Math.abs(match - nearIndex);
+    if (distance < bestDistance) {
+      match = index;
+      ambiguous = false;
+    } else if (distance === bestDistance) {
+      ambiguous = true;
+    }
   }
-  return match < 0
+  return match < 0 || ambiguous
     ? null
     : { startIndex: match, endIndex: Math.min(match + span, lines.length) - 1 };
 }

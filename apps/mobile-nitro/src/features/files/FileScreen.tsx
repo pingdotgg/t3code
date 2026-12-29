@@ -12,6 +12,7 @@ import {
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
 import {
+  buildFileReviewRows,
   buildReviewCommentTarget,
   clampReviewCommentSectionId,
   clampReviewCommentShortString,
@@ -345,16 +346,30 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     [file, showsSource],
   );
   const pendingReviewComments = useAtomValue(pendingReviewCommentsAtom(threadRef));
-  const fileTruncated = file?.truncated === true;
+  const relocatableContents = file !== null && !file.truncated ? file.contents : null;
   // Pending comments live in an app atom; a refreshed file moves the lines they quote.
   useEffect(() => {
-    if (fileTruncated || pendingReviewComments.length === 0 || sourceCommentLines.length === 0) {
+    if (relocatableContents === null || pendingReviewComments.length === 0) {
       return;
     }
-    relocateReviewComments(threadRef, clampReviewCommentSectionId(`file:${path}`), [
-      { path: clampReviewCommentShortString(path), rows: sourceCommentLines },
-    ]);
-  }, [fileTruncated, path, pendingReviewComments, sourceCommentLines, threadRef]);
+    const sectionId = clampReviewCommentSectionId(`file:${path}`);
+    const clampedPath = clampReviewCommentShortString(path);
+    if (
+      !pendingReviewComments.some(
+        ({ record }) =>
+          record.sectionId === sectionId &&
+          record.filePath === clampedPath &&
+          record.pullRequest === undefined,
+      )
+    ) {
+      return;
+    }
+    const rows =
+      sourceCommentLines.length > 0
+        ? sourceCommentLines
+        : buildFileReviewRows(splitSourceFileLines(relocatableContents));
+    relocateReviewComments(threadRef, sectionId, [{ path: clampedPath, rows }]);
+  }, [path, pendingReviewComments, relocatableContents, sourceCommentLines, threadRef]);
   const selectionScope =
     file !== null && showsSource
       ? {

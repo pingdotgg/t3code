@@ -45,6 +45,21 @@ describe("findDiffExcerpt", () => {
       ),
     ).toEqual({ startIndex: 0, endIndex: 1 });
   });
+
+  it("refuses to guess when two copies tie at the same distance from nearIndex", () => {
+    const plain = (contents: ReadonlyArray<string>) =>
+      contents.map((content) => ({ change: "context" as const, content }));
+
+    expect(findDiffExcerpt(plain(["bar", "foo", "bar", "end"]), "bar", 1, 1, true)).toBeNull();
+    expect(findDiffExcerpt(plain(["bar", "foo", "bar", "end"]), "bar", 2, 1, true)).toEqual({
+      startIndex: 2,
+      endIndex: 2,
+    });
+    expect(findDiffExcerpt(plain(["new", "foo", "bar", "end"]), "bar", 1, 1, true)).toEqual({
+      startIndex: 2,
+      endIndex: 2,
+    });
+  });
 });
 
 describe("findDiffExcerptInRows", () => {

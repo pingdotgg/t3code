@@ -254,6 +254,7 @@ export function relocateFileCommentAnnotationsOnReload(
   const linesAfter = fileLineRange(nextContents, 1, lastLine);
   let rows: ReturnType<typeof buildFileReviewRows> | undefined;
   let changed = false;
+  const extraGroupsByLine = new Map<number, FileCommentAnnotationEntry[]>();
   const mapped = lineAnnotations.map((annotation) => {
     let { lineNumber } = annotation;
     const entries = annotation.metadata.entries.flatMap((entry) => {
@@ -283,18 +284,40 @@ export function relocateFileCommentAnnotationsOnReload(
       changed = true;
       return [];
     });
-    const [first] = entries;
-    if (first) lineNumber = first.endLine;
-    else if (lineNumber > linesAfter.length) lineNumber = Math.max(1, linesAfter.length);
+    const primary = entries.find((entry) => entry.kind === "draft") ?? entries[0];
+    let kept = entries;
+    if (primary) {
+      lineNumber = primary.endLine;
+      if (entries.some((entry) => entry.endLine !== primary.endLine)) {
+        changed = true;
+        kept = [];
+        for (const entry of entries) {
+          if (entry.endLine === primary.endLine) {
+            kept.push(entry);
+          } else {
+            const extra = extraGroupsByLine.get(entry.endLine);
+            if (extra) extra.push(entry);
+            else extraGroupsByLine.set(entry.endLine, [entry]);
+          }
+        }
+      }
+    } else if (lineNumber > linesAfter.length) {
+      lineNumber = Math.max(1, linesAfter.length);
+    }
     if (lineNumber !== annotation.lineNumber) changed = true;
-    return { lineNumber, metadata: { entries } };
+    return { lineNumber, metadata: { entries: kept } };
   });
   if (!changed) return null;
+  const extraGroups: FileCommentLineAnnotation[] = Array.from(
+    extraGroupsByLine,
+    ([lineNumber, entries]) => ({ lineNumber, metadata: { entries } }),
+  );
+  const result = [...mapped, ...extraGroups];
   // Pierre keys annotations by index, so dropping an empty group before an open draft would remount it.
-  const hasDraft = mapped.some(({ metadata }) =>
+  const hasDraft = result.some(({ metadata }) =>
     metadata.entries.some((entry) => entry.kind === "draft"),
   );
-  return hasDraft ? mapped : mapped.filter(({ metadata }) => metadata.entries.length > 0);
+  return hasDraft ? result : result.filter(({ metadata }) => metadata.entries.length > 0);
 }
 
 /** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */
