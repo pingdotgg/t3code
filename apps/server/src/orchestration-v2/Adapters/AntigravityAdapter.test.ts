@@ -2444,8 +2444,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
-        // Without this, launch notices wait for the turn to end.
-        assert.isTrue(agy.harness.session.reportsSteerAcceptance);
         const turn = yield* agy.thread.startTurn("prompt 1");
         yield* agy.send(u.msg("I'll report when the job finishes."));
         yield* agy.send(AGY_USAGE);
@@ -2497,10 +2495,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.include(finals, secondSteerAnswer);
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-          [
-            [secondSteerId, "pending", false],
-            [secondSteerId, "completed", true],
-          ],
+          [],
         );
       }).pipe(Effect.provide(layerSession)),
     );
@@ -2597,19 +2592,13 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     );
 
     it.effect.each([
-      { label: "settles an absorbed steer in place", stop: false, notice: false },
-      {
-        label: "keeps a launch notice pending without a new model step",
-        stop: false,
-        notice: true,
-      },
+      { label: "settles an absorbed steer in place", stop: false },
       {
         label:
           "leaves a deferred steer pending on Stop so orchestration reports delivery unconfirmed",
         stop: true,
-        notice: false,
       },
-    ])("$label", ({ stop, notice }) =>
+    ])("$label", ({ stop }) =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness(stop ? undefined : () => Effect.succeed(false));
         const steerId = MessageId.make(`message-antigravity-${stop ? "stop" : "settle"}-steer`);
@@ -2621,7 +2610,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         yield* turn.steer(stop ? "Stop before reading this" : "Keep it brief", {
           messageId: steerId,
-          requeuedIfUnread: notice,
         });
         if (stop) {
           const stopFiber = yield* turn
@@ -2637,12 +2625,79 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* turn.awaitTerminal();
         assert.deepEqual(
           steerEvents(agy.harness.events()),
-          stop || notice
+          stop
             ? [[steerId, "pending", false]]
             : [
                 [steerId, "pending", false],
                 [steerId, "completed", false],
               ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    // Step order recorded from agy 1.6.5: a steer becomes user input only once agy takes it.
+    it.effect.each([
+      { label: "keeps a launch notice unread through the old step's own tool call", read: false },
+      { label: "reports a launch notice answered in one reply after a tool", read: true },
+    ])("$label", ({ read }) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-notice-");
+        yield* profile.appendStep(14, 3, "prompt 1");
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.5",
+            holdsFirstPrompt: true,
+            initialToolCalls: [u.msg("Running the tests.")],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            hasPendingReply: () => Effect.succeed(false),
+          },
+        );
+        assert.isTrue(agy.harness.session.reportsLaunchNoticeReads);
+        const notice = "The thread you launched ended.";
+        const messageId = MessageId.make("launch-completed");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        const tool = (status: "in_progress" | "completed") =>
+          status === "completed"
+            ? u.tcu("call_tests", status)
+            : u.tc("call_tests", "vp test", "execute", status, { CommandLine: "vp test" });
+        const steer = turn.steer(notice, { messageId, requeuedIfUnread: true });
+
+        if (!read) yield* steer;
+        yield* profile.appendStep(15, 3, "Running the tests.");
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(tool("in_progress"));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_tests",
+        );
+        if (read) {
+          yield* steer;
+          yield* agy.send(tool("completed"));
+          yield* profile.appendStep(14, 3, notice);
+          yield* profile.appendStep(15, 3, "The launched thread is done.");
+          yield* agy.send(u.msg("The launched thread is done."));
+          yield* agy.send(AGY_USAGE);
+          // Reported while the turn runs, not only when it settles.
+          yield* agy.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+          yield* agy.releaseSteer;
+        } else {
+          const stop = yield* turn
+            .interrupt({ requestRuntimeRestart: true })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* agy.releaseSteer;
+          yield* Fiber.join(stop);
+        }
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          steerEvents(agy.harness.events()),
+          read ? [[messageId, "completed", false]] : [],
         );
       }).pipe(Effect.provide(layerSession)),
     );
