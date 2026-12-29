@@ -47,6 +47,7 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer, makeRelinkMovedWorktrees } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import * as Digest from "effect/crypto/Digest";
 import {
@@ -737,16 +738,20 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const readMovedCheckouts = Effect.fn("ProjectService.readMovedCheckouts")(function* (
+  const readMovedWorkspaces = Effect.fn("ProjectService.readMovedWorkspaces")(function* (
     projectId: ProjectId,
     previousRoot: string,
   ) {
     const { threads, archivedThreads } = yield* threadProjections.getShellSnapshot({ projectId });
     const folders = (yield* taskFolders.list).filter((folder) => folder.projectId === projectId);
-    // One entry per checkout: every thread recorded there has a say in whose it is.
-    const checkouts = new Map<
+    // One entry per worktree or task folder: every thread recorded there has a say in whose it is.
+    const workspaces = new Map<
       string,
-      { readonly repositoryPath: string; readonly worktreePath: string; threads: string[][] }
+      {
+        readonly taskFolder: TaskFolder | undefined;
+        readonly checkouts: ReadonlyArray<{ repositoryPath: string; worktreePath: string }>;
+        readonly threads: Array<ReadonlyArray<string>>;
+      }
     >();
     for (const { id, worktreePath } of [...threads, ...archivedThreads]) {
       if (worktreePath === null) continue;
@@ -758,32 +763,36 @@ export const make = Effect.gen(function* () {
           Effect.provideService(Digest.Digest, digest),
         ),
       );
-      const folder = folders.find(({ root }) => isWithinRoot(path, worktreePath, root));
-      const own =
-        folder === undefined
-          ? [{ repositoryPath: previousRoot, worktreePath }]
-          : [
-              ...(folder.projectIsWorktree
-                ? [{ repositoryPath: folder.projectRoot, worktreePath: folder.projectPath }]
-                : []),
-              ...folder.repositories,
-            ];
-      for (const { repositoryPath, worktreePath } of own) {
-        const checkout = checkouts.get(worktreePath) ?? {
-          repositoryPath,
-          worktreePath,
-          threads: [],
-        };
-        checkout.threads.push(prefixes);
-        checkouts.set(worktreePath, checkout);
-      }
+      const taskFolder = folders.find(({ root }) => isWithinRoot(path, worktreePath, root));
+      const key = taskFolder?.root ?? worktreePath;
+      const workspace = workspaces.get(key) ?? {
+        taskFolder,
+        checkouts:
+          taskFolder === undefined
+            ? [{ repositoryPath: previousRoot, worktreePath }]
+            : [
+                ...(taskFolder.projectIsWorktree
+                  ? [
+                      {
+                        repositoryPath: taskFolder.projectRoot,
+                        worktreePath: taskFolder.projectPath,
+                      },
+                    ]
+                  : []),
+                ...taskFolder.repositories,
+              ],
+        threads: new Array<ReadonlyArray<string>>(),
+      };
+      workspace.threads.push(prefixes);
+      workspaces.set(key, workspace);
     }
-    return [...checkouts.values()];
+    return [...workspaces.values()];
   });
 
-  // A task folder is laid out from its project's folders and checks its worktrees against them.
+  // A task folder checks its worktrees against the folders it was laid out from, so its record
+  // follows them once its worktrees are linked there, and never to a folder they are not linked to.
   const moveTaskFolderSources = Effect.fn("ProjectService.moveTaskFolderSources")(function* (
-    projectId: ProjectId,
+    taskFolder: TaskFolder,
     previousRoot: string,
     workspaceRoot: string,
   ) {
@@ -791,18 +800,15 @@ export const make = Effect.gen(function* () {
       isWithinRoot(path, source, previousRoot)
         ? path.join(workspaceRoot, path.relative(previousRoot, source))
         : source;
-    for (const folder of yield* taskFolders.list) {
-      if (folder.projectId !== projectId || folder.projectRoot !== previousRoot) continue;
-      yield* taskFolders.moveSources({
-        root: folder.root,
-        projectRoot: workspaceRoot,
-        anchor: moved(folder.anchor),
-        repositories: folder.repositories.map((repository) => ({
-          ...repository,
-          repositoryPath: moved(repository.repositoryPath),
-        })),
-      });
-    }
+    yield* taskFolders.moveSources({
+      root: taskFolder.root,
+      projectRoot: moved(taskFolder.projectRoot),
+      anchor: moved(taskFolder.anchor),
+      repositories: taskFolder.repositories.map((repository) => ({
+        ...repository,
+        repositoryPath: moved(repository.repositoryPath),
+      })),
+    });
   });
 
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
@@ -923,12 +929,16 @@ export const make = Effect.gen(function* () {
           relinkMovedWorktrees(
             previousRoot,
             workspaceRoot,
-            readMovedCheckouts(input.projectId, previousRoot),
+            readMovedWorkspaces(input.projectId, previousRoot),
           ).pipe(
-            Effect.flatMap((gone) =>
-              gone
-                ? moveTaskFolderSources(input.projectId, previousRoot, workspaceRoot)
-                : Effect.void,
+            Effect.flatMap(
+              Effect.forEach(
+                ({ taskFolder }) =>
+                  taskFolder === undefined
+                    ? Effect.void
+                    : moveTaskFolderSources(taskFolder, previousRoot, workspaceRoot),
+                { discard: true },
+              ),
             ),
             Effect.ignoreCause({ log: true }),
             Effect.provideService(FileSystem.FileSystem, fileSystem),

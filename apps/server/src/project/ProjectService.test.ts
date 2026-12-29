@@ -47,6 +47,12 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  layerTaskFoldersWithGit,
+  type TaskFoldersTestState,
+} from "../workspace/TaskFolders.testkit.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -1168,8 +1174,9 @@ it.effect(
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
-it.effect("a moved project keeps its threads' worktrees and takes nobody else's", () =>
-  Effect.gen(function* () {
+it.effect("a moved project keeps its threads' worktrees and takes nobody else's", () => {
+  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+  return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -1275,35 +1282,56 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
       assert.equal(yield* git("one", "branch", "--show-current"), "feature");
     }
 
-    // A project of several repositories: the thread's task folder holds a worktree of each, and
-    // records where each came from.
-    yield* fileSystem.makeDirectory(at("shop"));
-    yield* makeRepository(path.join("shop", "api"));
-    yield* addWorktree(path.join("shop", "api"), path.join("task", "api"));
-    yield* addProject("shop");
-    yield* addThread("shop", "shop", path.join("shop", "api"), "task");
+    // A project of several repositories: the thread's task folder holds a worktree of each and
+    // records where each came from. The thread changed only one of them.
     const taskFolders = yield* TaskFolderStore.TaskFolderStore;
-    yield* taskFolders.put({
+    const shopFolder = (project: string) => ({
       root: at("task"),
       projectId: ProjectId.make("project:shop"),
-      projectRoot: at("shop"),
-      anchor: at("shop"),
+      projectRoot: at(project),
+      anchor: at(project),
       projectPath: at("task"),
       projectIsWorktree: false,
-      repositories: [
-        { repositoryPath: at("shop", "api"), worktreePath: at("task", "api"), name: "api" },
-      ],
+      repositories: ["api", "web"].map((name) => ({
+        repositoryPath: at(project, name),
+        worktreePath: at("task", name),
+        name,
+      })),
     });
+    const resume = Effect.fnUntraced(function* (project: string) {
+      state.workspaceRoot = at(project);
+      const taskFolder = yield* taskFolders.findContaining(at("task"));
+      assert.deepEqual(taskFolder, shopFolder(project));
+      yield* (yield* TaskFolders.TaskFolders).restore({
+        taskFolder: taskFolder!,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("no checkout is missing"),
+      });
+    });
+    yield* fileSystem.makeDirectory(at("shop"));
+    for (const name of ["api", "web"]) {
+      yield* makeRepository(path.join("shop", name));
+      yield* addWorktree(path.join("shop", name), path.join("task", name));
+    }
+    yield* addProject("shop");
+    yield* addThread("shop", "shop", path.join("shop", "api"), "task");
+    yield* taskFolders.put(shopFolder("shop"));
+
+    // Its drive goes away and another clone stands in; the task folder is not that clone's.
+    yield* fileSystem.rename(at("shop"), at("shop-away"));
+    yield* fileSystem.makeDirectory(at("clone"));
+    for (const name of ["api", "web"]) yield* makeRepository(path.join("clone", name));
+    yield* changeFolder("shop", "clone");
+    yield* fileSystem.rename(at("shop-away"), at("shop"));
+    yield* changeFolder("shop", "shop");
+    yield* resume("shop");
+
     yield* fileSystem.rename(at("shop"), at("shop-moved"));
     yield* changeFolder("shop", "shop-moved");
-    assert.equal(yield* git(path.join("task", "api"), "branch", "--show-current"), "feature");
-    assert.deepInclude(yield* taskFolders.findContaining(at("task")), {
-      projectRoot: at("shop-moved"),
-      anchor: at("shop-moved"),
-      repositories: [
-        { repositoryPath: at("shop-moved", "api"), worktreePath: at("task", "api"), name: "api" },
-      ],
-    });
+    for (const name of ["api", "web"])
+      assert.equal(yield* git(path.join("task", name), "branch", "--show-current"), "feature");
+    yield* resume("shop-moved");
 
     // Another repository still lists a worktree it once had at the same path, on the same branch,
     // and an earlier thread of the project took a checkpoint there.
@@ -1321,6 +1349,11 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     assert.equal(yield* link("reused"), owned, "the new folder is an unrelated repository");
   }).pipe(
     Effect.scoped,
-    Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(layerProjectServiceDependencies))),
-  ),
-);
+    Effect.provide(
+      Layer.merge(ProcessRunner.layer, layerTaskFoldersWithGit(state)).pipe(
+        Layer.provideMerge(GitVcsDriver.layer),
+        Layer.provideMerge(layerProjectServiceDependencies),
+      ),
+    ),
+  );
+});
