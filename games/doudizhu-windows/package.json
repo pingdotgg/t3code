@@ -29,6 +29,7 @@
     "files": [
       "src/**",
       "electron/**",
+      "build/icon.ico",
       "package.json"
     ],
     "asar": true,
