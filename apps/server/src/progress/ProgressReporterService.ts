@@ -1,5 +1,6 @@
 import * as NodeNet from "node:net";
 import type {
+  ProgressCancelHttpInput,
   ProgressDismissInput,
   ProgressLaneSnapshot,
   ProgressResourceUsage,
@@ -40,6 +41,7 @@ interface Tracker {
 }
 
 interface InternalProgressTask {
+  attemptId: string | undefined;
   snapshot: ProgressTaskSnapshot;
   build: Tracker;
   lanes: Map<string, Tracker>;
@@ -75,6 +77,9 @@ export interface ProgressReporterShape {
     readonly terminalId?: string;
   }) => Record<string, string>;
   readonly reportHttp: (input: ProgressReportHttpInput) => Effect.Effect<ProgressTaskSnapshot>;
+  readonly cancelHttp: (
+    input: ProgressCancelHttpInput,
+  ) => Effect.Effect<{ readonly dismissed: boolean }>;
   readonly ingestTerminalOutput: (input: {
     readonly threadId: string;
     readonly terminalId: string;
@@ -123,7 +128,12 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     const nowMs = clock.currentTimeMillisUnsafe();
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
     prune(nowMs);
-    const prior = tasks.get(input.id);
+    // Only an authoritative build snapshot owns a task. A single-lane upsert can
+    // belong to another process and must revoke whole-job cancellation.
+    const attemptId =
+      source === "http" && input.lanes && !input.laneId ? input.attemptId : undefined;
+    const active = tasks.get(input.id);
+    const prior = attemptId !== undefined && active?.attemptId !== attemptId ? undefined : active;
     const resuming =
       prior?.snapshot.state === "error" &&
       (input.threadId === undefined || input.threadId === prior.snapshot.threadId) &&
@@ -187,7 +197,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
         (isExactlyDone ? "completed" : percent == null ? "indeterminate" : "normal");
       const running = state === "normal" || state === "indeterminate";
       const corrected = prev?.state === "error" && state !== "error";
-      const priorRow = corrected ? undefined : prev;
+      const priorRow = corrected || attemptId !== undefined ? undefined : prev;
       const restarting =
         running &&
         (prev?.state === "paused" || prev?.state === "completed" || prev?.state === "error");
@@ -279,7 +289,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
       source,
       lanes: nextLanes,
     };
-    tasks.set(input.id, { snapshot, build, lanes, updatedAtMs: nowMs });
+    tasks.set(input.id, { snapshot, attemptId, build, lanes, updatedAtMs: nowMs });
     const result = summarizeBuild(snapshot, build, nowMs);
     if (resuming && result.state !== "error" && result.state !== "completed")
       history.reopen(snapshot);
@@ -325,6 +335,19 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
 
   const reportHttp = Effect.fn("ProgressReporter.reportHttp")((input: ProgressReportHttpInput) =>
     Effect.sync(() => upsertTask(input, "http")),
+  );
+
+  const cancelHttp = Effect.fn("ProgressReporter.cancelHttp")((input: ProgressCancelHttpInput) =>
+    Effect.sync(() => {
+      const task = tasks.get(input.id);
+      const owned =
+        task?.attemptId === input.attemptId &&
+        task.snapshot.threadId === input.threadId &&
+        task.snapshot.source === "http" &&
+        !isComplete(task.snapshot) &&
+        task.snapshot.state !== "error";
+      return { dismissed: owned && tasks.delete(input.id) };
+    }),
   );
 
   const ingestTerminalOutput: ProgressReporterShape["ingestTerminalOutput"] = ({
@@ -410,6 +433,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     token,
     environmentFor,
     reportHttp,
+    cancelHttp,
     ingestTerminalOutput,
     listTasks,
     dismissTask,

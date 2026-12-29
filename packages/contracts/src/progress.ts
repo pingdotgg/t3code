@@ -78,6 +78,8 @@ const laneInput = Schema.Struct({
 });
 
 export const ProgressReportHttpInput = Schema.Struct({
+  action: Schema.optionalKey(Schema.Literal("report")),
+  attemptId: Schema.optionalKey(TrimmedNonEmptyString),
   ...laneInput.fields,
   threadId: text,
   terminalId: text,
@@ -87,6 +89,16 @@ export const ProgressReportHttpInput = Schema.Struct({
   laneLabel: text,
 });
 export type ProgressReportHttpInput = typeof ProgressReportHttpInput.Type;
+
+export const ProgressCancelHttpInput = Schema.Struct({
+  action: Schema.Literal("cancel"),
+  id: TrimmedNonEmptyString,
+  threadId: TrimmedNonEmptyString,
+  attemptId: TrimmedNonEmptyString,
+});
+export type ProgressCancelHttpInput = typeof ProgressCancelHttpInput.Type;
+
+export const ProgressHttpInput = Schema.Union([ProgressCancelHttpInput, ProgressReportHttpInput]);
 
 export const ProgressListInput = Schema.Struct({
   includeHistory: Schema.optionalKey(Schema.Boolean),

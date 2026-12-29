@@ -78,7 +78,7 @@ import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
 } from "./auth/http.ts";
-import { ProgressReportHttpInput } from "@t3tools/contracts/progress";
+import { ProgressHttpInput } from "@t3tools/contracts/progress";
 import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import {
@@ -827,7 +827,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-const decodeProgressReportInput = Schema.decodeUnknownEffect(ProgressReportHttpInput);
+const decodeProgressReportInput = Schema.decodeUnknownEffect(ProgressHttpInput);
 
 // Local loopback endpoint for akcode-progress CLI tools (e.g. oneios-tool) and build hooks.
 export const layerProgressReportRoute = HttpRouter.add(
@@ -848,8 +848,11 @@ export const layerProgressReportRoute = HttpRouter.add(
     if (Option.isNone(parsed)) {
       return HttpServerResponse.text("Invalid progress payload", { status: 400 });
     }
-    const snapshot = yield* progress.reportHttp(parsed.value);
-    return HttpServerResponse.jsonUnsafe(snapshot, { status: 200 });
+    const result =
+      parsed.value.action === "cancel"
+        ? yield* progress.cancelHttp(parsed.value)
+        : yield* progress.reportHttp(parsed.value);
+    return HttpServerResponse.jsonUnsafe(result, { status: 200 });
   }).pipe(Effect.withTracerEnabled(false)),
 );
 

@@ -1,10 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProgressReportHttpInput, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
+import {
+  ProgressHttpInput,
+  ProgressReportHttpInput,
+  ProgressTaskSnapshot,
+} from "@t3tools/contracts/progress";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -174,6 +179,58 @@ it("parses proc counters even for a process name containing parentheses", () => 
   });
   assert.deepEqual(row?.counters, { start: "456", cpuMs: 300, read: 120, write: 240 });
 });
+
+it.effect("only cancels the same thread's current exclusive reporter attempt", () =>
+  Effect.gen(function* () {
+    const svc = yield* ProgressReporterService.ProgressReporterService;
+    const first = {
+      id: "rom",
+      threadId: "release",
+      attemptId: "first",
+      label: "ROM",
+      rate: 2048,
+      rateUnit: "B/s",
+      lanes: [{ id: "file", label: "ZIP", rate: 2048, rateUnit: "B/s", percent: 40 }],
+    };
+    const cancel = {
+      action: "cancel" as const,
+      id: first.id,
+      threadId: first.threadId,
+      attemptId: first.attemptId,
+    };
+    const decode = Schema.decodeUnknownOption(ProgressHttpInput);
+    assert.isTrue(Option.isNone(decode({ ...cancel, attemptId: undefined, label: "Cancelled" })));
+    assert.isTrue(Option.isSome(decode(cancel)));
+    yield* svc.reportHttp(first);
+    const checking = yield* svc.reportHttp({
+      id: first.id,
+      threadId: first.threadId,
+      attemptId: first.attemptId,
+      label: first.label,
+      lanes: [],
+    });
+    assert.deepEqual(checking.lanes, []);
+    assert.isNull(checking.rate);
+    assert.isNull(checking.rateUnit);
+    yield* svc.reportHttp({ ...first, attemptId: "second" });
+    assert.isFalse((yield* svc.cancelHttp(cancel)).dismissed);
+    const current = { ...cancel, attemptId: "second" };
+    assert.isFalse((yield* svc.cancelHttp({ ...current, threadId: "other" })).dismissed);
+    yield* svc.reportHttp({ ...first, id: "sibling" });
+    assert.isTrue((yield* svc.cancelHttp(current)).dismissed);
+    assert.isFalse((yield* svc.cancelHttp(current)).dismissed);
+    assert.deepEqual(
+      (yield* svc.listTasks({ threadId: first.threadId })).tasks.map((t) => t.id),
+      ["sibling"],
+    );
+    assert.deepEqual(
+      (yield* svc.listTasks({ threadId: first.threadId, includeHistory: true })).tasks,
+      [],
+    );
+    yield* svc.reportHttp({ id: "sibling", label: "ROM", laneId: "child", percent: 20 });
+    assert.isFalse((yield* svc.cancelHttp({ ...cancel, id: "sibling" })).dismissed);
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect("uses fresh reports before falling back to cached Linux process samples", () =>
   Effect.gen(function* () {
