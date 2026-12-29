@@ -1071,7 +1071,7 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
-  /** The thread's modes when a message that had to queue was sent; its turn starts in them. */
+  /** The modes its message was sent in. The turn never starts above this permission mode. */
   requestedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
   ),
@@ -4059,6 +4059,8 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** The permission mode the message was sent in; without one, the thread's when it arrives. */
+    runtimeMode: Schema.optional(RuntimeMode),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),

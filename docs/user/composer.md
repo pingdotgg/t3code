@@ -159,7 +159,7 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
-- **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
+- **Send now**: Injects it immediately into a running turn (or moves it to the front of the queue if it is a slash command, or if the turn has broader [permissions](./permission-modes.md) than the message was sent with).
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
 - **Remove**: Cancels the queued message.
 

@@ -320,7 +320,7 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("sends title seed and delivery intent without fetching the full projection", () =>
+  it.effect("sends title seed, mode and delivery intent without fetching the full projection", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const projectionRequests: ThreadId[] = [];
@@ -342,7 +342,7 @@ describe("V2 environment commands", () => {
             text: mode,
             attachments: [],
           },
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           titleSeed: mode,
           dispatchMode: mode,
@@ -351,6 +351,7 @@ describe("V2 environment commands", () => {
         expect(commands.at(-1)).toMatchObject({
           type: "message.dispatch",
           titleSeed: mode,
+          runtimeMode: "approval-required",
           dispatchMode: { type: expectedType },
           ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
         });

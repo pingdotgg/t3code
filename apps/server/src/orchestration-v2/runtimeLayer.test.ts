@@ -6812,7 +6812,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         projectId,
         title: "Limited thread",
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         branch: null,
         worktreePath: null,
@@ -6934,6 +6934,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
       const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
       yield* failRun(source, resetAt);
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(`refused-resume:raise-mode:${scenario}`),
+        threadId,
+        runtimeMode: "full-access",
+      });
       if (!row.autoResume) {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -6944,6 +6950,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }
       yield* sweep();
       let refused = yield* continuesAt(source.id, Date.parse(resetAt));
+      const { attempts } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        attempts.find((attempt) => attempt.runId === refused.id)?.requestedModes?.runtimeMode,
+        "approval-required",
+        "the continuation runs above the limited message's mode",
+      );
 
       // Three refusals in a row retry after 2, 5 and 15 minutes; the fourth gives up.
       for (const minutes of [2, 5, 15, null]) {

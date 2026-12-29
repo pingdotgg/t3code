@@ -4806,6 +4806,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(message.followsThreadSelection === true || isLaunchCompletion(message)
           ? {}
           : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
+        ...(steer?.runtimeMode === undefined ? {} : { runtimeMode: steer.runtimeMode }),
         text: message.text,
         ...(message.context ? { context: message.context } : {}),
         attachments: message.attachments,
@@ -7819,6 +7820,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: "default" as const,
     };
 
+  const turnRunsAbove = (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "attempts">,
+    run: OrchestrationV2Run | undefined,
+    mode: RuntimeMode | undefined,
+  ) => {
+    const attempt = projection.attempts.find((candidate) => candidate.id === run?.activeAttemptId);
+    const { runtimeMode } = attempt?.startedModes ?? attemptModes(projection.thread, attempt);
+    return isRuntimeModeAbove(runtimeMode, mode);
+  };
+
   // A parked steer is delivered later by the server, without the caller's limit, into a turn
   // whose modes are not recorded yet. Only a caller allowed any turn may park or rewrite one.
   const limitForbidsParkedSteer = Effect.gen(function* () {
@@ -8362,6 +8373,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
+    /** The permission mode the message was sent in; absent for an automatic wake. */
+    readonly runtimeMode?: RuntimeMode;
     readonly forceRestart: boolean;
     readonly stopRuledOut?: boolean;
   }) {
@@ -8694,6 +8707,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
+            ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
             steerFollowUpAfterRunOrdinal: Math.max(
               0,
               ...input.projection.runs.map((run) => run.ordinal),
@@ -8955,6 +8969,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "pending",
       startedAt: null,
       completedAt: null,
+      ...(input.runtimeMode === undefined
+        ? {}
+        : {
+            requestedModes: {
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.projection.thread.interactionMode,
+            },
+          }),
     };
     const nextRootNode: OrchestrationV2ExecutionNode = {
       id: nextRootNodeId,
@@ -10011,16 +10033,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         taskIds: delivery.taskIds,
       };
     }
+    const sentRuntimeMode = isAutomaticWake(command)
+      ? undefined
+      : (command.runtimeMode ?? projection.thread.runtimeMode);
     // A steer that switches provider needs a new turn. A provider that cannot restart its
     // turn for new input takes it after the turn, like a provider that cannot steer at all.
     // An explicit steer that Stop reached still fails below.
-    if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
+    if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
+      const switchesProvider =
+        command.modelSelection !== undefined &&
+        target?.providerInstanceId !== command.modelSelection.instanceId;
+      // A turn keeps its mode, so a message sent in a stricter one waits. An answer belongs to the
+      // turn that asked.
+      const turnIsAboveMode =
+        options?.preserveQueueHold !== true && turnRunsAbove(projection, target, sentRuntimeMode);
       if (
         target !== undefined &&
         isActiveRun(target) &&
-        target.providerInstanceId !== command.modelSelection.instanceId &&
+        (switchesProvider || turnIsAboveMode) &&
         (target.id === runWithoutStop ||
           !(yield* stopReachedRun(command, command.threadId, target.id)))
       ) {
@@ -10031,7 +10063,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.flatMap((adapter) => adapter.getCapabilities()),
             mapDispatchError(command),
           )).turns;
-        if (providerSwitchWaitsForTurn(turns)) {
+        if (turnIsAboveMode || providerSwitchWaitsForTurn(turns)) {
           dispatchMode = { type: "queue_after_active" };
         }
       }
@@ -10257,6 +10289,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
+        ...(sentRuntimeMode === undefined ? {} : { runtimeMode: sentRuntimeMode }),
         forceRestart: dispatchMode.type === "restart_active",
         stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
@@ -10301,22 +10334,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    // A restarted run, or a promoted steer its turn never read, continues a message that already
-    // waited in the queue, so it keeps the modes that message was sent with.
-    const sentRunId =
+    // A continued run stays in the modes its turn ran in, and a promoted steer its turn never read
+    // in those its message was sent in.
+    const continuedModesRunId =
       command.restartContinuationOfRunId ??
+      command.usageLimitContinuationOfRunId ??
       (command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.findLast(
             (sent) =>
               sent.id !== command.steerFollowUpOfRunId && sent.userMessageId === command.messageId,
           )?.id);
-    const sentModes =
-      sentRunId === undefined
+    const continuedAttempt =
+      continuedModesRunId === undefined
         ? undefined
         : projection.attempts.findLast(
-            (candidate) => candidate.runId === sentRunId && candidate.requestedModes !== undefined,
-          )?.requestedModes;
+            (candidate) =>
+              candidate.runId === continuedModesRunId &&
+              (candidate.startedModes ?? candidate.requestedModes) !== undefined,
+          );
+    const continuedModes = continuedAttempt?.startedModes ?? continuedAttempt?.requestedModes;
+    // Nobody picked a mode for an automatic wake, so it runs in the thread's current one.
+    const requested =
+      continuedModes === undefined &&
+      command.runtimeMode === undefined &&
+      isAutomaticWake({ ...command, delegatedCompletion, notification })
+        ? {}
+        : {
+            requestedModes: {
+              runtimeMode:
+                command.runtimeMode ?? continuedModes?.runtimeMode ?? projection.thread.runtimeMode,
+              interactionMode: (continuedModes ?? projection.thread).interactionMode,
+            },
+          };
     const deferred = rewindStarts.get(command.threadId);
     const deferredRun =
       deferred === undefined || command.restartContinuationOfRunId !== undefined
@@ -10598,16 +10648,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "pending",
         startedAt: null,
         completedAt: null,
-        // Nobody picked a mode for an automatic wake, so it runs in the thread's current one.
-        ...(sentModes === undefined &&
-        isAutomaticWake({ ...command, delegatedCompletion, notification })
-          ? {}
-          : {
-              requestedModes: sentModes ?? {
-                runtimeMode: projection.thread.runtimeMode,
-                interactionMode: projection.thread.interactionMode,
-              },
-            }),
+        ...requested,
       };
       const rootNode: OrchestrationV2ExecutionNode = {
         id: rootNodeId,
@@ -11056,7 +11097,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "pending",
         startedAt: null,
         completedAt: null,
-        ...(sentModes === undefined ? {} : { requestedModes: sentModes }),
+        ...requested,
       };
       const rootNode: OrchestrationV2ExecutionNode = {
         id: rootNodeId,
@@ -11943,7 +11984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "pending",
       startedAt: null,
       completedAt: null,
-      ...(sentModes === undefined ? {} : { requestedModes: sentModes }),
+      ...requested,
     };
     const rootNode: OrchestrationV2ExecutionNode = {
       id: rootNodeId,
@@ -15227,7 +15268,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.orElseSucceed(() => false),
           )
         : false;
-    if (isCommand || needsOwnTurn || answerForAnotherSession) {
+    // Nor may it join a turn that runs above the permission mode it was sent in.
+    const sentRuntimeMode = isAutomaticWake(queuedMessage)
+      ? undefined
+      : (queuedAttempt.requestedModes ?? projection.thread).runtimeMode;
+    const turnIsAboveMode =
+      target !== undefined &&
+      isLiveRun(target) &&
+      turnRunsAbove(projection, target, sentRuntimeMode);
+    if (isCommand || needsOwnTurn || answerForAnotherSession || turnIsAboveMode) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
@@ -15254,7 +15303,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? "Commands can't be sent into a running turn; it will run next."
             : answerForAnotherSession
               ? "An answer to a scheduled task's question can't join the running turn; it will run next."
-              : "Skills can't join a running turn; this message will run when the turn ends.",
+              : turnIsAboveMode
+                ? "The running turn has broader permissions than this message was sent with; it will run next."
+                : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
       return yield* stopRunForQueuedCommand({
@@ -15379,6 +15430,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { idleCompaction: queuedMessage.idleCompaction }),
       ...(askingSession === undefined ? {} : { askingProviderThreadId: askingSession.id }),
+      ...(sentRuntimeMode === undefined ? {} : { runtimeMode: sentRuntimeMode }),
       forceRestart: false,
     });
   });
@@ -15639,8 +15691,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if ((yield* DispatchModeLimit) !== undefined) {
-      // The new text runs in the modes the message was sent with, which can exceed the thread's. A
-      // wake runs in its session's, which an earlier queued run can still raise.
+      // The new text can run in the modes the message was sent in, even if the thread's are lower
+      // for now. A wake runs in its session's, which an earlier queued run can still raise.
       const { attempts } = yield* projectionStore
         .getThreadRecords(command.threadId, ["attempts"], {
           attemptIds: queuedRun.activeAttemptId === null ? [] : [queuedRun.activeAttemptId],
@@ -15654,7 +15706,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runtimeMode: runtimeModeCeiling?.maxRuntimeMode ?? "full-access",
               interactionMode: "default",
             }
-          : attemptModes(projection.thread, attempts[0], runtimeModeCeiling?.maxRuntimeMode),
+          : (attempts[0]?.requestedModes ?? projection.thread),
       );
     }
     // The agent text and the shown text of a guest message must stay the guest's words.
@@ -20353,9 +20405,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (stopped || run?.status !== "running" || run.providerThreadId === null) {
             continuation = undefined;
           } else if (continuation !== undefined) {
+            const { attempts } = yield* loadProjectionForCommand(command, ["attempts"], {
+              attemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+            });
+            const startedModes = attempts[0]?.startedModes;
             continuation = {
               ...continuation,
               modelSelection: run.modelSelection,
+              ...(startedModes === undefined ? {} : { runtimeMode: startedModes.runtimeMode }),
               ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
             };
           }

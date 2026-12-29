@@ -299,11 +299,13 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
         } as const;
 
         yield* story(
-          Story.when(Thread.create(t1, { worktreePath: cwd })),
+          Story.when(Thread.create(t1, { worktreePath: cwd, runtimeMode: "approval-required" })),
           Story.when(Thread.send(t1, "move to a worktree")),
           Story.call(Provider.startTurn, { threadId: t1, text: "move to a worktree", cwd }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(t1)),
+          // Raising the thread mid-turn does not raise the turn's continuation.
+          Story.when(Thread.setRuntimeMode(t1, "full-access")),
           Story.projection(t1, (p) => {
             nativeThreadId = p.providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined;
             assert.isDefined(nativeThreadId);
@@ -335,6 +337,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             threadId: t1,
             text: /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\./,
             cwd: handoffCwd,
+            runtimeMode: "approval-required",
           }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(t1)),

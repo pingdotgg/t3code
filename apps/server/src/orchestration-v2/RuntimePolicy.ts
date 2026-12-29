@@ -92,19 +92,20 @@ export function providerRuntimeMode(
 }
 
 /**
- * The modes an attempt's turn runs in: those its message was queued with, else the thread's. A
- * policy added while the message waited can forbid its mode; the thread's, which the user can still
- * lower, applies then.
+ * The modes an attempt's turn starts in: those its message was sent in, else the thread's. Lowering
+ * the thread also lowers the messages that wait; raising it does not raise them.
  */
 export const attemptModes = (
   thread: Pick<OrchestrationV2AppThread, "runtimeMode" | "interactionMode">,
   attempt: Pick<OrchestrationV2RunAttempt, "requestedModes"> | undefined,
-  maxRuntimeMode: RuntimeMode | undefined,
 ) => {
-  const requested = attempt?.requestedModes;
-  return requested === undefined || isRuntimeModeAbove(requested.runtimeMode, maxRuntimeMode)
-    ? { runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode }
-    : requested;
+  const { runtimeMode, interactionMode } = attempt?.requestedModes ?? thread;
+  return {
+    runtimeMode: isRuntimeModeAbove(runtimeMode, thread.runtimeMode)
+      ? thread.runtimeMode
+      : runtimeMode,
+    interactionMode,
+  };
 };
 
 const refuseAboveCeiling = (

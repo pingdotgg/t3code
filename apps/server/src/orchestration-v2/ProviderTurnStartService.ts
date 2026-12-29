@@ -1242,13 +1242,15 @@ export const layer: Layer.Layer<
       );
       // A wake belongs to work in the live process, which can still be in a queued message's mode.
       const sessionModes =
-        message !== undefined && isAutomaticWake(message) && providerThread?.providerSessionId
+        attempt?.requestedModes === undefined &&
+        message !== undefined &&
+        isAutomaticWake(message) &&
+        providerThread?.providerSessionId
           ? yield* providerSessions.fixedModes(providerThread.providerSessionId, threadId)
           : undefined;
       const startedModes = RuntimePolicy.attemptModes(
         projection.thread,
         sessionModes === undefined ? attempt : { requestedModes: sessionModes },
-        serverSettings.managedPolicy?.limits?.maxRuntimeMode,
       );
       const resolvePolicy = runtimePolicy
         .resolve({
@@ -4106,6 +4108,7 @@ export const layer: Layer.Layer<
               promptText: userText,
               attachments: promptAttachments,
               session,
+              runtimeMode: startedModes.runtimeMode,
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
               // The run is already running; left queued, they are steered in once its turn starts.

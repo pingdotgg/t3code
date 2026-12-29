@@ -9,6 +9,7 @@ import {
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -54,6 +55,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
+    /** The mode this turn starts in. */
+    readonly runtimeMode: RuntimeMode;
   }) {
     const { run, session } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -74,14 +77,20 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
     );
+    const { attempts } = yield* store.getThreadRecords(run.threadId, ["attempts"], {
+      attemptIds: waiting.flatMap((queued) => queued.activeAttemptId ?? []),
+    });
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
+      const sentIn =
+        attempts.find((attempt) => attempt.id === queued.activeAttemptId)?.requestedModes ?? thread;
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
+        isRuntimeModeAbove(input.runtimeMode, sentIn.runtimeMode) ||
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,

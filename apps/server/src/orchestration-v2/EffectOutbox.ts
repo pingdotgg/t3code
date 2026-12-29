@@ -18,6 +18,7 @@ import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV
 import {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
+  RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -82,6 +83,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerTurnId: ProviderTurnId,
     messageId: MessageId,
     modelSelection: Schema.optional(ModelSelection),
+    runtimeMode: Schema.optional(RuntimeMode),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
