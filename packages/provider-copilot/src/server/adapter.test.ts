@@ -152,6 +152,16 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("lets a thread's agent search the user's earlier sessions", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          assert.isTrue(copilot.session.options.state?.enableCrossSessionStore);
+        }),
+      ),
+    );
+
     it.effect("keeps sign-in guidance when a resumed Auto session rejects the model switch", () =>
       Effect.scoped(
         Effect.gen(function* () {
