@@ -108,6 +108,7 @@ export function TruSphereAccountView(props: { readonly onClose: () => void }) {
           const result = await deregisterEnvironment({
             accountId,
             environmentId: environment.environmentId,
+            linkedAt: environment.linkedAt,
           });
           mutationPendingRef.current = false;
           setDeregisteringId(null);
