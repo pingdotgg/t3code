@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts/workflow";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { isTableDelimiter, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
@@ -1061,13 +1061,9 @@ function stripMarkdownLinks(text: string): string {
   return out + text.slice(cursor);
 }
 
-function isTableDelimiterBelow(line: string | undefined, quote: string): boolean {
-  return (
-    line !== undefined &&
-    line.startsWith(quote) &&
-    /^(?=.*\|)(?=.*-)[-|: \t]+$/.test(line.slice(quote.length))
-  );
-}
+// An indented line, an HTML block, a footnote, a heading, or a list item ends a table, even with a
+// pipe in it.
+const NOT_TABLE_ROW_PATTERN = /^(?: {4}| {0,3}(?:<|\[\^|\t|(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]))/;
 
 /**
  * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
@@ -1077,7 +1073,7 @@ function isTableDelimiterBelow(line: string | undefined, quote: string): boolean
 export function workflowOneLine(text: string): string {
   let fence: string | null = null;
   let fenceQuoteDepth = 0;
-  let tableQuoteDepth = 0;
+  let tableQuoteDepth: number | null = null;
   let indented: string | undefined;
   const line =
     text
@@ -1101,18 +1097,22 @@ export function workflowOneLine(text: string): string {
         if (marker !== undefined && !(marker[0] === "`" && rest?.includes("`"))) {
           fence = marker;
           fenceQuoteDepth = quoteDepth;
-          tableQuoteDepth = 0;
+          tableQuoteDepth = null;
           return false;
         }
-        // Quoted prose can open with a pipe, as in `> |x| is positive`, so a quoted table needs its
-        // delimiter row.
-        const inQuotedTable =
-          quoteDepth > 0 &&
-          /^ {0,3}\|/.test(content) &&
-          (tableQuoteDepth === quoteDepth || isTableDelimiterBelow(lines[index + 1], quote));
-        tableQuoteDepth = inQuotedTable ? quoteDepth : 0;
+        // A table can omit its outer pipes. A pipe in prose alone does not start a table.
+        const next = lines[index + 1];
+        const delimiter = next?.startsWith(quote) ? next.slice(quote.length) : "";
+        const inTable =
+          content.includes("|") &&
+          !NOT_TABLE_ROW_PATTERN.test(content) &&
+          (tableQuoteDepth === quoteDepth ||
+            (delimiter.includes("|") &&
+              !NOT_TABLE_ROW_PATTERN.test(delimiter) &&
+              isTableDelimiter(content.trimStart(), delimiter.trimStart().replaceAll("\t", " "))));
+        tableQuoteDepth = inTable ? quoteDepth : null;
         if (
-          inQuotedTable ||
+          inTable ||
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
           /^[ \t]*\|/.test(candidate)
