@@ -84,7 +84,13 @@ describe("fallbackTextGenerationModelSelection", () => {
     ["custom endpoint", "https://gateway.example/anthropic", false, [], "custom-a"],
     ["custom endpoint, first unusable", "https://gateway.example", false, ["custom-a"], "custom-b"],
     ["hidden default", undefined, true, [], "custom-a"],
-    ["hidden default, no usable custom", undefined, true, ["custom-a", "custom-b"], "other"],
+    [
+      "hidden default, no usable custom",
+      undefined,
+      true,
+      ["custom-a", "custom-b"],
+      "antigravity-default",
+    ],
   ])("orders custom models and the driver default: %s", (_, url, hidden, unusable, expected) => {
     const claude = ProviderInstanceId.make("claudeAgent");
     const fallback = fallbackTextGenerationModelSelection(
@@ -103,7 +109,7 @@ describe("fallbackTextGenerationModelSelection", () => {
         },
       },
     );
-    expect(fallback?.instanceId === claude ? fallback.model : "other").toBe(expected);
+    expect(fallback?.model).toBe(expected);
   });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
   it("uses Composer 2.5 when only Cursor is enabled", () => {
