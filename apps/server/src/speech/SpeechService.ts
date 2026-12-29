@@ -48,9 +48,6 @@ import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import { loadScriptConverter } from "./traditionalChinese.ts";
 
-const transcriptLanguages = ({ languages }: SpeechModel) =>
-  languages.includes("zh") ? [...languages, TRADITIONAL_CHINESE] : languages;
-
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
 
 export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAudioError>()(
@@ -581,7 +578,9 @@ const make = Effect.gen(function* () {
       supportsStreamPcm16: true,
       supportsConcurrentPreparation: true,
       supportsTranslation: definition.supportsTranslation,
-      languages: transcriptLanguages(definition),
+      languages: definition.languages.includes("zh")
+        ? [...definition.languages, TRADITIONAL_CHINESE]
+        : definition.languages,
       supportsLanguageDetection: definition.supportsLanguageDetection,
       acceleration: settings.speechAcceleration,
       benchmarkTier:
@@ -765,11 +764,10 @@ const make = Effect.gen(function* () {
           if (pcm.length === 0) return "";
           activeTranscriptions += 1;
           return yield* Effect.gen(function* () {
-            const language = effectiveSpeechLanguage(
-              { ...definition, languages: transcriptLanguages(definition) },
-              options.speechLanguage,
+            const language = effectiveSpeechLanguage(definition, options.speechLanguage);
+            const toScript = yield* attempt("transcription", () =>
+              loadScriptConverter(definition, options.speechLanguage),
             );
-            const toScript = yield* attempt("transcription", () => loadScriptConverter(language));
             const translateToEnglish =
               options.speechTranslateToEnglish &&
               definition.supportsTranslation &&
@@ -920,11 +918,10 @@ const make = Effect.gen(function* () {
     const settings = yield* readSettings(operation);
     const definition = selectedModel(settings);
     if (downloading?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
-    const language = effectiveSpeechLanguage(
-      { ...definition, languages: transcriptLanguages(definition) },
-      options.speechLanguage,
+    const language = effectiveSpeechLanguage(definition, options.speechLanguage);
+    const toScript = yield* attempt(operation, () =>
+      loadScriptConverter(definition, options.speechLanguage),
     );
-    const toScript = yield* attempt(operation, () => loadScriptConverter(language));
     const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
     const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
     let correct: (text: string) => string = (text) => text;

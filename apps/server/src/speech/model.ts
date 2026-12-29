@@ -17,6 +17,7 @@ export type SpeechModel = {
   readonly supportsStreaming: boolean;
   readonly supportsLanguageDetection: boolean;
   readonly supportsTranslation: boolean;
+  readonly writesTraditionalChinese: boolean;
   /** Earlier upstream files of this model that stay usable, whoever installed them. */
   readonly superseded?: ReadonlyArray<Pick<SpeechModel, "size" | "sha256">>;
 };
@@ -37,10 +38,21 @@ const SUPERSEDED_FILES: Readonly<Partial<Record<string, NonNullable<SpeechModel[
     ],
   };
 
+// Converting these transcripts from Simplified again would corrupt them (干擾 -> 幹擾).
+const TRADITIONAL_CHINESE_MODEL_IDS: ReadonlySet<string> = new Set([
+  "handy-computer/Breeze-ASR-25-gguf",
+]);
+
 // Scores remain required by the wire schema but are not displayed.
 export const SPEECH_MODELS: readonly SpeechModel[] = catalog.models.map((model) => {
   const superseded = SUPERSEDED_FILES[model.id];
-  return { ...model, accuracy: 0, speed: 0, ...(superseded ? { superseded } : {}) };
+  return {
+    ...model,
+    accuracy: 0,
+    speed: 0,
+    writesTraditionalChinese: TRADITIONAL_CHINESE_MODEL_IDS.has(model.id),
+    ...(superseded ? { superseded } : {}),
+  };
 });
 
 export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";

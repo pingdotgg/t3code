@@ -20,6 +20,7 @@ import { SILERO_VAD } from "./silero.ts";
 const PRIMARY_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
 const MULTILINGUAL_STREAMING_MODEL_ID = "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf";
 const CHINESE_MODEL_ID = "handy-computer/Qwen3-ASR-0.6B-gguf";
+const TRADITIONAL_CHINESE_MODEL_ID = "handy-computer/Breeze-ASR-25-gguf";
 const FALLBACK_MODEL_ID = "handy-computer/canary-180m-flash-gguf";
 
 type LoadedNativeModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
@@ -29,6 +30,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     PRIMARY_MODEL_ID,
     MULTILINGUAL_STREAMING_MODEL_ID,
     CHINESE_MODEL_ID,
+    TRADITIONAL_CHINESE_MODEL_ID,
     FALLBACK_MODEL_ID,
   ]);
   const native = {
@@ -682,13 +684,13 @@ it.effect("writes Traditional Chinese while asking the model for zh", () => {
     const options = {
       ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
       speechLanguage: "zh-Hant",
-      speechCustomWords: [{ term: "台灣", aliases: ["臺灣"] }],
+      speechCustomWords: [{ term: "軟體", aliases: ["軟件"] }],
     };
-    native.transcribe.mockResolvedValue({ text: "台湾的文件，然后 deploy" });
-    expect(yield* speech.transcribe(pcm(), options)).toBe("台灣的文件，然後 deploy");
+    native.transcribe.mockResolvedValue({ text: "台湾的软件，然后 deploy" });
+    expect(yield* speech.transcribe(pcm(), options)).toBe("台灣的軟體，然後 deploy");
     expect(native.transcribe.mock.lastCall?.[1]).toMatchObject({ language: "zh" });
     expect(yield* speech.transcribe(pcm(), { ...options, speechLanguage: "zh" })).toBe(
-      "台湾的文件，然后 deploy",
+      "台湾的软件，然后 deploy",
     );
     native.feed.mockResolvedValueOnce({
       revision: 1,
@@ -703,6 +705,20 @@ it.effect("writes Traditional Chinese while asking the model for zh", () => {
     });
     expect(yield* stream.finish).toBe("請打開這個文件");
   }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("leaves a model that already writes Traditional Chinese unconverted", () => {
+  const { native, layer } = makeHarness(TRADITIONAL_CHINESE_MODEL_ID);
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.transcribe.mockResolvedValue({ text: "不准干擾後端" });
+    expect(
+      yield* speech.transcribe(pcm(), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "zh-Hant",
+      }),
+    ).toBe("不准干擾後端");
+  }).pipe(Effect.provide(layer));
 });
 
 it.effect("holds model ownership until the stream scope closes and preserves silence", () => {

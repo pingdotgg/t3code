@@ -131,6 +131,7 @@ export function effectiveSpeechLanguage(
 ): string {
   if (model.languages.length === 1) return model.languages[0]!;
   if (intent !== "auto" && model.languages.includes(intent)) return intent;
+  if (intent === TRADITIONAL_CHINESE) return effectiveSpeechLanguage(model, "zh");
   if (model.supportsLanguageDetection) return "auto";
   return model.languages.find((language) => language === "en") ?? model.languages[0] ?? "auto";
 }
