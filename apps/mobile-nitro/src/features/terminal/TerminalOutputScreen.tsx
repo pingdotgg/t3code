@@ -73,8 +73,13 @@ export function TerminalOutputScreen() {
       `${draft}${separator}${formatComposerContextReference(record)} `,
       "append",
     );
-    // Back past the terminal to the thread, whose composer now holds the chip.
-    navigation.pop(2);
+    // Back past the terminal route when full-screen; otherwise just close this sheet over the inspector.
+    const { routes } = navigation.getState();
+    if (routes.at(-2)?.name === "ThreadTerminal" && routes.length > 2) {
+      navigation.pop(2);
+    } else {
+      navigation.goBack();
+    }
   };
 
   return (
