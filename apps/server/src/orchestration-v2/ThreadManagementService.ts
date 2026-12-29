@@ -566,6 +566,7 @@ export interface ThreadManagementServiceShape {
       | "activityCandidatesOnly"
       | "worktreePath"
       | "threadIds"
+      | "groupId"
     >,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>;
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];
@@ -589,6 +590,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId?: ThreadId | undefined;
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
+    readonly excludeLocalSubagents?: boolean;
     readonly liveCandidatesOnly?: boolean;
     /** Lists archived threads instead of active ones. */
     readonly archived?: boolean;
@@ -1067,7 +1069,10 @@ const make = Effect.gen(function* () {
           threads
             .filter((thread) =>
               input.includeSubagents
-                ? thread.lineage.sideChat !== true && thread.lineage.workflowStep !== true
+                ? thread.lineage.sideChat !== true &&
+                  thread.lineage.workflowStep !== true &&
+                  (!input.excludeLocalSubagents ||
+                    thread.lineage.relationshipToParent !== "subagent")
                 : isListedThreadLineage(thread.lineage) && !isDelegatedAppThread(thread),
             )
             .toSorted(
@@ -1323,7 +1328,9 @@ const make = Effect.gen(function* () {
       owing !== undefined &&
       records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
       contextBoundaryOrdinal(
-        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
+        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"], {
+          turnItemTypes: ["user_message"],
+        }),
       ) > owing.ordinal;
     const owed = forgotten ? undefined : owing;
     const run = active?.outputSchema !== undefined ? active : owed;
@@ -1361,6 +1368,8 @@ const make = Effect.gen(function* () {
         messageRoles: ["user"],
         monitorNotificationsOnly: true,
         runtimeRequestStatuses: ["pending"],
+        omitSettledSubagents: true,
+        providerThreadsWithPendingBackgroundTasksOnly: true,
       },
     );
   // Remote follow-ups can wait on different runs of one thread, and an update rechecks them all.
@@ -2468,14 +2477,18 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopWorkflow",
   )(
     function* (input) {
-      const records = yield* orchestrator
-        .getThreadRecords(input.threadId, ["subagents", "runs", "providerThreads"])
-        .pipe(
+      const readUnavailable = <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
           Effect.mapError(
             (cause) =>
               new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable", cause }),
           ),
         );
+      const records = yield* readUnavailable(
+        orchestrator.getThreadRecords(input.threadId, ["subagents"], {
+          subagentIds: [input.subagentId],
+        }),
+      );
       if (records.thread.deletedAt !== null) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });
       }
@@ -2506,10 +2519,22 @@ const make = Effect.gen(function* () {
       if (task.origin !== "provider_native" || task.driver !== "claudeAgent") {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });
       }
-      const providerThreadId =
-        task.providerThreadId ??
-        records.runs.find((run) => run.id === task.runId)?.providerThreadId;
-      const providerThread = records.providerThreads.find(
+      const runs =
+        task.providerThreadId === null && task.runId !== null
+          ? (yield* readUnavailable(
+              orchestrator.getThreadRecords(input.threadId, ["runs"], { runIds: [task.runId] }),
+            )).runs
+          : [];
+      const providerThreadId = task.providerThreadId ?? runs[0]?.providerThreadId;
+      const providerThreads =
+        providerThreadId == null
+          ? []
+          : (yield* readUnavailable(
+              orchestrator.getThreadRecords(input.threadId, ["providerThreads"], {
+                providerThreadIds: [providerThreadId],
+              }),
+            )).providerThreads;
+      const providerThread = providerThreads.find(
         (candidate) =>
           candidate.id === providerThreadId &&
           candidate.appThreadId === input.threadId &&
