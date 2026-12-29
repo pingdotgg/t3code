@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type MouseEvent,
   type ReactNode,
@@ -79,10 +80,57 @@ export type PdfViewState = {
   left: number;
 };
 
+function isNodeOfAnyWindow(target: EventTarget | null): target is Node {
+  return target !== null && "nodeType" in target && typeof target.nodeType === "number";
+}
+
+function readDevicePixelRatio(view: Window): number {
+  const ratio = view.devicePixelRatio;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
+
+function subscribeDevicePixelRatio(view: Window, onChange: () => void): () => void {
+  if (typeof view.matchMedia !== "function") return () => {};
+  let disposed = false;
+  let media: MediaQueryList | null = null;
+  const arm = () => {
+    media?.removeEventListener("change", handleChange);
+    media = null;
+    if (disposed || view.closed) return;
+    // Resolution queries track only their initial ratio; re-arm after every display change.
+    media = view.matchMedia(`(resolution: ${readDevicePixelRatio(view)}dppx)`);
+    media.addEventListener("change", handleChange);
+  };
+  const handleChange = () => {
+    if (disposed) return;
+    arm();
+    onChange();
+  };
+  arm();
+  return () => {
+    disposed = true;
+    media?.removeEventListener("change", handleChange);
+    media = null;
+  };
+}
+
+function getServerDevicePixelRatio(): number {
+  return 1;
+}
+
+function useOwnerDevicePixelRatio(view: Window): number {
+  return useSyncExternalStore(
+    (onStoreChange) => subscribeDevicePixelRatio(view, onStoreChange),
+    () => readDevicePixelRatio(view),
+    getServerDevicePixelRatio,
+  );
+}
+
 function PdfPage(props: {
   document: PDFDocumentProxy;
   index: number;
   width: number;
+  pixelRatio: number;
   query: string;
   onSize: (index: number, ratio: number) => void;
   onError: (error: string) => void;
@@ -96,7 +144,7 @@ function PdfPage(props: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const painted = useRef<PDFDocumentProxy>(null);
-  const { document: pdf, index, width, onSize, onError } = props;
+  const { document: pdf, index, width, pixelRatio, onSize, onError } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
   useEffect(() => {
     let cancelled = false;
@@ -119,7 +167,7 @@ function PdfPage(props: {
       const viewport = page.getViewport({ scale: width / natural.width });
       const ratio = Math.min(
         2,
-        window.devicePixelRatio || 1,
+        pixelRatio,
         Math.sqrt((8 * 1024 * 1024) / (viewport.width * viewport.height)),
       );
       // Resizing a canvas blanks it, so the page paints off screen and replaces the old one whole.
@@ -187,7 +235,7 @@ function PdfPage(props: {
       // Release operator lists when virtual pages leave the viewport.
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
-  }, [pdf, index, width, onSize, onError]);
+  }, [pdf, index, width, pixelRatio, onSize, onError]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
   useEffect(() => {
     const node = text.current;
@@ -284,6 +332,7 @@ export default function PdfViewer(props: {
   const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const view = useOwnerWindow();
+  const pagePixelRatio = Math.min(2, useOwnerDevicePixelRatio(view));
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
   );
@@ -757,7 +806,7 @@ export default function PdfViewer(props: {
           event.keyCode === 229
         )
           return;
-        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+        if (!isNodeOfAnyWindow(event.target) || !event.currentTarget.contains(event.target)) return;
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -948,6 +997,7 @@ export default function PdfViewer(props: {
                     document={pdf}
                     index={index}
                     width={width}
+                    pixelRatio={pagePixelRatio}
                     query={findError ? "" : query}
                     onSize={onSize}
                     onError={setError}

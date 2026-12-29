@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { userEvent } from "vite-plus/test/browser";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 import "~/index.css";
 
@@ -399,4 +401,212 @@ it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks 
 
   expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("renders at the pop-out window pixel ratio and updates when its display scale changes", async () => {
+  const url = URL.createObjectURL(testPdf());
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "border:0;width:500px;height:600px";
+  document.body.append(frame);
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+
+  const popoutWin = frame.contentWindow as Window & typeof globalThis;
+  const popoutDoc = frame.contentDocument!;
+  popoutDoc.body.style.cssText = "margin:0;display:flex;width:500px;height:600px";
+  const mount = popoutDoc.createElement("div");
+  mount.style.cssText = "display:flex;width:500px;height:600px";
+  popoutDoc.body.append(mount);
+
+  let popoutDpr = window.devicePixelRatio === 2 ? 1.25 : 2;
+  Object.defineProperty(popoutWin, "devicePixelRatio", {
+    configurable: true,
+    get: () => popoutDpr,
+  });
+
+  const resolutionQueries: Array<{ query: string; listeners: Set<EventListener> }> = [];
+  const originalMatchMedia = popoutWin.matchMedia.bind(popoutWin);
+  Object.defineProperty(popoutWin, "matchMedia", {
+    configurable: true,
+    value: (query: string) => {
+      if (!query.includes("resolution:")) return originalMatchMedia(query);
+      const listeners = new Set<EventListener>();
+      const record = { query, listeners };
+      resolutionQueries.push(record);
+      return {
+        media: query,
+        get matches() {
+          return query === `(resolution: ${popoutDpr}dppx)`;
+        },
+        addEventListener: (type: string, listener: EventListener) => {
+          if (type === "change") listeners.add(listener);
+        },
+        removeEventListener: (type: string, listener: EventListener) => {
+          if (type === "change") listeners.delete(listener);
+        },
+      } as unknown as MediaQueryList;
+    },
+  });
+
+  const movePopoutToScale = (nextDpr: number) => {
+    const active = resolutionQueries.filter((entry) => entry.listeners.size > 0);
+    popoutDpr = nextDpr;
+    for (const entry of active) {
+      const event = new popoutWin.Event("change");
+      for (const listener of Array.from(entry.listeners)) listener(event);
+    }
+  };
+
+  {
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWin}>
+          <PdfViewer src={url} title="Pop-out PDF" />
+        </OwnerWindowContext>,
+        mount,
+      ),
+    );
+
+    const region = await vi.waitFor(() => {
+      const el = popoutDoc.querySelector<HTMLElement>('[role="region"][aria-label="Pop-out PDF"]');
+      expect(el).not.toBeNull();
+      expect(popoutDoc.body.textContent).toContain("1 / 2 pages");
+      return el!;
+    });
+
+    const pageCanvas = () =>
+      region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
+    const expectedWidthAt = (ratio: number) => Math.ceil((region.clientWidth - 32) * ratio);
+
+    // Initial render uses the owning pop-out window's devicePixelRatio, not main window's.
+    await vi.waitFor(() => {
+      const canvas = pageCanvas();
+      expect(canvas).not.toBeNull();
+      expect(canvas.width).toBe(expectedWidthAt(popoutDpr));
+    });
+
+    // Re-arms matchMedia above the 2x cap (3x) and re-renders when dragged to 1x and 1.5x displays.
+    movePopoutToScale(3);
+    await vi.waitFor(() => {
+      const active = resolutionQueries.filter((entry) => entry.listeners.size > 0);
+      expect(active.map((entry) => entry.query)).toEqual(["(resolution: 3dppx)"]);
+    });
+
+    movePopoutToScale(1);
+    await vi.waitFor(() => {
+      expect(pageCanvas().width).toBe(expectedWidthAt(1));
+    });
+
+    movePopoutToScale(1.5);
+    await vi.waitFor(() => {
+      expect(pageCanvas().width).toBe(expectedWidthAt(1.5));
+    });
+  }
+
+  expect(resolutionQueries.every((entry) => entry.listeners.size === 0)).toBe(true);
+});
+
+it("closes PDF Find on Escape from pop-out window and text-layer nodes", async () => {
+  const url = URL.createObjectURL(testPdf());
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "border:0;width:500px;height:600px";
+  document.body.append(frame);
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+
+  const popoutWin = frame.contentWindow as Window & typeof globalThis;
+  const popoutDoc = frame.contentDocument!;
+  popoutDoc.body.style.cssText = "margin:0;display:flex;width:500px;height:600px";
+  const mount = popoutDoc.createElement("div");
+  mount.style.cssText = "display:flex;width:500px;height:600px";
+  const outsideHost = popoutDoc.createElement("div");
+  popoutDoc.body.append(mount, outsideHost);
+
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWin}>
+        <PdfViewer
+          src={url}
+          title="Pop-out Escape PDF"
+          actions={createPortal(
+            <button type="button" data-testid="outside-portal-action">
+              Outside action
+            </button>,
+            outsideHost,
+          )}
+        />
+      </OwnerWindowContext>,
+      mount,
+    ),
+  );
+
+  const region = await vi.waitFor(() => {
+    const el = popoutDoc.querySelector<HTMLElement>(
+      '[role="region"][aria-label="Pop-out Escape PDF"]',
+    );
+    expect(el).not.toBeNull();
+    expect(popoutDoc.body.textContent).toContain("1 / 2 pages");
+    return el!;
+  });
+
+  region.focus();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const findInput = await vi.waitFor(() => {
+    const input = popoutDoc.querySelector<HTMLInputElement>(
+      'input[role="searchbox"][aria-label="Find in PDF"]',
+    );
+    expect(input).not.toBeNull();
+    return input!;
+  });
+  expect(findInput instanceof Node).toBe(false);
+  expect(findInput instanceof popoutWin.Node).toBe(true);
+  expect(popoutDoc.activeElement).toBe(findInput);
+
+  // Escape from a pop-out-realm node inside the pdf.js text layer closes Find.
+  const textSpan = await vi.waitFor(() => {
+    const span = region.querySelector<HTMLElement>("[data-pdf-text-layer] span");
+    expect(span).not.toBeNull();
+    return span!;
+  });
+  const popoutTextProbe = popoutDoc.createElement("span");
+  popoutTextProbe.tabIndex = -1;
+  textSpan.parentElement!.append(popoutTextProbe);
+  expect(popoutTextProbe instanceof Node).toBe(false);
+  popoutTextProbe.focus();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => {
+    expect(popoutDoc.querySelector('input[role="searchbox"][aria-label="Find in PDF"]')).toBeNull();
+  });
+  expect(popoutDoc.activeElement).toBe(region);
+
+  // Re-open Find and verify Escape from the pop-out Find input itself closes Find.
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  await vi.waitFor(() => {
+    expect(
+      popoutDoc.querySelector('input[role="searchbox"][aria-label="Find in PDF"]'),
+    ).not.toBeNull();
+  });
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => {
+    expect(popoutDoc.querySelector('input[role="searchbox"][aria-label="Find in PDF"]')).toBeNull();
+  });
+  expect(popoutDoc.activeElement).toBe(region);
+
+  // Escape from a portaled child outside the viewer root must NOT close Find.
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  await vi.waitFor(() => {
+    expect(
+      popoutDoc.querySelector('input[role="searchbox"][aria-label="Find in PDF"]'),
+    ).not.toBeNull();
+  });
+  const outsideButton = outsideHost.querySelector<HTMLButtonElement>(
+    '[data-testid="outside-portal-action"]',
+  )!;
+  outsideButton.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(
+    popoutDoc.querySelector('input[role="searchbox"][aria-label="Find in PDF"]'),
+  ).not.toBeNull();
 });
