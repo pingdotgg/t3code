@@ -27,6 +27,16 @@ it("offers an update only where the server can take it, and always asks for one 
   // The server was updated elsewhere since the check.
   expect(view({ check: { fromVersion: "0.1.16", targetVersion: "0.1.17" } }).offer).toBeNull();
   expect(view({ connected: false }).offer).toBeNull();
+  // An organization that allows updates, but not to nightlies.
+  expect(
+    view({
+      config: {
+        environment: { serverVersion: "0.1.17", capabilities: { serverSelfUpdate: "standalone" } },
+        managedPolicy: { organization: "Acme", limits: { updates: { allowNightly: false } } },
+      } as unknown as ServerConfig,
+      check: { fromVersion: "0.1.17", targetVersion: "0.1.19-nightly.20261229.1" },
+    }).offer?.kind,
+  ).toBe("blocked");
   expect(view({ accessNote: "No permission." }).offer?.kind).toBe("blocked");
   // A server too old for this app says nothing until it is asked for an update.
   expect(view({ config: null, connected: false, outdated: true, check: null }).offer?.kind).toBe(

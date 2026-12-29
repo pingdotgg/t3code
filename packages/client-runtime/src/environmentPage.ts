@@ -17,7 +17,7 @@ import {
   serverUpdateFailureText,
   type ServerUpdateState,
 } from "./state/server.ts";
-import { supportsServerUpdate } from "./updateServers.ts";
+import { managedMachineUpdateDenial, supportsServerUpdate } from "./updateServers.ts";
 
 export type EnvironmentTone = "good" | "danger" | "warning" | "muted";
 
@@ -315,7 +315,14 @@ export function environmentUpdateView(
     }
     const now = version === undefined ? null : resolve(msg`Now on ${{ version }}`);
     const capabilities = config?.environment.capabilities;
-    const refusal = refusedUpdateReason(config, target);
+    const refusal =
+      (config === null
+        ? undefined
+        : managedMachineUpdateDenial(
+            config,
+            capabilities?.serverSelfUpdate === "desktop-managed" ? undefined : target,
+            resolve,
+          )) ?? refusedUpdateReason(config, target);
     const blocked =
       refusal ??
       (outdated ? null : input.accessNote) ??

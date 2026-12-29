@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import { linkedEnvironmentsUnavailable } from "@t3tools/client-runtime/link-request";
+import { AuthAccessReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,8 +15,10 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { linkDraftAtom } from "../../state/linkDraft";
 import { environmentPresentations } from "../../state/presentation";
+import { useEnvironmentScope } from "../../state/session";
 import { useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
 import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
@@ -57,9 +61,18 @@ export function SettingsLinkedEnvironmentsRouteScreen({ route }: EnvironmentProp
   const navigation = useNavigation();
   const { environmentId } = route.params;
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const unavailable = linkedEnvironmentsUnavailable(
+    {
+      saved: presentation !== null,
+      connected: presentation?.connection.phase === "connected",
+      canRead: useEnvironmentScope(environmentId, AuthAccessReadScope),
+      config: useEnvironmentServerConfig(environmentId),
+    },
+    useMessages(),
+  );
   return (
     <Page title={gt`Linked environments`}>
-      {presentation?.connection.phase === "connected" ? (
+      {presentation !== null && unavailable === null ? (
         <LinkedEnvironmentsSection
           environmentId={environmentId}
           environmentLabel={presentation.entry.target.label}
@@ -69,9 +82,7 @@ export function SettingsLinkedEnvironmentsRouteScreen({ route }: EnvironmentProp
           }}
         />
       ) : (
-        <Text className="px-2 text-base text-foreground-muted">
-          <T>Connect this environment to manage it.</T>
-        </Text>
+        <Text className="px-2 text-base text-foreground-muted">{unavailable}</Text>
       )}
     </Page>
   );
@@ -85,7 +96,13 @@ export function SettingsEnvironmentDiagnosisRouteScreen({ route }: EnvironmentPr
   );
   return (
     <Page title={gt`What went wrong`}>
-      {presentation === null ? <NoFailure /> : <Diagnosis presentation={presentation} />}
+      {presentation === null ? (
+        <Text className="px-2 text-base text-foreground-muted">
+          <T>This environment is no longer saved on this device.</T>
+        </Text>
+      ) : (
+        <Diagnosis presentation={presentation} />
+      )}
     </Page>
   );
 }

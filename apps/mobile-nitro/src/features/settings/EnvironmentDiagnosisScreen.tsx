@@ -22,7 +22,14 @@ import {
 export function EnvironmentDiagnosisScreen() {
   const { environmentId } = useRoute().params as SettingsRoutes["EnvironmentDiagnosis"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
-  return presentation === null ? <NoFailure /> : <Diagnosis presentation={presentation} />;
+  const m = useMessages();
+  return presentation === null ? (
+    <SettingsPage>
+      <Note>{m(msg("This environment is no longer saved on this device."))}</Note>
+    </SettingsPage>
+  ) : (
+    <Diagnosis presentation={presentation} />
+  );
 }
 
 function NoFailure() {

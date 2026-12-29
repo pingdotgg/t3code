@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
@@ -47,7 +47,7 @@ import { SettingsPage } from "./controls.tsx";
 import { runEnvironmentAction, useEnvironmentAccess } from "./environmentActions.ts";
 import { toneColor } from "./EnvironmentHeader.tsx";
 import { phaseColor } from "./environmentStatus.ts";
-import { UpdateAllServersSection } from "./UpdateAllServersSection.tsx";
+import { refreshServerUpdates, UpdateAllServersSection } from "./UpdateAllServersSection.tsx";
 
 /** apps/mobile's Environments page: every machine once, pinned ones first. */
 export function EnvironmentsScreen() {
@@ -71,12 +71,19 @@ export function EnvironmentsScreen() {
       onOpen={() => open(presentation.entry.target.environmentId)}
     />
   );
-  const refresh = () => {
-    if (!signedIn || refreshing) return;
+  const refreshPending = useRef(false);
+  const refresh = async () => {
+    if (refreshPending.current) return;
+    refreshPending.current = true;
     setRefreshing(true);
-    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined).finally(() =>
-      setRefreshing(false),
-    );
+    await Promise.all([
+      refreshServerUpdates(),
+      signedIn
+        ? runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined)
+        : null,
+    ]);
+    refreshPending.current = false;
+    setRefreshing(false);
   };
   const add = () => navigation.push("AddEnvironment", undefined);
 
@@ -91,7 +98,9 @@ export function EnvironmentsScreen() {
       />
       <SettingsPage
         lazy
-        {...(signedIn ? { refreshControl: { refreshing, onRefresh: refresh } } : {})}
+        {...(signedIn || presentations.length > 0
+          ? { refreshControl: { refreshing, onRefresh: () => void refresh() } }
+          : {})}
       >
         {presentations.length === 0 && !accountHasRows ? (
           <NoEnvironments key="empty" onAdd={add} />

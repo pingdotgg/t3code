@@ -19,6 +19,7 @@ import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getLocale, part, plural, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
@@ -73,6 +74,14 @@ const serverUpdatesAtom = Atom.make((get) => {
     findServerUpdates(readMachines(), { findUpdate, errorText: () => "" }),
   );
 }).pipe(Atom.withLabel("mobile:server-updates"));
+
+/** Looks again, also after a look that failed. */
+export const refreshServerUpdates = () => {
+  appAtomRegistry.refresh(serverUpdatesAtom);
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, serverUpdatesAtom, { suspendOnWaiting: true }),
+  );
+};
 
 /** Says that servers are behind, and updates them all after asking once. Otherwise nothing. */
 export function UpdateAllServersSection() {

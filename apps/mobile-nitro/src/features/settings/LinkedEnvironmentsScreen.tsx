@@ -4,7 +4,7 @@ import {
   peerLinkStatusText,
   renewLinkDraft,
 } from "@t3tools/client-runtime/link-form";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { linkedEnvironmentsUnavailable } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import {
   atomCommandFailureMessage,
@@ -50,17 +50,24 @@ export function LinkedEnvironmentsScreen() {
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canRead = useEnvironmentScope(environmentId, AuthAccessReadScope);
+  const unavailable = linkedEnvironmentsUnavailable(
+    {
+      saved: presentation !== null,
+      connected: presentation?.connection.phase === "connected",
+      canRead,
+      config,
+    },
+    m,
+  );
   return (
     <SettingsPage>
-      {presentation?.connection.phase === "connected" &&
-      canRead &&
-      offersLinkedEnvironments(config) ? (
+      {presentation !== null && unavailable === null ? (
         <LinkedEnvironments
           environmentId={environmentId}
           environmentLabel={presentation.entry.target.label}
         />
       ) : (
-        <Note>{m(msg("Connect this environment to manage it."))}</Note>
+        <Note>{unavailable ?? ""}</Note>
       )}
     </SettingsPage>
   );

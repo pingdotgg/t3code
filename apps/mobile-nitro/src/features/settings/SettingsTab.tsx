@@ -217,7 +217,11 @@ export function SettingsTab() {
         name="AddEnvironment"
         component={AddEnvironmentScreen}
         getId={() => "AddEnvironment"}
-        options={{ title: m(msg("Add Environment")) }}
+        options={({ route }) => ({
+          title: m(
+            route.params?.routeFor === undefined ? msg("Add Environment") : msg("Add route"),
+          ),
+        })}
       />
       <SettingsStack.Screen
         name="Notifications"

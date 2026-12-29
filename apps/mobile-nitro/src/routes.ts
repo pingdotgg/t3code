@@ -341,7 +341,14 @@ export type SettingsRoutes = {
   EnvironmentDiagnosis: { readonly environmentId: EnvironmentId };
   PullRequestRouting: undefined;
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+  AddEnvironment:
+    | {
+        readonly pairingUrl?: string;
+        readonly mode?: "direct";
+        /** The saved environment this adds a route to; any other machine is refused. */
+        readonly routeFor?: EnvironmentId;
+      }
+    | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;

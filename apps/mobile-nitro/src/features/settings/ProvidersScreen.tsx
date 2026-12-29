@@ -52,7 +52,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -94,8 +94,10 @@ export function ProvidersScreen() {
   );
   const readOnly = providersReadOnlyNote(online);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
   const refresh = async () => {
-    if (refreshing) return;
+    if (refreshPending.current) return;
+    refreshPending.current = true;
     setRefreshing(true);
     const problem = await refreshProvidersOn(
       online,
@@ -105,6 +107,7 @@ export function ProvidersScreen() {
         }),
       m,
     );
+    refreshPending.current = false;
     setRefreshing(false);
     if (problem !== null) void showReason(m(msg("Could not refresh providers")), problem);
   };

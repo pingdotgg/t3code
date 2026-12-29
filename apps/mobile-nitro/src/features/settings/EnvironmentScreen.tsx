@@ -358,7 +358,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
             <GroupedRow
               icon="plus"
               title={m(msg("Add route"))}
-              onPress={() => navigation.push("AddEnvironment", undefined)}
+              onPress={() => navigation.push("AddEnvironment", { routeFor: environmentId })}
             />
           ),
         }}

@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/providers-matrix";
 import { refreshProvidersOn } from "@t3tools/client-runtime/refresh-providers";
 import { useNavigation } from "@react-navigation/native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -52,10 +52,13 @@ export function SettingsProviderAccountsRouteScreen() {
     reportFailure: false,
   });
   const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
   const refresh = async () => {
-    if (refreshing || online.length === 0) return;
+    if (refreshPending.current || online.length === 0) return;
+    refreshPending.current = true;
     setRefreshing(true);
     const problem = await refreshProvidersOn(online, refreshProviders, m);
+    refreshPending.current = false;
     setRefreshing(false);
     if (problem !== null) showReason(gt`Could not refresh providers`, problem);
   };

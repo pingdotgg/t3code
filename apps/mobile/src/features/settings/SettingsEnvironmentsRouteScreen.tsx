@@ -31,7 +31,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AvailableEnvironmentRow, EnvironmentListRow, useOpenSwipe } from "./EnvironmentListRows";
-import { UpdateAllServersSection } from "./UpdateAllServersSection";
+import { refreshServerUpdates, UpdateAllServersSection } from "./UpdateAllServersSection";
 
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
@@ -64,10 +64,13 @@ export function SettingsEnvironmentsRouteScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const refreshPendingRef = useRef(false);
   const refresh = async () => {
-    if (!relaySession || refreshPendingRef.current) return;
+    if (refreshPendingRef.current) return;
     refreshPendingRef.current = true;
     setRefreshing(true);
-    await controller.refreshRelayEnvironments();
+    await Promise.all([
+      refreshServerUpdates(),
+      relaySession ? controller.refreshRelayEnvironments() : null,
+    ]);
     refreshPendingRef.current = false;
     setRefreshing(false);
   };
@@ -131,7 +134,7 @@ export function SettingsEnvironmentsRouteScreen() {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           {...scrollGateHandlers}
           refreshControl={
-            relaySession ? (
+            relaySession || environments.length > 0 ? (
               <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />
             ) : undefined
           }
