@@ -1,5 +1,5 @@
-# Writes to a pull request and the remarks on it. Only pull request actions read their answer back,
-# so clients can show the result without another read.
+# Writes to a pull request and the remarks on it. Pull request actions read their answer back so
+# clients can show the result without another read; a thread reply reads whether it was published.
 
 fragment PullRequestActionSummaryBase on PullRequest {
   number
@@ -37,7 +37,7 @@ fragment PullRequestActionSummary on PullRequest {
 mutation AddReviewThreadReply($threadId: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
     comment {
-      id
+      state
     }
   }
 }
