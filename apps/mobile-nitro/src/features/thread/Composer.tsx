@@ -735,6 +735,12 @@ export const Composer = memo(function Composer(props: {
       latestDraftKey.current = null;
     };
   });
+  // Kept after this composer unmounts: a dictation can reopen the draft, whose branch or project
+  // may have changed since the recording started.
+  const latestNewChat = useRef(props.newChat);
+  useLayoutEffect(() => {
+    latestNewChat.current = props.newChat;
+  });
   const selection = useRef<Selection | null>(null);
   const trackedTrigger = useRef<{
     readonly draftKey: string;
@@ -1089,7 +1095,8 @@ export const Composer = memo(function Composer(props: {
     label:
       props.run !== undefined ? props.title || m(msg("Untitled thread")) : m(msg("New thread")),
     open: () => {
-      if (props.newChat && resumeNewChat(props.newChat)) openNewChatWithDraft();
+      const newChat = latestNewChat.current;
+      if (newChat && resumeNewChat(newChat)) openNewChatWithDraft();
       else openAppLink({ kind: "thread", ...props.threadRef });
     },
     readDraft: () => {
