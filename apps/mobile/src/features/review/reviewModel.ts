@@ -731,7 +731,7 @@ export function buildReviewParsedDiff(
     );
     const rawFiles = new Map<string, string | null>();
     if (!truncated) {
-      for (const rawFile of text.split(/(?=^diff --git )/m)) {
+      for (const rawFile of text.split(/(?<=\n)(?=diff --git )/)) {
         const header = rawFile.slice(0, rawFile.indexOf("\n"));
         rawFiles.set(header, rawFiles.has(header) ? null : rawFile);
       }
