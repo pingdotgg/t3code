@@ -130,7 +130,9 @@ vi.mock("../../state/atom-registry", async () => {
     },
   };
 });
-vi.mock("../../state/terminal", () => ({ terminalEnvironment: { metadata: () => "terminals" } }));
+vi.mock("../../state/terminal", () => ({
+  terminalEnvironment: { sessionMetadata: () => "terminals" },
+}));
 vi.mock("@t3tools/client-runtime/state/terminal", () => ({
   resolveThreadArchiveQuestion: async () => state.archiveQuestion,
 }));

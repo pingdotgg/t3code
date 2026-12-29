@@ -12,6 +12,7 @@ import {
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
+  type TerminalMetadataStreamEvent,
   type TerminalSummary,
 } from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
@@ -425,6 +426,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     input: TerminalObserveInput,
     attempt: number,
   ) => Stream.Stream<TerminalAttachStreamEvent>;
+  readonly metadataStream?: (attempt: number) => Stream.Stream<TerminalMetadataStreamEvent>;
   readonly onEmit?: (value: unknown) => Effect.Effect<void>;
   readonly open?: (input: TerminalOpenInput) => Effect.Effect<TerminalSessionSnapshot>;
 }) {
@@ -433,6 +435,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   const events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
   let attachAttempt = 0;
   let observeAttempt = 0;
+  let metadataAttempt = 0;
   const makeClient = () =>
     ({
       [WS_METHODS.terminalOpen]: (input: TerminalOpenInput) =>
@@ -446,6 +449,8 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
           ),
         );
       },
+      [WS_METHODS.subscribeTerminalMetadata]: () =>
+        options?.metadataStream?.(++metadataAttempt) ?? Stream.never,
       [WS_METHODS.terminalObserve]: (input: TerminalObserveInput) => {
         const attempt = ++observeAttempt;
         return Stream.fromEffect(Queue.offer(observeInputs, input)).pipe(
@@ -1551,25 +1556,26 @@ effectIt.effect(
     }),
 );
 
+const terminalSummary = (thread: string, hasRunningSubprocess: boolean): TerminalSummary => ({
+  threadId: thread,
+  terminalId: "term-1",
+  cwd: "/repo",
+  worktreePath: null,
+  status: "running",
+  pid: 1,
+  exitCode: null,
+  exitSignal: null,
+  hasRunningSubprocess,
+  label: "npm run dev",
+  updatedAt: "2026-04-01T00:00:00.000Z",
+});
+
 it("asks before archiving stops a running terminal, waiting for terminals nothing has read yet", async () => {
   const registry = AtomRegistry.make();
   const terminals = Atom.make<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>, string>>(
     AsyncResult.initial(true),
   );
   const unreadable = EnvironmentId.make("unreadable");
-  const summary = (thread: string, hasRunningSubprocess: boolean): TerminalSummary => ({
-    threadId: thread,
-    terminalId: "term-1",
-    cwd: "/repo",
-    worktreePath: null,
-    status: "running",
-    pid: 1,
-    exitCode: null,
-    exitSignal: null,
-    hasRunningSubprocess,
-    label: "npm run dev",
-    updatedAt: "2026-04-01T00:00:00.000Z",
-  });
   const ask = (environmentIds: ReadonlyArray<EnvironmentId>) =>
     resolveThreadArchiveQuestion({
       registry,
@@ -1585,15 +1591,63 @@ it("asks before archiving stops a running terminal, waiting for terminals nothin
 
   const cold = ask([environmentId]);
   // The live feed stays `waiting` after its first snapshot.
-  registry.set(terminals, AsyncResult.success([summary(threadId, true)], { waiting: true }));
+  registry.set(
+    terminals,
+    AsyncResult.success([terminalSummary(threadId, true)], { waiting: true }),
+  );
   expect(await cold).toEqual(running);
   expect(await ask([environmentId, unreadable])).toEqual(running);
 
   registry.set(
     terminals,
-    AsyncResult.success([summary(threadId, false), summary("other", true)], { waiting: true }),
+    AsyncResult.success([terminalSummary(threadId, false), terminalSummary("other", true)], {
+      waiting: true,
+    }),
   );
   expect(await ask([environmentId])).toBeNull();
   expect(await ask([environmentId, unreadable])).toEqual({ consequence: null, destructive: true });
   registry.dispose();
 });
+
+effectIt.effect("asks again about terminals started while the connection was down", () =>
+  Effect.gen(function* () {
+    const answered = yield* Deferred.make<void>();
+    const harness = yield* makeTerminalAtomsHarness({
+      metadataStream: (attempt) =>
+        Stream.concat(
+          attempt === 1 ? Stream.empty : Stream.drain(Stream.fromEffect(Deferred.await(answered))),
+          Stream.concat(
+            Stream.make<ReadonlyArray<TerminalMetadataStreamEvent>>({
+              type: "snapshot",
+              terminals: [terminalSummary(threadId, attempt > 1)],
+            }),
+            Stream.never,
+          ),
+        ),
+    });
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const metadata = harness.atoms.sessionMetadata(environmentId);
+    yield* AtomRegistry.mount(registry, metadata);
+    const ask = () =>
+      resolveThreadArchiveQuestion({
+        registry,
+        threads: [{ environmentId, threadId }],
+        metadata: () => metadata,
+        settings: { confirmThreadArchive: false, confirmTerminalClose: true },
+        resolve: mSource,
+      });
+    expect(yield* Effect.promise(ask)).toBeNull();
+
+    const stale = yield* Deferred.make<void>();
+    const unsubscribe = registry.subscribe(metadata, (result) => {
+      if (result._tag === "Initial") Deferred.doneUnsafe(stale, Exit.void);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+    yield* harness.reconnectSession();
+    yield* Deferred.await(stale);
+    const pending = ask();
+    yield* Deferred.succeed(answered, undefined);
+    expect((yield* Effect.promise(() => pending))?.consequence).toContain("npm run dev");
+  }),
+);

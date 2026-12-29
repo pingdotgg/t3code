@@ -15,6 +15,7 @@ import {
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -27,12 +28,18 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentSubscriptionAtomFamily,
+  environmentConnectionAtom,
   isAtomCommandInterrupted,
   runAtomCommand,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
+import {
+  subscribeDynamicWithInput,
+  subscribeDynamicWithSession,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
@@ -45,6 +52,7 @@ import { terminalOutputText, withoutTerminalQueries } from "./terminalOutput.ts"
 interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
   readonly snapshotId: string | symbol;
+  readonly session: RpcSession | null;
 }
 
 interface CachedTerminalBuffer {
@@ -203,10 +211,13 @@ export function createTerminalEnvironmentAtoms<R, E>(
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
     subscribe: (_input: null) =>
-      subscribe(WS_METHODS.subscribeTerminalMetadata, {}).pipe(
+      subscribeDynamicWithSession(WS_METHODS.subscribeTerminalMetadata, () =>
+        Effect.succeed({}),
+      ).pipe(
         Stream.scan(
-          (): TerminalMetadataFeed => ({ terminals: [], snapshotId: Symbol() }),
-          (feed, event): TerminalMetadataFeed => ({
+          (): TerminalMetadataFeed => ({ terminals: [], snapshotId: Symbol(), session: null }),
+          (feed, [session, event]): TerminalMetadataFeed => ({
+            session,
             terminals: applyTerminalMetadataStreamEvent(feed.terminals, event),
             snapshotId: event.type === "snapshot" ? (event.managerId ?? Symbol()) : feed.snapshotId,
           }),
@@ -217,6 +228,19 @@ export function createTerminalEnvironmentAtoms<R, E>(
   });
   const terminalMetadataSummaries = Atom.family((feed: ReturnType<typeof metadataFeed>) =>
     Atom.mapResult(feed, ({ terminals }) => terminals),
+  );
+  const sessionMetadata = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const feed = get(metadataFeed({ environmentId, input: null }));
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      const session = connection === null ? undefined : Option.getOrUndefined(connection[1]);
+      return AsyncResult.isSuccess(feed) && feed.value.session !== session
+        ? AsyncResult.initial(true)
+        : AsyncResult.map(feed, ({ terminals }) => terminals);
+    }).pipe(Atom.withLabel(`environment-data:terminal:session-metadata:${environmentId}`)),
   );
   const atoms = {
     observe: createEnvironmentSubscriptionAtomFamily(runtime, {
@@ -298,6 +322,8 @@ export function createTerminalEnvironmentAtoms<R, E>(
     metadataFeed,
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
+    /** `metadata`, but initial after a reconnect until the new session has sent its own list. */
+    sessionMetadata,
     open,
     write: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:terminal:write",
@@ -340,7 +366,7 @@ const readTerminalSummaries = <E>(
   Effect.scoped(
     AtomRegistry.mount(registry, atom).pipe(Effect.andThen(AtomRegistry.getResult(registry, atom))),
   ).pipe(
-    // Only a first read waits: an environment that does not answer must not hold up the question.
+    // Only the first read of a session waits: an environment that does not answer must not hold up the question.
     Effect.timeout("2 seconds"),
     Effect.catchCause(() => Effect.succeed(null)),
   );

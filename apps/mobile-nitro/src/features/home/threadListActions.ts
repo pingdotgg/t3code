@@ -128,7 +128,7 @@ async function confirmArchiveThreads(threads: ReadonlyArray<Thread>): Promise<bo
     threads: threads.map(({ environmentId, id }) => ({ environmentId, threadId: id })),
     metadata: (environmentId) =>
       readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? terminalEnvironment.metadata({ environmentId, input: null })
+        ? terminalEnvironment.sessionMetadata(environmentId)
         : null,
     // Mobile has neither setting; these are their defaults.
     settings: { confirmThreadArchive: false, confirmTerminalClose: true },
