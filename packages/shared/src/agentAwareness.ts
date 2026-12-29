@@ -1,5 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  closesAfterLatestRun,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -130,7 +131,9 @@ export interface ProjectThreadAwarenessV2Input {
     | "delegatedFrom"
     | "id"
     | "lineage"
+    | "closeAfterRunId"
     | "latestRunBackgroundWake"
+    | "latestRunId"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
@@ -233,8 +236,10 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
+      // A close the thread's own agent asked for after this run holds its result like a wake does.
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-        monitorHoldsWakeCompletion(thread)
+        monitorHoldsWakeCompletion(thread) ||
+        closesAfterLatestRun(thread)
         ? "running"
         : "completed";
     case "failed":

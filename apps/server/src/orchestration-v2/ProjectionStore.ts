@@ -2802,6 +2802,9 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
+    ...(projection.thread.closeAfterRunId == null
+      ? {}
+      : { closeAfterRunId: projection.thread.closeAfterRunId }),
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -3091,6 +3094,9 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
+    ...(input.state.thread.closeAfterRunId == null
+      ? {}
+      : { closeAfterRunId: input.state.thread.closeAfterRunId }),
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
@@ -14828,6 +14834,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
+              ...(state.thread.closeAfterRunId == null
+                ? {}
+                : { closeAfterRunId: state.thread.closeAfterRunId }),
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,

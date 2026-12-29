@@ -926,6 +926,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.close-after-run.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -5871,6 +5872,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.close-after-run.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -6625,6 +6627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.archive":
           return {
             ...thread,
+            ...(thread.closeAfterRunId == null ? {} : { closeAfterRunId: null }),
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
@@ -6639,6 +6642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
           return {
             ...thread,
+            ...(thread.closeAfterRunId == null ? {} : { closeAfterRunId: null }),
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             lastResultAt: null,
@@ -6704,6 +6708,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: unchanged ? thread.updatedAt : now,
           };
         }
+        case "thread.close-after-run.set":
+          return (thread.closeAfterRunId ?? null) === command.runId
+            ? thread
+            : { ...thread, closeAfterRunId: command.runId };
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
           const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
@@ -7267,7 +7275,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    if (command.type === "thread.pull-request.watch" && updatedThread === thread) return;
+    if (
+      (command.type === "thread.pull-request.watch" ||
+        command.type === "thread.close-after-run.set") &&
+      updatedThread === thread
+    )
+      return;
     const eventType = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -7304,6 +7317,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.workspace.move":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
+        // Older clients decode this event, and the push relay publishes on it.
+        case "thread.close-after-run.set":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
@@ -20230,6 +20245,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.close-after-run.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":

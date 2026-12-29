@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   type EnvironmentId,
+  type RunId,
   type ThreadId,
   RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
@@ -25,7 +26,9 @@ describe("projectThreadAwarenessV2", () => {
       Pick<
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
+        | "closeAfterRunId"
         | "latestRunBackgroundWake"
+        | "latestRunId"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -44,10 +47,26 @@ describe("projectThreadAwarenessV2", () => {
     title: "Integrate orchestration",
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     status: "running" as const,
+    latestRunId: null,
     pendingRuntimeRequest: null,
     settledOverride: null,
     updatedAt,
     ...overrides,
+  });
+
+  it("holds a result until the close its own agent asked for is applied or dropped", () => {
+    const runId = "run-closing" as RunId;
+    const phase = (overrides: Parameters<typeof v2Thread>[0]) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status: "completed", latestRunId: runId, ...overrides }),
+      })?.phase;
+    expect(phase({ closeAfterRunId: runId })).toBe("running");
+    expect(phase({ settledOverride: "settled" })).toBeUndefined();
+    expect(phase({ settledOverride: "active" })).toBe("completed");
+    // A request left from an earlier run holds nothing.
+    expect(phase({ closeAfterRunId: "run-earlier" as RunId })).toBe("completed");
   });
 
   it.each([
