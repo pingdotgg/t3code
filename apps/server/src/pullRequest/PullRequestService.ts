@@ -1145,7 +1145,8 @@ const make = Effect.gen(function* () {
     });
 
   const withSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
+    Effect.flatMap(sharedProjectReads, (outer) => {
+      if (outer?.open) return effect;
       const shared = { open: true, reads: new Map() };
       return effect.pipe(
         Effect.provideService(sharedProjectReads, shared),
@@ -5361,7 +5362,7 @@ const make = Effect.gen(function* () {
         canonicalRef(ref).pipe(Effect.option),
       );
       return yield* listStats({ ...input, refs: refs.flatMap(Option.toArray) });
-    }),
+    }, withSharedProjectReads),
     summary: credentialCached(summary),
     batchesReads,
     mergeLandsStack,
