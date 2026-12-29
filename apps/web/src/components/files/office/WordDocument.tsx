@@ -4,7 +4,7 @@ import { useMessages, msg, plural, part } from "gt-react";
 import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
 
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
-import { OfficePages, ownerDevicePixelRatio, type PaintPage } from "./OfficePages";
+import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
 import {
@@ -32,7 +32,6 @@ export default function WordDocument(props: {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
   const ownerWindow = useOwnerWindow();
-  const readOwnerWindow = useEffectEvent(() => ownerWindow);
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
@@ -64,12 +63,13 @@ export default function WordDocument(props: {
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
+      ratio: number,
       signal: AbortSignal,
       again = false,
     ): Promise<void> => {
       const painted = await engine.call(
         "paint",
-        { index, scale, ratio: ownerDevicePixelRatio(readOwnerWindow()) },
+        { index, scale, ratio },
         { key: `paint:${index}`, signal },
       );
       void engine
@@ -94,7 +94,7 @@ export default function WordDocument(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+      if (!signal.aborted) await paint(index, canvas, scale, ratio, signal, true);
     };
     void engine
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
@@ -116,9 +116,22 @@ export default function WordDocument(props: {
         );
         bookmarks.laidOut = !first.loading;
         if (!first.loading) return;
-        const raf = (cb: FrameRequestCallback) =>
-          (readOwnerWindow().closed ? window : readOwnerWindow()).requestAnimationFrame(cb);
-        await new Promise((resolve) => raf(() => raf(resolve)));
+        await new Promise<void>((resolve) => {
+          if (controller.signal.aborted) return resolve();
+          let frame = 0;
+          const abort = () => {
+            ownerWindow.cancelAnimationFrame(frame);
+            resolve();
+          };
+          const done = () => {
+            controller.signal.removeEventListener("abort", abort);
+            resolve();
+          };
+          controller.signal.addEventListener("abort", abort, { once: true });
+          frame = ownerWindow.requestAnimationFrame(() => {
+            frame = ownerWindow.requestAnimationFrame(done);
+          });
+        });
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
@@ -151,7 +164,7 @@ export default function WordDocument(props: {
       controller.abort();
       engine.close();
     };
-  }, [bytes, onDetails, onError]);
+  }, [bytes, onDetails, onError, ownerWindow]);
   if (!opened) return <FileSurfaceLoading />;
   const follow = (link: WordLink) => {
     if (link.kind === "external") {

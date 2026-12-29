@@ -19,7 +19,7 @@ import {
 } from "@betteroffice/xlsx/headless";
 import { FileSurfaceLoading, FileSurfaceNotice } from "../fileSurfaceChrome";
 import type { WorkbookView } from "../officePreviewProtocol";
-import { ownerDevicePixelRatio, subscribeDevicePixelRatio } from "./OfficePages";
+import { subscribeDevicePixelRatio } from "./OfficePages";
 import { createWorkerClient, SupersededError } from "./worker-rpc";
 import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./sheet-protocol";
 import {
@@ -295,7 +295,7 @@ function SpreadsheetGrid(props: {
     const space = spacer.current;
     const columns = columnHeaderBand.current;
     const rows = rowHeaderBand.current;
-    if (!root || !target || !space || !columns || !rows || view.closed) return;
+    if (!root || !target || !space || !columns || !rows) return;
     const context = target.getContext("2d");
     if (!context) return;
     const controller = new AbortController();
@@ -339,7 +339,7 @@ function SpreadsheetGrid(props: {
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
     const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
-      if (raf || controller.signal.aborted || view.closed) return;
+      if (raf || controller.signal.aborted) return;
       raf = view.requestAnimationFrame(() => {
         raf = 0;
         paint();
@@ -359,7 +359,7 @@ function SpreadsheetGrid(props: {
       space.style.height = `${headers.height + height}px`;
     };
     const paint = () => {
-      const ratio = ownerDevicePixelRatio(view);
+      const ratio = view.devicePixelRatio || 1;
       const width = root.clientWidth;
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
@@ -839,7 +839,6 @@ function SpreadsheetGrid(props: {
     root.addEventListener("pointerleave", leave);
     const unobserve = observeResize(root, schedule);
     const unwatchDensity = subscribeDevicePixelRatio(view, schedule);
-    view.addEventListener("resize", schedule);
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
@@ -850,10 +849,9 @@ function SpreadsheetGrid(props: {
       controller.abort();
       readController?.abort();
       revealController?.abort();
-      if (raf && !view.closed) view.cancelAnimationFrame(raf);
+      view.cancelAnimationFrame(raf);
       unobserve();
       unwatchDensity();
-      view.removeEventListener("resize", schedule);
       painted?.frame.bitmap.close();
       root.removeEventListener("scroll", schedule);
       root.removeEventListener("keydown", key);

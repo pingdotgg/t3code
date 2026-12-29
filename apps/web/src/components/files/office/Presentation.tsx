@@ -8,11 +8,10 @@ import {
   FILE_SURFACE_SUBHEADER_CLASS,
   selectRenderedContentOnSelectAll,
 } from "../fileSurfaceChrome";
-import { OfficePages, ownerDevicePixelRatio, type PaintPage } from "./OfficePages";
+import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 
 type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
 export default function Presentation(props: {
@@ -22,8 +21,6 @@ export default function Presentation(props: {
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
-  const ownerWindow = useOwnerWindow();
-  const readOwnerWindow = useEffectEvent(() => ownerWindow);
   const { onError, bytes: source, onDetails } = props;
   const gt = useGT();
   const [opened, setOpened] = useState<Opened>();
@@ -46,12 +43,13 @@ export default function Presentation(props: {
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
+      ratio: number,
       signal: AbortSignal,
       again = false,
     ): Promise<void> => {
       const result = await engine.call(
         "paint",
-        { index, density: ownerDevicePixelRatio(readOwnerWindow()) * scale },
+        { index, density: ratio * scale },
         { key: `slide:${index}`, signal },
       );
       if (signal.aborted || result.kind === "cancelled") {
@@ -78,7 +76,7 @@ export default function Presentation(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+      if (!signal.aborted) await paint(index, canvas, scale, ratio, signal, true);
     };
     const bytes = source.slice(0);
     void engine

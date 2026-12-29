@@ -13,22 +13,16 @@ import {
   type RefObject,
 } from "react";
 
-export const ownerDevicePixelRatio = (view: Window) =>
-  view.closed ? 1 : view.devicePixelRatio || 1;
-
 export function subscribeDevicePixelRatio(view: Window, onChange: () => void): () => void {
   let query: MediaQueryList | undefined;
   const watch = () => {
     query?.removeEventListener("change", handle);
-    query =
-      !view.closed && typeof view.matchMedia === "function"
-        ? view.matchMedia(`(resolution: ${ownerDevicePixelRatio(view)}dppx)`)
-        : undefined;
-    query?.addEventListener("change", handle);
+    query = view.matchMedia(`(resolution: ${view.devicePixelRatio || 1}dppx)`);
+    query.addEventListener("change", handle);
   };
   const handle = () => {
     watch();
-    if (!view.closed) onChange();
+    onChange();
   };
   watch();
   return () => query?.removeEventListener("change", handle);
@@ -43,6 +37,7 @@ export type PaintPage = (
   index: number,
   canvas: HTMLCanvasElement,
   scale: number,
+  ratio: number,
   signal: AbortSignal,
 ) => Promise<void>;
 
@@ -56,6 +51,11 @@ export function OfficePages(props: {
   onPageChange?: (index: number) => void;
   onError: (error: unknown) => void;
 }) {
+  const ownerWindow = useOwnerWindow();
+  const ratio = useSyncExternalStore(
+    (onStoreChange) => subscribeDevicePixelRatio(ownerWindow, onStoreChange),
+    () => ownerWindow.devicePixelRatio || 1,
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<number, HTMLDivElement>());
   const [width, setWidth] = useState(0);
@@ -173,6 +173,7 @@ export function OfficePages(props: {
             }}
             scale={Math.min(1, Math.max(0, width - 48) / page.width)}
             rasterScale={Math.min(1, Math.max(0, (settledWidth || width) - 48) / page.width)}
+            ratio={ratio}
             {...props}
           />
         ))}
@@ -188,33 +189,27 @@ function OfficePage(props: {
   register: (element: HTMLDivElement | null) => void;
   scale: number;
   rasterScale: number;
+  ratio: number;
   paint: PaintPage;
   kind: "slide" | "page";
   overlay?: (index: number) => ReactNode;
   footer?: (index: number) => ReactNode;
   onError: (error: unknown) => void;
 }) {
-  const { root, rasterScale, index, onError, page, paint, scale, register, kind, overlay, footer } =
+  const { root, rasterScale, ratio, index, onError, page, paint, scale, register, kind, overlay } =
     props;
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
   const row = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
-  const ratio = useSyncExternalStore(
-    (onStoreChange) => subscribeDevicePixelRatio(ownerWindow, onStoreChange),
-    () => ownerDevicePixelRatio(ownerWindow),
-    () => 1,
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
   useEffect(() => {
-    const view = row.current?.ownerDocument.defaultView ?? ownerWindow;
-    if (!row.current || view.closed) return;
-    const Observer = (view as typeof window).IntersectionObserver ?? IntersectionObserver;
-    const observer = new Observer(([entry]) => setNear(entry?.isIntersecting ?? false), {
-      root: root.current,
-      rootMargin: "100% 0px",
-    });
+    if (!row.current) return;
+    const observer = new (ownerWindow as typeof window).IntersectionObserver(
+      ([entry]) => setNear(entry?.isIntersecting ?? false),
+      { root: root.current, rootMargin: "100% 0px" },
+    );
     observer.observe(row.current);
     return () => observer.disconnect();
   }, [ownerWindow, root]);
@@ -223,7 +218,7 @@ function OfficePage(props: {
     const target = canvas.current;
     if (!target || !page || !near || ratio <= 0 || rasterScale <= 0) return;
     const controller = new AbortController();
-    void paint(index, target, rasterScale, controller.signal).catch((cause: unknown) => {
+    void paint(index, target, rasterScale, ratio, controller.signal).catch((cause: unknown) => {
       if (!controller.signal.aborted) onError(cause);
     });
     return () => controller.abort();
@@ -259,7 +254,7 @@ function OfficePage(props: {
         <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 block size-full" />
         {near ? overlay?.(index) : null}
       </div>
-      {footer?.(index)}
+      {props.footer?.(index)}
     </div>
   );
 }
