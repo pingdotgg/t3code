@@ -162,6 +162,12 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  // Saved configs keep the old rule, which takes the browser's own reopen-tab shortcut on web.
+  {
+    id: "view.reopenClosed:isDesktop",
+    match: { key: "mod+shift+t", command: "view.reopenClosed" },
+    replaceWith: defaultKeybinding("view.reopenClosed", "mod+shift+t"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
