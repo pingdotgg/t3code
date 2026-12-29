@@ -92,6 +92,9 @@ const MIGRATION_SNAPSHOT_PATH =
 const ROOM_SCHEMA_PATH = /(^|\/)schemas\/\w+(?:\.\w+)+\/\d+\.json$/;
 // `cargo sqlx prepare` saves one file per query for offline builds.
 const SQLX_QUERY_PATH = /(^|\/)\.sqlx\/query-[\da-f]+\.json$/;
+// Flutter regenerates these files when the desktop plugin list changes.
+const FLUTTER_PLUGIN_PATH =
+  /(^|\/)(?:(?:linux|windows)\/flutter\/(?:generated_plugin_registrant\.(?:cc|h)|generated_plugins\.cmake)|macos\/Flutter\/GeneratedPluginRegistrant\.swift)$/;
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
@@ -242,5 +245,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (UNITY_META_PATH.test(path)) return "generated";
   // After docs, so prose in these folders stays visible when tests are hidden.
   if (INTEGRATION_TEST_PATH.test(path)) return "tests";
+  if (FLUTTER_PLUGIN_PATH.test(path)) return "generated";
   return "code";
 }

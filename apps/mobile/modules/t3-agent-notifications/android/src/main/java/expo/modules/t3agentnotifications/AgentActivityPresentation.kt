@@ -102,11 +102,10 @@ internal class ActivityPresentation(
   val threadCount =
     activeCount + rows.count { ActivityPhase.forStatus(it.status)?.finished == true }
   private val singleProject = rows.map { it.project }.distinct().size == 1
-  private val legacyBody = (
-    (0..4).mapNotNull { data["activity_line_$it"]?.take(300) }
-      .takeIf { it.isNotEmpty() }?.joinToString("\n")
-      ?: data["activity_body"].orEmpty().take(240)
-    ).let { localizeStatusPrefixed(it, labels) }
+  private val legacyBody = (0..4).mapNotNull { data["activity_line_$it"]?.take(300) }
+    .takeIf { it.isNotEmpty() }
+    ?.joinToString("\n") { localizeStatusPrefixed(it, labels) }
+    ?: localizeStatusPrefixed(data["activity_body"].orEmpty().take(240), labels)
 
   val summary = when {
     hero == null -> localizeRelayActivityTitle(

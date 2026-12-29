@@ -485,19 +485,6 @@ export async function syncAndroidAgentNotificationLabels(
   try {
     await writeAndroidAgentNotificationLabels(resolve);
   } catch {
-    return;
-  }
-  const current = session;
-  if (current === null) return;
-  try {
-    const build = t3Platform().getAppBuild();
-    t3Platform().configureAndroidAgentNotifications(
-      loadOrCreateDeviceId(),
-      current.accountId,
-      appUrlScheme(build.bundleId),
-      isLiveActivitiesEnabled(),
-    );
-  } catch {
     // Non-fatal in headless test environments.
   }
 }

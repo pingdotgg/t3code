@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.io.File
 
 private const val COUNT = "{count}"
-private const val LABELS_FILE = "agent-notification-labels.json"
+internal const val AGENT_NOTIFICATION_LABELS_FILE = "agent-notification-labels.json"
 private val STATUS_PREFIX = Regex("^(Connecting|Working|Approval|Input|Waiting|Done|Failed): ")
 private val ACTIVE_AGENTS = Regex("^(\\d+) active agents?(?: · (\\d+) needs? attention)?$")
 private val AGENTS_FINISHED = Regex("^(\\d+) agents finished$")
@@ -40,7 +40,7 @@ internal class AgentNotificationLabels private constructor(private val values: M
 
     fun load(context: Context): AgentNotificationLabels {
       val json = runCatching {
-        File(context.filesDir, LABELS_FILE).takeIf { it.isFile }?.readText(Charsets.UTF_8)
+        File(context.filesDir, AGENT_NOTIFICATION_LABELS_FILE).takeIf { it.isFile }?.readText(Charsets.UTF_8)
       }.getOrNull()
       return parse(json)
     }

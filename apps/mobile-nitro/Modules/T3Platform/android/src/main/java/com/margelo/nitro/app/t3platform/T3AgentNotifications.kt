@@ -390,6 +390,24 @@ object T3AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
+  // Refresh only channels already created on this device, even when signed out.
+  internal fun refreshChannelNames(context: Context) {
+    if (Build.VERSION.SDK_INT < 26) return
+    val manager = manager(context)
+    val labels = AgentNotificationLabels.load(context)
+    manager.getNotificationChannel(ALERT_CHANNEL)?.let {
+      it.name = labels.text("channel.alerts", "Agent alerts")
+      manager.createNotificationChannel(it)
+    }
+    manager.getNotificationChannel(ACTIVITY_CHANNEL)?.let {
+      it.name = labels.text("channel.activity", "Ongoing agent activity")
+      manager.createNotificationChannel(it)
+    }
+    if (manager.getNotificationChannel(T3FirebaseMessagingService.CHANNEL_ID) != null) {
+      T3FirebaseMessagingService.ensureChannel(context)
+    }
+  }
+
   private fun channels(context: Context, labels: AgentNotificationLabels) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(

@@ -708,6 +708,24 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun legacyLinesLocalizeEachStatusWithoutChangingTitles() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", true, ZH_LABELS)
+    AgentNotifications.receive(
+      context,
+      update("legacy", true) + mapOf(
+        "activity_line_0" to "Approval: First · Project",
+        "activity_line_1" to "Input: Working · Project",
+      ),
+    )
+    val card = manager.activeNotifications.single().notification
+    assertEquals(
+      "待审批：First · Project\n待回复：Working · Project",
+      card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+    )
+  }
+
+  @Test
   fun chineseLabelsLocalizeActivityCopySummariesChannelsAndActions() {
     lifecycle.currentState = Lifecycle.State.RESUMED
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true, ZH_LABELS)
