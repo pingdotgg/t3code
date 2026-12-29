@@ -88,25 +88,18 @@ function submitKeys(input: {
       event.stopPropagation();
       return;
     }
+    const primaryMod = event.metaKey || event.ctrlKey;
     if (event.key === "Escape" && input.onCancel) {
-      // Stop propagation even when modified so the pull requests page does not leave on Escape.
       event.stopPropagation();
-      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.repeat || primaryMod || event.altKey || event.shiftKey) return;
       event.preventDefault();
       input.onCancel();
-      return;
     }
-    if (
-      event.key === "Enter" &&
-      (event.metaKey || event.ctrlKey) &&
-      !event.shiftKey &&
-      !event.altKey
-    ) {
+    if (event.key === "Enter" && primaryMod && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat && !input.pending && (input.allowEmpty || input.value.trim().length > 0)) {
+      if (!event.repeat && !input.pending && (input.allowEmpty || input.value.trim().length > 0))
         input.onSubmit();
-      }
     }
   };
 }
