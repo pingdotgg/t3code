@@ -141,6 +141,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
+  HoldTimelinePositionCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   type WorkGroupViewState,
@@ -401,6 +402,9 @@ export interface TimelineTurnNavigation {
   step(direction: "previous" | "next"): boolean;
 }
 
+/** Longer than the 200 ms height animation of a collapsible panel. */
+const HOLD_SETTLE_MS = 300;
+
 export function MessagesTimeline(props: MessagesTimelineProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
@@ -412,13 +416,34 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
+  const followAfterHold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // For content that does not know its row: the first row on screen is at or above whatever was
+  // clicked, so holding it holds the clicked control too.
+  const holdTimelinePosition = useStableCallback(() => {
+    const list = props.listRef.current;
+    if (!list) return;
+    list.cancelScroll();
+    list.anchorVisibleContent();
+    // The hold stops end follow. A block closed at the end leaves the list there, where the next
+    // reply has to be followed again.
+    clearTimeout(followAfterHold.current);
+    followAfterHold.current = setTimeout(() => {
+      const state = props.listRef.current?.getState();
+      if (!state || findOpen || !props.liveFollowEnabled) return;
+      if (!state.isFollowingEnd && state.distanceFromEnd <= 1) {
+        void props.listRef.current?.scrollToEnd({ animated: false });
+      }
+    }, HOLD_SETTLE_MS);
+  });
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
+      <HoldTimelinePositionCtx value={holdTimelinePosition}>
+        <ConversationTimeline
+          {...props}
+          {...find}
+          liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        />
+      </HoldTimelinePositionCtx>
     </McpServerIconsProvider>
   );
 }

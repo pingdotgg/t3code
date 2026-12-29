@@ -12,6 +12,7 @@ import {
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
+import { HoldTimelinePositionCtx } from "./timelineRowContext";
 
 const focusOnMount = (element: HTMLElement | null) => {
   if (element && element.ownerDocument.activeElement === element.ownerDocument.body)
@@ -30,6 +31,7 @@ export function MarkdownDetails({
   const [isOpen, setIsOpen] = useState(open);
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
+  const holdTimelinePosition = use(HoldTimelinePositionCtx);
   const expanded = isOpen;
   const revealForFind = () => setIsOpen(true);
   // Base UI only listens for `beforematch` on a panel mounted at its first
@@ -65,6 +67,7 @@ export function MarkdownDetails({
               flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
+              holdTimelinePosition?.();
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -85,6 +88,7 @@ export function MarkdownDetails({
       <Collapsible
         open={expanded}
         onOpenChange={(nextOpen) => {
+          holdTimelinePosition?.();
           setArmed((current) => current ?? "hover");
           setIsOpen(nextOpen);
         }}

@@ -168,6 +168,7 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
 import {
+  createContext,
   memo,
   useCallback,
   useContext,
@@ -1724,12 +1725,19 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
+/**
+ * Keeps the rows on screen where they are while content inside one opens or closes. Its value
+ * never changes, so reading it does not render Markdown again with the feed.
+ */
+const HoldFeedPositionContext = createContext<(() => void) | null>(null);
+
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
+  const holdFeedPosition = useContext(HoldFeedPositionContext);
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1741,6 +1749,7 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
+          holdFeedPosition?.();
           setExpanded((value) => !value);
         }}
       >
@@ -3715,7 +3724,38 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
   return null;
 }
 
+/** By when a toggled details block has been measured at its new size. */
+const HOLD_SETTLE_MS = 300;
+
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+  const { listRef } = props;
+  // For content that does not know its row: the first row on screen is at or above whatever was
+  // pressed, so holding it holds the pressed control too. Without the row slide of other folds,
+  // which would carry later rows across a body that shows all at once.
+  const followAfterHold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const holdFeedPosition = useStableCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    list.cancelScroll();
+    list.anchorVisibleContent();
+    // The hold stops end follow. A block closed at the end leaves the feed there, where the next
+    // reply has to be followed again.
+    clearTimeout(followAfterHold.current);
+    followAfterHold.current = setTimeout(() => {
+      const state = listRef.current?.getState();
+      if (state?.isAtEnd && !state.isFollowingEnd) {
+        void listRef.current?.scrollToEnd({ animated: false });
+      }
+    }, HOLD_SETTLE_MS);
+  });
+  return (
+    <HoldFeedPositionContext value={holdFeedPosition}>
+      <ThreadFeedRows {...props} />
+    </HoldFeedPositionContext>
+  );
+});
+
+function ThreadFeedRows(props: ThreadFeedProps) {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
@@ -5776,7 +5816,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       </View>
     </PresentationSource>
   );
-});
+}
 
 function ThreadFeedGapControl(props: { loading?: boolean; onLoad: () => Promise<unknown> }) {
   const gt = useGT();

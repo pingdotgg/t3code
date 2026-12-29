@@ -514,6 +514,68 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
+  it.each([
+    { name: "at the end of the thread", after: [] },
+    { name: "in a tall reply above a later message", after: ["Later message"] },
+  ])("keeps a details title under the pointer when it opens and closes $name", async (input) => {
+    const props = baseProps();
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const body = Array.from({ length: 24 }, (_, index) => `Hidden line ${index}`).join("\n\n");
+    const entries = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `context-${index}`),
+      ),
+      message(
+        `${"Reply text\n\n".repeat(40)}<details><summary>Build logs</summary>\n\n${body}\n\n</details>`,
+        { role: "assistant" },
+        "reply",
+      ),
+      ...input.after.map((text, index) => message(text, {}, `after-${index}`)),
+    ];
+    await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
+      container,
+    });
+    const title = screen.getByRole("button", { name: "Build logs" });
+    await expect.element(title).toBeInTheDocument();
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    const top = () => Math.round(title.element().getBoundingClientRect().top);
+    const closedTop = top();
+
+    await title.click();
+    await expect.element(screen.getByText("Hidden line 23")).toBeVisible();
+    const panel = () => container.querySelector("[data-slot=collapsible-panel]");
+    await vi.waitFor(() => expect(panel()?.getAnimations()).toEqual([]));
+    expect(top()).toBe(closedTop);
+
+    await title.click();
+    await expect.element(title).toHaveAttribute("aria-expanded", "false");
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(top()).toBe(closedTop);
+
+    // Closing a block at the end leaves the list there, so the next reply is followed.
+    if (input.after.length > 0) return;
+    await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(true));
+    expect(top()).toBe(closedTop);
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        isWorking
+        timelineEntries={[
+          ...entries,
+          message("Streamed reply\n\n".repeat(40), { role: "assistant", streaming: true }, "next"),
+        ]}
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+  });
+
   it("keeps a turn the reader expanded open when the next run starts", async () => {
     const readRunId = RunId.make("read-run");
     const nextRunId = RunId.make("next-run");
