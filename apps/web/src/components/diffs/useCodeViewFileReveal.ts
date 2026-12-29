@@ -67,11 +67,9 @@ export function createCodeViewFileReveal(
 ) {
   let scopeKey: string | null | undefined;
   let viewer: FileRevealHandle | null = null;
-  let viewerScopeKey: string | null | undefined;
   let detachedInstance: object | undefined;
   let pending: {
     id: string;
-    scopeKey: string | null | undefined;
     range?: SelectedLineRange;
     onPositioned?: () => void;
     positionedFile?: boolean;
@@ -82,14 +80,7 @@ export function createCodeViewFileReveal(
   let commitsDone = 0;
   let flushQueued = false;
   const position = () => {
-    if (
-      pending === null ||
-      viewer === null ||
-      commitsDone < commitsAsked ||
-      pending.scopeKey !== viewerScopeKey
-    ) {
-      return;
-    }
+    if (pending === null || viewer === null || commitsDone < commitsAsked) return;
     const item = viewer.getItem(pending.id);
     if (!viewer.getInstance() || item === undefined || item.collapsed === true) return;
     const renderedItems = viewer.getInstance()?.getRenderedItems?.();
@@ -181,25 +172,19 @@ export function createCodeViewFileReveal(
     });
   };
   return {
+    /** Two diffs can hold the same file under the same id, so a reveal ends with its scope. */
     setScope(nextScopeKey: string | null | undefined) {
+      if (nextScopeKey !== scopeKey) pending = null;
       scopeKey = nextScopeKey;
-      if (pending !== null && pending.scopeKey !== nextScopeKey) {
-        pending = null;
-      }
     },
     attach(next: FileRevealHandle | null) {
       // The viewer rebuilds its handle on every render and can remount during the diff's first
-      // load. A viewer for another scope, or without the item, drops the pending reveal.
+      // load. Only a viewer without the item drops the reveal.
       const previous = viewer?.getInstance() ?? detachedInstance;
-      if (next === null) {
-        detachedInstance = previous;
-        viewerScopeKey = undefined;
-      } else {
+      if (next === null) detachedInstance = previous;
+      else {
         const instance = next.getInstance();
-        viewerScopeKey = scopeKey;
-        if (pending !== null && pending.scopeKey !== viewerScopeKey) {
-          pending = null;
-        } else if (pending !== null && previous !== undefined && instance !== previous) {
+        if (pending !== null && previous !== undefined && instance !== previous) {
           if (instance === undefined || next.getItem(pending.id) === undefined) pending = null;
           else {
             // A new instance starts at the top and from the patch, so it must position and expand again.
@@ -215,7 +200,6 @@ export function createCodeViewFileReveal(
     request(fileKey: string, range?: SelectedLineRange, onPositioned?: () => void) {
       pending = {
         id: fileKey,
-        scopeKey,
         ...(range ? { range } : {}),
         ...(onPositioned ? { onPositioned } : {}),
       };

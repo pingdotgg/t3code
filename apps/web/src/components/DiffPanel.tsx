@@ -1130,9 +1130,7 @@ export default function DiffPanel({
       ? null
       : JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
   const scopedExternalRevealKey =
-    collapseScopeKey === null || externalRevealKey === null
-      ? null
-      : JSON.stringify([collapseScopeKey, externalRevealKey]);
+    externalRevealKey === null ? null : JSON.stringify([collapseScopeKey, externalRevealKey]);
   const rememberedExternalReveal = useDiffPanelSessionStore((state) =>
     collapseScopeKey === null ? undefined : state.revealedFileRequestByScopeKey[collapseScopeKey],
   );
@@ -1153,27 +1151,19 @@ export default function DiffPanel({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
-    if (!selectedFilePath || scopedExternalRevealKey === null) {
-      if (queuedExternalRevealRef.current !== null) {
-        queuedExternalRevealRef.current = null;
-        codeViewReveal.cancel();
-      }
-      return;
-    }
-    if (rememberedExternalReveal === externalRevealKey) {
-      if (
-        queuedExternalRevealRef.current !== null &&
-        queuedExternalRevealRef.current !== scopedExternalRevealKey
-      ) {
-        codeViewReveal.cancel();
-      }
-      queuedExternalRevealRef.current = null;
-      return;
-    }
-    if (queuedExternalRevealRef.current === scopedExternalRevealKey) return;
-    if (queuedExternalRevealRef.current !== null) {
+    if (
+      queuedExternalRevealRef.current !== null &&
+      queuedExternalRevealRef.current !== scopedExternalRevealKey
+    ) {
       queuedExternalRevealRef.current = null;
       codeViewReveal.cancel();
+    }
+    if (
+      !selectedFilePath ||
+      rememberedExternalReveal === externalRevealKey ||
+      queuedExternalRevealRef.current === scopedExternalRevealKey
+    ) {
+      return;
     }
     if (revealDiffFile(selectedFilePath, rememberExternalReveal)) {
       queuedExternalRevealRef.current = scopedExternalRevealKey;

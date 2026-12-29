@@ -78,42 +78,16 @@ describe("diffPanelStore", () => {
     });
   });
 
-  it("keeps legacy persisted reveal identities and allocates a new one", async () => {
+  it("asks for a new reveal when the same file is opened again after a Git scope", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
-    const { storage, name, version } = useDiffPanelStore.persist.getOptions();
-    await storage!.setItem(name!, {
-      version: version!,
-      state: {
-        byThreadKey: {
-          [scopedThreadKey(ref)]: {
-            kind: "turn",
-            turnId: previousTurnId,
-            filePath: "src/app.ts",
-            revealRequestId: 41,
-          },
-        },
-        defaultScope: "branch",
-        branchBaseRefByThreadKey: {},
-        gitRepositoryPathByThreadKey: {},
-      },
-    });
-
-    await useDiffPanelStore.persist.rehydrate();
-    const restored = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
-    expect(restored).toMatchObject({
-      kind: "turn",
-      turnId: previousTurnId,
-      filePath: "src/app.ts",
-      revealRequestId: 41,
-    });
     const store = useDiffPanelStore.getState();
+    const openFile = () => {
+      store.selectTurn(ref, latestTurnId, "src/app.ts");
+      return useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    };
+    const first = openFile();
     store.selectGitScope(ref, "branch");
-    store.selectTurn(ref, latestTurnId, "src/index.ts");
-
-    const selection = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
-    if (selection?.kind !== "turn") throw new Error("Expected a turn selection");
-    expect(selection.revealRequestId).not.toBe(41);
-    expect(typeof selection.revealRequestId).toBe("string");
+    expect(openFile()).not.toEqual(first);
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {

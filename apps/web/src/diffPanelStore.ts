@@ -33,7 +33,7 @@ export type DiffPanelSelection =
       turnId: RunId;
       /** From the thread's folder, so a tracked repository's file carries that repository's folder. */
       filePath: string | null;
-      /** A fresh identity for each reveal, including when two browser tabs select at once. */
+      /** Unique per reveal, across browser tabs too; selections saved by older versions hold a number. */
       revealRequestId: number | string;
       /** A turn diff section key to narrow to; absent shows every repository. */
       repository?: string;
@@ -280,6 +280,7 @@ interface DiffPanelSessionStoreState {
   collapsedFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
   // Every file present at a fold change; a file outside it starts folded as the default says.
   knownFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
+  /** The last file reveal each scope finished, so a remounted panel does not repeat it. */
   revealedFileRequestByScopeKey: Record<string, string>;
   rememberRevealedFile: (scopeKey: string, requestKey: string) => void;
   updateCollapsedFileKeys: (
