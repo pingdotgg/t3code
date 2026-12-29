@@ -816,6 +816,7 @@ const buildLocalArchive = Effect.fn("buildLocalArchive")(function* (input: {
     platform: hostPlatform === "darwin" ? "mac" : hostPlatform === "win32" ? "win" : hostPlatform,
     arch: yield* HostProcess.Architecture,
   });
+  const environment = yield* HostProcess.Environment;
   const run = Effect.fn("buildLocalArchive.run")(function* (
     command: string,
     args: ReadonlyArray<string>,
@@ -825,7 +826,7 @@ const buildLocalArchive = Effect.fn("buildLocalArchive")(function* (input: {
       ChildProcess.make(resolved.command, resolved.args, {
         cwd: repoRoot,
         shell: resolved.shell,
-        env: { ...process.env, APP_VERSION: input.version },
+        env: { ...environment, APP_VERSION: input.version },
       }),
       [command, ...args].join(" "),
     );

@@ -743,6 +743,77 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     ),
   );
 
+  it.effect("a failed reset leaves t3 on the fork, whose command can finish it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-reset-" });
+      const entryPaths: Array<string> = [];
+      for (const version of [packageJson.version, "0.1.8"]) {
+        const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
+        yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+        yield* fs.writeFileString(runtime.entryPath, "");
+        yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
+        entryPaths.push(runtime.entryPath);
+      }
+      const [forkEntry = ""] = entryPaths;
+      const launcher = path.join(baseDir, "t3");
+      yield* fs.writeFileString(launcher, posixLauncherScript(forkEntry), { mode: 0o755 });
+      yield* followRepository(baseDir, "https://example.com/you/t3code");
+      const runner = ProcessRunner.ProcessRunner.of({
+        run: (input) =>
+          input.args.includes("__service-preflight")
+            ? Effect.succeed(
+                preflightOutput(
+                  JSON.stringify({ status: "ready", version: "0.1.8", launcherProtocol: 3 }),
+                ),
+              )
+            : unrelatedLsof.run(input),
+      });
+
+      const error = yield* runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
+        requestedVersion: "0.1.8",
+        fork: "reset",
+        allowDowngrade: true,
+        assumeYes: true,
+      }).pipe(
+        Effect.flip,
+        Effect.provideService(HostProcess.InvokedAs, forkEntry),
+        Effect.provideService(HostProcess.Environment, { PATH: baseDir }),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          remove: (file, options) =>
+            path.basename(file) === "fork.json"
+              ? Effect.asVoid(fs.stat(path.join(baseDir, "missing")))
+              : fs.remove(file, options),
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            emptyBootServiceLayer({ baseDir, logsDir: baseDir }),
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unexpected release lookup")),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      assert.include(error.message, "fork.json");
+      assert.equal(yield* readPosixLauncherTarget(launcher), forkEntry);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.IsExecutable, true),
+    ),
+  );
+
   it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

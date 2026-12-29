@@ -86,7 +86,8 @@ home follows a fork, and it changes only after the target passed its preflight.
 - The record changes after the preflight and the `t3` launcher, and before the service. The target's
   own install refuses a home that does not match it, also when it runs in a transient unit. A failed
   service switch does not restore the record: the launcher may already have the new selection, and
-  running the same command again finishes it.
+  running the same command again finishes it. For that, a failed reset moves the `t3` launcher back
+  to the fork: the release it installs can be one without `t3 fork`.
 - Fork versions are `<core>-fork.<commit time>+<commit>`. Commits often share a manifest version;
   the time orders them for the launcher, which only moves forward. The web client reports the core
   alone, because it offers its own version to older hosts.

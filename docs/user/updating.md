@@ -46,7 +46,9 @@ If you keep a fork of T3 Code, a machine can build it and run it instead of the 
 t3 fork github.com/you/t3code
 ```
 
-This builds the newest commit of the fork's default branch and switches the `t3` command and the background service to it. The build must start in a throwaway home first, so a broken commit changes nothing. After you push a change, run `t3 update` on the machine to build and switch to it.
+This builds the newest commit of the fork's default branch and switches the `t3` command and the background service to it. After you push a change, run `t3 update` on the machine to build and switch to it.
+
+Before the switch, the build must start in a throwaway home and support your database's version. If the build or one of these checks fails, nothing changes. The switch itself makes no backup and has no automatic rollback: a commit that fails only on your existing data can leave the server down until you push a fix and run `t3 update`. If a switch stops partway, run the same command again.
 
 - The machine needs Git, [Vite+](https://viteplus.dev) (`vp`), and Rust (`cargo`), and about 7 GB of free disk space during a build. Keep the fork up to date with T3 Code's `main`.
 - The fork's build scripts and server run as you, so only use a repository you trust. Private repositories use your Git credential helper or SSH agent.

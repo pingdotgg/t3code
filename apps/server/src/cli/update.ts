@@ -749,8 +749,23 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     baseDir: input.baseDir,
     targetEntryPath: runtime.entryPath,
   });
+  // The release a reset moves `t3` to can lack `t3 fork`. When the reset fails, move `t3` back, so
+  // that running the same command again finishes it.
+  const keepForkCommand =
+    input.fork === "reset" && Option.isSome(repointed)
+      ? repointLauncher({
+          launchedAs: runtime.entryPath,
+          baseDir: input.baseDir,
+          targetEntryPath: pinnedRuntimePaths(path, input.baseDir, currentVersion, platform)
+            .entryPath,
+        }).pipe(Effect.ignore({ log: true }))
+      : Effect.void;
   // After `t3` and before the service, whose install refuses a home that does not match it.
-  if (input.fork !== undefined) yield* followRepository(input.baseDir, fork?.repository);
+  if (input.fork !== undefined) {
+    yield* followRepository(input.baseDir, fork?.repository).pipe(
+      Effect.onError(() => keepForkCommand),
+    );
+  }
 
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.
@@ -778,6 +793,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
             reason: `t3@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
+      Effect.onError(() => keepForkCommand),
     );
   }
 
