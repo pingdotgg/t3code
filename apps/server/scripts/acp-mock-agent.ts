@@ -22,6 +22,7 @@ const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL ===
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
+const switchedLevels = process.env.T3_ACP_ANTIGRAVITY_SWITCH_LEVELS?.split(",");
 const emitForeignSessionUpdates = process.env.T3_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
 const completeFirstPromptOnCancel = process.env.T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
 const floodStderr = process.env.T3_ACP_FLOOD_STDERR === "1";
@@ -108,11 +109,11 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
               currentValue: currentAntigravityThoughtLevel,
               options:
                 currentModelId === "gemini-test-high"
-                  ? [
+                  ? (switchedLevels?.map((value) => ({ value, name: value })) ?? [
                       { value: "low", name: "Low" },
                       { value: "medium", name: "Medium" },
                       { value: "high", name: "High" },
-                    ]
+                    ])
                   : [
                       { value: "low", name: "Low" },
                       { value: "medium", name: "Medium" },
@@ -529,7 +530,8 @@ const program = Effect.gen(function* () {
       if (request.configId === "model" && typeof request.value === "string") {
         currentModelId = request.value;
         if (antigravityProfile && antigravityThoughtLevel) {
-          currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
+          currentAntigravityThoughtLevel =
+            request.value === "gemini-test-high" ? (switchedLevels?.[0] ?? "medium") : "high";
         }
       }
       if (request.configId === "thought_level" && typeof request.value === "string") {

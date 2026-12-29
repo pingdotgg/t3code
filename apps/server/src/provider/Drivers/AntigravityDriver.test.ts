@@ -36,6 +36,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -55,6 +56,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
+import { mergeProviderSnapshot } from "../ProviderRegistry.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
@@ -155,6 +157,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly usageVersion?: string;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
+    /** Models the previous server run saved to the provider status cache. */
+    readonly savedModels?: ServerProvider["models"];
   } = {},
 ) {
   const { usageStdout } = options;
@@ -318,7 +322,15 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           }),
         });
       }
-      const handle = yield* spawner.spawn(command);
+      // Windows cannot run the fixture's /bin/sh wrapper.
+      const handle = yield* spawner.spawn(
+        windowsHost && agentExecutables.has(command.command)
+          ? ChildProcess.make(nodePath, [mockAgentPath, ...command.args], {
+              ...command.options,
+              env: { ...command.options.env, T3_ACP_AGENT_VERSION: "1.5.12" },
+            })
+          : command,
+      );
       const environment = command.options.env ?? {};
       const env = (name: string) => {
         const value = environment[name];
@@ -352,6 +364,27 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         id_token_email: "person@example.com",
       }),
     );
+  }
+  if (options.savedModels) {
+    yield* writeProviderStatusCache({
+      filePath: yield* resolveProviderStatusCachePath({
+        cacheDir: config.providerStatusCacheDir,
+        instanceId,
+      }),
+      provider: {
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.5.12",
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth-personal" },
+        checkedAt: "2026-12-01T00:00:00.000Z",
+        models: options.savedModels,
+        slashCommands: [],
+        skills: [],
+      },
+    });
   }
   const createInput = {
     instanceId,
@@ -1531,6 +1564,89 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.each([
+    { model: "gemini-test-low", levels: "high,medium", resumed: false, expected: "medium" },
+    { model: "gemini-test-high", levels: "high,medium", resumed: false, expected: "medium" },
+    { model: "gemini-test-high", levels: "high,low", resumed: true, expected: undefined },
+  ])(
+    "a restarted server checks cached Medium on $model ($levels)",
+    ({ model, levels, resumed, expected }) =>
+      Effect.gen(function* () {
+        const savedModels: ServerProvider["models"] = [
+          {
+            slug: model,
+            name: model,
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking",
+                  type: "select",
+                  role: "reasoning",
+                  currentValue: "medium",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                  ],
+                },
+              ],
+            },
+          },
+        ];
+        const h = yield* makeHarness({
+          environment: [
+            { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+            { name: "T3_ACP_ANTIGRAVITY_SWITCH_LEVELS", value: levels },
+          ],
+          savedModels,
+        });
+        const threadId = ThreadId.make("thread-antigravity-saved-level");
+        const modelSelection = { instanceId: h.instance.instanceId, model };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-saved-level-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-saved-level"),
+          modelSelection,
+          runtimePolicy,
+          ...(resumed ? { initialNativeThreadId: "mock-session-1" } : {}),
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        const requests = yield* h.readRequests;
+        if (resumed) {
+          expect(requests.some((request) => request.method === "session/resume")).toBe(true);
+        }
+        expect(
+          requests
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([["model", model], ...(expected ? [["thought_level", expected]] : [])]);
+        const thinking = (snapshot: ServerProvider) =>
+          snapshot.models
+            .find((entry) => entry.slug === model)
+            ?.capabilities?.optionDescriptors?.find((option) => option.id === "thought_level");
+        // Only the live choices include High. Model changes arrive on the ACP event stream.
+        const hasLiveChoices = (snapshot: ServerProvider) => {
+          const option = thinking(snapshot);
+          return option?.type === "select" && option.options.some(({ id }) => id === "high");
+        };
+        const nextLive = yield* Stream.toPull(
+          h.instance.snapshot.streamChanges.pipe(Stream.filter(hasLiveChoices)),
+        );
+        const current = yield* h.instance.snapshot.getSnapshot;
+        const live = hasLiveChoices(current) ? current : (yield* nextLive)[0];
+        if (!live) return yield* Effect.die("Missing live Antigravity choices.");
+        const option = thinking(mergeProviderSnapshot({ ...live, models: savedModels }, live));
+        if (option?.type !== "select") return yield* Effect.die("Missing thinking selector.");
+        expect(option.currentValue).toBe(expected);
+        expect(option.options.some(({ id }) => id === "medium")).toBe(expected !== undefined);
       }),
   );
 
