@@ -132,6 +132,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     content: HybridViewControllerSpec,
     title: String,
     searchPlaceholder: String,
+    fitsContent: Boolean,
     onSearchTextChanged: Callback<(text: String) -> Unit>,
     onDismiss: Callback<() -> Unit>,
     onConfirm: Callback<() -> Unit>?,
@@ -258,6 +259,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
           AndroidNavigationChrome.easeSheetDismissal(dialog.behavior, tall = true)
           AndroidNavigationChrome.styleSheetSurface(sheet)
+          if (fitsContent) SheetContentFit(sheet, dialog.behavior, maxHeight, maxHeight)
         }
       }
       dialog.setOnDismissListener {

@@ -42,6 +42,7 @@ private constructor(
   override val viewController: HybridViewControllerSpec = contentController
   override var presentation: String = "formSheet"
   override var detents: DoubleArray = DoubleArray(0)
+  override var fitsContent: Boolean = false
 
   private var onDismiss: Callback<() -> Unit>? = null
   private var dialogFragment: DialogFragment? = null
@@ -223,6 +224,7 @@ class SheetModalFragment : BottomSheetDialogFragment() {
       BottomSheetBehavior.STATE_EXPANDED
     }
     AndroidNavigationChrome.easeSheetDismissal(sheetDialog.behavior, tall = maxFraction > 0.6)
+    if (modal.fitsContent) SheetContentFit(sheet, sheetDialog.behavior, maxHeight, peekHeight)
   }
 
   override fun onCancel(dialog: DialogInterface) {

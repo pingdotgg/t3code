@@ -1207,6 +1207,7 @@ function presentModelSheet(target: PickerTarget): void {
     // iOS leads with the search field alone.
     Platform.OS === "android" ? mNow(msg("Model")) : "",
     mNow(msg("Find a model")),
+    false,
     (text) => appAtomRegistry.set(queryAtom, text),
     () => appAtomRegistry.set(queryAtom, ""),
   );

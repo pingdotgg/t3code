@@ -1016,6 +1016,7 @@ export function openCommandPalette(): void {
     // iOS leads with the search field alone.
     Platform.OS === "android" ? mNow(msg("Search")) : "",
     "",
+    false,
     () => {},
     () => {
       appAtomRegistry.set(commandPaletteOpenAtom, false);

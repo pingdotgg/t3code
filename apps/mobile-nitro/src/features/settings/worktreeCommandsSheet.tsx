@@ -58,6 +58,7 @@ export function showWorktreeCommands(
       sheet,
       request.title,
       "",
+      true,
       () => {},
       () => {
         resolve(null);

@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..c6011ff27eae89b3f81f5b38658f36357f961809
+index 0000000000000000000000000000000000000000..febf4e7e90a9162578fcfc84fea6a8c90a061e1e
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,504 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -1100,7 +1100,9 @@ index 0000000000000000000000000000000000000000..c6011ff27eae89b3f81f5b38658f3635
 +    behavior.addBottomSheetCallback(
 +      object : BottomSheetBehavior.BottomSheetCallback() {
 +        override fun onStateChanged(bottomSheet: View, newState: Int) {
-+          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.skipCollapsed = tall
++          // A sheet that shrank to its content is no longer tall.
++          val isTall = tall && bottomSheet.height > (bottomSheet.parent as View).height * 0.6
++          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.skipCollapsed = isTall
 +          if (newState == BottomSheetBehavior.STATE_COLLAPSED) behavior.skipCollapsed = false
 +        }
 +
