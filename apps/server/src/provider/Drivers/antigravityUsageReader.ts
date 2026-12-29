@@ -513,16 +513,13 @@ function dedupeKeylessCandidates(
   const sameModel = (a: number, b: number) => {
     const left = candidates[a]!;
     const right = candidates[b]!;
-    if (
-      left.modelId === right.modelId &&
-      (left.modelId > 0 || left.record.model === right.record.model)
-    ) {
+    if (left.modelId === right.modelId && left.record.model === right.record.model) {
       return true;
     }
     const leftRate = rateModelOf(left);
     const rightRate = rateModelOf(right);
     if (leftRate !== undefined && rightRate !== undefined) return leftRate === rightRate;
-    return left.modelId === 0 || right.modelId === 0;
+    return left.modelId === right.modelId || left.modelId === 0 || right.modelId === 0;
   };
 
   const dropped = new Set<number>();
