@@ -84,6 +84,8 @@ async function settlePreparedImageReads(reads: Promise<unknown>): Promise<boolea
         timer = setTimeout(() => resolve(false), IMAGE_PREPARATION_TIMEOUT_MS);
       }),
     ]);
+  } catch {
+    return false;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
