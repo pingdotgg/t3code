@@ -40,6 +40,15 @@ it.each([
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
   [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
   [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
+  ['gh pr merge --squash --subject "Auth & billing" --body="a; b | c" 42', [42]],
+  ['gh pr merge --body "https://github.com/o/r/pull/19\nLine 2" 42 && echo 99', [42]],
+  ["gh pr merge --squash --body $'it\\'s; fine' 42", [42]],
+  ["gh pr merge \\\n  --squash \\\n  42", [42]],
+  ["gh pr merge 42;gh pr view 19", [42]],
+  [`cd x && /bin/zsh -lc "gh pr merge --squash" && echo "x 99"`, "any"],
+  [`cd x && /bin/zsh -lc "gh pr merge --squash " && echo "x 99"`, "any"],
+  ['gh pr merge --squash --body "$(gh pr close 19 --comment superseded)" 42', [42, 19]],
+  ['gh pr merge --squash -t"Fix login" 42', [42]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);

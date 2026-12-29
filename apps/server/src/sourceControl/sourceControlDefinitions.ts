@@ -7,12 +7,28 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-// A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
-// leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
-// unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the
-// wrapper's closing quote in `-lc "gh pr merge 19" > "log"` still ends the word `19`.
-const SHELL_WORD =
-  /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)/gu;
+// Double-quoted text whose closing quote is certain: a `$(` could nest quotes of its own.
+const DOUBLE_TEXT = String.raw`(?:\\[\s\S]|\$(?!\()|[^"\\$])*`;
+// A line continuation, a separator, or a piece of a shell word. A quote that opens a word, after a
+// space or `=`, holds separators as text, so `--body "a; b" 19` and `--id="19"` read through. Any
+// other may be a wrapper's closing one, as in `cd x && /bin/zsh -lc "gh pr merge 19" && ls`, and
+// ends at a separator; unclosed, it runs to the end.
+const SHELL_TOKEN = new RegExp(
+  [
+    String.raw`(\\\r?\n)`,
+    String.raw`([;&|\n])`,
+    String.raw`(?<=\s)"(${DOUBLE_TEXT})"`,
+    String.raw`(?<=\s)'([^']*)'`,
+    String.raw`(?<=\s)\$'(?:\\[\s\S]|[^'\\])*'`,
+    String.raw`"((?:\\[\s\S]|[^"\\;&|\n])*)"?`,
+    String.raw`'([^';&|\n]*)'?`,
+    String.raw`((?:\\(?!\r?\n)[\s\S]|[^\s"'\\;&|])+(?:(?<==)(?:"${DOUBLE_TEXT}"|'[^']*'))?)`,
+  ].join("|"),
+  "gu",
+);
+const SCRIPT_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/gu;
+const QUOTED_OR_ESCAPED = /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/gu;
+const UNCLOSED_QUOTE = /["']/u;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
@@ -31,28 +47,37 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
     script === undefined
       ? input
       : Array.from(
-          script.matchAll(SHELL_WORD),
+          script.matchAll(SCRIPT_PIECE),
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
+    let outsideQuotes = 0;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
-      // From the match's start, since Azure's match runs through `--id` to `--status`.
-      const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
-      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
-        SHELL_WORD,
-      )) {
+      // From the match's start, since Azure's match runs through `--id` to `--status`.
+      for (const token of command.slice(match.index).matchAll(SHELL_TOKEN)) {
+        const [fragment, continuation, separator, double, single, tail, singleTail, bare] = token;
+        if (continuation !== undefined) continue;
+        if (separator !== undefined) break;
+        // After `cd x && /bin/zsh -lc "`, a quote that seems to open a word closes the wrapper's.
+        // Read only for a quoted separator, so every other command skips the look back.
+        if ((tail ?? singleTail ?? bare) === undefined && /[;&|\n]/u.test(fragment)) {
+          const before = command.slice(outsideQuotes, match.index).replace(QUOTED_OR_ESCAPED, "");
+          if (UNCLOSED_QUOTE.test(before)) break;
+          outsideQuotes = match.index;
+        }
         // The tail of a word such as `"Fix for "19` is not a whole word.
-        const continues = index === end;
-        end = index + fragment.length;
+        const continues = token.index === end;
+        end = token.index + fragment.length;
         if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
-        const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
+        const word =
+          double ?? single ?? tail ?? singleTail ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
         target = number ?? url;
         if (target !== undefined) break;
