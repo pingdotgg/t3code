@@ -132,6 +132,8 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
   const single = screen.getByRole("button", { name: /oneios-tool · Android ROM · 3 lanes/ });
   await expect.element(single).toHaveAttribute("aria-expanded", "false");
   await single.click();
+  // Expanding a single build opens its lanes directly without duplicating its header or bar.
+  expect(screen.container.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
   await expect
     .element(screen.getByRole("progressbar", { name: "Kernel" }))
     .toHaveAttribute("aria-valuenow", "84");

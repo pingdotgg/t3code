@@ -63,10 +63,11 @@ function ProgressRow({
   const display = progressRow(row, useMessages());
   const theme = useTheme();
   const color = progressColor(theme, row.state);
+  const dimmed = lane && row.state === "completed";
   const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
   const stats = [display.status, display.percent].filter(Boolean).join(" · ");
   return (
-    <View layout={{ gap: 5 }}>
+    <View layout={{ gap: 5 }} style={dimmed ? { opacity: 0.7 } : undefined}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <View layout={{ width: 6, height: 6 }} style={{ background: color, cornerRadius: 3 }} />
         <Text
@@ -273,23 +274,72 @@ export function ProgressTaskRows({
   );
 }
 
+function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
+  const display = progressRow(task, useMessages());
+  const theme = useTheme();
+  const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
+  const hasMeta = Boolean(task.detail || metrics);
+  const lanes = task.lanes.length;
+  if (!hasMeta && lanes === 0) return null;
+  return (
+    <View>
+      <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+      <View layout={{ paddingHorizontal: 10, paddingVertical: 8, gap: 8 }}>
+        {hasMeta && (
+          <View layout={{ gap: 2 }}>
+            {!!task.detail && (
+              <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
+                {task.detail}
+              </Text>
+            )}
+            {!!metrics && (
+              <Text fontSize={11} color={theme.muted} numberOfLines={0}>
+                {metrics}
+              </Text>
+            )}
+          </View>
+        )}
+        {lanes > 0 && (
+          <View layout={{ gap: 6 }}>
+            {task.lanes.map((lane) => (
+              <View
+                key={lane.id}
+                layout={{ paddingHorizontal: 9, paddingVertical: 7 }}
+                style={{ background: theme.groupedCard, cornerRadius: 9 }}
+              >
+                <ProgressRow row={lane} lane />
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
 function ProgressStrip({
   view,
   expanded,
+  unified,
   onToggle,
   action,
 }: {
   view: ReturnType<typeof progressOverview>;
   expanded: boolean;
+  unified?: boolean;
   onToggle: () => void;
   action: ReactNode;
 }) {
   const strip = progressStrip(view, useMessages());
   const compare = !expanded && strip.previews.length > 0;
+  const hideResources = Boolean(expanded && view.single);
   const theme = useTheme();
   const color = progressColor(theme, strip.state);
   return (
-    <View layout={{ overflow: "hidden" }} style={{ background: theme.subtle, cornerRadius: 12 }}>
+    <View
+      layout={{ overflow: "hidden" }}
+      style={unified ? undefined : { background: theme.subtle, cornerRadius: 12 }}
+    >
       <View layout={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}>
         <Pressable
           onPress={onToggle}
@@ -319,7 +369,7 @@ function ProgressStrip({
                 {strip.stats}
               </Text>
             )}
-            {!compare && !!strip.resources && (
+            {!compare && !hideResources && !!strip.resources && (
               <Text
                 layout={{ flexShrink: 1, maxWidth: "35%" }}
                 numberOfLines={1}
@@ -423,8 +473,10 @@ export function ThreadProgressCard({
     );
   }
   const { single } = view;
+  const unifiedSingle = Boolean(threadId && single);
   const cards =
     tree.visible &&
+    !unifiedSingle &&
     view.tasks.map((task, index) => {
       const target = task.threadId;
       return (
@@ -440,29 +492,40 @@ export function ThreadProgressCard({
 
   return (
     <View>
-      {threadId ? (
-        <ProgressStrip
-          view={view}
-          expanded={expanded}
-          onToggle={tree.toggle}
-          action={single && dismissAction(single)}
-        />
-      ) : (
-        <Pressable
-          onPress={tree.toggle}
-          layout={{ minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8 }}
+      {unifiedSingle && single ? (
+        <View
+          layout={{ overflow: "hidden" }}
+          style={{ background: theme.subtle, cornerRadius: 12 }}
         >
-          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-            {m(msg("Active Builds & Lanes"))}
-          </Text>
-          <Text layout={{ flex: 1 }} fontSize={12} color={theme.muted}>
-            {view.title}
-          </Text>
-          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
-        </Pressable>
-      )}
-      {threadId
-        ? tree.visible && (
+          <ProgressStrip
+            view={view}
+            expanded={expanded}
+            unified
+            onToggle={tree.toggle}
+            action={dismissAction(single)}
+          />
+          {tree.visible && (
+            <ScrollView
+              contentInsetAdjustmentBehavior="never"
+              layout={{ flex: undefined, maxHeight: 244 }}
+            >
+              <ScrollViewContent>
+                <View ref={tree.ref}>
+                  <SingleBuildBody task={single} />
+                </View>
+              </ScrollViewContent>
+            </ScrollView>
+          )}
+        </View>
+      ) : threadId ? (
+        <>
+          <ProgressStrip
+            view={view}
+            expanded={expanded}
+            onToggle={tree.toggle}
+            action={single && dismissAction(single)}
+          />
+          {tree.visible && (
             <ScrollView
               contentInsetAdjustmentBehavior="never"
               layout={{ flex: undefined, maxHeight: 244 }}
@@ -471,8 +534,25 @@ export function ThreadProgressCard({
                 <View ref={tree.ref}>{cards}</View>
               </ScrollViewContent>
             </ScrollView>
-          )
-        : tree.visible && <View ref={tree.ref}>{cards}</View>}
+          )}
+        </>
+      ) : (
+        <>
+          <Pressable
+            onPress={tree.toggle}
+            layout={{ minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8 }}
+          >
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+              {m(msg("Active Builds & Lanes"))}
+            </Text>
+            <Text layout={{ flex: 1 }} fontSize={12} color={theme.muted}>
+              {view.title}
+            </Text>
+            <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
+          </Pressable>
+          {tree.visible && <View ref={tree.ref}>{cards}</View>}
+        </>
+      )}
     </View>
   );
 }

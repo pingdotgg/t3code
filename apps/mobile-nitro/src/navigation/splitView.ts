@@ -74,7 +74,6 @@ export interface InspectorPaneHandle {
   readonly closeAndRun: (then: () => void) => void;
 }
 
-export const ChatsButtonContext = createContext<{ count: number; show: () => void } | null>(null);
 export const SplitRoleContext = createContext<SplitRole | null>(null);
 export const SplitInspectorRegistryContext = createContext<SplitInspectorRegistry | null>(null);
 export const InspectorPaneContext = createContext<InspectorPaneHandle | null>(null);

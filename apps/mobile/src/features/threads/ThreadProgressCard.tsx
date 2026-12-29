@@ -50,10 +50,11 @@ function ProgressRow({
 }) {
   const display = progressRow(row, useMessages());
   const tone = progressTone[row.state];
+  const dimmed = lane && row.state === "completed";
   const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
   const stats = [display.status, display.percent].filter(Boolean).join(" · ");
   return (
-    <View className="gap-1">
+    <View className={dimmed ? "gap-1 opacity-70" : "gap-1"}>
       <View className="flex-row items-center gap-1.5">
         <View className={`size-1.5 rounded-full ${tone}`} />
         <Text
@@ -189,22 +190,58 @@ export function ProgressTaskRows({
   );
 }
 
+function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
+  const display = progressRow(task, useMessages());
+  const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
+  const hasMeta = Boolean(task.detail || metrics);
+  const lanes = task.lanes.length;
+  if (!hasMeta && lanes === 0) return null;
+  return (
+    <View className="gap-2 border-t border-border-subtle px-2.5 py-2">
+      {hasMeta && (
+        <View className="gap-0.5">
+          {!!task.detail && (
+            <Text className="text-xs text-foreground-secondary" numberOfLines={2}>
+              {task.detail}
+            </Text>
+          )}
+          {!!metrics && (
+            <Text className="text-2xs text-foreground-muted tabular-nums">{metrics}</Text>
+          )}
+        </View>
+      )}
+      {lanes > 0 && (
+        <View className="gap-1.5">
+          {task.lanes.map((lane) => (
+            <View key={lane.id} className="rounded-lg bg-grouped-card px-2.5 py-2">
+              <ProgressRow row={lane} lane />
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function ProgressStrip({
   view,
   expanded,
+  unified,
   onToggle,
   action,
 }: {
   view: ReturnType<typeof progressOverview>;
   expanded: boolean;
+  unified?: boolean;
   onToggle: () => void;
   action: ReactNode;
 }) {
   const strip = progressStrip(view, useMessages());
   const compare = !expanded && strip.previews.length > 0;
+  const hideResources = Boolean(expanded && view.single);
   const tone = progressTone[strip.state];
   return (
-    <View className="overflow-hidden rounded-xl bg-subtle">
+    <View className={unified ? undefined : "overflow-hidden rounded-xl bg-subtle"}>
       <View className="flex-row items-center pr-1">
         <Pressable
           accessibilityRole="button"
@@ -222,7 +259,7 @@ function ProgressStrip({
             {!!strip.stats && (
               <Text className="font-t3-medium text-xs tabular-nums">{strip.stats}</Text>
             )}
-            {!compare && !!strip.resources && (
+            {!compare && !hideResources && !!strip.resources && (
               <Text
                 className="max-w-[35%] shrink text-2xs text-foreground-muted tabular-nums"
                 numberOfLines={1}
@@ -305,8 +342,10 @@ export function ThreadProgressCard({
     );
   }
   const { single } = view;
+  const unifiedSingle = Boolean(threadId && single);
   const cards =
     expanded &&
+    !unifiedSingle &&
     view.tasks.map((task, index) => {
       const target = task.threadId;
       return (
@@ -322,31 +361,36 @@ export function ThreadProgressCard({
 
   return (
     <View className={threadId ? "mx-3 mb-2" : undefined}>
-      {threadId ? (
-        <ProgressStrip
-          view={view}
-          expanded={expanded}
-          onToggle={() => setExpanded(!expanded)}
-          action={single && dismissAction(single)}
-        />
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          onPress={() => setExpanded(!expanded)}
-          className="min-h-[34px] flex-row items-center gap-2"
-        >
-          <Text className="font-t3-medium text-foreground">{gt`Active Builds & Lanes`}</Text>
-          <Text className="flex-1 text-xs text-foreground-muted tabular-nums">{view.title}</Text>
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={12}
-            tintColorClassName="accent-foreground-muted"
+      {unifiedSingle && single ? (
+        <View className="overflow-hidden rounded-xl bg-subtle">
+          <ProgressStrip
+            view={view}
+            expanded={expanded}
+            unified
+            onToggle={() => setExpanded(!expanded)}
+            action={dismissAction(single)}
           />
-        </Pressable>
-      )}
-      {threadId
-        ? expanded && (
+          {expanded && (
+            <ScrollView
+              nestedScrollEnabled
+              className="max-h-[244px]"
+              keyboardShouldPersistTaps="handled"
+            >
+              <Animated.View entering={branchEnter}>
+                <SingleBuildBody task={single} />
+              </Animated.View>
+            </ScrollView>
+          )}
+        </View>
+      ) : threadId ? (
+        <>
+          <ProgressStrip
+            view={view}
+            expanded={expanded}
+            onToggle={() => setExpanded(!expanded)}
+            action={single && dismissAction(single)}
+          />
+          {expanded && (
             <ScrollView
               nestedScrollEnabled
               className="max-h-[244px]"
@@ -354,12 +398,31 @@ export function ThreadProgressCard({
             >
               <Animated.View entering={branchEnter}>{cards}</Animated.View>
             </ScrollView>
-          )
-        : expanded && (
+          )}
+        </>
+      ) : (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            onPress={() => setExpanded(!expanded)}
+            className="min-h-[34px] flex-row items-center gap-2"
+          >
+            <Text className="font-t3-medium text-foreground">{gt`Active Builds & Lanes`}</Text>
+            <Text className="flex-1 text-xs text-foreground-muted tabular-nums">{view.title}</Text>
+            <SymbolView
+              name={expanded ? "chevron.up" : "chevron.down"}
+              size={12}
+              tintColorClassName="accent-foreground-muted"
+            />
+          </Pressable>
+          {expanded && (
             <Animated.View entering={branchEnter} exiting={branchExit}>
               {cards}
             </Animated.View>
           )}
+        </>
+      )}
     </View>
   );
 }

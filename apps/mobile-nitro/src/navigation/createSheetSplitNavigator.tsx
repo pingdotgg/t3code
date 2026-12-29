@@ -49,7 +49,6 @@ import {
 import {
   autoRevealInspectorVisibility,
   clearTabSplitLayout,
-  ChatsButtonContext,
   closeInspectorVisibility,
   EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
@@ -89,7 +88,6 @@ type NavigatorProps = DefaultNavigatorOptions<
 > &
   StackRouterOptions & {
     readonly tabName?: keyof TabRoutes;
-    readonly chatsAttention?: number;
     readonly collapsed?: boolean;
     readonly displayMode?: SplitDisplayMode;
     readonly onDisplayModeChange?: (displayMode: Exclude<SplitDisplayMode, "automatic">) => void;
@@ -175,7 +173,6 @@ function createInspectorStore() {
  */
 function SheetSplitNavigator({
   tabName,
-  chatsAttention = 0,
   collapsed = false,
   displayMode = "sidebarBesideDetail",
   onDisplayModeChange,
@@ -563,17 +560,6 @@ function SheetSplitNavigator({
     });
   };
 
-  // Compact detail pages hide the tab bar. Keep a way to reach the badged list in the header.
-  const chatsButton = useMemo(
-    () =>
-      chatsAttention > 0 && (splitLayout.isCollapsed || splitLayout.displayMode === "detailOnly")
-        ? {
-            count: chatsAttention,
-            show: splitLayout.isCollapsed ? () => navigation.popToTop() : showSidebar,
-          }
-        : null,
-    [chatsAttention, splitLayout, navigation, showSidebar],
-  );
   const baseScreens = base.map((route, index) => {
     const descriptor = descriptors[route.key];
     if (descriptor === undefined) {
@@ -597,13 +583,7 @@ function SheetSplitNavigator({
         tabBarSFSymbol={undefined}
         tabBarBadge={undefined}
       >
-        <SplitRoleContext.Provider value={role}>
-          <ChatsButtonContext
-            value={role === "detail" && route.key === focusedKey ? chatsButton : null}
-          >
-            {descriptor.render()}
-          </ChatsButtonContext>
-        </SplitRoleContext.Provider>
+        <SplitRoleContext.Provider value={role}>{descriptor.render()}</SplitRoleContext.Provider>
       </StackScreen>
     );
   });

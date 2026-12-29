@@ -83,12 +83,10 @@ const visibleTabsKeyAtom = Atom.map(preferencesAtom, (prefs) =>
 ).pipe(Atom.keepAlive);
 
 function ChatsTab() {
-  const attention = useAtomValue(chatsAttentionAtom);
   const m = useMessages();
   return (
     <TabStack.Navigator
       tabName="Chats"
-      chatsAttention={attention}
       initialRouteName="Chats"
       screenOptions={routePresentation}
       placeholder={<SplitEmptyDetail kind="chats" />}
