@@ -28,6 +28,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -98,6 +99,7 @@ export function ThreadDetailsUsage({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const providers = resolveProvidersForCwd(
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
     cwd,
@@ -106,7 +108,10 @@ export function ThreadDetailsUsage({
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now, {
+    environmentId,
+    presentations,
+  });
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);

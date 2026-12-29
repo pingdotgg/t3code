@@ -8,12 +8,12 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   collectLimitAccounts,
   collectLimitPools,
-  collectProviderUsageLimits,
   displayLimitWindows,
   hubRoutes,
   instanceHubs,
-  sortUsageWindows,
+  resolveLatestAccountUsageLimits,
   type LimitPoolWindow,
+  type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
@@ -30,26 +30,42 @@ export function resolveThreadDetailsLimits(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
   now: number,
+  options?: {
+    readonly environmentId?: EnvironmentId;
+    readonly presentations?: LimitPresentations;
+  },
 ): ThreadDetailsLimits | null {
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!provider) return null;
-  const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
-  // Only this instance's data: the report keeps one instance per login, and any other entry may be
-  // a different login or workspace, so fall back to the instance's own snapshot.
-  const fallbackOwn = provider.usageLimits;
-  const fallbackWindows = fallbackOwn
-    ? sortUsageWindows(provider.driver, fallbackOwn.windows)
-    : undefined;
-  const own =
-    report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-    (fallbackOwn && fallbackWindows !== fallbackOwn.windows
-      ? { ...fallbackOwn, windows: fallbackWindows! }
-      : fallbackOwn);
+  const environmentId = options?.environmentId ?? CARD_ENVIRONMENT;
+  const existing = options?.presentations?.get(environmentId);
+  const existingSources = existing?.serverConfig?.usageLimitSources;
+  const presentations: LimitPresentations =
+    options?.presentations &&
+    existing?.serverConfig?.providers === providers &&
+    (existingSources === sources || (existingSources === undefined && sources.length === 0))
+      ? options.presentations
+      : new Map([
+          ...(options?.presentations ?? []),
+          [
+            environmentId,
+            {
+              entry: existing?.entry ?? { target: { label: "" } },
+              serverConfig: { providers, usageLimitSources: sources },
+            },
+          ],
+        ]);
+  const own = resolveLatestAccountUsageLimits(environmentId, provider, presentations);
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  const allProviders = [...presentations.values()].flatMap(
+    (presentation) => presentation.serverConfig?.providers ?? [],
+  );
+  return (
+    hubPool(provider.driver, model, allProviders, hubs, now) ?? { kind: "instance", limits: own }
+  );
 }
 
 export function resolveThreadHttpQuotas(

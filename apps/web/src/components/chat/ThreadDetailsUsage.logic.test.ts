@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProviderUsageLimits,
@@ -121,6 +122,68 @@ describe("resolveThreadDetailsLimits", () => {
     expect(shown(unsupported, sources, "gpt-5.6-sol[1m]")).toEqual({
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
+    });
+  });
+
+  it("uses the freshest reading for the same account across instances, hubs, and connected environments", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const staleAt = "2026-10-30T11:50:00.000Z";
+    const freshAt = "2026-10-30T11:59:00.000Z";
+    const codexA = ProviderInstanceId.make("codex-a");
+    const codexB = ProviderInstanceId.make("codex-b");
+    const makeCodex = (
+      id: ProviderInstanceId,
+      at: string,
+      usedPercent: number,
+      workspaceId = "ws-1",
+    ): ServerProvider => ({
+      ...claudeInstance({ ...limitsAt(usedPercent), checkedAt: at }),
+      instanceId: id,
+      driver: codex,
+      auth: { status: "authenticated", email: "user@example.com", workspaceId },
+      checkedAt: at,
+    });
+    const stale = makeCodex(codexA, staleAt, 1);
+    const freshSibling = makeCodex(codexB, freshAt, 80);
+
+    // Same environment, fresher sibling instance
+    const siblingResolved = resolveThreadDetailsLimits(
+      codexA,
+      null,
+      [stale, freshSibling],
+      [],
+      now,
+    );
+    expect(siblingResolved).toMatchObject({
+      kind: "instance",
+      limits: { checkedAt: freshAt, windows: [{ usedPercent: 80 }] },
+    });
+
+    // Connected environment with fresher reading
+    const presentations = new Map([
+      [
+        envA,
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: { providers: [stale], usageLimitSources: [] },
+        },
+      ],
+      [
+        envB,
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: { providers: [freshSibling], usageLimitSources: [] },
+        },
+      ],
+    ]);
+    const crossEnvResolved = resolveThreadDetailsLimits(codexA, null, [stale], [], now, {
+      environmentId: envA,
+      presentations,
+    });
+    expect(crossEnvResolved).toMatchObject({
+      kind: "instance",
+      limits: { checkedAt: freshAt, windows: [{ usedPercent: 80 }] },
     });
   });
 });

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  type LimitPresentations,
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
@@ -21,6 +22,7 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  resolveLatestAccountUsageLimits,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -1396,5 +1398,96 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("resolveLatestAccountUsageLimits", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const staleAt = "2026-09-03T11:00:00.000Z";
+  const freshAt = "2026-09-03T11:30:00.000Z";
+  const limits = (checkedAt: string, usedPercent: number) => ({
+    checkedAt,
+    windows: [{ ...window, usedPercent }],
+  });
+
+  it("picks the freshest reading across sibling instances, hubs, and connected environments while keeping workspaces and unsupported logins isolated", () => {
+    const stale = provider({
+      instanceId: ProviderInstanceId.make("codex-a"),
+      auth: { status: "authenticated", email: "Same@example.com", workspaceId: "ws-personal" },
+      usageLimits: limits(staleAt, 1),
+    });
+    const otherWorkspace = provider({
+      instanceId: ProviderInstanceId.make("codex-business"),
+      auth: { status: "authenticated", email: "same@example.com", workspaceId: "ws-business" },
+      usageLimits: limits("2026-09-03T11:45:00.000Z", 90),
+    });
+    const freshRemote = provider({
+      instanceId: ProviderInstanceId.make("codex-laptop"),
+      auth: { status: "authenticated", email: "same@example.com", workspaceId: "ws-personal" },
+      usageLimits: limits(freshAt, 80),
+    });
+    const presentations: LimitPresentations = new Map([
+      [
+        envA,
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: { providers: [stale, otherWorkspace], usageLimitSources: [] },
+        },
+      ],
+      [
+        envB,
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: { providers: [freshRemote], usageLimitSources: [] },
+        },
+      ],
+    ]);
+    expect(resolveLatestAccountUsageLimits(envA, stale, presentations)).toMatchObject({
+      checkedAt: freshAt,
+      windows: [{ usedPercent: 80 }],
+    });
+    expect(resolveLatestAccountUsageLimits(envA, otherWorkspace, presentations)).toMatchObject({
+      checkedAt: "2026-09-03T11:45:00.000Z",
+      windows: [{ usedPercent: 90 }],
+    });
+
+    const fresherHubAt = "2026-09-03T11:40:00.000Z";
+    const withHub = new Map(presentations);
+    withHub.set(envA, {
+      entry: { target: { label: "Desktop" } },
+      serverConfig: {
+        providers: [stale, otherWorkspace],
+        usageLimitSources: [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy" as const,
+            label: "Hub",
+            checkedAt: fresherHubAt,
+            accounts: [
+              {
+                id: "codex.json",
+                driver: stale.driver,
+                email: "same@example.com",
+                workspaceId: "ws-personal",
+                usageLimits: limits(fresherHubAt, 55),
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(resolveLatestAccountUsageLimits(envA, stale, withHub)).toMatchObject({
+      checkedAt: fresherHubAt,
+      windows: [{ usedPercent: 55 }],
+    });
+
+    const unsupported = provider({
+      ...stale,
+      usageLimits: { checkedAt: staleAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    expect(resolveLatestAccountUsageLimits(envA, unsupported, withHub)).toEqual(
+      unsupported.usageLimits,
+    );
   });
 });

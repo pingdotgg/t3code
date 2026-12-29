@@ -428,7 +428,7 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+function collectLimitAccountMap(presentations: LimitPresentations) {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -559,7 +559,38 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       }
     }
   }
-  return [...accounts.values()];
+  return { resolveKey, accounts };
+}
+
+export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+  return [...collectLimitAccountMap(presentations).accounts.values()];
+}
+
+export function resolveLatestAccountUsageLimits(
+  environmentId: EnvironmentId,
+  provider: ServerProvider,
+  presentations: LimitPresentations,
+): ServerProviderUsageLimits | undefined {
+  const own = provider.usageLimits;
+  if (!own) return undefined;
+  if (
+    !provider.enabled ||
+    !provider.installed ||
+    !isProviderAvailable(provider) ||
+    provider.auth.status === "unauthenticated" ||
+    own.needsUsageAccess ||
+    own.unavailable?.reason === "unsupported"
+  ) {
+    return withOrderedWindows(provider.driver, own);
+  }
+  const { resolveKey, accounts } = collectLimitAccountMap(presentations);
+  const merged = accounts.get(nativeRowKey(resolveKey, environmentId, provider));
+  const limits =
+    merged &&
+    (limitsNotice(own) !== null || Date.parse(merged.limits.checkedAt) >= Date.parse(own.checkedAt))
+      ? merged.limits
+      : own;
+  return withOrderedWindows(provider.driver, limits);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
