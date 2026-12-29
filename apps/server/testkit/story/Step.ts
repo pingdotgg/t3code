@@ -72,6 +72,7 @@ export type Step =
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "FailWrites"; readonly failing: boolean | "refused" }
+  | { readonly _tag: "NoCalls" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -177,6 +178,9 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 /** While `failing`, every event write fails with SQLITE_FULL, or with a constraint when "refused". */
 export const failWrites = (failing: boolean | "refused"): Step => ({ _tag: "FailWrites", failing });
+
+/** No provider call is in flight, such as just before a retry is due. */
+export const noCalls = (): Step => ({ _tag: "NoCalls" });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 

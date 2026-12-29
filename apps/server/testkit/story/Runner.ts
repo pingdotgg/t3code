@@ -452,6 +452,15 @@ const run = Effect.fn("Story.run")(function* (
         }
         return;
       }
+      case "NoCalls": {
+        const pending = calls.pending();
+        if (pending.length > 0) {
+          return yield* new StepFailed({
+            message: `expected no provider calls, got: ${pending.map(Calls.describeCall).join(", ")}`,
+          });
+        }
+        return;
+      }
       case "Advance": {
         yield* TestClock.adjust(step.by);
         return yield* settle;

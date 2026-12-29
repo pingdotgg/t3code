@@ -668,6 +668,55 @@ describe("limitSwitchCommand", () => {
     }),
   );
 
+  it.effect("tries a switch again after a failure that was no refusal", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const attempts = yield* Queue.unbounded<number>();
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => ({
+          ...store,
+          getLimitRecoveryCandidates: () => Effect.succeed([justLimited]),
+          getLimitRecoveryWakeAt: () => Effect.succeed(null),
+        })),
+        Layer.updateService(Orchestrator.OrchestratorV2, (orchestrator) => ({
+          ...orchestrator,
+          autoArmLimitRecovery: () => Effect.void,
+        })),
+        Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+          ...threads,
+          dispatch: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) => Queue.offer(attempts, now - nowMs)),
+              Effect.andThen(Effect.die("database is locked")),
+            ),
+        })),
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed(providers),
+        })),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "account-switch-retry" },
+              ProviderAdapterRegistry.layerFromAdapters([]),
+              { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+            ),
+            Scheduler.layer,
+            ProviderRegistry.layerEmpty,
+            ServerSettings.layerTest(settings),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const first = yield* Queue.take(attempts);
+        yield* TestClock.adjust("70 seconds");
+        const second = yield* Queue.take(attempts);
+        assert.isAtLeast(second - first, 60_000);
+        assert.isAtMost(second - first, 65_000);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("retries a burst and a missing target before snoozing", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
@@ -914,11 +963,18 @@ it.effect("keeps one conversation working across accounts without a user", () =>
           ),
         ),
       );
-      const hitLimit = Effect.fnUntraced(function* (resetInMinutes: number) {
+      const hitLimit = Effect.fnUntraced(function* (
+        resetInMinutes: number,
+        namesReset: "failure and report" | "report" | "neither" = "failure and report",
+      ) {
         const { turn, events } = turns.at(-1)!;
         const now = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: resetInMinutes }));
-        usage.set(turn.modelSelection.instanceId, { usedPercent: 100, resetsAt: resetAt });
+        const reportedAt = DateTime.formatIso(DateTime.add(now, { minutes: resetInMinutes }));
+        const resetAt = namesReset === "failure and report" ? reportedAt : null;
+        usage.set(turn.modelSelection.instanceId, {
+          usedPercent: 100,
+          ...(namesReset === "neither" ? {} : { resetsAt: reportedAt }),
+        });
         const providerTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.at(
           -1,
         )!;
@@ -1017,9 +1073,51 @@ it.effect("keeps one conversation working across accounts without a user", () =>
       yield* worker.drain();
       yield* Fiber.join(runningAgain);
 
+      // A names no reset now. The thread still waits, and moves to C once that one reopens.
+      usage.set(b, { usedPercent: 100 });
+      yield* hitLimit(0, "neither");
+      yield* worker.drain();
+      yield* TestClock.adjust("254 minutes");
+      assert.lengthOf(turns, 3);
+      // The user can turn this wait off and on again, but not pick another time.
+      const wait = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery!;
+      const setWait = (name: string, resetAt: string, autoResume: boolean) =>
+        orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`wait:${name}`),
+            threadId,
+            limitRecovery: { runId: wait.runId, resetAt, autoResume, snooze: false },
+          })
+          .pipe(Effect.exit);
+      const otherTime = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+      assert.equal((yield* setWait("other-time", otherTime, true))._tag, "Failure");
+      assert.equal((yield* setWait("off", wait.resetAt, false))._tag, "Success");
+      yield* TestClock.adjust("30 seconds");
+      assert.lengthOf(turns, 3);
+      assert.equal((yield* setWait("on", wait.resetAt, true))._tag, "Success");
+      const backOnC = yield* watchRun(c, "starting");
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(backOnC);
+      const runningOnCAgain = yield* watchTurnRunning;
+      yield* worker.drain();
+      yield* Fiber.join(runningOnCAgain);
+
+      // Only C's usage report says when it reopens. With every other account out, it resumes there.
+      yield* hitLimit(20, "report");
+      yield* worker.drain();
+      yield* TestClock.adjust("19 minutes");
+      assert.lengthOf(turns, 4);
+      const resumedOnC = yield* watchRun(c, "starting");
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(resumedOnC);
+      const runningOnCLast = yield* watchTurnRunning;
+      yield* worker.drain();
+      yield* Fiber.join(runningOnCLast);
+
       assert.deepEqual(
         turns.map((entry) => entry.turn.modelSelection.instanceId),
-        [a, c, a],
+        [a, c, a, c, c],
       );
       assert.deepEqual(
         new Set(turns.map((entry) => entry.turn.providerThread.nativeThreadRef?.nativeId)).size,

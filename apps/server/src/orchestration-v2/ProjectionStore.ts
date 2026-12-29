@@ -7687,6 +7687,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR parent.deleted_at IS NOT NULL
             )
         )`;
+        const armedResume = sql`(
+          json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+          AND (
+            ${booleanInt(options.includePendingResumes === true)}
+            OR (
+              julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${nowIso})
+              AND (
+                json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
+              )
+            )
+          )
+        )`;
         const rows = yield* sql<{
           readonly thread_id: string;
           readonly payload_json: string;
@@ -7781,6 +7794,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 AND ${notAbandonedSubagent}
               )
+              -- A limit that named no reset waits for the first account to reopen.
+              OR (
+                json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                AND json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                AND ${armedResume}
+              )
               OR (
                 (${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
                 AND (
@@ -7790,17 +7809,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                       OR NOT ${laterReset}
                     )
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                    AND (
-                      ${booleanInt(options.includePendingResumes === true)}
-                      OR (
-                        julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${nowIso})
-                        AND (
-                          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
-                        )
-                      )
-                    )
+                    AND ${armedResume}
                   )
                   OR (
                     (

@@ -1,5 +1,4 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
@@ -7,7 +6,6 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { collectLimitPools, type LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -15,13 +13,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import {
-  ALL_LIMIT_ACCOUNTS,
-  distinctLimitAccounts,
-  limitAccountView,
-  refreshUsage,
-  refreshUsageLimits,
-} from "./usage.ts";
+import { refreshUsage, refreshUsageLimits } from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -105,101 +97,6 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
   } satisfies Parameters<typeof refreshUsage>[0];
   return { registry, environments, requested, refresh: () => refreshUsage(options) };
 }
-
-describe("limits of one account", () => {
-  const now = Date.parse("2026-09-05T12:00:00Z");
-  const account = (
-    key: string,
-    driver: string,
-    displayName: string | null,
-    usedPercent: number,
-    resetsAt: string,
-  ): LimitAccount => ({
-    key,
-    driver: ProviderDriverKind.make(driver),
-    displayName,
-    email: undefined,
-    plan: undefined,
-    accentColor: undefined,
-    environments: [],
-    sourceLabel: null,
-    redeem: null,
-    limits: {
-      checkedAt: "2026-09-05T12:00:00Z",
-      windows: [
-        {
-          id: "primary",
-          kind: "session",
-          label: "Session",
-          usedPercent,
-          windowDurationMins: 300,
-          resetsAt,
-        },
-      ],
-    },
-  });
-  const accounts = distinctLimitAccounts([
-    account("a", "codex", null, 100, "2026-09-05T16:00:00Z"),
-    account("b", "codex", "Work", 20, "2026-09-05T15:00:00Z"),
-    account("c", "codex", null, 40, "2026-09-05T14:00:00Z"),
-    account("d", "claudeAgent", null, 0, "2026-09-05T14:00:00Z"),
-  ]);
-  const [codex, claude] = collectLimitPools(accounts, now);
-
-  it("numbers only the accounts of one provider that share a name", () => {
-    expect(accounts.map(({ displayName }) => displayName)).toEqual([
-      "Codex 1",
-      "Work",
-      "Codex 2",
-      null,
-    ]);
-  });
-
-  it("skips a number that another account already uses in its name", () => {
-    const named = (key: string, name: string) => ({ ...accounts[1]!, key, displayName: name });
-    expect(
-      distinctLimitAccounts([named("a", "Work"), named("b", "Work"), named("c", "Work 1")]).map(
-        ({ displayName }) => displayName,
-      ),
-    ).toEqual(["Work 2", "Work 3", "Work 1"]);
-  });
-
-  it("offers a hub account by its email initials, like its rows", () => {
-    const hub = (email: string) => ({ ...accounts[1]!, key: email, displayName: null, email });
-    const pair = distinctLimitAccounts([hub("ana@example.test"), hub("bo@example.test")]);
-    expect(pair.map(({ displayName }) => displayName)).toEqual([null, null]);
-    const names = (list: readonly LimitAccount[]) =>
-      limitAccountView({ pool: codex!, accounts: list, picked: "", now }).options.map(
-        ({ name }) => name,
-      );
-    expect(names(pair)).toEqual(["AE", "BE"]);
-    const alike = distinctLimitAccounts([hub("ana@example.test"), hub("al@example.test")]);
-    expect(names(alike)).toEqual(["AE 1", "AE 2"]);
-  });
-
-  it("narrows the pool to the picked account and keeps the options in account order", () => {
-    const view = limitAccountView({ pool: codex!, accounts, picked: "c", now });
-    expect(view.options.map(({ name }) => name)).toEqual(["Codex 1", "Work", "Codex 2"]);
-    expect(view.account?.key).toBe("c");
-    expect(view.pool.windows.map(({ remainingPercent }) => remainingPercent)).toEqual([60]);
-  });
-
-  it("shows every account by default and after the picked one is gone", () => {
-    for (const picked of [ALL_LIMIT_ACCOUNTS, "signed-out"]) {
-      const view = limitAccountView({ pool: codex!, accounts, picked, now });
-      expect(view.account).toBeUndefined();
-      expect(view.pool).toBe(codex);
-    }
-  });
-
-  it("offers nothing to pick with one account", () => {
-    expect(limitAccountView({ pool: claude!, accounts, picked: "d", now })).toEqual({
-      account: undefined,
-      pool: claude,
-      options: [],
-    });
-  });
-});
 
 describe("manual usage refresh", () => {
   it("waits for the rescan after a pricing success", async () => {

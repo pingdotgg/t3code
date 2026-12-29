@@ -507,7 +507,12 @@ describe("Regressions: Provider turn startup", () => {
       Story.call(Provider.openSession, { threadId: thread }),
       Story.succeed(Provider.openSession),
       held,
-      ...writerRetryDelays.map((delay) => [Story.advance(delay), ...held]),
+      ...writerRetryDelays.map((delay) => [
+        Story.advance(Duration.subtract(delay, Duration.millis(1))),
+        Story.noCalls(),
+        Story.advance("1 millis"),
+        ...held,
+      ]),
       Story.runs(thread, ["completed", "failed"]),
       Story.projection(thread, ({ contextHandoffs, providerThreads, turnItems }) => {
         assert.deepEqual(

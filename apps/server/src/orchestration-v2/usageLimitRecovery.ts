@@ -4,6 +4,8 @@ import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+// Only limits hit this recently move accounts, so turning the setting on never wakes old threads.
+export const ACCOUNT_SWITCH_WINDOW_MS = 10 * 60 * 1000;
 
 /** A user's snooze keeps a thread still. One that recovery set only waits for the reset. */
 export function snoozedByUser(

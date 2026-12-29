@@ -237,6 +237,21 @@ describe("V2 storage cleanup eligibility", () => {
         idle: true,
       },
     ]),
+    ...(
+      [
+        ["may still move to another account", 60_000, false, false],
+        ["failed too long ago to move", 11 * 60_000, false, true],
+        ["was told not to resume", 60_000, true, true],
+      ] as const
+    ).map(([name, failedAgo, armed, idle]) => ({
+      name: `that named no reset and ${name}`,
+      providerReset: "missing" as const,
+      switchAccounts: true,
+      failedAgo,
+      armed,
+      resetIn: 120_000,
+      idle,
+    })),
   ])(
     "treats a usage-limited thread $name as idle: $idle",
     ({
@@ -247,6 +262,8 @@ describe("V2 storage cleanup eligibility", () => {
       settled,
       settingsOff,
       providerReset,
+      switchAccounts = false,
+      failedAgo,
       resetIn,
       idle,
     }: {
@@ -257,6 +274,8 @@ describe("V2 storage cleanup eligibility", () => {
       settled?: boolean;
       settingsOff?: boolean;
       providerReset?: "missing" | "expired";
+      switchAccounts?: boolean;
+      failedAgo?: number;
       resetIn: number;
       idle: boolean;
     }) => {
@@ -267,6 +286,7 @@ describe("V2 storage cleanup eligibility", () => {
           {
             ...candidateWithStatus("failed"),
             latestRunId: runId,
+            ...(failedAgo === undefined ? {} : { latestRunCompletedAt: at(-failedAgo) }),
             lastErrorClass: "usage_limit",
             usageLimitResetAt:
               providerReset === "missing"
@@ -280,7 +300,7 @@ describe("V2 storage cleanup eligibility", () => {
           NOW_MS,
           {
             autoResumeLimitedThreads: autoResumeSetting,
-            fallbackToAvailableAccounts: false,
+            fallbackToAvailableAccounts: switchAccounts,
             snoozeLimitedThreads: !settingsOff,
           },
         ),

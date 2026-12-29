@@ -188,6 +188,7 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   AccountFallback,
+  ArmsForAccountReset,
   CanRememberProjectApproval,
   CommandPolicyV2,
   followUpOwnerRun,
@@ -6539,7 +6540,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !Number.isFinite(resetMs) ||
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
-        resetAt !== command.limitRecovery.resetAt ||
+        (resetAt !== command.limitRecovery.resetAt &&
+          // Without a reset of its own, the run waits for the one the worker armed.
+          !(
+            resetAt === null &&
+            ((yield* ArmsForAccountReset) ||
+              (thread.limitRecovery?.runId === run.id &&
+                thread.limitRecovery.resetAt === command.limitRecovery.resetAt))
+          )) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({
@@ -9454,7 +9462,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
         recovery.resetAt !==
-          usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
+          (usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ??
+            recovery.resetAt) ||
         Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -20120,7 +20129,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const armed =
               recovery?.limitRecovery?.autoResume &&
               recovery.limitRecovery.runId === recovery.latestRunId &&
-              recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
+              recovery.limitRecovery.resetAt ===
+                (recovery.usageLimitResetAt ?? recovery.limitRecovery.resetAt);
             if (
               armed ||
               (arm?.type === "thread.metadata.update" &&

@@ -60,6 +60,8 @@ export const describeStep = (step: Step): string => {
       return step.failing ? "event writes fail" : "event writes work again";
     case "ResumeQueuedRuns":
       return "resumeQueuedRuns";
+    case "NoCalls":
+      return "no provider calls";
     case "Advance":
       return `+${typeof step.by === "string" ? step.by : String(step.by)}`;
     case "Reconcile":

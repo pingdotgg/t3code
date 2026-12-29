@@ -852,12 +852,7 @@ function AccountPicker({
             if (next) onChange(next);
           }}
         >
-          <SelectTrigger
-            aria-label={label}
-            size="compact"
-            variant="ghost"
-            className="w-auto min-w-0"
-          >
+          <SelectTrigger aria-label={label} size="compact" variant="ghost">
             <SelectValue dir="auto">
               {options.find((option) => option.key === value)?.name}
             </SelectValue>

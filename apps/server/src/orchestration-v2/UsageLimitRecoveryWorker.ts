@@ -36,15 +36,21 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { AccountFallback } from "./CommandPolicy.ts";
+import { AccountFallback, ArmsForAccountReset } from "./CommandPolicy.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand, snoozedByUser } from "./usageLimitRecovery.ts";
+import {
+  ACCOUNT_SWITCH_WINDOW_MS,
+  limitRecoveryCommand,
+  snoozedByUser,
+} from "./usageLimitRecovery.ts";
 
-// Only limits hit this recently move accounts, so turning the setting on never wakes old threads.
-const ACCOUNT_SWITCH_WINDOW_MS = 10 * 60 * 1000;
+// How long a limit without a reset looks for a free account before it waits for one to reopen.
+const FREE_ACCOUNT_WAIT_MS = ACCOUNT_SWITCH_WINDOW_MS / 2;
+// A switch that failed without a refusal, such as on a locked database, is worth another try.
+const SWITCH_RETRY_MS = 60 * 1000;
 // Usage reports lag a new run, so a login takes at most one continuation per interval.
 const ACCOUNT_ASSIGNMENT_INTERVAL_MS = 5_000;
 // An account that could not run a continuation (an expired sign-in) is left out for a while.
@@ -107,22 +113,21 @@ function canSwitchAccount(thread: ProjectionStore.LimitRecoveryRow, nowMs: numbe
   );
 }
 
-/** Keep a recent failure open for a possible switch only while a same-model account might recover. */
-export function hasPotentialSameModelAccount(
+/** The accounts that could run the thread's model once they have usage; null while its own is gone. */
+function sameModelAccounts(
   thread: ProjectionStore.LimitRecoveryRow,
   providers: ReadonlyArray<ServerProvider>,
-  nowMs: number,
-): boolean {
+) {
   const source = providers.find(
     (provider) => provider.instanceId === thread.modelSelection.instanceId,
   );
-  if (!source) return true;
+  if (!source) return null;
   const selectedModel = thread.modelSelection.model;
-  const sourceModel =
+  const model =
     source.models.find(
-      (model) => model.slug === selectedModel || model.aliases?.includes(selectedModel),
+      (entry) => entry.slug === selectedModel || entry.aliases?.includes(selectedModel),
     )?.slug ?? selectedModel;
-  return providers.some(
+  const others = providers.filter(
     (provider) =>
       provider.instanceId !== source.instanceId &&
       provider.driver === source.driver &&
@@ -132,9 +137,49 @@ export function hasPotentialSameModelAccount(
       provider.auth.status !== "unauthenticated" &&
       // An API key reports no usage, so no switch can choose it.
       provider.usageLimits?.unavailable?.reason !== "unsupported" &&
-      provider.models.some((model) => model.slug === sourceModel) &&
-      !exhaustedUsageWindow(provider, nowMs, sourceModel),
+      provider.models.some((entry) => entry.slug === model),
   );
+  return { source, model, others };
+}
+
+/** Keep a recent failure open for a possible switch only while a same-model account might recover. */
+export function hasPotentialSameModelAccount(
+  thread: ProjectionStore.LimitRecoveryRow,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): boolean {
+  const accounts = sameModelAccounts(thread, providers);
+  return (
+    accounts === null ||
+    accounts.others.some((provider) => !exhaustedUsageWindow(provider, nowMs, accounts.model))
+  );
+}
+
+/**
+ * What a limit that named no reset waits for: the first account to reopen, its own included. Once
+ * that passed and none took the thread, its own account runs it, unless that one is still out.
+ */
+function accountResetFor(
+  thread: ProjectionStore.LimitRecoveryRow,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): string | null {
+  const armedAt = waitsForReset(thread) ? (thread.limitRecovery?.resetAt ?? null) : null;
+  if (armedAt !== null && Date.parse(armedAt) > nowMs) return armedAt;
+  const accounts = canSwitchAccount(thread, nowMs) ? sameModelAccounts(thread, providers) : null;
+  if (accounts === null) return armedAt;
+  const ownWindow = exhaustedUsageWindow(accounts.source, nowMs, accounts.model);
+  if (armedAt !== null && ownWindow === undefined) return armedAt;
+  const reopensMs = Math.min(
+    ...[
+      ownWindow,
+      ...accounts.others.map((provider) => exhaustedUsageWindow(provider, nowMs, accounts.model)),
+    ].flatMap((window) => {
+      const resetMs = Date.parse(window?.resetsAt ?? "");
+      return resetMs > nowMs ? [resetMs] : [];
+    }),
+  );
+  return Number.isFinite(reopensMs) ? DateTime.formatIso(DateTime.makeUnsafe(reopensMs)) : null;
 }
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */
@@ -284,7 +329,7 @@ const makeSweep = Effect.gen(function* () {
       ),
     );
   }
-  /** False when the orchestrator refused, usually because the user acted first. */
+  /** The orchestrator remembers a refusal, usually because the user acted first. */
   const switchAccount = (
     command: ReturnType<typeof accountSwitchCommand>,
     threadSelection: ModelSelection,
@@ -298,12 +343,20 @@ const makeSweep = Effect.gen(function* () {
         threadSelection,
         requestedSelection: undefined,
       }),
-      Effect.as(true),
+      Effect.as("switched" as const),
       Effect.catchCause((cause) =>
         Effect.logWarning("orchestration-v2.limit-recovery.account-switch-failed", {
           threadId: command.threadId,
           cause,
-        }).pipe(Effect.as(false)),
+        }).pipe(
+          Effect.andThen(threads.hasReceipt(command.commandId)),
+          Effect.map((refused) => {
+            if (refused) return "refused" as const;
+            attemptedSwitches.set(command.commandId, nowMs + SWITCH_RETRY_MS);
+            assigned.delete(command.modelSelection.instanceId);
+            return "failed" as const;
+          }),
+        ),
       ),
     );
   };
@@ -389,11 +442,11 @@ const makeSweep = Effect.gen(function* () {
         });
         excludedInstances.add(run.modelSelection.instanceId);
         excludedInstances.add(command.modelSelection.instanceId);
-        const switched = yield* switchAccount(command, run.modelSelection, nowMs);
+        const outcome = yield* switchAccount(command, run.modelSelection, nowMs);
         // Nothing else finds this failure again, so a dispatch that failed stays for the next sweep.
-        if (!switched && retryable) assigned.delete(command.modelSelection.instanceId);
+        if (outcome === "failed" && retryable) continue;
         // Meanwhile the new run can have failed too.
-        else if (failedSwitches.get(threadId) === run) failedSwitches.delete(threadId);
+        if (failedSwitches.get(threadId) === run) failedSwitches.delete(threadId);
       }
       for (const thread of candidates) {
         const switchCommand = switchAccounts
@@ -413,7 +466,7 @@ const makeSweep = Effect.gen(function* () {
           excludedInstances.add(switchCommand.modelSelection.instanceId);
           acted = true;
           const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
-          if (yield* switchAccount(switchCommand, thread.modelSelection, nowMs)) {
+          if ((yield* switchAccount(switchCommand, thread.modelSelection, nowMs)) === "switched") {
             limited.set(thread.modelSelection.instanceId, {
               until:
                 resetMs > nowMs
@@ -425,25 +478,40 @@ const makeSweep = Effect.gen(function* () {
           }
           continue;
         }
+        // Accounts known to be unusable or off for the project cannot help.
+        const projectProviders = providers.filter(
+          (provider) =>
+            provider.instanceId === thread.modelSelection.instanceId ||
+            (limited.get(provider.instanceId)?.model !== null &&
+              resolveProjectProviderInstanceEnabled(
+                preferences,
+                thread.projectId,
+                provider.instanceId,
+              )),
+        );
+        const armedMs = waitsForReset(thread) ? Date.parse(thread.limitRecovery!.resetAt) : null;
+        const namesReset = thread.usageLimitResetAt != null;
+        // Since when the thread looks for a free account.
+        const lookingSinceMs =
+          armedMs === null
+            ? DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
+            : !namesReset && armedMs <= nowMs
+              ? armedMs
+              : null;
         // A busy login or a missing usage report can clear on the next sweep. Arming
         // now could snooze the thread past its entire switching window.
         if (
           switchAccounts &&
           switchCommand === null &&
-          !waitsForReset(thread) &&
+          lookingSinceMs !== null &&
+          (namesReset || nowMs - lookingSinceMs < FREE_ACCOUNT_WAIT_MS) &&
           canSwitchAccount(thread, nowMs) &&
-          // Accounts known to be out, unusable or off for the project cannot help.
           hasPotentialSameModelAccount(
             thread,
-            providers.filter(
+            projectProviders.filter(
               (provider) =>
                 provider.instanceId === thread.modelSelection.instanceId ||
-                (!limited.has(provider.instanceId) &&
-                  resolveProjectProviderInstanceEnabled(
-                    preferences,
-                    thread.projectId,
-                    provider.instanceId,
-                  )),
+                !limited.has(provider.instanceId),
             ),
             nowMs,
           )
@@ -452,7 +520,9 @@ const makeSweep = Effect.gen(function* () {
           continue;
         }
         const command = limitRecoveryCommand(
-          thread,
+          namesReset
+            ? thread
+            : { ...thread, usageLimitResetAt: accountResetFor(thread, projectProviders, nowMs) },
           autoResume,
           nowMs,
           preferences.snoozeLimitedThreads,
@@ -461,11 +531,13 @@ const makeSweep = Effect.gen(function* () {
         acted = true;
         yield* Effect.gen(function* () {
           if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
-            yield* orchestrator.autoArmLimitRecovery({
-              commandId: command.commandId,
-              threadId: command.threadId,
-              limitRecovery: command.limitRecovery,
-            });
+            yield* orchestrator
+              .autoArmLimitRecovery({
+                commandId: command.commandId,
+                threadId: command.threadId,
+                limitRecovery: command.limitRecovery,
+              })
+              .pipe(Effect.provideService(ArmsForAccountReset, !namesReset));
           } else {
             yield* threads.dispatch(command);
           }
@@ -489,7 +561,11 @@ const makeSweep = Effect.gen(function* () {
           nextAccountResetMs(providers, nowMs),
           // A waiting thread may take an account once these hold it back no longer.
           ...(threadsWaiting
-            ? [...assigned.values(), ...Array.from(limited.values(), ({ until }) => until)]
+            ? [
+                ...assigned.values(),
+                ...attemptedSwitches.values(),
+                ...Array.from(limited.values(), ({ until }) => until),
+              ]
             : []),
         ),
         nowMs,

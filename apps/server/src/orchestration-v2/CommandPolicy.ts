@@ -33,6 +33,12 @@ export const AccountFallback = Context.Reference<
   | undefined
 >("t3/orchestration-v2/AccountFallback", { defaultValue: () => undefined });
 
+/** The worker's arm for a limit that named no reset: it waits for the first account to reopen. */
+export const ArmsForAccountReset = Context.Reference<boolean>(
+  "t3/orchestration-v2/ArmsForAccountReset",
+  { defaultValue: () => false },
+);
+
 export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;
 

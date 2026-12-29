@@ -63,7 +63,10 @@ import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
+import {
+  ACCOUNT_SWITCH_WINDOW_MS,
+  MAX_OVERDUE_ARM_MS,
+} from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
@@ -254,7 +257,13 @@ function heldForLimitRecovery(
     snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
     nowMs: now,
   });
-  if (!resetAt) return false;
+  if (!resetAt)
+    // The recovery worker may still move this failure to another account.
+    return (
+      settings.fallbackToAvailableAccounts &&
+      now - stoppedAtMs < ACCOUNT_SWITCH_WINDOW_MS &&
+      !(recovery?.runId === thread.latestRunId && recovery?.autoResume === false)
+    );
   const resetMs = Date.parse(resetAt);
   if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
     // An auto-resume holds until its continuation replaces the failed run.
@@ -2291,6 +2300,8 @@ const make = Effect.gen(function* () {
           const current = resolveWorktreeCleanup(currentSettings, thread.projectId);
           return (
             resumesLimitedThreads(currentSettings) !== resumesLimitedThreads(serverSettings) ||
+            currentSettings.fallbackToAvailableAccounts !==
+              serverSettings.fallbackToAvailableAccounts ||
             currentSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
             Object.keys(settings).some(
               (key) =>
