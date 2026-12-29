@@ -15,7 +15,10 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SignedHttpClient from "../../../signedHttp/SignedHttpClient.ts";
 import * as TeamRelay from "../../../teamRelay/TeamRelay.ts";
 import * as TeamRelayHost from "../../../teamRelay/TeamRelayHost.ts";
-import { markPersonalSlackThread } from "../../../teamRelay/personalSlackTaint.ts";
+import {
+  markPersonalSlackThread,
+  withPersonalSlackGuard,
+} from "../../../teamRelay/personalSlackTaint.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -429,25 +432,32 @@ const postRead = Effect.fn("PersonalSlack.read")(function* <A>(
 ) {
   const before = yield* verify;
   const sql = yield* SqlClient.SqlClient;
-  // Taint BEFORE contacting TruSphere, then re-check Ping share state to close the share/read race.
-  yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
   const host = yield* TeamRelayHost.TeamRelayHost;
-  if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
-    return yield* denied;
-  }
   const client = yield* SignedHttpClient.SignedHttpClient;
-  const { data } = yield* client
-    .json(
-      {
-        method: "POST",
-        path: `${PERSONAL_SLACK_BASE}${suffix}`,
-        json: botEnvelope(before, input),
-      },
-      Schema.Struct({ success: Schema.Literal(true), data: schema }),
-    )
-    .pipe(Effect.mapError(mapRemoteFailure));
-  yield* recheck(before);
-  return { ...data, untrustedDataNotice: SLACK_UNTRUSTED_DATA_NOTICE };
+  // Hold an in-flight guard BEFORE checking Ping share state to close the share/read race, and
+  // persist durable taint only once the read succeeds and recheck passes so refused reads never mark.
+  return yield* withPersonalSlackGuard(
+    sql,
+    before.threadId,
+    Effect.gen(function* () {
+      if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
+        return yield* denied;
+      }
+      const { data } = yield* client
+        .json(
+          {
+            method: "POST",
+            path: `${PERSONAL_SLACK_BASE}${suffix}`,
+            json: botEnvelope(before, input),
+          },
+          Schema.Struct({ success: Schema.Literal(true), data: schema }),
+        )
+        .pipe(Effect.mapError(mapRemoteFailure));
+      yield* recheck(before);
+      yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
+      return { ...data, untrustedDataNotice: SLACK_UNTRUSTED_DATA_NOTICE };
+    }),
+  );
 });
 
 const sendApprovalState = (
@@ -531,23 +541,30 @@ const resolveSendDestination = Effect.fn("PersonalSlack.resolveSendDestination")
   threadTs?: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
   const host = yield* TeamRelayHost.TeamRelayHost;
-  if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
-    return yield* denied;
-  }
   const client = yield* SignedHttpClient.SignedHttpClient;
-  const { data } = yield* client
-    .json(
-      {
-        method: "POST",
-        path: `${PERSONAL_SLACK_BASE}/history`,
-        json: botEnvelope(before, { channelId, limit: 1 }),
-      },
-      Schema.Struct({ success: Schema.Literal(true), data: MessagesResponse }),
-    )
-    .pipe(Effect.mapError(mapRemoteFailure));
-  return formatSendDestination(data.conversation, data.people, data.unverifiedPeople, threadTs);
+  return yield* withPersonalSlackGuard(
+    sql,
+    before.threadId,
+    Effect.gen(function* () {
+      if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
+        return yield* denied;
+      }
+      const { data } = yield* client
+        .json(
+          {
+            method: "POST",
+            path: `${PERSONAL_SLACK_BASE}/history`,
+            json: botEnvelope(before, { channelId, limit: 1 }),
+          },
+          Schema.Struct({ success: Schema.Literal(true), data: MessagesResponse }),
+        )
+        .pipe(Effect.mapError(mapRemoteFailure));
+      yield* recheck(before);
+      yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
+      return formatSendDestination(data.conversation, data.people, data.unverifiedPeople, threadTs);
+    }),
+  );
 });
 
 const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
@@ -597,23 +614,30 @@ const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
   }
   yield* recheck(before);
   const sql = yield* SqlClient.SqlClient;
-  yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
   const host = yield* TeamRelayHost.TeamRelayHost;
-  if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
-    return yield* denied;
-  }
   const client = yield* SignedHttpClient.SignedHttpClient;
-  const { data } = yield* client
-    .json(
-      {
-        method: "POST",
-        path: `${PERSONAL_SLACK_BASE}/messages`,
-        json: botEnvelope(before, input),
-      },
-      Schema.Struct({ success: Schema.Literal(true), data: SentMessageResponse }),
-    )
-    .pipe(Effect.mapError(mapRemoteFailure));
-  return data;
+  return yield* withPersonalSlackGuard(
+    sql,
+    before.threadId,
+    Effect.gen(function* () {
+      if (yield* host.isThreadShared(before.threadId).pipe(Effect.mapError(mapRelayFailure))) {
+        return yield* denied;
+      }
+      const { data } = yield* client
+        .json(
+          {
+            method: "POST",
+            path: `${PERSONAL_SLACK_BASE}/messages`,
+            json: botEnvelope(before, input),
+          },
+          Schema.Struct({ success: Schema.Literal(true), data: SentMessageResponse }),
+        )
+        .pipe(Effect.mapError(mapRemoteFailure));
+      // Message is already posted in Slack; never turn a sent post into an error.
+      yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.ignore);
+      return data;
+    }),
+  );
 });
 
 export const layer = McpToolAccess.toLayer(PersonalSlackToolkit, {

@@ -53,6 +53,7 @@ import {
   unwrapGiftWrap,
   type NostrEvent,
 } from "./nostr.ts";
+import { isPersonalSlackThreadOrAncestor, markPersonalSlackThread } from "./personalSlackTaint.ts";
 import { presenceDraft, receiptDraft, statusDraft, typingDraft } from "./presence.ts";
 import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -181,6 +182,14 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const hidden = new Set<string>();
   /** Blossom blobs by sha256, with the groups each was uploaded for; a get needs one of them. */
   const blobs = new Map<string, { bytes: Uint8Array; mime: string; groups: Set<string> }>();
+  let onShareThread: (() => Effect.Effect<void>) | undefined;
+  let failUnshareThread = false;
+  const setOnShareThread = (hook: (() => Effect.Effect<void>) | undefined) => {
+    onShareThread = hook;
+  };
+  const setFailUnshareThread = (fail: boolean) => {
+    failUnshareThread = fail;
+  };
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
   const personOf = (pubkey: string) => people.get(pubkey);
@@ -751,9 +760,17 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
             forThread.set(subjectId, level);
             shares.set(thread, forThread);
             yield* Effect.forEach(keysOf(subjectId), (k) => grant(thread, k, level));
+            if (onShareThread) {
+              const hook = onShareThread;
+              onShareThread = undefined;
+              yield* hook();
+            }
             return reply({ result: { changed: true, level } });
           }
           case "teamrelay.unsharethread": {
+            if (failUnshareThread) {
+              return reply({ error: "relay unavailable" }, 503);
+            }
             const [thread, , subjectId] = params as [string, string, string];
             shares.get(thread)?.delete(subjectId);
             yield* Effect.forEach(keysOf(subjectId), (k) => grant(thread, k, null));
@@ -887,6 +904,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     addMember,
     approveBot,
     drop,
+    setOnShareThread,
+    setFailUnshareThread,
     /** Open shares by thread, then person id. */
     shares,
   };
@@ -4008,14 +4027,15 @@ describe("Thread invites", () => {
                   level: "prompt",
                 }),
               );
-              // Either the mid-share read was refused OR the share itself was refused — never both succeeding.
-              const shared1 =
-                Exit.isSuccess(share1Exit) &&
-                fake.shares.get(TeamRelayHost.threadGroupId(HOST, raceThread1))?.has("p-bob") ===
-                  true;
-              expect(midShareReadFailed === true || !shared1).toBe(true);
+              // The mid-share read was refused without tainting the thread, so the share succeeds.
+              expect(midShareReadFailed).toBe(true);
+              expect(Exit.isSuccess(share1Exit)).toBe(true);
+              expect(
+                fake.shares.get(TeamRelayHost.threadGroupId(HOST, raceThread1))?.has("p-bob"),
+              ).toBe(true);
+              expect(yield* isPersonalSlackThreadOrAncestor(sql, raceThread1)).toBe(false);
 
-              // Order 2: read starts and marks the thread before contacting TruSphere; a share
+              // Order 2: read starts and guards the thread before contacting TruSphere; a share
               // attempting to slip in during the TruSphere request must be refused.
               let midReadShareRefused = false;
               const read2 = yield* callSlackRead(
@@ -4038,6 +4058,7 @@ describe("Thread invites", () => {
               expect(
                 fake.shares.get(TeamRelayHost.threadGroupId(HOST, raceThread2)),
               ).toBeUndefined();
+              expect(yield* isPersonalSlackThreadOrAncestor(sql, raceThread2)).toBe(true);
             }),
           {
             getThreadShell: (id) =>
@@ -4054,5 +4075,45 @@ describe("Thread invites", () => {
           },
         );
       }),
+  );
+
+  it.effect(
+    "warns that the recipient may still have access when undoing a Ping share after a personal Slack read fails",
+    () =>
+      withRelay(
+        { checkLevels: true },
+        (fake) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const host = yield* TeamRelayHost.TeamRelayHost;
+            const racedThread = ThreadId.make("thread-slack-undo-fail");
+            fake.setOnShareThread(() =>
+              markPersonalSlackThread(sql, racedThread).pipe(Effect.orDie),
+            );
+            fake.setFailUnshareThread(true);
+
+            const error = yield* Effect.flip(
+              host.shareAction({
+                _tag: "share",
+                threadId: racedThread,
+                subjectType: "person",
+                subjectId: "p-bob",
+                level: "prompt",
+              }),
+            );
+            expect(error.reason).toBe("failed");
+            expect(error.detail).toContain("may still have access");
+            expect(error.detail).toContain("Share in Ping");
+            expect(error.detail).toContain("remove");
+            expect(
+              fake.shares.get(TeamRelayHost.threadGroupId(HOST, racedThread))?.has("p-bob"),
+            ).toBe(true);
+          }),
+        {
+          getThreadShell: () => Effect.succeed({ title: "Raced thread", branch: "main" } as never),
+          getThreadEventSequence: () => Effect.succeed(0),
+          streamStoredEventsFrom: () => Stream.never,
+        },
+      ),
   );
 });

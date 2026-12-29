@@ -1058,8 +1058,10 @@ it.effect.each([
 
 it.effect("withholds results if a thread is shared with a guest mid-request", () =>
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
     const result = yield* callTool("slack_list_conversations", {});
     assert.strictEqual(result.isFailure, true);
+    assert.strictEqual(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID), false);
   }).pipe(
     Effect.provide(
       makeLayer({
@@ -1075,6 +1077,98 @@ it.effect("withholds results if a thread is shared with a guest mid-request", ()
       }),
     ),
   ),
+);
+
+it.effect(
+  "does not mark a thread when a Slack read is refused, and keeps pre-existing taint after a later refusal",
+  () =>
+    Effect.gen(function* () {
+      // 1. TruSphere refusal (e.g. SLACK_ROUTINE_OFF) leaves the thread untainted.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const refused = expectErr(yield* callTool("slack_list_conversations", {}));
+        assert.include(refused.message, "Settings → Integrations → Slack");
+        assert.strictEqual(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID), false);
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            conversationKey: "routine:task-1:thread-slack-1",
+            asker: BotThreads.AUTOMATED_OWNER_ASKER,
+            onSignedPost: () =>
+              Effect.fail(
+                new SignedHttpError({
+                  reason: "refused",
+                  message: "refused",
+                  status: 403,
+                  code: "SLACK_ROUTINE_OFF",
+                }),
+              ),
+          }),
+        ),
+      );
+
+      // 2. A refused read after an earlier successful read must not clear existing taint.
+      let callCount = 0;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        expectOk(yield* callTool("slack_list_conversations", {}));
+        assert.strictEqual(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID), true);
+
+        const second = expectErr(yield* callTool("slack_list_conversations", {}));
+        assert.include(second.message, "Settings → Integrations → Slack");
+        assert.strictEqual(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID), true);
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            onSignedPost: () => {
+              callCount += 1;
+              if (callCount === 1) {
+                return Effect.succeed({
+                  success: true,
+                  data: { conversations: [], people: {}, nextCursor: null },
+                });
+              }
+              return Effect.fail(
+                new SignedHttpError({
+                  reason: "refused",
+                  message: "refused",
+                  status: 403,
+                  code: "SLACK_NOT_CONNECTED",
+                }),
+              );
+            },
+          }),
+        ),
+      );
+
+      // 3. A refused send destination lookup leaves an untainted thread untainted.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const refused = expectErr(
+          yield* callTool("slack_send_message", {
+            channelId: "D0123456789",
+            text: "Hello",
+            idempotencyKey: "refused-dest-lookup-1234",
+          }),
+        );
+        assert.include(refused.message, "Settings → Integrations → Slack");
+        assert.strictEqual(yield* isPersonalSlackThreadOrAncestor(sql, THREAD_ID), false);
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            onSignedPost: () =>
+              Effect.fail(
+                new SignedHttpError({
+                  reason: "refused",
+                  message: "refused",
+                  status: 403,
+                  code: "SLACK_NOT_CONNECTED",
+                }),
+              ),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect("reports a sent message as sent even if thread state changes right after posting", () =>

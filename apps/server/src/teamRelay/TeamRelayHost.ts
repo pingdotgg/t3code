@@ -740,9 +740,31 @@ const make = Effect.gen(function* () {
             action.level satisfies TeamRelayThreadShareLevel,
           ]);
           if (yield* isPersonalSlackThreadOrAncestor(sql, action.threadId)) {
-            yield* relay
+            const undone = yield* relay
               .call("teamrelay.unsharethread", [groupId, action.subjectType, action.subjectId])
-              .pipe(Effect.ignore);
+              .pipe(Effect.result);
+            if (undone._tag === "Failure") {
+              yield* Effect.logWarning(
+                "Could not undo Ping share after thread read personal Slack",
+                {
+                  threadId: action.threadId,
+                  groupId,
+                  subjectType: action.subjectType,
+                  subjectId: action.subjectId,
+                  error: undone.failure,
+                },
+              );
+              const subject =
+                action.subjectType === "person"
+                  ? "That person"
+                  : action.subjectType === "group"
+                    ? "That group"
+                    : "That channel";
+              return yield* new TeamRelayError({
+                reason: "failed",
+                detail: `This thread read personal Slack while it was being shared, and undoing the share failed. ${subject} may still have access. Reopen Share in Ping and remove them once the relay is reachable.`,
+              });
+            }
             return yield* new TeamRelayError({
               reason: "refused",
               detail: "A thread that has read personal Slack cannot be shared in Ping.",

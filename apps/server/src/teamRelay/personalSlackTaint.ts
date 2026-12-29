@@ -6,9 +6,44 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 const MAX_ANCESTOR_HOPS = 32;
 
+// Keyed per SqlClient so isolated in-memory databases never contend, while every service sharing
+// the server's database sees in-flight Slack reads before a durable taint row is committed.
+const inFlightBySql = new WeakMap<SqlClient.SqlClient, Map<string, number>>();
+
+const isPersonalSlackInFlight = (sql: SqlClient.SqlClient, threadId: string) =>
+  (inFlightBySql.get(sql)?.get(threadId) ?? 0) > 0;
+
 /**
- * Records that `threadId` touched personal Slack data. Called before contacting TruSphere so a
- * concurrent guest-share attempt cannot race ahead and expose Slack content.
+ * Holds an in-memory barrier on `threadId` while a personal Slack request runs, so concurrent
+ * guest/Ping share attempts are refused without leaving a durable taint row if the request itself
+ * is refused or fails before returning Slack data.
+ */
+export const withPersonalSlackGuard = <A, E, R>(
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    let counts = inFlightBySql.get(sql);
+    if (!counts) {
+      counts = new Map();
+      inFlightBySql.set(sql, counts);
+    }
+    counts.set(threadId, (counts.get(threadId) ?? 0) + 1);
+    return effect.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          const next = (counts.get(threadId) ?? 1) - 1;
+          if (next <= 0) counts.delete(threadId);
+          else counts.set(threadId, next);
+        }),
+      ),
+    );
+  });
+
+/**
+ * Records that `threadId` touched personal Slack data. Called inside `withPersonalSlackGuard`
+ * once the request succeeds so a refused read never leaves the thread marked.
  */
 export const markPersonalSlackThread = Effect.fn("PersonalSlackTaint.mark")(function* (
   sql: SqlClient.SqlClient,
@@ -22,8 +57,9 @@ export const markPersonalSlackThread = Effect.fn("PersonalSlackTaint.mark")(func
 });
 
 /**
- * True if `threadId` or any thread it was forked or branched from has ever accessed personal Slack.
- * Fails closed (`true`) if the taint table cannot be read.
+ * True if `threadId` or any thread it was forked or branched from has ever accessed personal Slack
+ * or has a personal Slack request currently in flight. Fails closed (`true`) if the taint table
+ * cannot be read.
  */
 export const isPersonalSlackThreadOrAncestor = Effect.fn("PersonalSlackTaint.check")(
   function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
@@ -33,6 +69,7 @@ export const isPersonalSlackThreadOrAncestor = Effect.fn("PersonalSlackTaint.che
       const current = queue.shift()!;
       if (visited.has(current)) continue;
       visited.add(current);
+      if (isPersonalSlackInFlight(sql, current)) return true;
       const tainted = yield* sql<{ readonly hit: number }>`
       SELECT 1 AS hit FROM personal_slack_thread_taint WHERE thread_id = ${current} LIMIT 1
     `.pipe(
