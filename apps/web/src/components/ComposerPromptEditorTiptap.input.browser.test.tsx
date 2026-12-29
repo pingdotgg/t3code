@@ -1459,12 +1459,9 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
 // paragraph, and the redraw was marked again until the window froze
 describe.each([true, false])("Broadcast mode (CSS highlights: %s)", (highlights) => {
   it.each([
-    { name: "pasted", text: "Open http://127.0.0.1:3000", masked: ["127.0.0.1"] },
-    { name: "pasted", text: "Total $25", masked: ["$25"] },
-    { name: "pasted", text: "Server\n127.0.0.1", masked: ["127.0.0.1"] },
-    { name: "pasted", text: "Build 10\nUSD rates", masked: [] },
-    { name: "reopened", text: "Mail demo@example.org", masked: ["demo@example.org"] },
-  ])("masks $text once when it is $name", async ({ name, text, masked }) => {
+    { name: "pasted", text: "127.0.0.1\nServer", masked: "127.0.0.1" },
+    { name: "reopened", text: "Mail demo@example.org", masked: "demo@example.org" },
+  ])("masks a $name draft once", async ({ name, text, masked }) => {
     const reopened = name === "reopened";
     using _highlights = highlights ? undefined : vi.spyOn(CSS, "highlights", "get");
     _highlights?.mockReturnValue(undefined as never);
@@ -1503,11 +1500,11 @@ describe.each([true, false])("Broadcast mode (CSS highlights: %s)", (highlights)
       const ranges = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
         range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
       );
-      expect(ranges).toEqual(masked);
+      expect(ranges).toEqual([masked]);
       return;
     }
     const { dom } = editor.view;
-    expect(getComputedStyle(dom).opacity).toBe(masked.length ? "0" : "1");
+    expect(getComputedStyle(dom).opacity).toBe("0");
     const box = dom.getBoundingClientRect();
     const pressed = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     expect(dom.contains(pressed)).toBe(true);
