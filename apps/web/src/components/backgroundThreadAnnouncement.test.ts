@@ -24,8 +24,6 @@ function thread(
     runStatus: "running",
     activeRunId: null,
     snoozed: false,
-    closing: false,
-    settled: false,
     ...state,
   };
 }
@@ -100,24 +98,5 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
-  });
-
-  it("stays quiet for a thread its own agent settles, and speaks if that settle is dropped", () => {
-    const closing = login({ runStatus: null, closing: true });
-    expect(
-      speak([
-        { threads: [login()] },
-        { threads: [closing] },
-        { threads: [login({ runStatus: "completed", settled: true })] },
-        { threads: [login({ runStatus: "completed", settled: true })] },
-      ]),
-    ).toEqual([]);
-    expect(
-      speak([
-        { threads: [login()] },
-        { threads: [closing] },
-        { threads: [login({ runStatus: "completed" })] },
-      ]),
-    ).toEqual(["Done: Fix login redirect"]);
   });
 });

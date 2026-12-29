@@ -56,6 +56,34 @@ describe("createThreadNotificationGate", () => {
     expect(notify.mock.calls).toEqual([["thread", "input"]]);
   });
 
+  // The observer gives a run its thread's agent asked to close after the wake's grace, and
+  // reports the settle that followed as quiet.
+  it("stays quiet when a thread's own agent settles it, and notifies if the settle never comes", () => {
+    using _ = fakeTimers();
+    const quiet = { ...visible, quiet: true };
+    const closed = harness();
+    closed.observe(working);
+    closed.observe(woke(1));
+    closed.observe(woke(1), quiet);
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    closed.observe(completed(1));
+    expect(closed.notify).not.toHaveBeenCalled();
+
+    // Request, completion and settle can reach the client as one update.
+    const batched = harness();
+    batched.observe(working);
+    batched.observe(completed(1), quiet);
+    batched.observe(completed(1));
+    expect(batched.notify).not.toHaveBeenCalled();
+
+    const dropped = harness();
+    dropped.observe(working);
+    dropped.observe(woke(1));
+    expect(dropped.notify).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(dropped.notify.mock.calls).toEqual([["thread", "completion"]]);
+  });
+
   it("notifies a completion immediately and only once", () => {
     const { notify, observe } = harness();
     observe(working);

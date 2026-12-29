@@ -1887,6 +1887,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "pendingGuestMessageCount"
     | "activeRunId"
     | "latestRunId"
+    | "selfClose"
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
   >;
@@ -2802,9 +2803,7 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
-    ...(projection.thread.closeAfterRunId == null
-      ? {}
-      : { closeAfterRunId: projection.thread.closeAfterRunId }),
+    ...selfCloseForShell(projection.thread, latestRun?.id ?? null),
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -3001,6 +3000,21 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
   }
 }
 
+/** A request or settle recorded for an earlier run says nothing about the latest one. */
+function selfCloseForShell(
+  thread: Pick<
+    OrchestrationV2ThreadProjection["thread"],
+    "closeAfterRunId" | "selfSettledRunId" | "settledOverride"
+  >,
+  latestRunId: RunId | null,
+): Pick<OrchestrationV2ThreadShell, "selfClose"> {
+  if (latestRunId === null) return {};
+  if (thread.settledOverride === "settled") {
+    return thread.selfSettledRunId === latestRunId ? { selfClose: "settled" } : {};
+  }
+  return thread.closeAfterRunId === latestRunId ? { selfClose: "pending" } : {};
+}
+
 function shellFromState(input: {
   readonly state: ShellThreadState;
   readonly visibleItemCount: number;
@@ -3094,9 +3108,7 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
-    ...(input.state.thread.closeAfterRunId == null
-      ? {}
-      : { closeAfterRunId: input.state.thread.closeAfterRunId }),
+    ...selfCloseForShell(input.state.thread, input.state.latestRunId),
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
@@ -14834,9 +14846,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
-              ...(state.thread.closeAfterRunId == null
-                ? {}
-                : { closeAfterRunId: state.thread.closeAfterRunId }),
+              ...selfCloseForShell(state.thread, state.latestRunId),
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,

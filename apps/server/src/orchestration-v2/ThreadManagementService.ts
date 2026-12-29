@@ -69,7 +69,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -2157,30 +2156,23 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
     if (shell != null && shell.activeRunId !== null) {
-      const runId = shell.activeRunId;
-      const setCloseAfterRun = (closeAfterRunId: RunId | null) =>
-        orchestrator.dispatch({
+      // Recorded before the tool is answered, so the run cannot complete without it. Clients give
+      // that completion a short grace for the close to arrive before they announce it.
+      yield* orchestrator
+        .dispatch({
           type: "thread.close-after-run.set",
-          commandId: CommandId.make(
-            `${input.commandId}:close-after-run${closeAfterRunId === null ? ":dropped" : ""}`,
-          ),
+          commandId: CommandId.make(`${input.commandId}:close-after-run`),
           threadId: shell.id,
-          runId: closeAfterRunId,
-        });
-      // Recorded before the tool is answered, so the run cannot complete without it. Clients hold
-      // that completion's alert until the thread closes or the request is dropped.
-      yield* setCloseAfterRun(runId).pipe(Effect.ignoreCause({ log: true }));
+          runId: shell.activeRunId,
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
       // Whatever cancels this request also cancels an older one, so only the newest waits.
       yield* closeAfterRun({
         action: input.action,
         projectId: shell.projectId,
         threadId: shell.id,
-        runId,
+        runId: shell.activeRunId,
       }).pipe(
-        // Closing clears the record itself. A replaced or shut down wait leaves it to its successor.
-        Effect.onExit((exit) =>
-          Exit.hasInterrupts(exit) ? Effect.void : Effect.ignoreCause(setCloseAfterRun(null)),
-        ),
         Effect.ignoreCause({ log: true }),
         FiberMap.run(pendingCloses, `${input.action}:${shell.id}`),
       );

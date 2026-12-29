@@ -675,11 +675,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  /**
-   * The run after which the thread's own agent asked to settle or archive it. Set until the
-   * thread closes or the request is dropped; that run's completion is not announced meanwhile.
-   */
+  /** The run after which the thread's own agent asked to settle or archive it. Not on shells. */
   closeAfterRunId: Schema.optional(Schema.NullOr(RunId)),
+  /** The latest run when a settle its own agent asked for was applied. Not on shells. */
+  selfSettledRunId: Schema.optional(Schema.NullOr(RunId)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2931,7 +2930,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  closeAfterRunId: Schema.optional(Schema.NullOr(RunId)),
+  /**
+   * The thread's own agent asked to settle or archive it after its latest run: `pending` from the
+   * request on, whether or not the close still follows, and `settled` once that settle put it away.
+   */
+  selfClose: Schema.optional(Schema.Literals(["pending", "settled"])),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2965,11 +2968,6 @@ export const latestResultCompletedAt = (
   >,
 ) =>
   (shell.latestRunQuiet === true ? shell.lastResultAt : null) ?? shell.latestRunCompletedAt ?? null;
-
-/** The latest run is the one the thread's own agent asked to settle or archive the thread after. */
-export const closesAfterLatestRun = (
-  shell: Pick<OrchestrationV2ThreadShell, "closeAfterRunId" | "latestRunId">,
-) => shell.closeAfterRunId != null && shell.closeAfterRunId === shell.latestRunId;
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
@@ -3042,7 +3040,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
-  closeAfterRunId: OrchestrationV2ThreadShell.fields.closeAfterRunId,
+  selfClose: OrchestrationV2ThreadShell.fields.selfClose,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
@@ -4294,12 +4292,12 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
-  // Records, or with null drops, the own agent's request to close the thread after a run.
+  // Records the own agent's request to close the thread after a run.
   Schema.Struct({
     type: Schema.Literal("thread.close-after-run.set"),
     commandId: CommandId,
     threadId: ThreadId,
-    runId: Schema.NullOr(RunId),
+    runId: RunId,
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

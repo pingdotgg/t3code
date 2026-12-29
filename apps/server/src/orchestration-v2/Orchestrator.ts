@@ -6643,6 +6643,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             ...(thread.closeAfterRunId == null ? {} : { closeAfterRunId: null }),
+            // Only the settle an agent asked for of its own thread names the run it follows.
+            ...(command.expectedLatestRunId === undefined
+              ? {}
+              : { selfSettledRunId: command.expectedLatestRunId }),
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             lastResultAt: null,
@@ -6709,7 +6713,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.close-after-run.set":
-          return (thread.closeAfterRunId ?? null) === command.runId
+          return thread.closeAfterRunId === command.runId
             ? thread
             : { ...thread, closeAfterRunId: command.runId };
         case "thread.pin": {
@@ -7317,7 +7321,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.workspace.move":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
-        // Older clients decode this event, and the push relay publishes on it.
+        // Older clients decode this event.
         case "thread.close-after-run.set":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":

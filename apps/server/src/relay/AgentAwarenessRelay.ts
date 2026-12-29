@@ -830,11 +830,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       });
       // Settled during the hold, not resumed: alert the current completion, then clear the card
       // on a new window. Only settlement may hide it; queued or silent runs also project to null.
+      // The settle its own agent asked for put the thread away, so that result is not announced.
       const unsettled =
         snapshot.state === null &&
         heldCompletions.has(threadId) &&
         Option.isSome(thread) &&
-        thread.value.settledOverride === "settled"
+        thread.value.settledOverride === "settled" &&
+        thread.value.selfClose !== "settled"
           ? resolveAgentAwarenessRelayPublishSnapshot({
               environmentId,
               thread: Option.some({ ...thread.value, settledOverride: null }),

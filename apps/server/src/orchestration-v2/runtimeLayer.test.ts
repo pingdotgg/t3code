@@ -3984,13 +3984,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const during = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.isNull(during.settledOverride);
         assert.isNull(during.archivedAt);
-        // Recorded before the tool is answered, so the completed shell already says a close is coming.
-        assert.equal((yield* orchestrator.getThreadShell(threadId))?.closeAfterRunId, run.id);
-        // The push relay reads its own rows.
-        assert.equal(
-          (yield* orchestrator.getAgentAwarenessSnapshot(threadId)).threads[0]?.closeAfterRunId,
-          run.id,
-        );
+        // Recorded before the tool is answered, so the completed shell already says a close may follow.
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.selfClose, "pending");
         const now = yield* DateTime.now;
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-${action}-after-run-completed`),
@@ -4010,6 +4005,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "completed");
         assert.isNull(projection.thread.closeAfterRunId);
+        // The final shell alone says the result is not to be announced, as do the push relay's rows.
+        const selfClose = action === "settle" ? "settled" : undefined;
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.selfClose, selfClose);
+        assert.equal(
+          (yield* orchestrator.getAgentAwarenessSnapshot(threadId)).threads[0]?.selfClose,
+          selfClose,
+        );
         const sideChat = (yield* orchestrator.getThreadProjection(sideChatId)).thread;
         if (action === "archive") {
           assert.isNotNull(projection.thread.archivedAt);
@@ -4018,86 +4020,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.equal(projection.thread.settledOverride, "settled");
           assert.isNull(sideChat.archivedAt);
         }
-      }),
-  );
-
-  it.effect(
-    "stops holding the run's result once an agent's settle of its own thread is dropped",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-        const threadId = ThreadId.make("runtime-layer-settle-dropped-thread");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("runtime-layer-settle-dropped-create"),
-          threadId,
-          projectId: ProjectId.make("runtime-layer-settle-dropped-project"),
-          title: "Keep open after run",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: "/tmp/runtime-layer-settle-dropped",
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("runtime-layer-settle-dropped-message"),
-          threadId,
-          messageId: MessageId.make("runtime-layer-settle-dropped-message"),
-          text: "Fix it and then settle this thread.",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
-        if (run === undefined) return yield* Effect.die(new Error("Run missing."));
-        yield* threadManagement.closeThread({
-          action: "settle",
-          threadId,
-          commandId: CommandId.make("runtime-layer-settle-dropped-request"),
-          byOwnAgent: true,
-        });
-        // The user keeps the thread open before the turn ends, which drops the request.
-        yield* orchestrator.dispatch({
-          type: "thread.unsettle",
-          commandId: CommandId.make("runtime-layer-settle-dropped-unsettle"),
-          threadId,
-          reason: "user",
-        });
-        const dropped = yield* orchestrator
-          .streamStoredEventsFrom({
-            threadId,
-            afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
-            eventType: "thread.metadata-updated",
-          })
-          .pipe(Stream.runHead, Effect.forkChild);
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          commandId: CommandId.make("runtime-layer-settle-dropped-completed"),
-          events: [
-            {
-              id: EventId.make("runtime-layer-settle-dropped-completed"),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-            },
-          ],
-        });
-        // The completion is committed with the request still recorded; only the drop releases it.
-        yield* Fiber.join(dropped);
-
-        const shell = yield* orchestrator.getThreadShell(threadId);
-        assert.equal(shell?.status, "completed");
-        assert.equal(shell?.settledOverride, "active");
-        assert.isUndefined(shell?.closeAfterRunId);
       }),
   );
 

@@ -10,10 +10,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  closesAfterLatestRun,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -68,7 +65,6 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
-  readonly selfSettled: boolean;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -467,12 +463,8 @@ export function startThreadNotifications(
           ? `${status}:${requestId}`
           : `${thread.latestRun?.runId ?? ""}:${status}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
-      // The thread's own agent asked to close it after this run: wait for the close or its drop.
-      const closing = closesAfterLatestRun(rawThread);
       const settled =
-        completed &&
-        !closing &&
-        (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
+        completed && (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
@@ -484,12 +476,9 @@ export function startThreadNotifications(
         requestId,
         settled,
         completedAt: settled ? completedAt : null,
-        backgroundWake: rawThread.latestRunBackgroundWake === true,
-        // The settle its agent asked for put the thread away; its result is not announced.
-        selfSettled:
-          thread.settledOverride === "settled" &&
-          prior !== undefined &&
-          closesAfterLatestRun(prior.raw),
+        // A close the thread's own agent asked for takes the same grace to arrive as a final wake.
+        backgroundWake:
+          rawThread.latestRunBackgroundWake === true || rawThread.selfClose === "pending",
       };
       next.set(thread.id, state);
       changed.push([newResult ? NOTHING_ANNOUNCED : prior, state]);
@@ -511,7 +500,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          state.selfSettled ||
+          state.raw.selfClose === "settled" ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
