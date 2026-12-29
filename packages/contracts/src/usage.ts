@@ -182,6 +182,8 @@ export const UsageSummary = Schema.Struct({
   buckets: ForwardCompatibleArray(UsageBucket),
   sources: ForwardCompatibleArray(UsageSource),
   pricing: UsagePricing,
+  /** Earliest scan start contributing to this summary, preserved when served from cache. */
+  scanStartedAtMs: Schema.optionalKey(NonNegativeInt),
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */
   modelFilter: Schema.optional(UsageModelFilter),

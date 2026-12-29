@@ -339,7 +339,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 hasIncompleteUsage:
                   source.hasIncompleteUsage ||
                   usage?.untilDay !== lastDay ||
-                  (source.history.yearComplete === 1 && !(Date.parse(usage.readAt) >= yearEnd)) ||
+                  (source.history.yearComplete === 1 && (usage.scanStartedAtMs ?? 0) < yearEnd) ||
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>

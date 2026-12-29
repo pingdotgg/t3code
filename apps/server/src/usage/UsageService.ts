@@ -1631,6 +1631,7 @@ export const make = Effect.gen(function* () {
     source: TranscriptSource,
     windowStartMs: number,
     fromMemory: boolean,
+    startedAtMs: number,
   ) {
     const { provider, format, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
     const identity = {
@@ -1652,7 +1653,7 @@ export const make = Effect.gen(function* () {
     if (presentRoots.length === 0) {
       if (!fromMemory) {
         cover(source, windowStartMs);
-        recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+        recordFullScan(source, windowStartMs, startedAtMs);
       }
       return { ...identity, files: null } satisfies ScannedDir;
     }
@@ -1759,7 +1760,7 @@ export const make = Effect.gen(function* () {
     const primaryMissing = rootPresence[0]?.exists === false;
     if (unread === 0 && !primaryMissing) {
       cover(source, windowStartMs);
-      recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+      recordFullScan(source, windowStartMs, startedAtMs);
     }
     yield* Effect.annotateCurrentSpan({
       "usage.files": files.length,
@@ -1872,6 +1873,7 @@ export const make = Effect.gen(function* () {
             dir,
             windowStartMs,
             transcriptsFromMemory || freshAt !== undefined,
+            startedAtMs,
           );
         }),
         scans,
@@ -2641,6 +2643,7 @@ export const make = Effect.gen(function* () {
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
       readAt: DateTime.formatIso(readAt),
+      scanStartedAtMs: effectiveScannedAtMs,
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
