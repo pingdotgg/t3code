@@ -1854,7 +1854,6 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSendDictation}
-          busy={dictation.sendQueued}
           onSend={sendDictation}
         />
       ) : showStop ? (
