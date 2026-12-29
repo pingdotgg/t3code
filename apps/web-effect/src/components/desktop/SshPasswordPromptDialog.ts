@@ -233,7 +233,10 @@ export const SshPasswordPromptDialog = Html.component({
                       h.div
                         .class("flex items-center justify-between gap-3")
                         .children(
-                          h.p.class("text-sm font-medium text-foreground").children(request.prompt),
+                          h.label
+                            .attr("for", `ssh-password-input-${request.requestId}`)
+                            .class("text-sm font-medium text-foreground")
+                            .children(request.prompt),
                           remaining === null
                             ? null
                             : h.span
@@ -251,6 +254,7 @@ export const SshPasswordPromptDialog = Html.component({
                           SshPasswordPromptMessage.UpdatedPassword({ value: Redacted.make(value) }),
                       })
                         .attr("type", "password")
+                        .attr("id", `ssh-password-input-${request.requestId}`)
                         .attr("name", "ssh-password")
                         .attr("autocomplete", "current-password")
                         .attr("autofocus", ""),
@@ -265,7 +269,12 @@ export const SshPasswordPromptDialog = Html.component({
                               ),
                             ),
                           )
-                      : h.p.class("text-sm text-destructive").children(error),
+                      : // The key gives the error its own element, so it is announced as a new alert.
+                        h.p
+                          .key("error")
+                          .attr("role", "alert")
+                          .class("text-sm text-destructive")
+                          .children(error),
                   ),
               ),
               Dialog.Footer(h).children(

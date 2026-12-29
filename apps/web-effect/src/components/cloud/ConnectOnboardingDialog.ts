@@ -491,7 +491,10 @@ const ConnectOnboardingWizard = Html.component({
                       ),
                       operationError === null
                         ? null
-                        : h.p.class("text-xs text-destructive").children(operationError),
+                        : h.p
+                            .attr("role", "alert")
+                            .class("text-xs text-destructive")
+                            .children(operationError),
                       open.tunnelLimit === null
                         ? null
                         : TunnelLimitAlert(h, {

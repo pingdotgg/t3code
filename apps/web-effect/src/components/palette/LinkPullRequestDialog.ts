@@ -252,7 +252,8 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
           : "error" in resolved
             ? resolved.error
             : null;
-    const problem = validation ?? model.submitError;
+    // Validation is read out from its live region, so only a failed link is an alert.
+    const problem = validation === null ? model.submitError : null;
     return Dialog.Root(h, {
       props: { open: true },
       onEmit: Dialog.events(h, {
@@ -270,30 +271,38 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
               ),
             ),
             Dialog.Panel(h).children(
-              InputGroup.Root(h).children(
-                InputGroup.Addon(h).children(LucideIcon(h, Link, { size: 16 })),
-                dialog
-                  .initialFocus(h.input)
-                  .attr("data-slot", "input-group-control")
-                  .attr("type", "text")
-                  .attr("placeholder", m(msg("Pull request URL or #42")))
-                  .attr("readonly", model.pending ? "" : undefined)
-                  .class(InputGroup.CONTROL, "font-mono")
-                  .value(model.reference)
-                  .on("input", ({ value }) =>
-                    LinkPullRequestDialogMessage.UpdatedReference({ value }),
-                  )
-                  .on(
-                    "keydown",
-                    ({ key, repeat, composing }): LinkPullRequestDialogMessage | undefined =>
-                      key === "Enter" && !repeat && !composing
-                        ? LinkPullRequestDialogMessage.PressedLink()
-                        : undefined,
-                    { preventDefault: true },
-                  ),
+              h.div.children(
+                InputGroup.Root(h).children(
+                  InputGroup.Addon(h).children(LucideIcon(h, Link, { size: 16 })),
+                  dialog
+                    .initialFocus(h.input)
+                    .attr("data-slot", "input-group-control")
+                    .attr("type", "text")
+                    .attr("placeholder", m(msg("Pull request URL or #42")))
+                    .attr("readonly", model.pending ? "" : undefined)
+                    .class(InputGroup.CONTROL, "font-mono")
+                    .value(model.reference)
+                    .on("input", ({ value }) =>
+                      LinkPullRequestDialogMessage.UpdatedReference({ value }),
+                    )
+                    .on(
+                      "keydown",
+                      ({ key, repeat, composing }): LinkPullRequestDialogMessage | undefined =>
+                        key === "Enter" && !repeat && !composing
+                          ? LinkPullRequestDialogMessage.PressedLink()
+                          : undefined,
+                      { preventDefault: true },
+                    ),
+                ),
+                h.p
+                  .attr("aria-live", "polite")
+                  .attr("aria-atomic", "true")
+                  .class(validation === null ? "sr-only" : "mt-4 text-xs text-destructive")
+                  .children(validation),
               ),
               resolved !== null && "link" in resolved && linkPreview(h, m, resolved.link, preview),
-              problem !== null && h.p.class("text-xs text-destructive").children(problem),
+              problem !== null &&
+                h.p.attr("role", "alert").class("text-xs text-destructive").children(problem),
             ),
             Dialog.Footer(h).children(
               Button(h, {
