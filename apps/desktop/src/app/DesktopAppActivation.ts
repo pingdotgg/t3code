@@ -373,11 +373,14 @@ export const make = Effect.gen(function* () {
     function* ({ action, requestId }: DesktopFrontendRequest) {
       const getSaved = settings.get.pipe(Effect.map((current) => current.customFrontend));
       if (action.type === "use") {
+        let declined = false;
+        let windowMissing = false;
+        // macOS cannot close a prompt without a parent window when the command disconnects.
         const owner = desktopWindow.activate.pipe(
           Effect.andThen(electronWindow.main),
-          Effect.map(Option.getOrUndefined),
+          Effect.flatMap(Effect.fromOption),
+          Effect.tapError(() => Effect.sync(() => (windowMissing = true))),
         );
-        let declined = false;
         const error = yield* frontend.choose(action.source, (candidate) =>
           approveFrontend(candidate, getSaved, owner).pipe(
             Effect.provideService(ElectronDialog.ElectronDialog, dialog),
@@ -385,6 +388,13 @@ export const make = Effect.gen(function* () {
           ),
         );
         if (error !== undefined) return frontendFailure(requestId, "frontend-unavailable", error);
+        if (windowMissing) {
+          return frontendFailure(
+            requestId,
+            "frontend-unavailable",
+            "T3 Code has no open window to ask for your approval. If it is still starting, try again in a moment.",
+          );
+        }
         if (declined) {
           return frontendFailure(
             requestId,

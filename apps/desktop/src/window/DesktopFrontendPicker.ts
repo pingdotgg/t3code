@@ -22,7 +22,7 @@ export const approveFrontend = Effect.fn("desktop.menu.approveFrontend")(
   function* <E, R>(
     candidate: CustomFrontend,
     getSaved: Effect.Effect<CustomFrontend | null>,
-    getOwner: Effect.Effect<Electron.BrowserWindow | undefined, E, R>,
+    getOwner: Effect.Effect<Electron.BrowserWindow, E, R>,
   ) {
     if (!("server" in candidate)) return true;
     // Another picker may have saved a different checkout since this one opened.
