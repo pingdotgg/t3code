@@ -73,6 +73,8 @@ export function EasDeviceHostEditor(props: {
   const secretSources = useSecretSources(props.environmentId);
   const [tokenValid, setTokenValid] = useState(true);
   const [tokenInputKey, setTokenInputKey] = useState(0);
+  // Emptying the field or leaving a reference returns to a saved literal, never to a saved reference.
+  const savedLiteral = typeof props.host.accessToken === "string" && props.host.accessToken !== "";
   // A saved token arrives redacted; only a replacement or a clear changes it.
   const [token, setToken] = useState<
     { kind: "saved" } | { kind: "new"; value: SettingsSecretValue } | { kind: "cleared" }
@@ -234,19 +236,24 @@ export function EasDeviceHostEditor(props: {
                     resetAccount();
                   }}
                   onSecretChange={(secret) => {
-                    setToken(secret ? { kind: "new", value: secret } : { kind: "cleared" });
+                    setToken(
+                      secret
+                        ? { kind: "new", value: secret }
+                        : savedLiteral
+                          ? { kind: "saved" }
+                          : { kind: "cleared" },
+                    );
                     resetAccount();
                   }}
                   disabled={props.busy}
                   placeholder={gt`Optional`}
                   onChange={(event) => {
                     const value = event.target.value;
-                    // Emptying the field is not clearing the saved token; the
-                    // Clear button is, so a saved token comes back here.
+                    // Emptying the field is not clearing the saved token; the Clear button is.
                     setToken(
                       value
                         ? { kind: "new", value }
-                        : props.host.accessToken
+                        : savedLiteral
                           ? { kind: "saved" }
                           : { kind: "cleared" },
                     );
