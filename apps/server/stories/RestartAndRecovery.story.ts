@@ -29,6 +29,31 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  // regression: #63041 the scheduled retry was refused because the dropped turn had ended
+  it.effect(
+    "starts a continuation again after its provider turn failed with a dropped prompt",
+    () => {
+      const t1 = Thread.ref("restart-dropped-prompt");
+      return autoContinueStory(
+        Story.runningTurn(t1, "refactor parser"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "The provider timed out.",
+            class: "transport_error",
+            promptDropped: true,
+          }),
+        ),
+        Story.runs(t1, ["cancelled", "failed"]),
+
+        Story.advance("61 seconds"),
+        Story.turnStarts(t1),
+        Story.runs(t1, ["cancelled", "failed", "running"]),
+      );
+    },
+  );
+
   it.effect("cancels an interrupted turn without continuing when continuation is disabled", () => {
     const t1 = Thread.ref("restart-disabled");
     return noContinueStory(
@@ -103,6 +128,44 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           assert.isDefined(queued);
           assert.isTrue(queued.queueHeld);
         }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { sentBy: "the user", options: {} },
+    { sentBy: "a client on return", options: { idleCompaction: "onReturn" as const } },
+  ])(
+    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order",
+    ({ options }) => {
+      const thread = Thread.ref("restart-compact");
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      return autoContinueStory(
+        Story.runningTurn(thread, "hello"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "/compact", options)),
+        compaction,
+        Story.when(Thread.queue(thread, "first")),
+        Story.when(Thread.queue(thread, "second")),
+        Story.reconcile("startup"),
+        compaction,
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        compaction,
+        Story.projection(thread, (p) => {
+          assert.lengthOf(
+            p.runs.filter((run) => run.status === "queued" && run.queueHeld),
+            2,
+          );
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "first"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "second"),
       );
     },
   );
@@ -187,6 +250,38 @@ describe("Spec: Provider Runtime Recovery", () => {
       );
     },
   );
+
+  it.effect("shows a background approval where it was asked and closes it on restart", () => {
+    const t1 = Thread.ref("recovery-background-approval");
+    return story(
+      Story.runningTurn(t1, "clean up in the background"),
+      Story.when(Thread.queue(t1, "next")),
+      Story.when(Thread.queue(t1, "last")),
+      Story.emit(Provider.approvalRequest(t1, { id: "background", background: true })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "next"),
+      Story.projection(t1, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "pending");
+        // Clients drop a new item that sorts before the history they loaded, and a queued run's
+        // place is still to come.
+        const order = p.turnItems.flatMap((item) =>
+          item.type === "user_message" || item.type === "approval_request" ? [item.type] : [],
+        );
+        assert.deepEqual(order, ["user_message", "approval_request", "user_message"]);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "last"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.reconcile("startup"),
+      Story.projection(t1, (p) => {
+        const card = p.turnItems.find((item) => item.type === "approval_request");
+        assert.equal(p.runtimeRequests[0]?.status, "expired");
+        assert.equal(card?.status, "cancelled");
+        assert.equal(p.nodes.find((node) => node.id === card?.nodeId)?.status, "cancelled");
+      }),
+    );
+  });
 
   it.effect("preserves async message-backed questions across startup and shutdown recovery", () => {
     const t1 = Thread.ref("recovery-async-question");

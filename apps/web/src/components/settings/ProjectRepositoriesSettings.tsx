@@ -2,19 +2,17 @@ import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
+import { projectPathWhitespaceMessage } from "@t3tools/client-runtime/operations/projects";
 import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
-import {
-  AuthOrchestrationOperateScope,
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type EnvironmentId,
-  type ProjectTrackedFolder,
-  type WorkspaceFolderState,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
 import { FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";
@@ -273,6 +271,7 @@ function AddTrackedFolderDialog(props: {
   readonly onClose: () => void;
 }) {
   const inputId = useId();
+  const m = useMessages();
   // Repositories next to the project folder are the common case, so the listing starts there.
   const [query, setQuery] = useState(
     () =>
@@ -291,12 +290,15 @@ function AddTrackedFolderDialog(props: {
     browseQuery.data?.entries ?? [],
     browsePath.filterQuery,
   );
-  const folder = resolveTrackedFolderInput({
+  const resolved = resolveTrackedFolderInput({
     query,
     listedDirectoryPath: browseQuery.data?.parentPath ?? null,
     exactEntryPath: exactEntry?.fullPath ?? null,
     platform: props.platform,
+    workspaceRoot: props.workspaceRoot,
   });
+  const endsInWhitespace = resolved === "ends-in-whitespace";
+  const folder = endsInWhitespace ? null : resolved;
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const rowClassName =
@@ -362,7 +364,11 @@ function AddTrackedFolderDialog(props: {
                   </span>
                 </button>
               ))}
-              {browseQuery.error ? (
+              {endsInWhitespace ? (
+                <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {m(projectPathWhitespaceMessage)}
+                </p>
+              ) : browseQuery.error ? (
                 <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
                   {browseQuery.error}
                 </p>

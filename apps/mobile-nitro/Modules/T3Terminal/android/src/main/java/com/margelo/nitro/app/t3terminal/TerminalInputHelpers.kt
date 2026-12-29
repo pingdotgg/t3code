@@ -33,6 +33,7 @@ internal class TerminalNavigationKeyListener(
 
   private fun sequenceFor(keyCode: Int, event: KeyEvent): String? = when {
     keyCode == KeyEvent.KEYCODE_TAB && event.hasModifiers(KeyEvent.META_SHIFT_ON) -> "\u001b[Z"
+    event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed -> controlSymbol(event)
     !event.hasNoModifiers() -> null
     keyCode == KeyEvent.KEYCODE_DPAD_UP -> "\u001b[A"
     keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> "\u001b[B"
@@ -42,6 +43,14 @@ internal class TerminalNavigationKeyListener(
     keyCode == KeyEvent.KEYCODE_ESCAPE -> "\u001b"
     else -> null
   }
+
+  // Resolved without Ctrl, which Android maps to no character, so the keyboard layout decides.
+  private fun controlSymbol(event: KeyEvent): String? =
+    when (event.getUnicodeChar(event.metaState and KeyEvent.META_CTRL_MASK.inv()).toChar()) {
+      '[' -> "\u001b"
+      '@' -> "\u0000"
+      else -> null
+    }
 }
 
 private const val MAX_DELETE_LENGTH = 1024

@@ -9,7 +9,7 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import { forgejoHeadBranch, isForgejoWipTitle } from "./forgejoPullRequests.ts";
@@ -110,6 +110,8 @@ export const ForgejoReviewComment = Schema.Struct({
   path: Schema.String,
   position: Schema.Int,
   original_position: Schema.Int,
+  /** Lines after the first one in a range. Gitea has no ranges. */
+  extra_lines_count: Schema.optional(Schema.Int),
   commit_id: Schema.String,
   original_commit_id: Schema.String,
   resolver: Schema.NullOr(ForgejoUser),

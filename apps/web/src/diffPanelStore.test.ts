@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -10,6 +10,7 @@ import {
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
+import { createMemoryStorage } from "./lib/storage";
 
 describe("diffPanelStore", () => {
   const previousTurnId = RunId.make("previous");
@@ -177,6 +178,58 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("keeps the picks another browser tab saved or removed after this tab loaded", async () => {
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./diffPanelStore")).useDiffPanelStore;
+    };
+    const environmentId = EnvironmentId.make("env");
+    const refA = { environmentId, threadId: ThreadId.make("thread-a") };
+    const refB = { environmentId, threadId: ThreadId.make("thread-b") };
+    const saved = async (ref: typeof refA) => {
+      const state = (await openTab()).getState();
+      return {
+        selection: selectThreadDiffPanelSelection(state, ref),
+        repository: selectThreadGitRepositoryPath(state, ref),
+      };
+    };
+    try {
+      const first = await openTab();
+      const second = await openTab();
+      first.getState().selectGitRepository(refA, "/work/web");
+      first.getState().selectBranchBaseRef(refA, "release");
+      first.getState().setDefaultScope("unstaged");
+      second.getState().selectDefaultScope(refB);
+      const release = { kind: "branch", baseRef: "release" };
+      expect(await saved(refA)).toEqual({ selection: release, repository: "/work/web" });
+      expect((await openTab()).getState().defaultScope).toBe("unstaged");
+
+      // The first tab's repository does not have this commit. The second pick is no change here.
+      second.getState().selectCommit(refA, "abc123", null);
+      first.getState().selectGitScope(refA, "unstaged");
+      second.getState().selectCommit(refA, "abc123", null);
+      expect(await saved(refA)).toEqual({
+        selection: { kind: "commit", sha: "abc123", baseRef: null },
+        repository: null,
+      });
+
+      first.getState().selectGitRepository(refA, "/work/api");
+      second.getState().setDefaultScope("branch");
+      expect(await saved(refA)).toEqual({
+        selection: { kind: "unstaged" },
+        repository: "/work/api",
+      });
+      expect((await openTab()).getState().defaultScope).toBe("branch");
+
+      first.getState().removeThread(refB);
+      expect((await openTab()).getState().byThreadKey).not.toHaveProperty(scopedThreadKey(refB));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("opens threads on the scope picked last and keeps a thread's base ref", () => {

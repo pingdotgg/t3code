@@ -1,7 +1,16 @@
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
 
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import type { BackgroundScope } from "@t3tools/contracts/background";
+import {
+  type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
+  type VcsStatusResult,
+  type VcsStatusStreamEvent,
+  GitCommandError,
+  GitManagerError,
+} from "@t3tools/contracts/git";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,14 +29,6 @@ import * as Scope from "effect/Scope";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import type {
-  BackgroundScope,
-  VcsStatusLocalResult,
-  VcsStatusRemoteResult,
-  VcsStatusResult,
-  VcsStatusStreamEvent,
-} from "@t3tools/contracts";
-import { GitCommandError, GitManagerError } from "@t3tools/contracts";
 import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
 
 import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
@@ -103,6 +104,7 @@ function makeTestWorkflowService(
     preparePullRequestThread: () => unimplemented("preparePullRequestThread"),
     listRefs: () => unimplemented("listRefs"),
     createWorktree: () => unimplemented("createWorktree"),
+    prepareWorktreeCheckout: () => unimplemented("prepareWorktreeCheckout"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
     listLocalBranchNames: () => unimplemented("listLocalBranchNames"),
     fetchRemote: () => unimplemented("fetchRemote"),
@@ -130,6 +132,7 @@ function makeTestGitManager(
   const unimplemented = (method: string) => Effect.die(`unexpected GitManager.${method}`);
   return GitManager.GitManager.of({
     createWorktree: () => unimplemented("createWorktree"),
+    prepareWorktreeCheckout: () => unimplemented("prepareWorktreeCheckout"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
@@ -1441,6 +1444,7 @@ describe("VcsStatusBroadcaster", () => {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const completed = yield* Deferred.make<void>();
+      state.beforeLocalStatus = Deferred.await(started);
       state.beforeRemoteStatus = Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Deferred.await(release)),
       );
@@ -1454,6 +1458,7 @@ describe("VcsStatusBroadcaster", () => {
           Effect.forkScoped,
         );
       yield* Deferred.await(started);
+      yield* Deferred.await(published);
       assert.isFalse(yield* Deferred.isDone(completed));
       const pending = Option.getOrThrow(
         yield* Stream.runHead(broadcaster.streamStatus({ cwd: "/repo", includeRemote: false })),
@@ -1468,6 +1473,27 @@ describe("VcsStatusBroadcaster", () => {
       assert.isTrue(cached.hasWorkingTreeChanges);
       assert.deepStrictEqual(cached.pr, remoteStatusWithPr.pr);
       assert.deepStrictEqual(yield* Deferred.await(published), state.currentLocalStatus);
+
+      const branchError = new GitCommandError({
+        operation: "currentBranch",
+        command: "git symbolic-ref",
+        cwd: "/repo",
+        detail: "Branch read failed.",
+      });
+      const branchStarted = yield* Deferred.make<void>();
+      const finishLocal = yield* Deferred.make<void>();
+      state.currentLocalStatus = baseLocalStatus;
+      state.beforeLocalStatus = Deferred.await(finishLocal);
+      state.branchRead = () =>
+        Deferred.succeed(branchStarted, undefined).pipe(Effect.andThen(Effect.fail(branchError)));
+      const retry = yield* broadcaster.refreshStatus("/repo").pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(branchStarted);
+      yield* TestClock.adjust(0);
+      assert.isUndefined(retry.pollUnsafe());
+      yield* Deferred.succeed(finishLocal, undefined);
+      assert.strictEqual(yield* Fiber.join(retry), branchError);
+      delete state.branchRead;
+      assert.isFalse((yield* broadcaster.getStatus({ cwd: "/repo" })).hasWorkingTreeChanges);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
@@ -1540,22 +1566,21 @@ describe("VcsStatusBroadcaster", () => {
 
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        yield* broadcaster.getStatus({ cwd: "/repo" });
         const clientStates: Array<VcsStatusResult> = [];
-        const subscribed = yield* Deferred.make<void>();
+        const polled = yield* Deferred.make<void>();
         const checkedOut = yield* Deferred.make<void>();
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
             const next = applyGitStatusStreamEvent(clientStates.at(-1) ?? null, event);
             clientStates.push(next);
-            yield* Deferred.succeed(subscribed, undefined);
+            if (next.refsRevision !== undefined) yield* Deferred.succeed(polled, undefined);
             // The refresh ends with the new branch's remote, after its local update.
             if (event._tag === "remoteUpdated" && event.remote && next.refName === "repro") {
               yield* Deferred.succeed(checkedOut, undefined);
             }
           }),
         ).pipe(Effect.forkScoped);
-        yield* Deferred.await(subscribed);
+        yield* Deferred.await(polled);
 
         // What `git switch -c repro` does to HEAD, with the test clock never advanced.
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
@@ -1569,6 +1594,7 @@ describe("VcsStatusBroadcaster", () => {
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
           [null, null],
         );
+        assert.strictEqual(clientStates.at(-1)?.refsRevision, 1);
         // A checkout must not trigger a network fetch. Its two HEAD.lock events can arrive apart
         // and refresh twice.
         assert.deepStrictEqual(
@@ -1719,6 +1745,75 @@ describe("VcsStatusBroadcaster", () => {
         yield* TestClock.adjust(Duration.seconds(30));
         yield* Deferred.await(checkedOut);
         assert.strictEqual(state.localStatusCalls, failedCalls + 1);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  it.effect("a checkout during a commit's pull request lookup ends with the new branch's PR", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, hasWorkingTreeChanges: true },
+        currentRemoteStatus: remoteStatusWithPr,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+      };
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const updates = yield* Queue.unbounded<VcsStatusStreamEvent>();
+        yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+          Stream.runForEach((event) => Queue.offer(updates, event)),
+          Effect.forkScoped,
+        );
+        const seen: Array<VcsStatusResult> = [];
+        const waitFor = Effect.fnUntraced(function* (ready: (status: VcsStatusResult) => boolean) {
+          while (true) {
+            const event = yield* Queue.take(updates);
+            const status = applyGitStatusStreamEvent(seen.at(-1) ?? null, event);
+            seen.push(status);
+            if (ready(status)) return status;
+          }
+        });
+        yield* waitFor((status) => status.pr !== null);
+
+        const lookupStarted = yield* Deferred.make<void>();
+        const finishLookup = yield* Deferred.make<void>();
+        state.beforeRemoteStatus = Deferred.succeed(lookupStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishLookup)),
+        );
+        state.currentLocalStatus = baseLocalStatus;
+        state.currentRemoteStatus = { ...remoteStatusWithPr, aheadCount: 1 };
+        yield* Queue.offer(events, { _tag: "Update", path: "index" });
+        const committed = yield* waitFor((status) => status.aheadCount === 1);
+        assert.isFalse(committed.hasWorkingTreeChanges);
+        assert.deepStrictEqual(committed.pr, remoteStatusWithPr.pr);
+        yield* Deferred.await(lookupStarted);
+
+        const nextPr = { ...remoteStatusWithPr.pr!, number: 2979 };
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/next" };
+        state.currentRemoteStatus = { ...remoteStatusWithPr, pr: nextPr };
+        yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+        yield* waitFor((status) => status.refName === "feature/next");
+        yield* Deferred.succeed(finishLookup, undefined);
+        yield* waitFor((status) => status.pr?.number === nextPr.number);
+
+        assert.isFalse(
+          seen.some(
+            ({ refName, pr }) =>
+              pr !== null && (pr.number === nextPr.number) !== (refName === "feature/next"),
+          ),
+          "a branch was shown with another branch's PR",
+        );
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );

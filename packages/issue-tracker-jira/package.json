@@ -3,13 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
-    }
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "./server/driver": "./src/server/driver.ts"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
