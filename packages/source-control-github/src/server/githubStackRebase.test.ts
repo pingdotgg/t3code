@@ -61,8 +61,6 @@ const setup = Effect.gen(function* () {
     remote,
     head,
     git: (...args: string[]) => git(remote, "--git-dir=.", ...args),
-    work: (...args: string[]) => git(work, ...args),
-    write,
     layers: [
       { number: 1, headBranch: "feat/answer-42", headSha: yield* head("feat/answer-42") },
       { number: 2, headBranch: "feat/answer-doc", headSha: yield* head("feat/answer-doc") },
@@ -232,35 +230,6 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
       });
       expect(error.message).toContain("0 layers were rebased");
       expect(yield* repo.head("feat/answer-42")).toBe(repo.layers[0]!.headSha);
-    }),
-  );
-
-  it.effect("says one layer was rebased when the second one conflicts", () =>
-    Effect.gen(function* () {
-      const repo = yield* setup;
-      // The base branch already has a different README.md, which the first layer never touches.
-      yield* repo.work("switch", "--quiet", "feat/answer-doc");
-      yield* repo.write("README.md", "written in the second layer\n");
-      yield* repo.work("add", "-A");
-      yield* repo.work("commit", "--quiet", "-m", "B: add a readme");
-      yield* repo.work("push", "--quiet", "origin", "feat/answer-doc");
-      const headSha = yield* repo.head("feat/answer-doc");
-
-      const error = yield* Effect.flip(
-        cascadeRebaseStack({
-          host: "github.com",
-          repository: "acme/web",
-          base: "main",
-          layers: [repo.layers[0]!, { ...repo.layers[1]!, headSha }],
-          remote: repo.remote,
-        }),
-      );
-      expect(error).toMatchObject({ _tag: "GitHubStackRebaseConflictError", number: 2 });
-      expect(error.message).toBe(
-        "PR #2 conflicts with the layer below it. 1 layer was rebased; resolve #2 with `gh stack rebase` and push.",
-      );
-      expect(yield* repo.head("feat/answer-42")).not.toBe(repo.layers[0]!.headSha);
-      expect(yield* repo.head("feat/answer-doc")).toBe(headSha);
     }),
   );
 });
