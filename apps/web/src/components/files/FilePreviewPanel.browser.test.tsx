@@ -1822,6 +1822,7 @@ it("quotes and comments on rendered Markdown selections", async () => {
 });
 
 it.each([
+  ["&amp;amp;\n\n`&amp;`", "code", "L3", "`&amp;`"],
   ["`&amp;`\n\n<!-- &amp;amp; -->", "code", "L1", "`&amp;`"],
   ["~~~text\n&amp;\n~~~\n\n<!-- &amp;amp; -->", "pre:not([aria-hidden])", "L2", "&amp;"],
   ["Review this\n\n> [!NOTE]\n> Context", "p", "L1", "Review this"],
@@ -1887,3 +1888,37 @@ it.each([false, true])(
     expect(store.getComposerDraft(edit)).toBeNull();
   },
 );
+
+it.each(["Quote", "Comment"])("supports %s on an active empty queued edit", async (action) => {
+  using _settings = setup();
+  const thread = { environmentId, threadId: ThreadId.make(`empty-edit-${action}`) };
+  const edit = queuedRunEditDraftId(thread, "queued");
+  state.file = {
+    relativePath: "review.md",
+    contents: "Review this",
+    byteLength: 11,
+    truncated: false,
+  };
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(edit, "Queued edit");
+  store.setPrompt(edit, "");
+  expect(store.getComposerDraft(edit)).toBeNull();
+  await using screen = await render(
+    <div style={{ height: 420, display: "flex", flexDirection: "column" }}>
+      {filePreview("review.md", null, null, thread, edit)}
+    </div>,
+  );
+  const paragraph = await vi.waitFor(() => screen.getByText("Review this").element());
+  window.getSelection()!.selectAllChildren(paragraph);
+  const name = action === "Quote" ? "Quote selection in composer" : "Comment on selection";
+  await screen.getByRole("button", { name }).click();
+  if (action === "Comment") {
+    await screen.getByRole("textbox", { name: "Comment on lines L1" }).fill("Check this");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+  }
+  expect(store.getComposerDraft(edit)?.reviewComments.at(-1)).toMatchObject({
+    rangeLabel: "L1",
+    text: action === "Quote" ? "" : "Check this",
+  });
+  expect(store.getComposerDraft(thread)).toBeNull();
+});

@@ -1553,7 +1553,7 @@ function RenderedMarkdownSurface({
     source: string,
     target: ComposerThreadTarget,
   ) => {
-    const live = draft ? resolveLiveComposerDraftTarget(target) : target;
+    const live = draft ? resolveLiveComposerDraftTarget(target, composerDraftTarget) : target;
     if (live === null) {
       toastManager.add({
         type: "error",
