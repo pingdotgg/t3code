@@ -53,6 +53,8 @@ root. It counts IP packets each way for an idle client, one watching a working t
 and a reconnect, and how stale the client gets.
 
 - Compare checkouts by running it in each at the same time, so machine load hits both.
+- Run `--answer long` too. The default short messages repeat so much that compression hides what a
+  real answer costs.
 - Packet counts repeat well. Blackout recovery does not: it depends on where TCP's retransmission
   backoff stood when the link returned.
 - Fewer packets with worse staleness is not a win. Read both.

@@ -71,6 +71,8 @@ export const SCENARIOS = [
   },
   // scripts/metrics/web/client-metrics.ts: a heavy timeline that seeds fast, and a turn that streams for minutes.
   { id: "bench-heavy", name: "Heavy turn", file: "./dev-replay/bench_heavy_transcript.ndjson" },
+  // scripts/metrics/link/link-metrics.ts: one answer that grows past what compression can look back on.
+  { id: "bench-answer", name: "Long answer", file: "../src/ws.ts" },
   { id: "bench-stream", name: "Long stream", file: "./dev-replay/bench_stream_transcript.ndjson" },
 ] as const;
 
@@ -179,15 +181,33 @@ function permissionRejectedToolCallId(request: LogicalFrame, answer: unknown): s
   return rejected ? params.toolCall?.toolCallId : undefined;
 }
 
+/** Real code, because repeated sample text compresses to almost nothing at any length. */
+function longAnswer(source: string): ReadonlyArray<ReplayTurn> {
+  const update = {
+    sessionUpdate: "agent_message_chunk",
+    // Paragraphs, because T3 Code holds an unfinished block back until it ends.
+    content: { type: "text", text: source.replaceAll("\n", "\n\n") },
+  };
+  const frame = {
+    kind: "notification",
+    method: "session/update",
+    params: { sessionId: "dev-replay-session", update },
+  } as const;
+  return [{ stopReason: "end_turn", frames: [{ frame }] }];
+}
+
+export function readTurns({ id, file }: (typeof SCENARIOS)[number]): ReadonlyArray<ReplayTurn> {
+  const recording = NodeFS.readFileSync(new URL(file, import.meta.url), "utf8");
+  return id === "bench-answer" ? longAnswer(recording) : parseReplayTurns(recording);
+}
+
 function runAgent(): void {
   const turnsByScenario = new Map<string, ReadonlyArray<ReplayTurn>>();
   const loadTurns = (scenarioId: string) => {
     const cached = turnsByScenario.get(scenarioId);
     if (cached !== undefined) return cached;
     const scenario = SCENARIOS.find((candidate) => candidate.id === scenarioId) ?? SCENARIOS[0];
-    const turns = parseReplayTurns(
-      NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
-    );
+    const turns = readTurns(scenario);
     turnsByScenario.set(scenarioId, turns);
     return turns;
   };

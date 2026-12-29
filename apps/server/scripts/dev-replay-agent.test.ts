@@ -1,12 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "@effect/vitest";
 
-import { parseReplayTurns, SCENARIOS, streamChunks } from "./dev-replay-agent.ts";
+import { parseReplayTurns, readTurns, SCENARIOS, streamChunks } from "./dev-replay-agent.ts";
 
 interface AgentMessage {
   readonly id?: number;
@@ -89,8 +88,8 @@ describe("dev replay agent", () => {
     expect(new Set(toolCallIds).size).toBe(6);
   });
 
-  it.each(SCENARIOS)("$id plays a turn without session setup frames", ({ file }) => {
-    const turns = parseReplayTurns(NodeFS.readFileSync(new URL(file, import.meta.url), "utf8"));
+  it.each(SCENARIOS)("$id plays a turn without session setup frames", (scenario) => {
+    const turns = readTurns(scenario);
     expect(turns.length).toBeGreaterThan(0);
     const updates = turns.flatMap((turn) =>
       turn.frames.flatMap(({ frame }) =>
@@ -104,9 +103,7 @@ describe("dev replay agent", () => {
   });
 
   it("keeps permission requests and the recorded stop reason in order", () => {
-    const turns = parseReplayTurns(
-      NodeFS.readFileSync(new URL(SCENARIOS[0].file, import.meta.url), "utf8"),
-    );
+    const turns = readTurns(SCENARIOS[0]);
     const methods = turns[0]!.frames.map(({ frame }) => frame.method);
     expect(methods).toContain("session/request_permission");
     expect(turns[0]!.stopReason).toBe("end_turn");

@@ -16,10 +16,11 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadStreamItem,
+  OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts";
+import { makeTextAppends } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -486,6 +487,40 @@ describe("live body deduper", () => {
       [3, message(3, "ab").event.payload],
       [4, { ...reply(4, "ab").event.payload, text: "", textOmitted: true }],
     ]);
+  });
+
+  it("sends only what a text gained since its last delivery, and whole texts otherwise", () => {
+    const long = "字🙂 ".repeat(200);
+    const reasoning = (sequence: number, text: string) =>
+      event(sequence, {
+        type: "turn-item.updated",
+        payload: { ...base, status: "running", type: "reasoning", text, streaming: true },
+      });
+    const steps: ReadonlyArray<readonly [item: ReturnType<typeof event>, sent: string]> = [
+      [message(1, long), long],
+      [reply(2, long), ""],
+      [message(7, `${long}one`), "one"],
+      // Coalescing sent the item of a newer message ahead of that message.
+      [reply(8, `${long}one two`), " two"],
+      [message(9, `${long}one two 👋`), " 👋"],
+      [message(10, "rewritten"), "rewritten"],
+      [reasoning(11, long), long],
+      [reasoning(12, `${long}done`), "done"],
+      [message(13, `${long}one`), `${long}one`],
+    ];
+    const codec = Schema.fromJsonString(OrchestrationV2ThreadStreamItem);
+    const encode = Schema.encodeSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+    const delivered = steps.map(([item]) => item).map(makeLiveBodyDeduper());
+    const wire = delivered.map(makeTextAppends("encode"));
+    expect(wire.map((item) => (payloadOf(item) as { text: string }).text)).toEqual(
+      steps.map(([, sent]) => sent),
+    );
+    const received = wire.map((item) => decode(encode(item)));
+    expect(received.map(makeTextAppends("decode"))).toEqual(
+      delivered.map((item) => decode(encode(item))),
+    );
+    expect(() => makeTextAppends("decode")(received[2]!)).toThrow();
   });
 
   it("caps a large checkpoint's files for the wire and still dedupes its item", () => {

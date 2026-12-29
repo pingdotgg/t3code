@@ -41,8 +41,9 @@ active connections stay manageable without extending the credential's lifetime.
 
 ## Slow links spend packets, not bytes
 
-Repeated messages compress to about a hundred bytes, so on a slow link the packets around them cost
-more than their contents. `vp run report:link` counts both; see
+A small message costs its packet, not its contents, so sending fewer packets matters more than
+shorter ones. That holds only while compression can still see the previous copy: its window is
+32 KB, and a longer text sent again costs all of it again. `vp run report:link` counts both; see
 [performance checks](16_performance-regressions.md#link-metrics).
 
 - **The link is judged from work already on it.** Each end times the acknowledgements and answers
@@ -60,6 +61,10 @@ more than their contents. `vp run report:link` counts both; see
   with no request waiting pings later still, so an idle dead link can take 40 s to notice there.
 - **Work nobody asked for stays off a constrained link.** Gate a new hover prefetch or periodic
   report with [`isEnvironmentLinkConstrained`](../../packages/client-runtime/src/environmentLink.ts).
+- **A growing text is sent as what it gained.** Events keep carrying whole texts everywhere else.
+  The server shortens them after coalescing, against what that subscription last delivered, and the
+  RPC session restores them before anything reads the event or advances a cursor. A message and its
+  timeline item share one base, because coalescing can deliver either of them first.
 - **A reconnect names the config sections it holds** and receives only those that changed. The RPC
   session puts the snapshot back together, so nothing above it sees a partial config.
 

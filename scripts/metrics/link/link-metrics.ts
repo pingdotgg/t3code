@@ -283,7 +283,7 @@ const startServer = Effect.fn("linkMetrics.startServer")(function* (checkout: st
     project,
     token: yield* cli("auth", "session", "issue", "--token-only"),
     idleThread: yield* thread("multi-turn", "--wait"),
-    startStreaming: thread("bench-stream"),
+    startStreaming: thread,
   };
 });
 type Server = Effect.Success<ReturnType<typeof startServer>>;
@@ -375,6 +375,7 @@ const attach = Effect.fn("linkMetrics.attach")(function* (
     acceptCompactTurnItems: true,
     acceptCompactIds: true,
     acceptDedupedBodies: true,
+    acceptTextAppends: true,
     ...(watch.sequence === undefined ? {} : { afterSequence: watch.sequence }),
   }).pipe(Stream.runForEach(onItem), Effect.forkScoped);
   yield* client[WS_METHODS.serverReportClientActivity]({
@@ -431,13 +432,14 @@ const measure = Effect.fn("linkMetrics.measure")(function* (
   checkout: string,
   profile: ProfileName,
   seconds: number,
+  answer: AnswerName,
 ) {
   yield* run("ip", ["link", "set", "lo", "mtu", "1500", "up"]);
   // Offloads would merge segments and count one packet where a real link carries many.
   yield* run("ethtool", ["-K", "lo", "tso", "off", "gso", "off", "gro", "off"]);
   yield* Console.error(`starting the server of ${checkout}...`);
   const server = yield* startServer(checkout);
-  const streaming = yield* server.startStreaming;
+  const streaming = yield* server.startStreaming(ANSWERS[answer].model);
   const link = yield* shapeLink(server.port, PROFILES[profile]);
 
   yield* Console.error(`${profile}: idle client`);
@@ -454,7 +456,7 @@ const measure = Effect.fn("linkMetrics.measure")(function* (
   const working = yield* Effect.scoped(
     Effect.gen(function* () {
       const session = yield* attach(server, streaming, watch);
-      yield* Effect.sleep("3 seconds");
+      yield* Effect.sleep(ANSWERS[answer].warmup);
       watch.staleness = [];
       watch.items = 0;
       const answers: Array<number> = [];
@@ -509,6 +511,13 @@ const measure = Effect.fn("linkMetrics.measure")(function* (
   };
 });
 
+const ANSWERS = {
+  short: { model: "bench-stream", warmup: "3 seconds" },
+  // Past 32 K characters compression no longer reaches the previous copy of the answer.
+  long: { model: "bench-answer", warmup: "20 seconds" },
+} as const;
+type AnswerName = keyof typeof ANSWERS;
+
 const command = Command.make(
   "link-metrics",
   {
@@ -516,12 +525,16 @@ const command = Command.make(
       "profile",
       Object.keys(PROFILES) as [ProfileName, ...ProfileName[]],
     ).pipe(Flag.withDefault("slow-3g" as ProfileName)),
+    answer: Flag.Literals("answer", Object.keys(ANSWERS) as [AnswerName, ...AnswerName[]]).pipe(
+      Flag.withDescription("Whether the working thread writes short messages or one long answer."),
+      Flag.withDefault("short" as AnswerName),
+    ),
     seconds: Flag.Int("seconds").pipe(
       Flag.withDescription("Length of the idle and working windows."),
       Flag.withDefault(60),
     ),
   },
-  Effect.fn("linkMetrics.run")(function* ({ profile, seconds }) {
+  Effect.fn("linkMetrics.run")(function* ({ profile, seconds, answer }) {
     const path = yield* Path.Path;
     const checkout = path.resolve(import.meta.dirname, "../../..");
     if ((yield* HostProcess.Platform) !== "linux") {
@@ -540,6 +553,8 @@ const command = Command.make(
             profile,
             "--seconds",
             `${seconds}`,
+            "--answer",
+            answer,
           ],
           {
             env: { [IN_NAMESPACE]: "true" },
@@ -555,7 +570,7 @@ const command = Command.make(
       }
       return;
     }
-    yield* Console.log(encodeJson(yield* measure(checkout, profile, seconds)));
+    yield* Console.log(encodeJson(yield* measure(checkout, profile, seconds, answer)));
   }, Effect.scoped),
 ).pipe(
   Command.withDescription(

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Checkpoint,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -181,4 +182,81 @@ export function restoreSnapshotBodies(
 ): OrchestrationV2ThreadProjection {
   const source = snapshotBodySource(projection);
   return mapLocalTurnItems(projection, (item) => restoreTurnItemBodies(item, source));
+}
+
+type ThreadEventItem = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
+
+/** The growing text an event carries. A message and its timeline item carry the same one. */
+function growingText({ event }: ThreadEventItem) {
+  if (event.type === "message.updated") {
+    const { payload } = event;
+    return {
+      key: `message:${payload.id}`,
+      text: payload.text,
+      withText: (text: string) => ({ ...event, payload: { ...payload, text } }),
+    };
+  }
+  if (event.type !== "turn-item.updated") return null;
+  const { payload } = event;
+  if (payload.type === "reasoning") {
+    return {
+      key: `reasoning:${payload.id}`,
+      text: payload.text,
+      withText: (text: string) => ({ ...event, payload: { ...payload, text } }),
+    };
+  }
+  if (payload.type === "assistant_message" && payload.textOmitted !== true) {
+    return {
+      key: `message:${payload.messageId}`,
+      text: payload.text,
+      withText: (text: string) => ({ ...event, payload: { ...payload, text } }),
+    };
+  }
+  return null;
+}
+
+const MIN_APPEND_BASE_CHARS = 512;
+
+/**
+ * Sends only what a growing text gained since the last event that carried it. Compression hides
+ * the repeats only until the text outgrows its 32 KB window; from there every update costs all of
+ * it again. Use one encoder per subscription, after coalescing and body dedupe, so its base is what
+ * the client received.
+ */
+export function makeTextAppends(mode: "encode" | "decode") {
+  let base: { key: string; sequence: number; text: string } | undefined;
+  return (item: OrchestrationV2ThreadStreamItem): OrchestrationV2ThreadStreamItem => {
+    if (item.kind === "snapshot") base = undefined;
+    if (item.kind !== "event") return item;
+    const growing = growingText(item);
+    if (growing === null) return item;
+    const { key, text, withText } = growing;
+    const { sequence } = item;
+    const previous = base;
+    if (mode === "encode") {
+      base = { key, sequence, text };
+      if (
+        previous?.key !== key ||
+        previous.text.length < MIN_APPEND_BASE_CHARS ||
+        !text.startsWith(previous.text)
+      ) {
+        return item;
+      }
+      return {
+        ...item,
+        textBaseSequence: previous.sequence,
+        event: withText(text.slice(previous.text.length)),
+      };
+    }
+    const { textBaseSequence, ...whole } = item;
+    if (textBaseSequence === undefined) {
+      base = { key, sequence, text };
+      return item;
+    }
+    if (previous?.key !== key || previous.sequence !== textBaseSequence) {
+      throw new Error("Missing base text in thread stream");
+    }
+    base = { key, sequence, text: previous.text + text };
+    return { ...whole, event: withText(base.text) };
+  };
 }

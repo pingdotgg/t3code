@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsSubscribeServerConfigRpc,
@@ -10,6 +11,7 @@ import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
+import { makeTextAppends } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { batchSocketWrites } from "@t3tools/shared/socketWriteBatching";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -324,6 +326,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const groupClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
     const protocolClient: WsRpcProtocolClient = {
       ...groupClient,
+      [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
+        Stream.suspend(() => {
+          const stream = groupClient[ORCHESTRATION_V2_WS_METHODS.subscribeThread](input);
+          return input.acceptTextAppends ? Stream.map(stream, makeTextAppends("decode")) : stream;
+        }),
       [WS_METHODS.subscribeServerConfig]: (input) =>
         Stream.suspend(() =>
           groupClient[WS_METHODS.subscribeServerConfig]({

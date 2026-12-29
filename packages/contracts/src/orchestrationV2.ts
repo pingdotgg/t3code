@@ -4361,6 +4361,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCompactTurnItems: Schema.optionalKey(Schema.Boolean),
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
+  /** The client restores texts sent as what they gained, see `textBaseSequence`. */
+  acceptTextAppends: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
@@ -4484,6 +4486,8 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       kind: Schema.Literal("event"),
       sequence: NonNegativeInt,
       event: OrchestrationV2DomainEvent,
+      /** Wire-only. The event's text continues the one this stream delivered at this sequence. */
+      textBaseSequence: Schema.optionalKey(NonNegativeInt),
     }),
     OrchestrationV2UnknownThreadStreamEvent,
   ]),
