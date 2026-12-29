@@ -3770,17 +3770,38 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..7dd5f8f21239f39bc3d9479983411ebce373cc6f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-@@ -1,6 +1,5 @@
+@@ -1,8 +1,9 @@
  package com.margelo.nitro.renderer
  
 -import android.graphics.Color
  import android.text.InputType
  import android.view.Gravity
++import android.view.View
++import android.view.inputmethod.EditorInfo
  import android.view.inputmethod.InputMethodManager
-@@ -67,6 +66,14 @@ private constructor(
+ import com.margelo.nitro.core.Callback
+ import com.margelo.nitro.core.ErrorSource
+@@ -40,6 +41,16 @@ private constructor(
+       }
+     }
+     editor.onNativeChange = ::didChange
++    // Android would focus whatever is below, and throws when that can't take focus from a touch, like
++    // a switch. A key event is a hardware keyboard's, which can focus it.
++    if (!multiline) {
++      editor.setOnEditorActionListener { _, action, event ->
++        if (event != null) return@setOnEditorActionListener false
++        val next = if (action == EditorInfo.IME_ACTION_NEXT) editor.focusSearch(View.FOCUS_DOWN) else null
++        if (next?.onCheckIsTextEditor() != true || !next.requestFocus()) blur()
++        true
++      }
++    }
+   }
+ 
+   override val text: String
+@@ -67,6 +78,14 @@ private constructor(
        contentSizeChanged()
      }
  
@@ -3795,7 +3816,19 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
    override val isFocused: Boolean
      get() = editor.hasFocus()
  
-@@ -162,7 +169,6 @@ private constructor(
+@@ -90,8 +109,11 @@ private constructor(
+   }
+ 
+   override fun focus(): Boolean {
++    val wasFocused = editor.isFocused
+     val focused = editor.requestFocus()
+     if (focused) {
++      // Text set before has its cursor in front.
++      if (!wasFocused && editor.selectionEnd <= 0) editor.setSelection(editor.length())
+       val keyboard = editor.context.getSystemService(InputMethodManager::class.java)
+       keyboard.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+     }
+@@ -162,7 +184,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)

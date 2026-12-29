@@ -1,4 +1,5 @@
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import { withheldDiffFile } from "@t3tools/client-runtime/withheld-diff-file";
 import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 
 import { msg } from "gt-i18n";
@@ -147,22 +148,21 @@ export type WithheldFileLoad =
 
 const withheldFileParses = new WeakMap<
   PullRequestDiffResult,
-  { readonly locale: string; readonly file: ReviewRenderableFile | null }
+  { readonly locale: string; readonly files: ReadonlyArray<ReviewRenderableFile> }
 >();
 
-function parseWithheldFile(
+function parseWithheldFiles(
   result: PullRequestDiffResult,
   scope: string,
   resolve: MessageResolver,
   locale: string,
 ) {
   const cached = withheldFileParses.get(result);
-  if (cached?.locale === locale) return cached.file;
+  if (cached?.locale === locale) return cached.files;
   const parsed = buildReviewParsedDiff(result.patch, scope, resolve);
-  const file =
-    parsed.kind === "files" ? (parsed.files.find((entry) => entry.rows.length > 0) ?? null) : null;
-  withheldFileParses.set(result, { locale, file });
-  return file;
+  const files = parsed.kind === "files" ? parsed.files : [];
+  withheldFileParses.set(result, { locale, files });
+  return files;
 }
 
 function withheldFileNotice(
@@ -198,9 +198,13 @@ export function withWithheldFiles(
     const load = loads.get(file.path);
     const loaded =
       load?.status === "loaded"
-        ? parseWithheldFile(load.result, `${scope}:withheld:${file.path}`, resolve, locale)
-        : null;
-    if (loaded !== null) return { ...loaded, id: file.id };
+        ? withheldDiffFile(
+            parseWithheldFiles(load.result, `${scope}:withheld:${file.path}`, resolve, locale),
+            file.changeType,
+            (entry) => entry.changeType,
+          )
+        : undefined;
+    if (loaded !== undefined && loaded.rows.length > 0) return { ...loaded, id: file.id };
     return {
       ...file,
       notice: withheldFileNotice(load, canLoad, resolve),
