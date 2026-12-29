@@ -406,6 +406,10 @@ export function ViewedImagesTimelineRow({
   );
 }
 
+function isLabelClipped(label: HTMLSpanElement | null) {
+  return label !== null && label.scrollWidth > label.clientWidth;
+}
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
@@ -469,7 +473,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   useLayoutEffect(() => {
     const label = labelRef.current;
     if (!label || !shouldMeasureLabel || !previewText) return;
-    const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
+    const measure = () => setLabelCutOff(isLabelClipped(label));
     // Wrapping a file name makes its row taller, which the list must see in this commit. A notice
     // keeps its height, so it waits for the observer instead of forcing a layout on every mount.
     if (opensFileName) measure();
@@ -724,6 +728,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       onOpenThread={ctx.onOpenThread}
     />
   );
+  const handleRowToggle = () => {
+    // Input can beat the first resize notification or the next one after a text or width change.
+    if (labelOnly && !expanded && !isLabelClipped(labelRef.current)) {
+      setLabelCutOff(false);
+      return;
+    }
+    toggleExpanded();
+  };
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -733,7 +745,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            toggleExpanded();
+            handleRowToggle();
           }
         },
       }
@@ -745,7 +757,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       onClick={
-        canExpandProjectedItem
+        canExpandProjectedItem || labelOnly
           ? (event) => {
               const selection = selectableLabel
                 ? event.currentTarget.ownerDocument.defaultView?.getSelection()
@@ -759,7 +771,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 event.stopPropagation();
                 return;
               }
-              toggleExpanded();
+              handleRowToggle();
             }
           : undefined
       }
