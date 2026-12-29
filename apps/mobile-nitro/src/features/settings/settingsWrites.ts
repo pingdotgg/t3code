@@ -12,7 +12,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
-const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
+/** Every save that sends a setting whole goes through this, so none is built from older settings. */
+export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
   appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
 );
 

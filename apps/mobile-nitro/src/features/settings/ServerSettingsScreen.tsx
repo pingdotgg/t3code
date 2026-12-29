@@ -80,6 +80,8 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
+import { VersionControlSection } from "./VersionControlSection.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { SettingSwitch } from "./SettingSwitch.tsx";
@@ -945,6 +947,12 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
+            {projectSelected ? (
+              <ProjectAccountSection
+                targets={targets}
+                disabled={!canWrite || managed("sourceControlHosts") !== undefined}
+              />
+            ) : null}
             <SourceControlWritingSections
               disabledFor={(key) => settingsPage.availability([key]).disabled}
               lockNote={(...keys) => settingsPage.availability(keys).note}
@@ -1001,6 +1009,7 @@ export function ServerSettingsScreen() {
                 />
               </GroupedSection>
             )}
+            {projectSelected ? null : <VersionControlSection environments={selectedTargets} />}
           </>
         ) : null}
 

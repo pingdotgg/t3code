@@ -553,6 +553,9 @@ function settingsSections(input: {
           terms: [
             msg("Source control providers"),
             "git",
+            "jj jujutsu",
+            msg("Version control"),
+            msg("Accounts"),
             msg({ context: "settings search keyword" })`pull requests`,
             msg("Commits & pull requests"),
             msg("Conventional Commits"),
