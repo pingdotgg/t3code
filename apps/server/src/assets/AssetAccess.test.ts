@@ -1310,29 +1310,23 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           );
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+          const platform = yield* HostProcess.Platform;
+          const threadId = ThreadId.make("thread-1");
           const base = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3-asset-edge-space-",
           });
           const root = path.join(base, "project");
-          const spaceRoot = path.join(base, "project ");
-          const spaceDir = path.join(root, " dir ");
-          const trimmedDir = path.join(root, "dir ");
-          yield* fileSystem.makeDirectory(spaceDir, { recursive: true });
-          yield* fileSystem.makeDirectory(trimmedDir, { recursive: true });
-          yield* fileSystem.makeDirectory(spaceRoot, { recursive: true });
+          const write = (filePath: string, body: string) =>
+            fileSystem
+              .makeDirectory(path.dirname(filePath), { recursive: true })
+              .pipe(Effect.andThen(fileSystem.writeFileString(filePath, body)));
 
-          const leadingFile = path.join(root, " report.png");
-          const leadingSibling = path.join(root, "report.png");
-          const trailingFile = path.join(root, " report.png ");
-          const dirSpaceFile = path.join(spaceDir, "chart.png");
-          const dirSiblingFile = path.join(trimmedDir, "chart.png");
-          const spaceRootFavicon = path.join(spaceRoot, " icon.png");
-          yield* fileSystem.writeFileString(leadingFile, "LEADING_SPACE_PNG");
-          yield* fileSystem.writeFileString(leadingSibling, "TRIMMED_SIBLING_PNG");
-          yield* fileSystem.writeFileString(trailingFile, "TRAILING_SPACE_BYTES");
-          yield* fileSystem.writeFileString(dirSpaceFile, "EDGE_DIR_PNG");
-          yield* fileSystem.writeFileString(dirSiblingFile, "TRIMMED_DIR_SIBLING_PNG");
-          yield* fileSystem.writeFileString(spaceRootFavicon, "SPACE_ROOT_FAVICON");
+          yield* write(path.join(root, " report.png"), "LEADING_SPACE_PNG");
+          yield* write(path.join(root, "report.png"), "TRIMMED_SIBLING_PNG");
+          yield* write(path.join(root, " dir", "chart.png"), "LEADING_DIR_PNG");
+          yield* write(path.join(root, "dir", "chart.png"), "TRIMMED_DIR_SIBLING_PNG");
+          yield* write(path.join(root, " icon.png"), "ROOT_LEADING_FAVICON");
+          yield* write(path.join(root, "icon.png"), "ROOT_TRIMMED_FAVICON");
 
           const { handler, dispose } = HttpRouter.toWebHandler(
             layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
@@ -1362,65 +1356,106 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
             });
 
           const workspaceFile = yield* fetchIssued(
-            {
-              resource: {
-                _tag: "workspace-file",
-                threadId: ThreadId.make("thread-1"),
-                path: " report.png",
-              },
-            },
+            { resource: { _tag: "workspace-file", threadId, path: " report.png" } },
             { workspaceRoot: root },
           );
           expect(workspaceFile.status).toBe(200);
           expect(workspaceFile.body).toBe("LEADING_SPACE_PNG");
 
-          const mediaFile = yield* fetchIssued({
-            resource: {
-              _tag: "media-file",
-              threadId: ThreadId.make("thread-1"),
-              path: trailingFile,
-              disposition: "attachment",
-            },
-          });
-          expect(mediaFile.status).toBe(200);
-          expect(mediaFile.body).toBe("TRAILING_SPACE_BYTES");
+          const leadingMediaFile = yield* fetchIssued(
+            { resource: { _tag: "media-file", threadId, path: " report.png" } },
+            { workspaceRoot: root },
+          );
+          expect(leadingMediaFile.status).toBe(200);
+          expect(leadingMediaFile.body).toBe("LEADING_SPACE_PNG");
 
-          const draftDirFile = yield* fetchIssued(
-            {
+          const draftLeadingDirFile = yield* fetchIssued(
+            { resource: { _tag: "draft-workspace-file", cwd: root, path: " dir/chart.png" } },
+            { workspaceRoot: root },
+          );
+          expect(draftLeadingDirFile.status).toBe(200);
+          expect(draftLeadingDirFile.body).toBe("LEADING_DIR_PNG");
+
+          const leadingFavicon = yield* fetchIssued(
+            { resource: { _tag: "project-favicon", cwd: root, path: " icon.png" } },
+            { projectFaviconPath: " icon.png" },
+          );
+          expect(leadingFavicon.status).toBe(200);
+          expect(leadingFavicon.body).toBe("ROOT_LEADING_FAVICON");
+          expect(leadingFavicon.decodedResult.sourcePath).toBe(" icon.png");
+
+          if (platform !== "win32") {
+            const spaceRoot = path.join(base, "project ");
+            const trailingFile = path.join(root, " report.png ");
+            yield* write(trailingFile, "TRAILING_SPACE_BYTES");
+            yield* write(path.join(root, " dir ", "chart.png"), "EDGE_DIR_PNG");
+            yield* write(path.join(root, "dir ", "chart.png"), "TRIMMED_EDGE_DIR_SIBLING_PNG");
+            yield* write(path.join(spaceRoot, " icon.png"), "SPACE_ROOT_FAVICON");
+
+            const mediaFile = yield* fetchIssued({
+              resource: {
+                _tag: "media-file",
+                threadId,
+                path: trailingFile,
+                disposition: "attachment",
+              },
+            });
+            expect(mediaFile.status).toBe(200);
+            expect(mediaFile.body).toBe("TRAILING_SPACE_BYTES");
+
+            const draftTrailingAttachment = yield* fetchIssued({
               resource: {
                 _tag: "draft-workspace-file",
                 cwd: root,
-                path: " dir /chart.png",
+                path: " report.png ",
+                disposition: "attachment",
               },
-            },
-            { workspaceRoot: root },
-          );
-          expect(draftDirFile.status).toBe(200);
-          expect(draftDirFile.body).toBe("EDGE_DIR_PNG");
+            });
+            expect(draftTrailingAttachment.status).toBe(200);
+            expect(draftTrailingAttachment.body).toBe("TRAILING_SPACE_BYTES");
 
-          const draftSpaceRoot = yield* fetchIssued({
-            resource: {
-              _tag: "draft-workspace-file",
-              cwd: spaceRoot,
-              path: " icon.png",
-            },
-          });
-          expect(draftSpaceRoot.status).toBe(200);
-          expect(draftSpaceRoot.body).toBe("SPACE_ROOT_FAVICON");
+            const draftDirFile = yield* fetchIssued(
+              { resource: { _tag: "draft-workspace-file", cwd: root, path: " dir /chart.png" } },
+              { workspaceRoot: root },
+            );
+            expect(draftDirFile.status).toBe(200);
+            expect(draftDirFile.body).toBe("EDGE_DIR_PNG");
 
-          const favicon = yield* fetchIssued(
-            {
-              resource: {
-                _tag: "project-favicon",
-                cwd: spaceRoot,
-                path: " icon.png",
-              },
-            },
-            { projectFaviconPath: " icon.png" },
-          );
-          expect(favicon.status).toBe(200);
-          expect(favicon.body).toBe("SPACE_ROOT_FAVICON");
-          expect(favicon.decodedResult.sourcePath).toBe(" icon.png");
+            const draftSpaceRoot = yield* fetchIssued({
+              resource: { _tag: "draft-workspace-file", cwd: spaceRoot, path: " icon.png" },
+            });
+            expect(draftSpaceRoot.status).toBe(200);
+            expect(draftSpaceRoot.body).toBe("SPACE_ROOT_FAVICON");
+
+            const favicon = yield* fetchIssued(
+              { resource: { _tag: "project-favicon", cwd: spaceRoot, path: " icon.png" } },
+              { projectFaviconPath: " icon.png" },
+            );
+            expect(favicon.status).toBe(200);
+            expect(favicon.body).toBe("SPACE_ROOT_FAVICON");
+            expect(favicon.decodedResult.sourcePath).toBe(" icon.png");
+
+            // A trailing space changes the literal extension (".png " is not ".png"), so inline
+            // preview routes must reject it rather than trimming to a sibling ".png" file.
+            for (const [rawInput, options] of [
+              [
+                { resource: { _tag: "workspace-file" as const, threadId, path: " report.png " } },
+                { workspaceRoot: root },
+              ],
+              [
+                { resource: { _tag: "media-file" as const, threadId, path: trailingFile } },
+                undefined,
+              ],
+            ] as const) {
+              const encoded = yield* encodeCreateUrlInput(rawInput);
+              const decoded = yield* decodeCreateUrlInput(encoded);
+              const error = yield* issueAssetUrl({ ...decoded, ...options }).pipe(
+                Effect.provide(shared),
+                Effect.flip,
+              );
+              expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
+            }
+          }
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
