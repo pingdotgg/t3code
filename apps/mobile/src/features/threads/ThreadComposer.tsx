@@ -1376,8 +1376,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     variant="danger"
                     disabled={!props.canOperateThread}
                     onPress={() => {
-                      if (!stopPressRepeatsSend(sendPressedAt.current, Date.now()))
-                        props.onStopThread();
+                      const repeatsSend = stopPressRepeatsSend(sendPressedAt.current, Date.now());
+                      // One press is absorbed; the next one is a decision to stop.
+                      sendPressedAt.current = null;
+                      if (!repeatsSend) props.onStopThread();
                     }}
                   />
                 ) : showResumeAction && !dictationOwnsSend ? (

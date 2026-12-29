@@ -1250,7 +1250,10 @@ export const Composer = memo(function Composer(props: {
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const sendPressedAt = useRef<number | null>(null);
   const stopUnlessRepeatingSend = () => {
-    if (!stopPressRepeatsSend(sendPressedAt.current, Date.now())) onStop?.();
+    const repeatsSend = stopPressRepeatsSend(sendPressedAt.current, Date.now());
+    // One press is absorbed; the next one is a decision to stop.
+    sendPressedAt.current = null;
+    if (!repeatsSend) onStop?.();
   };
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;

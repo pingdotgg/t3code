@@ -166,7 +166,11 @@ function useStopPhase(input: {
   };
   const requestStop = (clicked: boolean) => {
     if (!canOperateThread || stopPhase === "pending") return;
-    if (clicked && stopPressRepeatsSend(sendClickedAt.current, Date.now())) return;
+    if (clicked && stopPressRepeatsSend(sendClickedAt.current, Date.now())) {
+      // One press is absorbed; the next one is a decision to stop.
+      sendClickedAt.current = null;
+      return;
+    }
     setStopPhase("pending");
     setStopClicked(clicked);
     onInterrupt();
@@ -257,7 +261,7 @@ export function CollapsedComposerStopAction({
   });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
-    else sendClickGuard.arm(event);
+    else if (hasSendableContent) sendClickGuard.arm(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -546,9 +550,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
-        sendClickGuard.arm(event);
         if (showResume) onResume?.();
-        else onSubmitMessage?.(event);
+        else {
+          sendClickGuard.arm(event);
+          onSubmitMessage?.(event);
+        }
       }}
       disabled={
         isBusyOrHeld ||

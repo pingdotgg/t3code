@@ -146,10 +146,11 @@ it.each([
   { name: "a key press on Stop", gapMs: 150, act: "key", stops: true },
   { name: "the stop shortcut", gapMs: 150, act: "shortcut", stops: true },
   { name: "a first click after a keyboard Send", gapMs: 150, act: "keySend", stops: true },
+  { name: "a click after Resume", gapMs: 700, act: "resume", stops: true },
 ] as const)("after a Send, $name stops the run: $stops", async ({ gapMs, act: how, stops }) => {
   const props = setup();
   const stopRef = createRef<ComposerStopHandle>();
-  const view = (hasSendableContent: boolean) => (
+  const view = (beforeSwap: boolean) => (
     <form
       style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
       onSubmit={(event) => event.preventDefault()}
@@ -158,19 +159,24 @@ it.each([
       <ComposerPrimaryActions
         {...props}
         followUpBehavior="queue"
-        hasSendableContent={hasSendableContent}
+        hasSendableContent={beforeSwap && how !== "resume"}
+        {...(beforeSwap && how === "resume"
+          ? { isRunning: false, canInterrupt: false, canResume: true }
+          : {})}
         stopRef={stopRef}
       />
     </form>
   );
   await using screen = await render(view(true));
-  const send = screen.getByRole("button", { name: "Queue message" });
+  const send = screen.getByRole("button", {
+    name: how === "resume" ? "Resume thread" : "Queue message",
+  });
   if (how === "keySend") {
     await userEvent.hover(screen.getByRole("button", { name: "Elsewhere" }));
     await act(() => (send.element() as HTMLButtonElement).focus());
     await userEvent.keyboard(" ");
   } else await userEvent.click(send);
-  expect(props.onSubmitMessage).toHaveBeenCalledTimes(1);
+  expect(how === "resume" ? props.onResume : props.onSubmitMessage).toHaveBeenCalledTimes(1);
   using _timers = fakeTimers();
   await screen.rerender(view(false));
   const stop = screen.getByRole("button", { name: "Stop generation" });
@@ -184,6 +190,11 @@ it.each([
     await userEvent.click(stop);
   }
   expect(props.onInterrupt).toHaveBeenCalledTimes(stops ? 1 : 0);
+  if (stops) return;
+  // The guard absorbs one press: a second one inside the window is a decision to stop.
+  await act(() => vi.advanceTimersByTime(100));
+  await userEvent.click(stop);
+  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
 });
 
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
