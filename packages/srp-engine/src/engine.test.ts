@@ -254,6 +254,45 @@ describe("srp-engine", () => {
     const none = buildAgentContext(root);
     expect(none.status).toBe("no-declaration");
     expect(none.text).toContain("Absence is not permission");
+    expect(none.text).toContain("no completion claim without fresh verification evidence");
+  });
+
+  it("agent context carries process gates and rationalization responses", () => {
+    const { text } = buildAgentContext(forkRoot);
+    expect(text).toContain("Before acting, including before clarifying or exploring");
+    expect(text).toContain("declared contracts, formal unknowns and agent limits");
+    expect(text).toContain("No completion claim without fresh verification evidence");
+    expect(text).toContain("what it covers and does not cover");
+    expect(text).toContain("A report from an agent or subagent is a claim, not evidence");
+    expect(text).toContain('"Too simple to consult the declaration"');
+    expect(text).toContain('"I remember the contract": memory is not the declaration');
+    expect(text).toContain('"Tests should pass": run them');
+    expect(text).toContain("Declared limits:");
+  });
+
+  it("agent context truncation keeps the process gates, drops records", () => {
+    const root = fixtureRepo();
+    NodeFS.mkdirSync(NodePath.join(root, ".srp", "contracts"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "manifest.yaml"),
+      'repository:\n  id: "urn:srp:example.org:repository:fixture"\n',
+    );
+    for (let index = 0; index < 40; index += 1) {
+      NodeFS.writeFileSync(
+        NodePath.join(root, ".srp", "contracts", `contract-${index}.json`),
+        JSON.stringify({
+          identity: `urn:srp:example.org:contract:fixture/contract-${index}-with-a-long-name`,
+          consumers: ["urn:srp:example.org:component:fixture/consumer"],
+          compatibility: "unknown",
+          paths: [`packages/contract-${index}/`],
+        }),
+      );
+    }
+    const context = buildAgentContext(root);
+    expect(new TextEncoder().encode(context.text).length).toBeLessThanOrEqual(3600);
+    expect(context.text).toContain("No completion claim without fresh verification evidence");
+    expect(context.text).toContain("More declared records in .srp/ than fit here");
+    expect(context.text.endsWith("</srp>")).toBe(true);
   });
 
   it("preflights a unified diff against declared contracts", () => {

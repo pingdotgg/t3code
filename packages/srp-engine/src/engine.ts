@@ -1085,6 +1085,20 @@ const contextLine = (value: string): string =>
     .trim()
     .slice(0, 240);
 
+// Process gates are declared knowledge, not preference: they sit before
+// the contract list so truncation of a large declaration never drops them.
+const PROCESS_GATE_LINES: readonly string[] = [
+  "Process gates:",
+  "- Before acting, including before clarifying or exploring, consult the declared contracts, formal unknowns and agent limits in this block and in .srp/agent-contract.yaml. A limit you have not read still binds.",
+  "- No completion claim without fresh verification evidence you ran and read in this session: name the command or check, its result, and what it covers and does not cover. Expecting a pass is not evidence.",
+  "- A report from an agent or subagent is a claim, not evidence. The diff and the verification output are the evidence; check them before repeating the claim.",
+  "Known rationalizations, and the declared response:",
+  '- "Too simple to consult the declaration": simplicity is not an exemption; consult first, the declaration is short.',
+  '- "I remember the contract": memory is not the declaration; read the record.',
+  '- "Tests should pass": run them, or say plainly they were not run.',
+  '- "The subagent said it is done": read the diff and the evidence yourself.',
+];
+
 export interface SrpAgentContext {
   readonly status: "declared" | "no-declaration";
   readonly text: string;
@@ -1102,6 +1116,7 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
       text: [
         "<srp>",
         "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission: do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
+        "Process gates still apply: no completion claim without fresh verification evidence you ran and read in this session, stating what it covers and does not cover; a report from an agent or subagent is a claim, not evidence, the diff and the verification output are. \"Tests should pass\" means run them, or say plainly they were not run.",
         "</srp>",
       ].join("\n"),
     };
@@ -1109,7 +1124,12 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
   const lines: string[] = [
     "<srp>",
     `Repository declares SRP knowledge${read.repositoryId ? ` (${contextLine(read.repositoryId)})` : ""}. Discovering is not authorizing: a declared contract may only change with a System Change in .srp/changes/ and human approval where the agent contract requires it. Full access does not erase requires_human_approval or never rules in .srp/agent-contract.yaml. Read it before changing a contract.`,
+    ...PROCESS_GATE_LINES,
   ];
+  if (read.limits.length > 0) {
+    lines.push("Declared limits:");
+    for (const limit of read.limits) lines.push(`- ${contextLine(limit)}`);
+  }
   if (read.contracts.length > 0) {
     lines.push("Declared contracts:");
     for (const contract of read.contracts) {
