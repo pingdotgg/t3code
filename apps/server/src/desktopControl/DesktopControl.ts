@@ -952,6 +952,8 @@ export class DesktopControl extends Context.Service<
       input: TandemShowInput,
       caller: Caller,
     ) => Effect.Effect<TandemShowResult, DesktopControlError>;
+    /** Sends a system alert to the active Tandem pill thread, if one is open. */
+    readonly pingPill: (text: string) => Effect.Effect<void>;
   }
 >()("t3/desktopControl/DesktopControl") {}
 
@@ -2487,6 +2489,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
+  const pingPill = Effect.fn("DesktopControl.pingPill")(function* (text: string) {
+    const target = yield* Ref.get(session);
+    if (target === undefined) return;
+    yield* turns.ping(target, text);
+  });
+
   const setListening = Effect.fn("DesktopControl.setListening")(function* (
     on: boolean,
     caller: Caller,
@@ -2535,6 +2543,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     pillThread: Ref.get(pillThread),
     openLauncher,
     show: showAnswer,
+    pingPill,
   });
 });
 
@@ -2935,6 +2944,7 @@ export class DesktopLauncher extends Context.Service<
   DesktopLauncher,
   {
     readonly open: Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly pingPill: (text: string) => Effect.Effect<void>;
     readonly useThread: (
       threadId: ThreadId,
     ) => Effect.Effect<TandemUseThreadResult, DesktopControlUnavailableError>;
@@ -2980,6 +2990,7 @@ export const layerLauncher = Layer.unwrap(
           Effect.map(DesktopControl, (desktop) =>
             DesktopLauncher.of({
               open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
+              pingPill: desktop.pingPill,
               pillThread: desktop.pillThread,
               useThread: Effect.fn("DesktopLauncher.useThread")(function* (threadId) {
                 return yield* desktop.useThread(threadId).pipe(Effect.mapError(toUnavailable));
@@ -2991,6 +3002,7 @@ export const layerLauncher = Layer.unwrap(
           DesktopLauncher,
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
+            pingPill: Effect.fn("DesktopLauncher.pingPill")(() => Effect.void),
             pillThread: Effect.undefined,
             useThread: Effect.fn("DesktopLauncher.useThread")(function* () {
               return yield* launcherOff();

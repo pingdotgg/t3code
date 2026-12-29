@@ -136,6 +136,7 @@ import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
+import { MemoryMonitorSettingsRow } from "./MemoryMonitorSettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
@@ -652,6 +653,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Continue threads after restarts`]
       : []),
     ...(isBackgroundActivityDirty ? [gt`Background activity`] : []),
+    ...(settings.memoryMonitorMode !== DEFAULT_UNIFIED_SETTINGS.memoryMonitorMode
+      ? [gt`Memory monitor`]
+      : []),
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
       : []),
@@ -794,6 +798,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
+      memoryMonitorMode: DEFAULT_UNIFIED_SETTINGS.memoryMonitorMode,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
       heavyRunQueueEnabled: DEFAULT_UNIFIED_SETTINGS.heavyRunQueueEnabled,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
@@ -2765,6 +2770,7 @@ export function MaintenanceSettingsPanel() {
 
       <SettingsSection {...subsection("background")}>
         <BackgroundActivitySettingsRow />
+        <MemoryMonitorSettingsRow />
         <SettingsRow
           serverScoped
           settingKeys={["keepAwakeWhileAgentsWork"]}

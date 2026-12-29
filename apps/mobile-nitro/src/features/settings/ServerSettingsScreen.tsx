@@ -24,6 +24,7 @@ import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
+  type MemoryMonitorMode,
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
   type ServerSettings,
@@ -140,8 +141,14 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
 interface Choice<T> {
   readonly value: T;
   readonly title: string | Msg;
-  readonly description: string | Msg;
+  readonly description?: string | Msg;
 }
+
+const MEMORY_MONITOR_CHOICES: ReadonlyArray<Choice<MemoryMonitorMode>> = [
+  { value: "off", title: msg("Off") },
+  { value: "warn", title: msg("Warn agents") },
+  { value: "limit", title: msg("Warn and limit") },
+];
 
 const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
   {
@@ -1073,6 +1080,31 @@ export function ServerSettingsScreen() {
           <MaintenanceSections
             projectSelected={projectSelected}
             toggle={toggle}
+            memoryMonitor={
+              projectSelected ? null : (
+                <GroupedSection
+                  {...footerOf(
+                    [
+                      m(
+                        msg(
+                          `"Warn" messages the agent whose test run, build or dev server uses too much memory; "limit" also stops that run when the machine is about to run out; only processes started by The Hub's agents are ever stopped.`,
+                        ),
+                      ),
+                      managed("memoryMonitorMode"),
+                    ]
+                      .filter(Boolean)
+                      .join(" "),
+                  )}
+                >
+                  {choiceRow(
+                    "memoryMonitorMode",
+                    undefined,
+                    m(msg("Memory monitor")),
+                    MEMORY_MONITOR_CHOICES,
+                  )}
+                </GroupedSection>
+              )
+            }
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
           />
@@ -1096,6 +1128,7 @@ function MaintenanceSections(props: {
     title: string,
     description: string,
   ) => ReactNode;
+  readonly memoryMonitor: ReactNode;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
@@ -1162,6 +1195,7 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
+      {props.memoryMonitor}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}

@@ -462,6 +462,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
+  memory_inspect_host: tool(
+    ["Inspect", "Inspecting", "Inspected", "host memory"],
+    "environment-read",
+  ),
+  memory_stop_run: tool(["Stop", "Stopping", "Stopped", "an agent memory run"], "thread-interrupt"),
   t3_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",

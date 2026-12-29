@@ -358,6 +358,8 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as MemoryMonitor from "./resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
+import { mergeHostPressureMemory } from "./resourceTelemetry/memoryMonitor/MemoryMonitorModel.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
@@ -2409,6 +2411,7 @@ export const layerServerConfigWsRpc = (options: {
       const refusedUpdatesRef = yield* ServerSelfUpdate.RefusedUpdates;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const memoryMonitor = yield* Effect.serviceOption(MemoryMonitor.MemoryMonitor);
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2904,13 +2907,39 @@ export const layerServerConfigWsRpc = (options: {
                   : Stream.empty;
               const hostPressureUpdates =
                 input.hostPressure === true
-                  ? hostResources.pressure.pipe(
-                      Stream.map((payload) => ({
-                        version: 1 as const,
-                        type: "hostPressureUpdated" as const,
-                        payload,
-                      })),
-                    )
+                  ? (() => {
+                      const base = hostResources.pressure;
+                      const merged = Option.match(memoryMonitor, {
+                        onNone: () => base,
+                        onSome: (monitor) =>
+                          Stream.merge(
+                            base,
+                            monitor.pressureOverlayChanges.pipe(
+                              Stream.mapEffect(() => hostResources.readPressure),
+                            ),
+                          ),
+                      });
+                      return merged.pipe(
+                        Stream.mapEffect((pressure) =>
+                          Option.match(memoryMonitor, {
+                            onNone: () => Effect.succeed(pressure),
+                            onSome: (monitor) =>
+                              monitor.pressureOverlay.pipe(
+                                Effect.map((overlay) => mergeHostPressureMemory(pressure, overlay)),
+                                Effect.orElseSucceed(() => pressure),
+                              ),
+                          }),
+                        ),
+                        Stream.changesWith(
+                          (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+                        ),
+                        Stream.map((payload) => ({
+                          version: 1 as const,
+                          type: "hostPressureUpdated" as const,
+                          payload,
+                        })),
+                      );
+                    })()
                   : Stream.empty;
               // A telemetry status change rides on a settings push, so every client version
               // reads it. The stream starts with the current status, compared with the snapshot
@@ -3696,6 +3725,7 @@ const layerWsRpc = (
         const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
         const triage = yield* TriageService.TriageService;
         const hostResources = yield* HostResources.HostResources;
+        const memoryMonitorRpc = yield* Effect.serviceOption(MemoryMonitor.MemoryMonitor);
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
         // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
@@ -4729,6 +4759,18 @@ const layerWsRpc = (
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
           [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
+          [WS_METHODS.serverMemoryStopRun]: (input) =>
+            Option.match(memoryMonitorRpc, {
+              onNone: () =>
+                Effect.succeed({
+                  stopped: false,
+                  message: "Memory monitor is unavailable on this server.",
+                }),
+              onSome: (monitor) =>
+                monitor
+                  .stopRun({ ...input, notifyThread: true })
+                  .pipe(Effect.map(({ stopped, message }) => ({ stopped, message }))),
+            }),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(

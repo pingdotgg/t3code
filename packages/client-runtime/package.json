@@ -139,6 +139,7 @@
     "./authorization": "./src/authorization/index.ts",
     "./connect-device-notices": "./src/connectDeviceNotices.ts",
     "./host-pressure-dismissals": "./src/hostPressureDismissals.ts",
+    "./host-pressure-memory": "./src/hostPressureMemory.ts",
     "./host-storage": "./src/hostStorage.ts",
     "./app-store": "./src/appStore.ts",
     "./github-star-prompt": "./src/githubStarPrompt.ts",

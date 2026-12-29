@@ -82,6 +82,7 @@
     "kevModel": { "value": "kev-latest", "locked": true },
     "kevUrl": { "value": "", "locked": true },
     "mcpServers": { "value": {}, "locked": true },
+    "memoryMonitorMode": { "value": "off", "locked": true },
     "messagingDoNotDisturb": { "value": false, "locked": true },
     "messagingDoNotDisturbFromStatus": { "value": null, "locked": true },
     "messagingReadReceipts": { "value": true, "locked": true },
