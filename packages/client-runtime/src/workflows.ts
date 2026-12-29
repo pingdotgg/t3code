@@ -1124,7 +1124,7 @@ export function workflowOneLine(text: string): string {
         if (!/^(?: {4}| {0,3}\t)/.test(content)) {
           const opensAlert =
             quoteDepth > 0 &&
-            GITHUB_ALERT_MARKER.test(content.trim()) &&
+            GITHUB_ALERT_MARKER.test(content.replace(/^ +|(?<=\])[ \t]+$/g, "")) &&
             !/^ {0,3}>/.test(lines[index - 1] ?? "") &&
             /^ {0,3}>/.test(lines[index + 1] ?? "");
           return !opensAlert;
