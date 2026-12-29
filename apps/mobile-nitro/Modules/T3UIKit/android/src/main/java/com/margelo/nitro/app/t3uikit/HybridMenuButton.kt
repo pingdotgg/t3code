@@ -39,6 +39,8 @@ private constructor(
   private fun showPopup() {
     val sections = filterMenuSections(items.toList())
     val view = nativeState.view
+    // Otherwise the keyboard returns as the menu closes.
+    KeyboardInsetHostView.pageAround(view)?.releaseKeyboard()
     // A menu over a whole row belongs to the value at the row's end.
     val gravity = if (!opensOnLongPress && view.width > view.rootView.width / 2) Gravity.END else Gravity.START
     val menu = T3Menu.show(view, sections, gravity = gravity, onDismiss = { feedback.open = false }) { id ->
