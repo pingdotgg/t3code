@@ -454,32 +454,39 @@ describe("DesktopBackendPool", () => {
   );
 
   it.effect.each([
-    { choice: "Turn off and open", locked: true, outcome: "relaunch" },
-    { choice: "Quit", locked: true, outcome: "quit" },
-    { choice: null, locked: false, outcome: "uninstall advice" },
+    { choice: "Turn off and open", locked: true, recordedLate: true, outcome: "relaunch" },
+    { choice: "Quit", locked: true, recordedLate: false, outcome: "quit" },
+    { choice: null, locked: false, recordedLate: false, outcome: "uninstall advice" },
   ])(
-    "a home owned by the background service (lock held: $locked) ends in $outcome",
-    ({ choice, locked, outcome }) =>
+    "a home owned by the background service (lock held: $locked, recorded late: $recordedLate) ends in $outcome",
+    ({ choice, locked, recordedLate, outcome }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homeDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-" });
         const stateDir = path.join(homeDirectory, "userdata");
         yield* fs.makeDirectory(stateDir);
-        yield* fs.writeFileString(
+        const recordOwner = fs.writeFileString(
           path.join(stateDir, "server-runtime.json"),
           JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
         );
+        if (!recordedLate) yield* recordOwner;
         const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
         yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
         if (locked) lock.exec("BEGIN EXCLUSIVE;");
 
+        const ownerRead = yield* Deferred.make<void>();
         const ended = yield* Deferred.make<string>();
         const poolReady = yield* Deferred.make<DesktopBackendPool.DesktopBackendPool["Service"]>();
         yield* Effect.gen(function* () {
           const pool = yield* DesktopBackendPool.DesktopBackendPool;
           yield* Deferred.succeed(poolReady, pool);
           yield* (yield* pool.primary).start;
+          if (recordedLate) {
+            yield* Deferred.await(ownerRead);
+            yield* recordOwner;
+            yield* TestClock.adjust(Duration.seconds(1));
+          }
           assert.equal(yield* Deferred.await(ended), outcome);
           const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
           assert.equal(settings.localEnvironmentEnabled, outcome !== "relaunch");
@@ -490,7 +497,10 @@ describe("DesktopBackendPool", () => {
               config: runningConfig,
               fileSystem: {
                 exists: () => Effect.succeed(true),
-                readFileString: fs.readFileString,
+                readFileString: (file) =>
+                  fs
+                    .readFileString(file)
+                    .pipe(Effect.ensuring(Deferred.succeed(ownerRead, undefined))),
               },
               spawner: exitsWithStateDirOwned,
               onMessageBox: ({ buttons = [] }) =>

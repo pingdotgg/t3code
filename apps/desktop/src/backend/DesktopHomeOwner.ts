@@ -101,6 +101,26 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   );
 });
 
+/**
+ * The live owner once it has recorded itself. A starting server takes the lock first and writes its
+ * record only when it serves HTTP, so a missing record under a held lock is given the grace to appear.
+ */
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
+  const deadline =
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+  while (true) {
+    const owner = yield* readLiveHomeOwner();
+    if (
+      Option.isSome(owner) ||
+      (yield* Clock.currentTimeMillis) >= deadline ||
+      !(yield* isHomeOwnershipLocked())
+    ) {
+      return owner;
+    }
+    yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+  }
+});
+
 const SSH_LAUNCH_LOCK_WAIT = Duration.seconds(10);
 const SSH_LAUNCH_LOCK_HOLD = Duration.minutes(2);
 

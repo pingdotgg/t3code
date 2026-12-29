@@ -280,7 +280,7 @@ export const layer = Layer.effect(
       ) {
         let message: string;
         if (run.runningDistro === undefined) {
-          const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
+          const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
           // Services older than 0.1.0 do not hold the lock, and only uninstalling them helps.
           if (
             Option.isSome(owner) &&
