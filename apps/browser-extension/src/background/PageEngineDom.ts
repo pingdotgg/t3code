@@ -53,9 +53,10 @@ export async function evaluateInPage(
     error instanceof EvalError ||
     /unsafe-eval|content security policy|blocked by csp/i.test(message(error));
   // The marker comes first, and a directive counts only at the very start.
-  const strict = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(["'])use strict\1\s*(?:;|\n|$)/.test(
-    expression,
-  );
+  const strict =
+    /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|"[^"\\\n]*"[^\S\n]*[;\n]|'[^'\\\n]*'[^\S\n]*[;\n])*(["'])use strict\1\s*(?:;|\n|$)/.test(
+      expression,
+    );
   try {
     let value: unknown;
     try {
@@ -81,7 +82,13 @@ export async function evaluateInPage(
           throw error;
         }
       }
-      value = await run();
+      const running = run();
+      if (awaitPromise) value = await running;
+      else {
+        // One that ended without waiting still answers; nobody hears of how any other ends.
+        running.catch(() => undefined);
+        value = await Promise.race([running, Promise.resolve({})]);
+      }
     } finally {
       delete host[RAN];
     }
