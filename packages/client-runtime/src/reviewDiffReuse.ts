@@ -75,3 +75,31 @@ export function createReviewMetadataCache<Diff extends object>() {
     return result;
   };
 }
+
+// File ids are scoped to one diff text, so a refresh renames every file. The occurrence index
+// keeps apart entries that share a path, such as the deletion and addition of a symlink swap.
+export function reviewFileKeys(files: ReadonlyArray<{ readonly path: string }>, scope = "") {
+  const seen = new Map<string, number>();
+  const prefix = scope ? `${scope}\0` : "";
+  return files.map((file) => {
+    const occurrence = seen.get(file.path) ?? 0;
+    seen.set(file.path, occurrence + 1);
+    return `${prefix}${occurrence}:${file.path}`;
+  });
+}
+
+export function resolveReviewFileIds(
+  files: ReadonlyArray<{ readonly id: string }>,
+  keys: ReadonlyArray<string>,
+  storedKeys: ReadonlyArray<string> | ReadonlySet<string> | undefined,
+) {
+  if (!storedKeys) return [];
+  const stored = storedKeys instanceof Set ? storedKeys : new Set(storedKeys);
+  if (stored.size === 0) return [];
+  return files
+    .filter((_, index) => {
+      const key = keys[index];
+      return key !== undefined && stored.has(key);
+    })
+    .map((file) => file.id);
+}
