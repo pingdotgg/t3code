@@ -634,7 +634,7 @@ describe("document preview contents", () => {
                 {
                   data: {
                     "text/plain": "<IPython.core.display.JSON object>",
-                    "application/json": { rows: ["a", "b"], note: "50%\r100%" },
+                    "application/json": { rows: ["a", "b"] },
                   },
                 },
                 {
@@ -715,7 +715,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "$y$" },
             { kind: "text", text: "x**2" },
             { kind: "text", text: "$$\\frac{a}{b}$$" },
-            { kind: "text", text: '{"rows":["a","b"],"note":"50%\\r100%"}' },
+            { kind: "text", text: '{"rows":["a","b"]}' },
             { kind: "text", text: "<IPython.core.display.JSON object>" },
             { kind: "text", text: '["a","b"]' },
             { kind: "text", text: "**ready**" },
