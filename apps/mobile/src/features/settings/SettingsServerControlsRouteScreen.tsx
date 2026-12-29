@@ -1,6 +1,9 @@
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -33,6 +36,7 @@ import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
+import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
@@ -54,7 +58,7 @@ import {
   WorktreeCleanupSection,
   WorktreeLocationRow,
 } from "./WorktreeSettings";
-import { useWorktreeTexts } from "./useWorktreeTexts";
+import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -221,7 +225,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
-  const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
+  const queuedPatch = useRef<{
+    readonly key: string;
+    readonly patch: ServerSettingsPatch;
+    readonly settle: (saved: boolean) => void;
+  } | null>(null);
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId}`)
     .join(",");
@@ -244,14 +252,38 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
-  const write = (patch: ServerSettingsPatch) => {
+  /** Resolves whether everything saved. */
+  const runWrites = async (
+    writes: ReturnType<typeof planServerSettingsWrites>,
+    after: () => void,
+  ): Promise<boolean> => {
+    if (writes.length === 0) return true;
+    writeInFlight.current = true;
+    setPendingTargets(targets);
+    setPendingWrites((count) => count + 1);
+    const saved = await writeSettings(targets, writes);
+    writeInFlight.current = false;
+    setPendingTargets(null);
+    setPendingWrites((count) => count - 1);
+    after();
+    return saved;
+  };
+  /** Resolves whether everything saved. */
+  const write = async (patch: ServerSettingsPatch): Promise<boolean> => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
-      queuedPatch.current = {
-        key: targetsKey,
-        patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
-      };
-      return;
+      const joins = queued?.key === targetsKey;
+      if (!joins) queued?.settle(false);
+      return new Promise((resolve) => {
+        queuedPatch.current = {
+          key: targetsKey,
+          patch: joins ? { ...queued.patch, ...patch } : patch,
+          settle: (saved) => {
+            if (joins) queued.settle(saved);
+            resolve(saved);
+          },
+        };
+      });
     }
     if (
       !hasConnectedSelection ||
@@ -259,23 +291,35 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     )
-      return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
+      return false;
+    return runWrites(planServerSettingsWrites(targets, projectSelected, patch), () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       // These targets may not show this write yet, so send it again with the
       // queued patch; project overrides are replaced whole.
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
+      if (queued?.key === targetsKey) void write({ ...patch, ...queued.patch }).then(queued.settle);
+      else queued?.settle(false);
     });
   };
+
+  // Older environments always use the T3 home folder.
+  const offersLocation =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const texts = useWorktreeTexts({
+    targetsKey,
+    saved: {
+      worktreesDirectory: uniform("worktreesDirectory"),
+      branchNamePrefix: uniform("branchNamePrefix"),
+      branchNameInstructions: uniform("branchNameInstructions"),
+    },
+    write,
+  });
+
   const clearProjectOverrides = (keys = PAGE_PROJECT_KEYS[props.page]) => {
     if (
       writeInFlight.current ||
@@ -284,17 +328,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planMobileScopedSettingsClear(targets, keys);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
+    if (keys === PAGE_PROJECT_KEYS[props.page]) texts.discard();
+    void runWrites(planMobileScopedSettingsClear(targets, keys), () => {
       // Resending a draft over these pre-clear targets would undo the clear.
+      queuedPatch.current?.settle(false);
       queuedPatch.current = null;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
     });
   };
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
@@ -354,24 +392,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     );
   };
 
-  // Older environments always use the T3 home folder.
-  const offersLocation =
-    props.page === "worktrees" &&
-    !projectSelected &&
-    targets.every(
-      ({ environment }) =>
-        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
-    );
-  const texts = useWorktreeTexts({
-    targetsKey,
-    saved: {
-      worktreesDirectory: uniform("worktreesDirectory"),
-      branchNamePrefix: uniform("branchNamePrefix"),
-      branchNameInstructions: uniform("branchNameInstructions"),
-    },
-    write,
-  });
-
   return (
     <SettingsScreen
       title={m(PAGE_TITLES[props.page])}
@@ -389,6 +409,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           }
         : {})}
     >
+      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
@@ -670,15 +691,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   title={gt`New worktrees`}
                   footer={gt`Uses your local branch if the remote one is missing.`}
                 >
-                  <SettingsSwitchRow
+                  <ScopedSwitchRow
                     icon="arrow.triangle.branch"
                     label={gt`Start from remote`}
-                    subtitle={
-                      managed("newWorktreesStartFromOrigin") ?? gt`Use the latest remote commit`
-                    }
-                    value={uniform("newWorktreesStartFromOrigin")}
-                    disabled={disabledFor("newWorktreesStartFromOrigin")}
-                    onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
+                    description={gt`Use the latest remote commit`}
+                    state={{
+                      ...settingSwitch(
+                        displayTargets,
+                        (settings) => settings.newWorktreesStartFromOrigin,
+                        managed("newWorktreesStartFromOrigin"),
+                        m,
+                      ),
+                      disabled: disabledFor("newWorktreesStartFromOrigin"),
+                    }}
+                    saving={false}
+                    onChange={(on) => void write({ newWorktreesStartFromOrigin: on })}
                   />
                 </SettingsSection>
                 <SettingsSection
@@ -746,7 +773,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}
-                        icon="server.rack"
+                        icon={
+                          ENVIRONMENT_MACHINE_SYMBOLS[
+                            resolveEnvironmentMachineKind(target.serverConfig)
+                          ]
+                        }
                         label={target.label}
                         value={gt`Server and provider updates`}
                         onPress={() =>

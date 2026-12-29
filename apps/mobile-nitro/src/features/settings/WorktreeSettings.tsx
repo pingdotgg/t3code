@@ -6,19 +6,20 @@ import {
   worktreeCleanupAgeLabel,
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
+import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type {
   BranchNamingMode,
   ServerSettingsPatch,
   WorktreeCleanupRules,
 } from "@t3tools/contracts/settings";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type Msg, msg } from "gt-i18n";
 import type { ReactNode } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { FieldRow, StatusRow, ToggleRow, ValueRow } from "./controls.tsx";
+import { ChoiceMenuRow, FieldRow, ScopedToggleRow, StatusRow } from "./controls.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 import type { WorktreeTexts } from "./useWorktreeTexts.ts";
 
@@ -138,13 +139,20 @@ const PROJECT_MODES = {
 
 const OTHER_AGE = "other";
 
+const KEEP_WHEN_CHOICES = (
+  ["any-local-files", "uncommitted-changes", "tracked-changes"] as const
+).map((id) => {
+  const { label: title, description } = WORKTREE_KEEP_WHEN[id];
+  return { id, title, description };
+});
+
 /** When worktrees are deleted by themselves: for the environments, or for the selected project. */
 export function WorktreeCleanupSection(props: {
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
   readonly projectSelected: boolean;
   readonly disabled: boolean;
   readonly managed: (...paths: string[]) => string | undefined;
-  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly write: (patch: ServerSettingsPatch) => unknown;
   /** Drops the project's own rules. */
   readonly onInherit: () => void;
 }) {
@@ -185,33 +193,19 @@ export function WorktreeCleanupSection(props: {
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
   ) => (
-    <ToggleRow
+    <ScopedToggleRow
       title={label}
-      value={isMixed(rule) ? null : rules[rule]}
-      mixed={isMixed(rule)}
-      disabled={disabledFor(rule)}
+      state={{
+        ...settingSwitch(
+          props.targets,
+          (settings) => resolveWorktreeCleanup(settings, null)[rule],
+          lockOf(rule),
+          m,
+        ),
+        disabled: disabledFor(rule),
+      }}
+      saving={false}
       onChange={(value) => save({ [rule]: value })}
-    />
-  );
-  const select = (
-    label: string,
-    value: string,
-    items: ReadonlyArray<Omit<MenuItem, "group">>,
-    disabled: boolean,
-    onSelect: (id: string) => void,
-  ) => (
-    <ValueRow
-      label={label}
-      value={value}
-      chevron="down"
-      disabled={disabled}
-      menu={
-        <MenuOverlay
-          accessibilityTitle={`${label}, ${value}`}
-          items={items.map((item) => ({ ...item, group: "" }))}
-          onSelect={onSelect}
-        />
-      }
     />
   );
   const askForAge = async (rule: WorktreeCleanupAgeRule, initialValue: string) => {
@@ -227,26 +221,24 @@ export function WorktreeCleanupSection(props: {
   };
   const age = (rule: WorktreeCleanupAgeRule, label: string) => {
     const saved = isMixed(rule) ? undefined : rules[rule];
-    return select(
-      label,
-      saved === undefined ? mixed : m(worktreeCleanupAgeLabel(saved)),
-      [
-        ...worktreeCleanupAges(rule, saved ?? null).map((days) => ({
-          id: String(days),
-          title: m(worktreeCleanupAgeLabel(days)),
-          on: days === saved,
-        })),
-        {
-          id: OTHER_AGE,
-          title: m(msg({ context: "enter another number of days" })`Other…`),
-          on: false,
-        },
-      ],
-      disabledFor(rule),
-      (id) => {
-        if (id === OTHER_AGE) void askForAge(rule, saved == null ? "" : String(saved));
-        else save({ [rule]: id === "null" ? null : Number(id) });
-      },
+    return (
+      <ChoiceMenuRow
+        label={label}
+        options={[
+          ...worktreeCleanupAges(rule, saved ?? null).map((days) => ({
+            id: String(days),
+            title: worktreeCleanupAgeLabel(days),
+          })),
+          { id: OTHER_AGE, title: msg({ context: "enter another number of days" })`Other…` },
+        ]}
+        selected={saved === undefined ? null : String(saved)}
+        unselected={mixed}
+        disabled={disabledFor(rule)}
+        onSelect={(id) => {
+          if (id === OTHER_AGE) void askForAge(rule, saved == null ? "" : String(saved));
+          else save({ [rule]: id === "null" ? null : Number(id) });
+        }}
+      />
     );
   };
   const showsRules = !projectSelected || projectMode === "custom";
@@ -267,23 +259,23 @@ export function WorktreeCleanupSection(props: {
           : m(msg("Branches and thread history are kept.")))
       }
     >
-      {projectSelected
-        ? select(
-            m(msg("Cleanup rules")),
-            projectMode === null ? mixed : m(PROJECT_MODES[projectMode]),
-            (["inherit", "off", "custom"] as const).map((mode) => ({
-              id: mode,
-              title: m(PROJECT_MODES[mode]),
-              on: mode === projectMode,
-            })),
-            props.disabled || managed("worktreeCleanup") !== undefined,
-            (mode) => {
-              if (mode === "inherit") props.onInherit();
-              else if (mode === "off") write({ worktreeCleanup: { mode: "off" } });
-              else write({ worktreeCleanup: { mode: "custom", rules: {} } });
-            },
-          )
-        : null}
+      {projectSelected ? (
+        <ChoiceMenuRow
+          label={m(msg("Cleanup rules"))}
+          options={(["inherit", "off", "custom"] as const).map((id) => ({
+            id,
+            title: PROJECT_MODES[id],
+          }))}
+          selected={projectMode}
+          unselected={mixed}
+          disabled={props.disabled || managed("worktreeCleanup") !== undefined}
+          onSelect={(mode) => {
+            if (mode === "inherit") props.onInherit();
+            else if (mode === "off") write({ worktreeCleanup: { mode: "off" } });
+            else write({ worktreeCleanup: { mode: "custom", rules: {} } });
+          }}
+        />
+      ) : null}
       {showsRules ? toggle("worktreeOnDelete", m(msg("With deleted threads"))) : null}
       {showsRules ? toggle("worktreeOnMerge", m(msg("After merging"))) : null}
       {showsRules ? toggle("worktreeUnchanged", m(msg("Without changes"))) : null}
@@ -291,22 +283,16 @@ export function WorktreeCleanupSection(props: {
       {showsRules && cleanup.offersSettled
         ? age("worktreeSettledAfterDays", m(msg("Thread settled")))
         : null}
-      {showsKeep
-        ? select(
-            m(msg("Keep if it has")),
-            isMixed("worktreeKeepWhen")
-              ? mixed
-              : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label),
-            Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label, description }]) => ({
-              id,
-              title: m(label),
-              subtitle: m(description),
-              on: !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen,
-            })),
-            disabledFor("worktreeKeepWhen"),
-            (id) => save({ worktreeKeepWhen: id as WorktreeCleanupRules["worktreeKeepWhen"] }),
-          )
-        : null}
+      {showsKeep ? (
+        <ChoiceMenuRow
+          label={m(msg("Keep if it has"))}
+          options={KEEP_WHEN_CHOICES}
+          selected={isMixed("worktreeKeepWhen") ? null : rules.worktreeKeepWhen}
+          unselected={mixed}
+          disabled={disabledFor("worktreeKeepWhen")}
+          onSelect={(worktreeKeepWhen) => save({ worktreeKeepWhen })}
+        />
+      ) : null}
     </GroupedSection>
   );
 }

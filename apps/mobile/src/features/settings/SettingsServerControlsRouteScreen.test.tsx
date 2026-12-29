@@ -135,6 +135,7 @@ vi.mock("./WorktreeSettings", () => ({
   WorktreeCleanupSection: () => null,
   WorktreeLocationRow: () => null,
 }));
+vi.mock("../../components/ui/ScopedSwitchRow", () => ({ ScopedSwitchRow: () => null }));
 vi.mock("./components/SettingsSelectRow", () => ({
   SettingsSelectRow: (props: { label: string; onSelect: (id: string) => void }) => {
     mocks.selects.set(props.label, props.onSelect);

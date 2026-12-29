@@ -5,7 +5,11 @@ export interface SettingsTextDrafts<Key extends string> {
   readonly texts: Partial<
     Record<
       Key,
-      { readonly text: string; /** The value it replaces. */ readonly over: string | null }
+      {
+        readonly text: string;
+        /** Every value the field showed since the first edit, such as saves that may still fail. */
+        readonly over: readonly (string | null)[];
+      }
     >
   >;
 }
@@ -22,7 +26,7 @@ export function readSettingsTextDrafts<Key extends string>(
     const draft = drafts?.targetsKey === targetsKey ? drafts.texts[key] : undefined;
     // Someone else saved another value meanwhile, and the field now shows that one. A save that
     // reached only some targets leaves them mixed, and keeps the text to save again.
-    const replaced = saved[key] !== null && saved[key] !== draft?.over;
+    const replaced = saved[key] !== null && !draft?.over.includes(saved[key]);
     return draft === undefined || replaced ? null : draft.text;
   };
   for (const key of Object.keys(saved) as Key[]) {
@@ -36,8 +40,24 @@ export function withSettingsTextDraft<Key extends string>(
   drafts: SettingsTextDrafts<Key> | null,
   targetsKey: string,
   key: Key,
-  draft: { readonly text: string; readonly over: string | null },
+  edit: { readonly text: string; /** The value it replaces. */ readonly over: string | null },
 ): SettingsTextDrafts<Key> {
-  const texts = drafts?.targetsKey === targetsKey ? drafts.texts : {};
-  return { targetsKey, texts: { ...texts, [key]: draft } };
+  const texts: SettingsTextDrafts<Key>["texts"] =
+    drafts?.targetsKey === targetsKey ? drafts.texts : {};
+  const over = new Set(texts[key]?.over).add(edit.over);
+  return { targetsKey, texts: { ...texts, [key]: { text: edit.text, over: [...over] } } };
+}
+
+/** Drops the texts of `sent` once `patch` is saved, but not one typed while the save ran. */
+export function forgetSavedTextDrafts<Key extends string>(
+  drafts: SettingsTextDrafts<Key> | null,
+  sent: SettingsTextDrafts<Key> | null,
+  patch: Partial<Record<Key, string>>,
+): SettingsTextDrafts<Key> | null {
+  if (drafts === null) return null;
+  const texts = { ...drafts.texts };
+  for (const key of Object.keys(patch) as Key[]) {
+    if (texts[key] === sent?.texts[key]) delete texts[key];
+  }
+  return { ...drafts, texts };
 }

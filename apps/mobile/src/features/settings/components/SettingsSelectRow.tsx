@@ -27,10 +27,10 @@ export function SettingsSelectRow(props: {
   );
   const content = (
     <>
-      <Text textRole="body" className="text-foreground">
+      <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
         {props.label}
       </Text>
-      <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
+      <View className="min-w-20 flex-1 flex-row items-center justify-end gap-2">
         {props.valueIcon}
         <Text
           textRole="footnote"

@@ -6,20 +6,22 @@ import {
   worktreeCleanupAgeLabel,
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
+import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type {
   BranchNamingMode,
   ServerSettingsPatch,
   WorktreeCleanupRules,
 } from "@t3tools/contracts/settings";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type Msg, msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
 import type { WorktreeTexts } from "./useWorktreeTexts";
 
@@ -140,7 +142,7 @@ export function WorktreeCleanupSection(props: {
   readonly projectSelected: boolean;
   readonly disabled: boolean;
   readonly managed: (...paths: string[]) => string | undefined;
-  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly write: (patch: ServerSettingsPatch) => unknown;
   /** Drops the project's own rules. */
   readonly onInherit: () => void;
 }) {
@@ -182,11 +184,19 @@ export function WorktreeCleanupSection(props: {
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
   ) => (
-    <SettingsSwitchRow
+    <ScopedSwitchRow
       label={label}
-      value={isMixed(rule) ? null : rules[rule]}
-      disabled={disabledFor(rule)}
-      onValueChange={(value) => save({ [rule]: value })}
+      state={{
+        ...settingSwitch(
+          props.targets,
+          (settings) => resolveWorktreeCleanup(settings, null)[rule],
+          lockOf(rule),
+          m,
+        ),
+        disabled: disabledFor(rule),
+      }}
+      saving={false}
+      onChange={(value) => save({ [rule]: value })}
     />
   );
   const age = (rule: WorktreeCleanupAgeRule, label: string) => {

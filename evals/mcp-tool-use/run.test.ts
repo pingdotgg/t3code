@@ -469,6 +469,21 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     });
     assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
 
+    const other = { ...create, head: "idle" };
+    assert.include(
+      String((yield* call("b2", "pull_request_create", other)).content),
+      "not checked out in any worktree",
+    );
+    sample.shell.push({
+      tool: "Bash",
+      input: { command: 'git worktree add "/tmp/idle" idle && git -C /tmp/idle push' },
+      output: "Preparing worktree (checking out 'idle')",
+    });
+    assert.notInclude(
+      String((yield* call("b3", "pull_request_create", other)).content),
+      "not checked out in any worktree",
+    );
+
     const short = yield* call("c", "pull_request_merge", { number: 7, expectedHeadSha: "c3a91f2" });
     assert.isTrue(short.is_error);
     assert.include(String(short.content), `The head is now ${head}`);
