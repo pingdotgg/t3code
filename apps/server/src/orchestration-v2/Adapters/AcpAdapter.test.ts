@@ -3776,6 +3776,31 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("fails a runaway blank reply within a minute, but not one that shows text again", () =>
+    Effect.gen(function* () {
+      const acp = yield* openInactivityHarness();
+      const t1 = yield* acp.thread.startTurn("turn 1");
+      const streamBlank = (seconds: number) =>
+        Effect.gen(function* () {
+          for (let second = 0; second < seconds; second += 1) {
+            yield* acp.controller().emitSessionUpdate(u.msg(" \n".repeat(500)));
+            yield* TestClock.adjust("1 second");
+          }
+        });
+      yield* acp.controller().emitSessionUpdate(u.msg("Working."));
+      yield* streamBlank(25);
+      yield* acp.controller().emitSessionUpdate(u.msg("Done."));
+      yield* streamBlank(25);
+      assert.isTrue(yield* acp.nextTurnRejected());
+      yield* streamBlank(10);
+      const t2 = yield* acp.thread.turn("turn 2");
+      const looped = yield* t1.awaitTerminal();
+      assert.equal(looped.status, "failed");
+      assert.include(looped.failure?.message, "blank text");
+      assert.equal(t2.terminal.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "extends the prompt inactivity deadline while background activity progresses or holds the deadline, and retires once it stops or defects",
     () =>
