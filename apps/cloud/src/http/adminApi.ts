@@ -173,6 +173,9 @@ const layerEnvironments = HttpApiBuilder.group(
       )
       .handle("unlink", ({ params }) =>
         asAdmin((caller) => admin.unlinkEnvironment(caller, params.environmentId)),
+      )
+      .handle("updateOwnership", ({ params, payload }) =>
+        asAdmin((caller) => admin.updateOwnership(caller, params, payload)),
       );
   }),
 );

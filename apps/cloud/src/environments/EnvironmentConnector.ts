@@ -37,6 +37,7 @@ import { session, user } from "../persistence/auth-schema.ts";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentGrants from "./EnvironmentGrants.ts";
 import type { ActiveLink, EnvironmentKey } from "./EnvironmentLinks.ts";
+import { hostSubjectOf } from "./EnvironmentSessions.ts";
 import { managedEndpoint } from "./TunnelAllocations.ts";
 
 export class EnvironmentConnectNotAuthorized extends Schema.TaggedError<EnvironmentConnectNotAuthorized>()(
@@ -133,6 +134,15 @@ const isLiveSession = async (tx: CloudDb.CloudDatabase, sessionId: string, userI
   return rows.length > 0;
 };
 
+/**
+ * What the machine is told about the caller. Null is only for the owner it knows itself; one it was
+ * handed over to is a stranger to it, and connects as a grantee with the highest level.
+ */
+const hostLevelOf = (
+  { link, isOwner, grantedAccessLevel }: EnvironmentGrants.EnvironmentAccess,
+  userId: string,
+) => (isOwner && hostSubjectOf(link) !== userId ? "admin" : grantedAccessLevel);
+
 export const layer = Layer.effect(
   EnvironmentConnector,
   Effect.gen(function* () {
@@ -168,7 +178,7 @@ export const layer = Layer.effect(
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       return {
         link,
-        grantedAccessLevel: access.grantedAccessLevel,
+        accessLevel: hostLevelOf(access, key.userId),
         // Decoded when it was linked.
         environmentId: link.environmentId as RelayEnvironmentConnectResponse["environmentId"],
         released: link.allocation.releasedAt !== null,
@@ -180,7 +190,7 @@ export const layer = Layer.effect(
           iss: config.publicOrigin,
           aud: `t3-env:${link.environmentId}`,
           // Hosts accept no other `sub`. Who really connects is in `actorUserId`.
-          sub: link.ownerUserId,
+          sub: hostSubjectOf(link),
           jti: yield* random.uuidV4().pipe(Effect.orDie),
           iat,
           exp: iat + 2 * 60,
@@ -282,7 +292,7 @@ export const layer = Layer.effect(
 
       connect: Effect.fn("EnvironmentConnector.connect")(function* (input) {
         const jkt = input.clientProofKeyThumbprint;
-        const { link, grantedAccessLevel, environmentId, endpoint, client, nonce, claims } =
+        const { link, accessLevel, environmentId, endpoint, client, nonce, claims } =
           yield* prepare(input);
         const [actor] = yield* db.run("find-actor-name", (tx) =>
           tx.select({ name: user.name }).from(user).where(eq(user.id, input.userId)),
@@ -298,7 +308,7 @@ export const layer = Layer.effect(
             scope: ["environment:connect"],
             actorUserId: input.userId,
             ...(actorDisplayName ? { actorDisplayName } : {}),
-            ...(grantedAccessLevel === null ? {} : { grantAccessLevel: grantedAccessLevel }),
+            ...(accessLevel === null ? {} : { grantAccessLevel: accessLevel }),
           } satisfies RelayCloudMintCredentialProofPayload,
         });
         const response = yield* client.connect.t3MintCredential({ payload: { proof } }).pipe(
@@ -324,8 +334,8 @@ export const layer = Layer.effect(
           signed.credential !== response.credential ||
           signed.exp !== Math.floor(expiresAt.epochMilliseconds / 1_000) ||
           // A host that knows no grantees ignores who asked and answers with the owner's access.
-          (grantedAccessLevel !== null &&
-            (signed.actorUserId !== input.userId || signed.grantAccessLevel !== grantedAccessLevel))
+          (accessLevel !== null &&
+            (signed.actorUserId !== input.userId || signed.grantAccessLevel !== accessLevel))
         ) {
           return yield* new EnvironmentResponseInvalid({});
         }
@@ -343,19 +353,19 @@ export const layer = Layer.effect(
             now.link.id !== link.id ||
             now.link.orgId !== link.orgId ||
             now.link.publicKey !== link.publicKey ||
-            now.grantedAccessLevel !== grantedAccessLevel ||
+            hostLevelOf(now, input.userId) !== accessLevel ||
             (input.sessionId !== null && !(await isLiveSession(tx, input.sessionId, input.userId)))
           ) {
             return false;
           }
-          if (grantedAccessLevel !== null) {
+          if (!now.isOwner) {
             await recordAudit(tx, {
               action: "environment.connect.granted",
               orgId: link.orgId,
               actorUserId: input.userId,
               targetType: "environment",
               targetId: link.environmentId,
-              metadata: { accessLevel: grantedAccessLevel, ownerUserId: link.ownerUserId },
+              metadata: { accessLevel, ownerUserId: now.link.ownerUserId },
               headers: input.headers,
             });
           }

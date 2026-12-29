@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hashes inside database transactions, which run outside Effect.
 import * as NodeCrypto from "node:crypto";
 
+import type { CabriCodeEnvironmentPostureInput } from "@t3tools/contracts/cabricodeCloud";
 import type {
   RelayManagedEndpoint,
   RelayManagedEndpointOrigin,
@@ -59,6 +60,7 @@ const selectLinks = (db: CloudDb.CloudDatabase, match: SQL) =>
       id: environmentLinks.id,
       orgId: environmentLinks.orgId,
       ownerUserId: environmentLinks.ownerUserId,
+      hostSubjectUserId: environmentLinks.hostSubjectUserId,
       environmentId: environmentLinks.environmentId,
       label: environmentLinks.environmentLabel,
       publicKey: environmentLinks.environmentPublicKey,
@@ -95,6 +97,24 @@ export type ActiveLink = Awaited<ReturnType<typeof selectActiveLinks>>[number];
 
 export const forOwner = (userId: string, environmentId: string) =>
   and(eq(environmentLinks.ownerUserId, userId), eq(environmentLinks.environmentId, environmentId))!;
+
+/**
+ * One at a time for a machine, whoever links it. Take it before the rows of links, and several in
+ * the order of their ids.
+ */
+export const lockLinking = (tx: CloudDb.CloudDatabase, environmentId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${environmentId}, 2))`);
+
+/** The machine itself is not told: it still knows whoever linked it, whom `hostSubjectOf` names. */
+export const changeOwner = (tx: CloudDb.CloudDatabase, linkId: string, ownerUserId: string) =>
+  tx
+    .update(environmentLinks)
+    .set({
+      ownerUserId,
+      hostSubjectUserId: sql`coalesce(${environmentLinks.hostSubjectUserId}, ${environmentLinks.ownerUserId})`,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(environmentLinks.id, linkId));
 
 /** In one order for everyone, so two that end several grants cannot wait for each other. */
 export const revokeGrants = async (tx: CloudDb.CloudDatabase, match: SQL | undefined) => {
@@ -166,6 +186,10 @@ export class EnvironmentLinks extends Context.Service<
     readonly getForUser: (
       key: EnvironmentKey,
     ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
+    /** By the user the machine itself knows as its owner, who may have handed it over. */
+    readonly getForHost: (
+      key: EnvironmentKey,
+    ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
     readonly getByEndpointKey: (
       endpointKey: string,
     ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
@@ -230,6 +254,11 @@ export class EnvironmentLinks extends Context.Service<
       link: ActiveLink,
       input: { readonly origin: RelayManagedEndpointOrigin; readonly headers: AuditHeaders },
     ) => Effect.Effect<RelayManagedEndpointRuntimeConfig | null, CloudDb.CloudDbError>;
+    /** Replaces what the machine last said about itself. */
+    readonly recordPosture: (
+      link: EnvironmentKey & { readonly orgId: string },
+      posture: CabriCodeEnvironmentPostureInput,
+    ) => Effect.Effect<void, CloudDb.CloudDbError>;
     readonly markConnected: (endpointKey: string) => Effect.Effect<void, CloudDb.CloudDbError>;
   }
 >()("@cabricode/cloud/environments/EnvironmentLinks") {}
@@ -330,6 +359,15 @@ export const layer = Layer.effect(
       getForUser: Effect.fn("EnvironmentLinks.getForUser")(({ userId, environmentId }) =>
         findOne("get-link", forOwner(userId, environmentId)),
       ),
+      getForHost: Effect.fn("EnvironmentLinks.getForHost")(({ userId, environmentId }) =>
+        findOne(
+          "get-link-for-host",
+          and(
+            eq(environmentLinks.environmentId, environmentId),
+            sql`coalesce(${environmentLinks.hostSubjectUserId}, ${environmentLinks.ownerUserId}) = ${userId}`,
+          )!,
+        ),
+      ),
       getByEndpointKey: Effect.fn("EnvironmentLinks.getByEndpointKey")((endpointKey) =>
         findOne("get-link-by-endpoint", eq(environmentLinks.endpointKey, endpointKey)),
       ),
@@ -351,11 +389,8 @@ export const layer = Layer.effect(
 
       link: Effect.fn("EnvironmentLinks.link")(function* (input) {
         const { userId, environmentId, headers } = input;
-        const endpointKey = endpointKeyFor(userId, environmentId);
         const outcome = yield* db.transaction("link-environment", async (tx) => {
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended(${environmentId}, 2))`,
-          );
+          await lockLinking(tx, environmentId);
           const owner = await readUser(tx, userId);
           const [existing] = await tx
             .select()
@@ -364,6 +399,21 @@ export const layer = Layer.effect(
             .for("update");
           // The account alone must not move an active link, its tunnel and its trust to another key.
           if (existing && existing.environmentPublicKey !== input.publicKey) return null;
+          // One that was handed over keeps the endpoint it had with its first owner.
+          const endpointKey = existing?.endpointKey ?? endpointKeyFor(userId, environmentId);
+          const [handedOver] = await tx
+            .select({ id: environmentLinks.id })
+            .from(environmentLinks)
+            .where(
+              and(
+                eq(environmentLinks.endpointKey, endpointKey),
+                ne(environmentLinks.ownerUserId, userId),
+                ne(environmentLinks.environmentPublicKey, input.publicKey),
+                isNull(environmentLinks.revokedAt),
+              ),
+            );
+          // Its first owner must not take that endpoint back with another machine.
+          if (handedOver) return null;
 
           // The machine holds one credential, so signing in with another account moves its link.
           const moved = await tx
@@ -427,6 +477,9 @@ export const layer = Layer.effect(
           const row = {
             orgId,
             ownerUserId: userId,
+            // The machine is about to learn who links it now.
+            hostSubjectUserId: null,
+            ownershipMode: existing?.orgId === orgId ? existing.ownershipMode : "personal",
             environmentId,
             environmentLabel: input.label,
             environmentPublicKey: input.publicKey,
@@ -583,6 +636,24 @@ export const layer = Layer.effect(
           });
           return provisionTunnel(tx, config, { ...link, origin });
         }),
+      ),
+
+      recordPosture: Effect.fn("EnvironmentLinks.recordPosture")(
+        ({ userId, environmentId, orgId }, posture) =>
+          db
+            .run("record-posture", (tx) =>
+              tx
+                .update(environmentLinks)
+                .set({ ...posture, lastHeartbeatAt: sql`now()` })
+                .where(
+                  and(
+                    forOwner(userId, environmentId),
+                    eq(environmentLinks.orgId, orgId),
+                    isNull(environmentLinks.revokedAt),
+                  ),
+                ),
+            )
+            .pipe(Effect.asVoid),
       ),
 
       markConnected: Effect.fn("EnvironmentLinks.markConnected")((endpointKey) =>

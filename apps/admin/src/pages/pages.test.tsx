@@ -212,24 +212,44 @@ it("offers no action on a revoked environment", async () => {
     ownerUserId: ADA.id,
     ownerEmail: ADA.email,
     providerKind: "cabricode_tunnel",
-    hostname: null,
+    ownershipMode: "org",
+    tunnelHostname: null,
     online: revokedAt === null,
     activeGrantCount: 0,
     linkedAt: AT,
     lastConnectedAt: null,
     revokedAt,
+    policyCompliance: "drift",
+    expectedPolicyFingerprint: "aaaaaaaaaaaa",
+    serverVersion: "1.2.3",
+    osPlatform: "linux",
+    hostname: "build-1",
+    policyFingerprint: "bbbbbbbbbbbb",
+    policyOrganization: "Acme",
+    activeProviders: ["codex"],
+    lastHeartbeatAt: AT,
   });
   const cloud = fakeCloud({
     ...asSuperadmin,
     "GET /v1/admin/environments": () =>
       Response.json({ environments: [environment("live", null), environment("gone", AT)] }),
   });
-  const page = await openPage("/environments?org=org_acme&revoked=true", EnvironmentsPage);
+  const page = await openPage(
+    "/environments?org=org_acme&revoked=true&policy=drift&ownership=org",
+    EnvironmentsPage,
+  );
   const html = await page.html();
   expect(cloud.to("GET /v1/admin/environments")[0]?.query).toEqual({
     orgId: "org_acme",
     includeRevoked: "true",
+    policyCompliance: "drift",
+    ownershipMode: "org",
   });
+  for (const text of ["build-1", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "codex", "Org-owned"]) {
+    expect(html).toContain(text);
+  }
+  expect(buttonTag(html, "Ownership of live")).toBeDefined();
+  expect(buttonTag(html, "Ownership of gone")).toBeUndefined();
   expect(buttonTag(html, "Force unlink live")).toBeDefined();
   expect(buttonTag(html, "Force unlink gone")).toBeUndefined();
   expect(buttonTag(html, "Access grants of gone")).toBeUndefined();

@@ -66,13 +66,16 @@ export interface CloudActor {
 
 const granteeSubject = (userId: string) => `${CABRICODE_ACTOR_SUBJECT_PREFIX}${userId}`;
 
-/** None for any combination of claims the cloud never signs: guessing could make a grantee owner. */
+/**
+ * None for any combination of claims the cloud never signs: guessing could make a grantee owner.
+ * Whoever linked the machine comes with a level once it has another owner, and has only that.
+ */
 export const classifyCloudActor = (
   proof: Pick<RelayCloudMintCredentialProofPayload, "sub" | "actorUserId" | "grantAccessLevel">,
 ): Option.Option<CloudActor> => {
   const { sub, actorUserId, grantAccessLevel } = proof;
-  if (actorUserId === undefined || actorUserId === sub) {
-    return grantAccessLevel === undefined
+  if (grantAccessLevel === undefined) {
+    return actorUserId === undefined || actorUserId === sub
       ? Option.some({
           userId: sub,
           subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
@@ -80,7 +83,7 @@ export const classifyCloudActor = (
         })
       : Option.none();
   }
-  return grantAccessLevel === undefined
+  return actorUserId === undefined
     ? Option.none()
     : Option.some({
         userId: actorUserId,
@@ -96,16 +99,20 @@ export const LINK_OWNER = {
 } as const;
 
 /** Whose access a revocation ends. Nobody named means every grantee, never the owner. */
-export const revocationTarget = (proof: {
+export const revocationTargets = (proof: {
   readonly sub: string;
   readonly actorUserId?: string;
   readonly keepAwaitingApproval?: true;
-}): Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["revokeCloudActor"]>[0] =>
-  proof.actorUserId === undefined
-    ? { ...ALL_GRANTEES, ...(proof.keepAwaitingApproval && { keepAwaitingApproval: true }) }
-    : proof.actorUserId === proof.sub
-      ? LINK_OWNER
-      : { subject: granteeSubject(proof.actorUserId), match: "exact" };
+}): ReadonlyArray<
+  Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["revokeCloudActor"]>[0]
+> => {
+  if (proof.actorUserId === undefined) {
+    return [{ ...ALL_GRANTEES, ...(proof.keepAwaitingApproval && { keepAwaitingApproval: true }) }];
+  }
+  const grantee = { subject: granteeSubject(proof.actorUserId), match: "exact" } as const;
+  // They may have connected both before and after it got another owner.
+  return proof.actorUserId === proof.sub ? [LINK_OWNER, grantee] : [grantee];
+};
 
 /** The cloud account behind a session, or null for one paired without the cloud. */
 export const sessionUserId = Effect.fn("cabricodeActors.sessionUserId")(function* (

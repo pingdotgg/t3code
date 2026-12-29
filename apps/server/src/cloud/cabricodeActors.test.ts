@@ -11,7 +11,7 @@ import * as ServerConfig from "../config.ts";
 import {
   classifyCloudActor,
   GRANTEE_SCOPES,
-  revocationTarget,
+  revocationTargets,
   sessionUserId,
 } from "./cabricodeActors.ts";
 import { CLOUD_LINKED_USER_ID } from "./config.ts";
@@ -64,8 +64,13 @@ describe("cabricodeActors", () => {
           scopes: GRANTEE_SCOPES[grantAccessLevel],
         }),
       );
-      expect(Option.isNone(classifyCloudActor({ sub, actorUserId: sub, grantAccessLevel }))).toBe(
-        true,
+      // Linked the machine, which has another owner now.
+      expect(classifyCloudActor({ sub, actorUserId: sub, grantAccessLevel })).toEqual(
+        Option.some({
+          userId: sub,
+          subject: `cabricode-actor:${sub}`,
+          scopes: GRANTEE_SCOPES[grantAccessLevel],
+        }),
       );
       expect(Option.isNone(classifyCloudActor({ sub, grantAccessLevel }))).toBe(true);
     }
@@ -74,19 +79,17 @@ describe("cabricodeActors", () => {
 
   it("revokes the owner only when the proof names them", () => {
     const everyGrantee = { subject: "cabricode-actor:", match: "prefix" };
-    expect(revocationTarget({ sub })).toEqual(everyGrantee);
-    expect(revocationTarget({ sub, keepAwaitingApproval: true })).toEqual({
-      ...everyGrantee,
-      keepAwaitingApproval: true,
-    });
-    expect(revocationTarget({ sub, actorUserId: sub })).toEqual({
-      subject: "cloud-connect",
-      match: "exact",
-    });
-    expect(revocationTarget({ sub, actorUserId: "user-2" })).toEqual({
-      subject: "cabricode-actor:user-2",
-      match: "exact",
-    });
+    expect(revocationTargets({ sub })).toEqual([everyGrantee]);
+    expect(revocationTargets({ sub, keepAwaitingApproval: true })).toEqual([
+      { ...everyGrantee, keepAwaitingApproval: true },
+    ]);
+    expect(revocationTargets({ sub, actorUserId: sub })).toEqual([
+      { subject: "cloud-connect", match: "exact" },
+      { subject: `cabricode-actor:${sub}`, match: "exact" },
+    ]);
+    expect(revocationTargets({ sub, actorUserId: "user-2" })).toEqual([
+      { subject: "cabricode-actor:user-2", match: "exact" },
+    ]);
   });
 
   it.effect("names the account behind a session only when the cloud vouched for it", () =>

@@ -17,12 +17,16 @@ import { isLastSuperadmin, lockSuperadmins } from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import {
   addMember,
+  auditHandOver,
   banAccount,
   changeRoles,
   endMembership,
+  handOver,
   isLastOwner,
   type LockedMember,
+  lockHandOver,
   lockMembers,
+  selectOrgIdsOf,
 } from "../auth/memberships.ts";
 import {
   createOrganization,
@@ -311,6 +315,12 @@ const deprovision = async (
   const ended = bans ? await banAccount(tx, userId, DEPROVISIONED) : {};
   let departure: Departure | undefined;
   if (orgId === null) {
+    const handedOver = await handOver(
+      tx,
+      userId,
+      memberships.map((row) => row.orgId),
+    );
+    await auditHandOver(tx, userId, handedOver, changedBy(caller));
     // The instance's directory decided for every org's.
     await tx.delete(scimDeactivations).where(eq(scimDeactivations.userId, userId));
   } else {
@@ -360,17 +370,12 @@ const reactivate = async (tx: CloudDb.CloudDatabase, caller: ScimCaller, target:
   });
 };
 
+const orgIdsAround = async (tx: CloudDb.CloudDatabase, { orgId }: ScimCaller, userId: string) =>
+  orgId === null ? selectOrgIdsOf(tx, userId) : [orgId];
+
 /** Whose memberships a deactivation through this token looks at or ends. */
 const lockMembersAround = async (tx: CloudDb.CloudDatabase, caller: ScimCaller, userId: string) => {
-  if (caller.orgId !== null) return lockMembers(tx, [caller.orgId]);
-  const held = await tx
-    .select({ orgId: member.organizationId })
-    .from(member)
-    .where(eq(member.userId, userId));
-  return lockMembers(
-    tx,
-    held.map(({ orgId }) => orgId),
-  );
+  return lockMembers(tx, await orgIdsAround(tx, caller, userId));
 };
 
 /** Takes the locks in the order of TRD.md, and returns the account as it is once it has them. */
@@ -381,6 +386,7 @@ const lockUser = async (
   { endsAccess, changesAccess }: { readonly endsAccess: boolean; readonly changesAccess: boolean },
 ) => {
   if (changesAccess) await lockSuperadmins(tx);
+  if (endsAccess) await lockHandOver(tx, userId, await orgIdsAround(tx, caller, userId));
   if (caller.orgId !== null) await lockOrg(tx, caller.orgId);
   // Nobody whom this token does not reach is locked, or could be told apart by the wait.
   await findUser(tx, caller, userId);

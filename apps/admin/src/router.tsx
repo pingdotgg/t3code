@@ -1,3 +1,7 @@
+import type {
+  CabriCodeEnvironmentOwnershipMode,
+  CabriCodePolicyCompliance,
+} from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeAuditLogQuery } from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import {
@@ -10,6 +14,7 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 
+import { OWNERSHIP_MODES, POLICY_COMPLIANCE } from "./lib/access";
 import { AppShell } from "./components/AppShell";
 import { SessionGate } from "./components/SessionGate";
 import { AuditLogsPage } from "./pages/AuditLogs";
@@ -67,8 +72,16 @@ const organizationsRoute = createRoute({
 const environmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/environments",
-  validateSearch: (search): { revoked?: true | undefined } => ({
+  validateSearch: (
+    search,
+  ): {
+    revoked?: true | undefined;
+    policy?: CabriCodePolicyCompliance | undefined;
+    ownership?: CabriCodeEnvironmentOwnershipMode | undefined;
+  } => ({
     revoked: search.revoked === true || undefined,
+    policy: POLICY_COMPLIANCE.find(({ value }) => value === search.policy)?.value,
+    ownership: OWNERSHIP_MODES.find(({ value }) => value === search.ownership)?.value,
   }),
   component: EnvironmentsPage,
 });

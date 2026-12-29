@@ -32,13 +32,22 @@ interface SessionHost {
   readonly environmentId: string;
   readonly endpointKey: string;
   readonly ownerUserId: string;
+  readonly hostSubjectUserId: string | null;
 }
 export const sessionHostColumns = {
   orgId: environmentLinks.orgId,
   environmentId: environmentLinks.environmentId,
   endpointKey: environmentLinks.endpointKey,
   ownerUserId: environmentLinks.ownerUserId,
+  hostSubjectUserId: environmentLinks.hostSubjectUserId,
 };
+
+/**
+ * The only `sub` the machine accepts: whoever linked it, also after it was handed over. It says
+ * nothing about who may reach the machine, which `ownerUserId` and the grants decide.
+ */
+export const hostSubjectOf = (host: Pick<SessionHost, "ownerUserId" | "hostSubjectUserId">) =>
+  host.hostSubjectUserId ?? host.ownerUserId;
 
 /** Past the 30 days a session of a machine lasts, there is nothing left for it to end. */
 const PENDING_RETENTION_DAYS = 31;
@@ -267,7 +276,7 @@ export const layer = Layer.effect(
           payload: {
             iss: config.publicOrigin,
             aud: `t3-env:${host.environmentId}`,
-            sub: host.ownerUserId,
+            sub: hostSubjectOf(host),
             jti: yield* uuid,
             iat,
             exp: iat + 2 * 60,

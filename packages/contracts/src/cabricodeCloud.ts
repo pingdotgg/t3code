@@ -434,6 +434,25 @@ export const CabriCodeEnvironmentThreadLinksResult = Schema.Struct({
 export type CabriCodeEnvironmentThreadLinksResult =
   typeof CabriCodeEnvironmentThreadLinksResult.Type;
 
+const postureText = (maxLength: number) =>
+  TrimmedNonEmptyString.check(Schema.isMaxLength(maxLength), Schema.isPattern(/^[^\p{Cc}]+$/u));
+
+/**
+ * What a linked machine says about itself, for its org's administrators. Names no project, path,
+ * account, or secret.
+ */
+export const CabriCodeEnvironmentPostureInput = Schema.Struct({
+  serverVersion: postureText(64),
+  osPlatform: postureText(32),
+  hostname: Schema.NullOr(postureText(253)),
+  /** As `cabricode policy show` prints it. Null without a managed policy. */
+  policyFingerprint: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/))),
+  policyOrganization: Schema.NullOr(postureText(200)),
+  /** The kinds of providers that are switched on. */
+  activeProviders: Schema.Array(postureText(64)).check(Schema.isMaxLength(32)),
+});
+export type CabriCodeEnvironmentPostureInput = typeof CabriCodeEnvironmentPostureInput.Type;
+
 /**
  * What to read again; never the content itself. `reset` opens every connection, since missed
  * events are not replayed.
@@ -759,6 +778,18 @@ const IssuesGroup = HttpApiGroup.make("issues")
   )
   .middleware(CabriCodeCloudAuth);
 
+const EnvironmentPostureGroup = HttpApiGroup.make("environmentPosture")
+  .add(
+    // Only with the credential of this very machine.
+    HttpApiEndpoint.post("report", "/v1/environments/:environmentId/posture", {
+      params: { environmentId: EnvironmentId },
+      payload: CabriCodeEnvironmentPostureInput,
+      success: HttpApiSchema.NoContent,
+      error: CabriCodeForbiddenError,
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
 const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
   .add(
     HttpApiEndpoint.post("create", "/v1/orgs/:orgId/shared-threads", {
@@ -800,6 +831,7 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   SsoDiscoveryGroup,
   IssueScopesGroup,
   IssuesGroup,
+  EnvironmentPostureGroup,
   SharedThreadsGroup,
   SharedThreadReaderGroup,
 );

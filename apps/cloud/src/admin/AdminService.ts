@@ -25,9 +25,11 @@ import type {
   CabriCodeAuditLogQuery,
   CabriCodeEnvironmentGrant,
   CabriCodeEnvironmentGrantCreateInput,
+  CabriCodeEnvironmentOwnershipInput,
   CabriCodeInstanceRole,
   CabriCodeOrgSettings,
   CabriCodeOrgSettingsUpdateInput,
+  CabriCodePolicyCompliance,
 } from "@t3tools/contracts/cabricodeAdmin";
 import { CABRICODE_AUDIT_EXPORT_MAX_ROWS } from "@t3tools/contracts/cabricodeAdmin";
 import {
@@ -69,16 +71,21 @@ import * as Schema from "effect/Schema";
 import { invitationRef, recordAudit } from "../auth/audit.ts";
 import { deleteCredentials, PASSWORD_PROVIDER } from "../auth/credentials.ts";
 import {
+  auditHandOver,
   banAccount,
   cancelInvitations,
   cancelInvitationsFrom,
   changeRoles,
   endMembership,
   grantsTo,
+  handOver,
   isLastOwner,
   isOwner,
+  lockCustody,
+  lockHandOver,
   lockMembers,
   lockPendingInvitations,
+  selectOrgIdsOf,
 } from "../auth/memberships.ts";
 import {
   createOrganization,
@@ -113,6 +120,7 @@ import {
   auditLogs,
   environmentGrants,
   environmentLinks,
+  orgPolicies,
   orgSettings,
   sharedThreadSnapshots,
   teamMembers,
@@ -277,6 +285,12 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       query: CabriCodeAdminEnvironmentQuery,
     ) => Effect.Effect<ReadonlyArray<CabriCodeAdminEnvironment>, AdminError>;
+    /** Whether the machine outlives its owner's access, and who that owner is. */
+    readonly updateOwnership: (
+      caller: AdminCaller,
+      target: GrantTarget,
+      input: CabriCodeEnvironmentOwnershipInput,
+    ) => Effect.Effect<CabriCodeAdminEnvironment, GuardedError | CabriCodeValidationError>;
     readonly unlinkEnvironment: (
       caller: AdminCaller,
       environmentId: string,
@@ -343,6 +357,16 @@ const instant = (date: Date) => date.toISOString();
 const countMap = (rows: ReadonlyArray<{ readonly key: string; readonly total: number }>) => {
   const totals = new Map(rows.map(({ key, total }) => [key, total]));
   return (key: string) => totals.get(key) ?? 0;
+};
+
+const complianceOf = (
+  link: Pick<typeof environmentLinks.$inferSelect, "lastHeartbeatAt" | "policyFingerprint">,
+  expected: string | null,
+): CabriCodePolicyCompliance => {
+  if (expected === null) return "no_policy";
+  if (link.lastHeartbeatAt === null) return "unknown";
+  if (link.policyFingerprint === null) return "unmanaged";
+  return link.policyFingerprint === expected ? "compliant" : "drift";
 };
 
 const selectOrgs = async (
@@ -595,6 +619,70 @@ export const layer = Layer.effect(
         .where(and(linksOf(target), isNull(environmentLinks.revokedAt)))
         .orderBy(asc(environmentLinks.id));
 
+    const selectEnvironments = async (
+      tx: CloudDb.CloudDatabase,
+      scope: Scope,
+      match: SQL | undefined,
+    ): Promise<ReadonlyArray<CabriCodeAdminEnvironment>> => {
+      const rows = await tx
+        .select({
+          link: environmentLinks,
+          orgName: organization.name,
+          ownerEmail: user.email,
+          tunnelHostname: tunnelAllocations.hostname,
+          lastConnectedAt: tunnelAllocations.lastConnectedAt,
+          expectedPolicyFingerprint: orgPolicies.fingerprint,
+        })
+        .from(environmentLinks)
+        .innerJoin(organization, eq(organization.id, environmentLinks.orgId))
+        .innerJoin(user, eq(user.id, environmentLinks.ownerUserId))
+        .leftJoin(orgPolicies, eq(orgPolicies.orgId, environmentLinks.orgId))
+        .leftJoin(
+          tunnelAllocations,
+          eq(tunnelAllocations.endpointKey, environmentLinks.endpointKey),
+        )
+        .where(and(within(environmentLinks.orgId, scope), match))
+        .orderBy(desc(environmentLinks.createdAt), asc(environmentLinks.id));
+      const grants = countMap(
+        await tx
+          .select({
+            key: sql<string>`${environmentGrants.orgId} || ' ' || ${environmentGrants.environmentId}`,
+            total: count(),
+          })
+          .from(environmentGrants)
+          .where(and(isActiveGrant, within(environmentGrants.orgId, scope)))
+          .groupBy(environmentGrants.orgId, environmentGrants.environmentId),
+      );
+      return rows.map(({ link, expectedPolicyFingerprint, lastConnectedAt, ...row }) => ({
+        linkId: link.id,
+        // Decoded when it was linked.
+        environmentId: link.environmentId as CabriCodeAdminEnvironment["environmentId"],
+        label: link.environmentLabel,
+        orgId: link.orgId as CabriCodeOrgId,
+        orgName: row.orgName,
+        ownerUserId: link.ownerUserId,
+        ownerEmail: row.ownerEmail,
+        ownershipMode: link.ownershipMode,
+        providerKind: link.providerKind,
+        tunnelHostname: link.providerKind === "cabricode_tunnel" ? row.tunnelHostname : null,
+        // A newer link of the same owner has the same endpoint.
+        online: link.revokedAt === null && tunnels.get(link.endpointKey) !== undefined,
+        activeGrantCount: grants(`${link.orgId} ${link.environmentId}`),
+        linkedAt: instant(link.createdAt),
+        lastConnectedAt: lastConnectedAt && instant(lastConnectedAt),
+        revokedAt: link.revokedAt && instant(link.revokedAt),
+        policyCompliance: complianceOf(link, expectedPolicyFingerprint),
+        expectedPolicyFingerprint,
+        serverVersion: link.serverVersion,
+        osPlatform: link.osPlatform,
+        hostname: link.hostname,
+        policyFingerprint: link.policyFingerprint,
+        policyOrganization: link.policyOrganization,
+        activeProviders: link.activeProviders ?? [],
+        lastHeartbeatAt: link.lastHeartbeatAt && instant(link.lastHeartbeatAt),
+      }));
+    };
+
     /** Refuses whoever neither manages the org nor owns the machine as one of its members. */
     const requireGrants = Effect.fnUntraced(function* (caller: AdminCaller, target: GrantTarget) {
       const { principal } = caller;
@@ -845,6 +933,12 @@ export const layer = Layer.effect(
         const { orgId } = input;
         yield* requireOrg(caller, orgId);
         const { userId, ...ended } = yield* transaction("admin-remove-member", async (tx) => {
+          const [found] = await tx
+            .select({ userId: member.userId })
+            .from(member)
+            .where(and(eq(member.id, input.memberId), eq(member.organizationId, orgId)));
+          if (!found) return notFound("Member");
+          await lockHandOver(tx, found.userId, [orgId]);
           const target = await lockMember(tx, caller, input, null);
           if (isRefusal(target)) return target;
           const departure = await endMembership(tx, target, {
@@ -1099,6 +1193,7 @@ export const layer = Layer.effect(
         }
         const departure = yield* transaction("admin-delete-user", async (tx) => {
           await lockSuperadmins(tx);
+          await lockHandOver(tx, userId, await selectOrgIdsOf(tx, userId));
           const ownLinks = and(
             eq(environmentLinks.ownerUserId, userId),
             isNull(environmentLinks.revokedAt),
@@ -1110,14 +1205,7 @@ export const layer = Layer.effect(
             .where(ownLinks)
             .orderBy(asc(environmentLinks.id))
             .for("update");
-          const selectOrgIds = async () =>
-            (
-              await tx
-                .select({ orgId: member.organizationId })
-                .from(member)
-                .where(eq(member.userId, userId))
-            ).map(({ orgId }) => orgId);
-          const members = await lockMembers(tx, await selectOrgIds());
+          const members = await lockMembers(tx, await selectOrgIdsOf(tx, userId));
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const [target] = await tx
@@ -1134,7 +1222,7 @@ export const layer = Layer.effect(
           }
           const memberships = members.filter((row) => row.userId === userId);
           // From here on the lock on the account keeps them from joining another org.
-          if ((await selectOrgIds()).length !== memberships.length) {
+          if ((await selectOrgIdsOf(tx, userId)).length !== memberships.length) {
             return conflict("This person's organizations just changed. Try again.");
           }
           const lastIn = memberships.filter((row) => isLastOwner(members, row));
@@ -1147,6 +1235,11 @@ export const layer = Layer.effect(
           }
 
           const ended = await deleteCredentials(tx, userId);
+          const handedOver = await handOver(
+            tx,
+            userId,
+            memberships.map(({ orgId }) => orgId),
+          );
           // Read before the account goes, which takes the links with it.
           const linked = await tx
             .select({
@@ -1195,6 +1288,7 @@ export const layer = Layer.effect(
               ...ended,
             },
           });
+          await auditHandOver(tx, userId, handedOver, by);
           return departed;
         });
         yield* streams.closeStreamsOf(userId);
@@ -1236,6 +1330,9 @@ export const layer = Layer.effect(
         yield* requireSuperadmin(caller);
         const departure = yield* transaction("admin-ban-user", async (tx) => {
           await lockSuperadmins(tx);
+          const orgIds = await selectOrgIdsOf(tx, userId);
+          await lockHandOver(tx, userId, orgIds);
+          await lockMembers(tx, orgIds);
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const target = await findUser(tx, userId);
@@ -1250,12 +1347,17 @@ export const layer = Layer.effect(
             return lastSuperadmin();
           }
           const ended = await banAccount(tx, userId, reason ?? null);
+          const handedOver = await handOver(tx, userId, orgIds);
           await recordAudit(tx, {
             action: "user.banned",
             actorUserId: caller.principal.userId,
             targetType: "user",
             targetId: userId,
             metadata: { reason: reason ?? null, ...ended },
+            headers: caller.headers,
+          });
+          await auditHandOver(tx, userId, handedOver, {
+            actorUserId: caller.principal.userId,
             headers: caller.headers,
           });
           return EnvironmentSessions.queueDeparture(tx, { userId, reason: "user.banned" });
@@ -1313,66 +1415,125 @@ export const layer = Layer.effect(
       listEnvironments: Effect.fn("AdminService.listEnvironments")(function* (caller, query) {
         const scope = yield* resolveScope(caller, query.orgId);
         return yield* db.run("admin-list-environments", async (tx) => {
-          const rows = await tx
-            .select({
-              linkId: environmentLinks.id,
-              environmentId: environmentLinks.environmentId,
-              label: environmentLinks.environmentLabel,
-              orgId: environmentLinks.orgId,
-              orgName: organization.name,
-              ownerUserId: environmentLinks.ownerUserId,
-              ownerEmail: user.email,
-              providerKind: environmentLinks.providerKind,
-              endpointKey: environmentLinks.endpointKey,
-              hostname: tunnelAllocations.hostname,
-              linkedAt: environmentLinks.createdAt,
-              lastConnectedAt: tunnelAllocations.lastConnectedAt,
-              revokedAt: environmentLinks.revokedAt,
-            })
-            .from(environmentLinks)
-            .innerJoin(organization, eq(organization.id, environmentLinks.orgId))
-            .innerJoin(user, eq(user.id, environmentLinks.ownerUserId))
-            .leftJoin(
-              tunnelAllocations,
-              eq(tunnelAllocations.endpointKey, environmentLinks.endpointKey),
-            )
-            .where(
-              and(
-                within(environmentLinks.orgId, scope),
-                query.includeRevoked ? undefined : isNull(environmentLinks.revokedAt),
-              ),
-            )
-            .orderBy(desc(environmentLinks.createdAt), asc(environmentLinks.id));
-          const grants = countMap(
-            await tx
-              .select({
-                key: sql<string>`${environmentGrants.orgId} || ' ' || ${environmentGrants.environmentId}`,
-                total: count(),
-              })
-              .from(environmentGrants)
-              .where(and(isActiveGrant, within(environmentGrants.orgId, scope)))
-              .groupBy(environmentGrants.orgId, environmentGrants.environmentId),
+          const listed = await selectEnvironments(
+            tx,
+            scope,
+            and(
+              query.includeRevoked ? undefined : isNull(environmentLinks.revokedAt),
+              query.ownershipMode === undefined
+                ? undefined
+                : eq(environmentLinks.ownershipMode, query.ownershipMode),
+            ),
           );
-          return rows.map((row) => ({
-            linkId: row.linkId,
-            // Decoded when it was linked.
-            environmentId: row.environmentId as CabriCodeAdminEnvironment["environmentId"],
-            label: row.label,
-            orgId: row.orgId as CabriCodeOrgId,
-            orgName: row.orgName,
-            ownerUserId: row.ownerUserId,
-            ownerEmail: row.ownerEmail,
-            providerKind: row.providerKind,
-            hostname: row.providerKind === "cabricode_tunnel" ? row.hostname : null,
-            // A newer link of the same owner has the same endpoint.
-            online: row.revokedAt === null && tunnels.get(row.endpointKey) !== undefined,
-            activeGrantCount: grants(`${row.orgId} ${row.environmentId}`),
-            linkedAt: instant(row.linkedAt),
-            lastConnectedAt: row.lastConnectedAt && instant(row.lastConnectedAt),
-            revokedAt: row.revokedAt && instant(row.revokedAt),
-          }));
+          return query.policyCompliance === undefined
+            ? listed
+            : listed.filter(({ policyCompliance }) => policyCompliance === query.policyCompliance);
         });
       }),
+      updateOwnership: Effect.fn("AdminService.updateOwnership")(function* (caller, target, input) {
+        const { orgId, environmentId } = target;
+        if (input.ownershipMode === undefined && input.ownerUserId === undefined) {
+          return yield* invalid("Choose an ownership mode or a new owner.");
+        }
+        yield* requireOrg(caller, orgId);
+        const { environment, queued } = yield* transaction("admin-update-ownership", async (tx) => {
+          await lockCustody(tx, [orgId]);
+          await EnvironmentLinks.lockLinking(tx, environmentId);
+          const [link, ...others] = await tx
+            .select()
+            .from(environmentLinks)
+            .where(and(linksOf(target), isNull(environmentLinks.revokedAt)))
+            .orderBy(asc(environmentLinks.id))
+            .for("update");
+          const suspended = await lockActiveOrg(tx, orgId);
+          if (suspended) return suspended;
+          const { ownerUserId = link?.ownerUserId, ownershipMode = link?.ownershipMode } = input;
+          const people = [link?.ownerUserId, ownerUserId].filter((id) => id !== undefined);
+          await lockMemberships(tx, orgId, [caller.principal.userId, ...people]);
+          const current = await lockCaller(tx, caller, managesOrg(orgId));
+          if (isForbidden(current)) return current;
+          if (!link || ownerUserId === undefined) return notFound("Environment");
+          if (others.length > 0) {
+            return conflict(
+              "Several machines are linked under this id. Unlink it and link one again.",
+            );
+          }
+          const members = await tx
+            .select({ userId: member.userId, role: member.role, active: isActiveUser })
+            .from(member)
+            .innerJoin(user, eq(user.id, member.userId))
+            .where(and(eq(member.organizationId, orgId), inArray(member.userId, people)));
+          const previous = members.find(({ userId }) => userId === link.ownerUserId);
+          // A machine whose owner left works no more.
+          if (!previous) return notFound("Environment");
+          if (isOwner(previous) && !managesOwners(current, orgId)) {
+            return new CabriCodeForbiddenError({
+              detail: "Only an owner can change who owns an owner's machine.",
+            });
+          }
+          const moves = ownerUserId !== link.ownerUserId;
+          if (moves) {
+            const next = members.find(({ userId }) => userId === ownerUserId);
+            if (!next) return notFound("Member");
+            const role = highestOrgRole(next.role);
+            if (!next.active || (role !== "owner" && role !== "admin")) {
+              return invalid("The new owner has to be an active owner or admin.");
+            }
+            if (ownerUserId === current.principal.userId) {
+              return new CabriCodeForbiddenError({
+                detail: "You cannot make yourself the owner of someone else's machine.",
+              });
+            }
+            const [taken] = await tx
+              .select({ id: environmentLinks.id })
+              .from(environmentLinks)
+              .where(
+                and(
+                  EnvironmentLinks.forOwner(ownerUserId, environmentId),
+                  isNull(environmentLinks.revokedAt),
+                ),
+              );
+            if (taken) return conflict("They have a machine linked under this id already.");
+            await EnvironmentLinks.changeOwner(tx, link.id, ownerUserId);
+          }
+          const changes = moves || ownershipMode !== link.ownershipMode;
+          if (changes) {
+            await tx
+              .update(environmentLinks)
+              .set({ ownershipMode, updatedAt: sql`now()` })
+              .where(eq(environmentLinks.id, link.id));
+          }
+          const queued = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: moves && link.managedTunnelsEnabled ? [link] : [],
+            actorUserId: link.ownerUserId,
+            reason: "environment.ownership_updated",
+          });
+          if (changes) {
+            await recordAudit(tx, {
+              action: "environment.ownership_updated",
+              orgId,
+              actorUserId: current.principal.userId,
+              targetType: "environment",
+              targetId: environmentId,
+              metadata: {
+                previousOwnershipMode: link.ownershipMode,
+                ownershipMode,
+                previousOwnerUserId: link.ownerUserId,
+                ownerUserId,
+              },
+              headers: caller.headers,
+            });
+          }
+          const [environment] = await selectEnvironments(
+            tx,
+            [orgId],
+            eq(environmentLinks.id, link.id),
+          );
+          return { environment: environment!, queued };
+        });
+        yield* sessions.deliver({ queued, ...by(caller) });
+        return environment;
+      }, EnvironmentSessions.finishAfterHangup),
       unlinkEnvironment: Effect.fn("AdminService.unlinkEnvironment")(function* (
         { principal, headers },
         environmentId,
