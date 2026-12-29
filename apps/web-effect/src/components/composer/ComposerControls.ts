@@ -1684,11 +1684,22 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                 );
                                 const jumpLabel = jumpLabelByKey.get(key) ?? null;
                                 const disabled = disabledReason(row);
+                                // apps/web: a sub-provider gets its own line, unless a heading
+                                // above the row already names it.
+                                const subProvider = catalogModel?.subProvider;
+                                const showSubProvider =
+                                  subProvider !== undefined &&
+                                  (sections.length === 0 || index < ungrouped.length);
                                 const element = h.div
                                   .key(key)
                                   .attr("role", "option")
                                   .attr("aria-selected", selected ? "true" : "false")
-                                  .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
+                                  .attr(
+                                    "aria-label",
+                                    [row.modelLabel, row.providerLabel, subProvider]
+                                      .filter(Boolean)
+                                      .join(", "),
+                                  )
                                   .attr("aria-disabled", disabled === null ? undefined : "true")
                                   .attr("data-highlighted", index === highlighted ? "" : undefined)
                                   .class(
@@ -1709,7 +1720,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                       h.div.class("flex min-w-0 items-center gap-2").children(
                                         h.div
                                           .class(
-                                            "min-w-0 truncate text-sm font-normal leading-snug",
+                                            "line-clamp-2 min-w-0 text-sm font-normal leading-snug wrap-break-word",
                                           )
                                           .children(row.modelLabel),
                                         selected &&
@@ -1740,6 +1751,13 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                             ),
                                           ),
                                       ),
+                                      showSubProvider &&
+                                        h.div
+                                          .attr("dir", "auto")
+                                          .class(
+                                            "truncate text-xs leading-snug text-muted-foreground/70",
+                                          )
+                                          .children(subProvider),
                                       catalogModel?.notice &&
                                         h.div
                                           .attr("dir", textDirection(catalogModel.notice))
