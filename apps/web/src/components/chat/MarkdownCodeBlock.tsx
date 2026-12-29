@@ -226,10 +226,11 @@ export function MarkdownCodeBlock({
       wrapped={canWrap && wrapped}
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
+        // The header's own background needs even padding; -mb keeps the code where it was.
         // ::before hides code that scrolls through the fade above the stuck header.
         className: canWrap
           ? cn(
-              "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)",
+              "sticky top-0 z-10 -mb-1.5 bg-code pb-1.5 in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)",
               "before:absolute before:inset-x-0 before:bottom-full before:h-(--workspace-titlebar-scroll-fade-height) before:bg-code",
             )
           : undefined,
