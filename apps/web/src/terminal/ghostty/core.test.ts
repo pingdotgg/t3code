@@ -685,6 +685,25 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.snapshot()).toEqual(reference.snapshot());
   });
 
+  it("keeps a running program's bracketed paste when a new renderer replays trimmed output", async () => {
+    const [live, remounted] = await Promise.all([createCore(), createCore()]);
+    let state = createSession("\x1b[?2004h");
+    let cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
+    const data = "x".repeat(DEFAULT_MAX_TERMINAL_BUFFER_BYTES / 4);
+    for (let index = 0; index < 5; index += 1) {
+      const update = readTerminalOutputUpdate(state.output, cursor);
+      writeTerminalOutputUpdate(live, update);
+      cursor = update.cursor;
+      state = append(state, data);
+    }
+    writeTerminalOutputUpdate(
+      remounted,
+      readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR),
+    );
+    expect(live.encodePaste("a\nb")).toBe("\x1b[200~a\nb\x1b[201~");
+    expect(remounted.encodePaste("a\nb")).toBe(live.encodePaste("a\nb"));
+  });
+
   it("replays the latest retained output when WASM arrives after several events", async () => {
     const pendingCore = createCore();
     let state = createSession("before");

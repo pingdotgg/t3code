@@ -1716,6 +1716,38 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "attaches a viewer with the input modes a running program set before the kept lines",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(3);
+        yield* manager.open(openInput());
+        const drained = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("last")
+            ? Deferred.succeed(drained, undefined)
+            : Effect.void,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        const process = ptyAdapter.processes[0]!;
+        process.emitData("\u001b[?2004h");
+        process.emitData("line\n".repeat(5));
+        process.emitData("last");
+        yield* Deferred.await(drained);
+
+        const snapshots = yield* Ref.make<ReadonlyArray<string>>([]);
+        const detach = yield* manager.attachStream(openInput(), (event) =>
+          event.type === "snapshot"
+            ? Ref.update(snapshots, (histories) => [...histories, event.snapshot.history])
+            : Effect.void,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(detach));
+        const [history] = yield* Ref.get(snapshots);
+        expect(history).toContain("last");
+        expect(history).toContain("\u001b[?2004h");
+      }),
+  );
+
   it.effect("clears a terminal that keeps printing while its history is saved", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
