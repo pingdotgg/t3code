@@ -273,6 +273,34 @@ describe("IssueDetailPanel", () => {
     expect(getComputedStyle(description.element()).direction).toBe("rtl");
   });
 
+  it("clears the label search query when the picker closes", async () => {
+    setComments([]);
+    state.update.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const trigger = page.getByRole("combobox", { name: "Change labels" });
+    const search = page.getByRole("combobox", { name: "Search labels" });
+
+    await trigger.click();
+    await userEvent.type(search, "bug");
+    await expect.element(page.getByRole("option", { name: /docs/ })).not.toBeInTheDocument();
+
+    await page.getByRole("option", { name: "bug" }).click();
+    await expect.element(search).toHaveValue("bug");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+
+    await trigger.click();
+    await expect.element(search).toHaveValue("");
+    await expect.element(page.getByRole("option", { name: /docs/ })).toBeVisible();
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ labels: ["bug"] }) }),
+    );
+  });
+
   it("offers the issue on GitHub when it fails to load", async () => {
     await using _screen = await render(
       <IssueDetailPanel
