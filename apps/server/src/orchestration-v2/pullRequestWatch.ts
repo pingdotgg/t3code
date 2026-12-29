@@ -312,7 +312,9 @@ export function evaluatePullRequestWatch(
     // A pending check without a URL could be such a job; one with another host's URL cannot.
     const jobsPending = checks.some(
       (check) =>
-        check.status === "pending" && (check.url === null || workflowRunOf(check.url) !== null),
+        check.status === "pending" &&
+        check.unreported !== true &&
+        (check.url === null || workflowRunOf(check.url) !== null),
     );
     const finished = new Set(
       jobsPending
@@ -331,22 +333,13 @@ export function evaluatePullRequestWatch(
         return !finished.has(run) && !held.some((check) => workflowRunOf(check.url) === run);
       }),
     ];
-    // A run awaiting approval waits on a person, like a review, so only running checks count. A
-    // required check without a URL can be one of its jobs, which exist only once it is approved.
+    // A run awaiting approval waits on a person, like a review, so only running checks count. An
+    // unreported check can be one of its jobs, which exist only once it is approved.
     // An unfinished baseline read keeps the seed below for the next one.
-    const runHeld = awaitingApproval.some((key) => {
-      const run = workflowRunOf(key);
-      // An approved run stays remembered while a check without a URL is pending, but shows its jobs.
-      return (
-        run !== null &&
-        (awaitingNow.has(key) || !checks.some((check) => workflowRunOf(check.url) === run))
-      );
-    });
     checksPending =
-      checks.some(
-        (check) =>
-          check.status === "pending" && !(runHeld && check.required === true && check.url === null),
-      ) ||
+      checks.some((check) => check.status === "pending" && check.unreported !== true) ||
+      (checks.some((check) => check.unreported === true) &&
+        !awaitingApproval.some((key) => workflowRunOf(key) !== null)) ||
       (checksBaseline && unread && watch.checksPending === true);
   }
   const required = checks.filter((check) => check.required === true);

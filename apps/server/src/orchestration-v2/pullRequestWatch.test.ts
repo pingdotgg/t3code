@@ -543,7 +543,8 @@ describe("evaluatePullRequestWatch", () => {
     assert.isFalse(missing.next.passed);
     assert.deepEqual(evaluatePullRequestWatch(missing.next, gated, noRemarks).changes, []);
     // Until the run is approved, a required job of it is expected but cannot run.
-    const expected = { ...check("Check", "pending"), url: null, required: true };
+    const status = { ...check("Check", "pending"), url: null, required: true };
+    const expected = { ...status, unreported: true };
     const pendingWith = (...runs: Array<PullRequestCheck>) =>
       evaluatePullRequestWatch(first.next, detail({ checks: [...runs, expected] }), noRemarks).next
         .checksPending;
@@ -551,6 +552,8 @@ describe("evaluatePullRequestWatch", () => {
     assert.isFalse(pendingWith());
     assert.isTrue(pendingWith({ ...approval, status: "pending" }));
     assert.isTrue(pendingWith({ ...approval, status: "success" }));
+    // A status that did report is running, even without a link.
+    assert.isTrue(pendingWith(approval, { ...status, name: "build" }));
     const later = { ...check("Preview", "action-required"), url: run(2) };
     const another = { ...approval, url: run(3) };
     const batch = detail({ checks: [approval, later, another, later] });
