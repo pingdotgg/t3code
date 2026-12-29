@@ -64,7 +64,8 @@ const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
 
 const HASH_POSITION_PATTERN = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
 
-const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
+export const INLINE_CODE_POSITION_PATTERN =
+  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
 
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
@@ -725,7 +726,7 @@ function tableColumnCount(row: string): number {
   return columns;
 }
 
-function isTableDelimiter(header: string, line: string): boolean {
+export function isTableDelimiter(header: string, line: string): boolean {
   const first = line[0];
   if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (

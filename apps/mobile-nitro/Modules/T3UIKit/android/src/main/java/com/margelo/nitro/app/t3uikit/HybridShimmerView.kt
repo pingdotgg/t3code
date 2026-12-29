@@ -74,17 +74,19 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
 
   init {
     clipChildren = true
+    // Half the band, mirrored. The same profile as one seven-stop gradient segfaults the Android
+    // emulator's software renderer (SwiftShader) on the first sweep, taking the emulator down.
     maskPaint.shader =
       LinearGradient(
         0f,
         0f,
-        bandWidth,
+        bandWidth / 2f,
         0f,
-        floatArrayOf(0f, 0.12f, 0.55f, 1f, 0.55f, 0.12f, 0f)
+        floatArrayOf(0f, 0.12f, 0.55f, 1f)
           .map { Color.argb((it * 255).toInt(), 255, 255, 255) }
           .toIntArray(),
-        floatArrayOf(0f, 0.15f, 0.35f, 0.5f, 0.65f, 0.85f, 1f),
-        Shader.TileMode.CLAMP,
+        floatArrayOf(0f, 0.3f, 0.7f, 1f),
+        Shader.TileMode.MIRROR,
       )
   }
 

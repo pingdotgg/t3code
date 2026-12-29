@@ -31,7 +31,7 @@ const photo = {
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
   t3Platform: () => ({
-    readCacheFile: async () => {
+    readDocumentFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
       return JSON.stringify({
@@ -56,7 +56,7 @@ vi.mock("../platform/native.ts", () => ({
         },
       });
     },
-    writeCacheFile: async () => {},
+    writeDocumentFile: async () => {},
   }),
 }));
 vi.mock("./composerAttachments.ts", () => ({
@@ -86,6 +86,7 @@ vi.mock("./threadOutbox.ts", () => ({
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
 vi.mock("./threads.ts", () => ({
+  projectHasThreadsAtom: () => () => projectHasThreads,
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
@@ -100,7 +101,7 @@ vi.mock("./threads.ts", () => ({
           : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
-      Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
+      Atom.make({ id: "project", title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
   },
 }));
 
@@ -128,6 +129,7 @@ const lastUsed = {
 };
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
+const projectHasThreads = Atom.make(false).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
@@ -243,6 +245,22 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("starts a new project's first thread in its folder and later ones in a worktree", async () => {
+  saved.config = {
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+    newProjectsRoot: "/projects",
+  };
+  updateNewChat({ workspaceMode: null });
+  await send();
+  appAtomRegistry.set(projectHasThreads, true);
+  await send();
+  expect(enqueueNewChat.mock.calls.map(([chat]) => chat.workspaceMode)).toEqual([
+    "local",
+    "worktree",
+  ]);
+  saved.config = null;
 });
 
 it("keeps the pull request chip for retry when the outbox could not be read", async () => {

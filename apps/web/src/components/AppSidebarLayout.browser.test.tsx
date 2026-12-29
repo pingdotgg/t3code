@@ -57,7 +57,9 @@ describe("desktop history swipe navigation", () => {
         .spyOn(window.navigation, direction === "back" ? "canGoBack" : "canGoForward", "get")
         .mockReturnValue(true);
       await using screen = await render(<AppSidebarLayout>Thread</AppSidebarLayout>);
-      using navigate = vi.spyOn(window.history, direction).mockImplementation(() => undefined);
+      using navigate = vi
+        .spyOn(window.navigation, direction)
+        .mockImplementation(() => ({ committed: Promise.reject() }));
       const deltaX = direction === "back" ? -140 : 140;
 
       await act(() => {
@@ -92,7 +94,9 @@ describe("desktop history swipe navigation", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     using _available = vi.spyOn(window.navigation, "canGoBack", "get").mockReturnValue(true);
     await using _screen = await render(<AppSidebarLayout>Thread</AppSidebarLayout>);
-    using navigate = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
+    using navigate = vi
+      .spyOn(window.navigation, "back")
+      .mockImplementation(() => ({ committed: Promise.reject() }));
 
     await act(() => {
       wheel(-140);
