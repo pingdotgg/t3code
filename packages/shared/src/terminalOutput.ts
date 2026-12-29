@@ -6,7 +6,7 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 export interface TerminalOutputState {
   /** Text whose only escapes are colours and styles (SGR). */
   readonly text: string;
-  /** The cursor's place in the last line, if not its end, and any unfinished escape. */
+  /** The cursor's place in the last line, if it was redrawn, and any unfinished escape. */
   readonly pending: string;
   /** Earlier output was dropped to keep the tail bounded. */
   readonly truncated: boolean;
@@ -43,10 +43,14 @@ const CONTROLS = new RegExp(
 );
 const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
 const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
-const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
+const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
-/** How far past a line's end the cursor can move. */
+/** How far past a line's end a cursor escape can move. */
 const MAX_COLUMN = 256;
+const TAB_WIDTH = 8;
+/** Pending on a redrawn line whose cursor is at its end. Erasing there changes nothing, but keeps
+ * later tabs moving the cursor. */
+const REDRAWN = `${ESC}[K`;
 
 function simplifyControl(sequence: string, unfinishedString?: string, escape = ""): string {
   if (unfinishedString !== undefined) return unfinishedString + escape;
@@ -55,7 +59,11 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 }
 
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
-function foldLine(line: string, linePen: Pen) {
+function foldLine(raw: string, linePen: Pen) {
+  // Trailing returns may be part of a split CRLF. Only a later write makes them a redraw.
+  let end = raw.length;
+  while (end > 0 && raw[end - 1] === "\r") end -= 1;
+  const line = raw.slice(0, end);
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
     for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
@@ -66,6 +74,12 @@ function foldLine(line: string, linePen: Pen) {
   let style = penSgr(pen);
   let written = style;
   let column = 0;
+  const padTo = (width: number) => {
+    for (let blank = characters.length; blank < width; blank += 1) {
+      characters[blank] = " ";
+      styles[blank] = PLAIN_SGR;
+    }
+  };
   for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
     const count = Math.max(1, Number(param));
     if (final === "m") {
@@ -80,15 +94,16 @@ function foldLine(line: string, linePen: Pen) {
       }
     } else if (token === "\r") column = 0;
     else if (token === "\b") column = Math.max(0, column - 1);
-    else if (final !== undefined) {
+    else if (token === "\t") {
+      column += TAB_WIDTH - (column % TAB_WIDTH);
+      // Blanks written past the line's end keep the cursor on text, so the next chunk can find it.
+      padTo(column);
+    } else if (final !== undefined) {
       const target =
         final === "G" ? count - 1 : final === "C" ? column + count : Math.max(0, column - count);
       column = Math.min(target, Math.max(characters.length, MAX_COLUMN));
     } else {
-      for (let blank = characters.length; blank < column; blank += 1) {
-        characters[blank] = " ";
-        styles[blank] = PLAIN_SGR;
-      }
+      padTo(column);
       for (const character of token) {
         characters[column] = character;
         styles[column] = style;
@@ -104,14 +119,23 @@ function foldLine(line: string, linePen: Pen) {
   if (style !== written) text += style;
   const offset = column - characters.length;
   const cursor =
-    offset === 0 ? "" : column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
+    offset === 0
+      ? REDRAWN
+      : column === 0
+        ? "\r"
+        : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
   return { text, cursor, pen };
 }
 
 function foldTerminalOutput(
-  raw: string,
+  line: string,
+  linePending: string,
+  chunk: string,
   linePen: Pen,
 ): Pick<TerminalOutputState, "text" | "pending" | "linePen"> {
+  // Only a tab needs to know the line was redrawn, so other chunks do not fold the line again.
+  const redrawn = linePending.startsWith(REDRAWN) && !chunk.includes("\t");
+  const raw = line + (redrawn ? linePending.slice(REDRAWN.length) : linePending) + chunk;
   const controlled = raw.replace(CONTROLS, simplifyControl);
   const end = controlled.includes(ESC) ? controlled.search(UNFINISHED_ESCAPE) : controlled.length;
   const complete = controlled.slice(0, end);
@@ -121,20 +145,24 @@ function foldTerminalOutput(
   if (!CURSOR_MOVE.test(complete)) {
     const settled = complete.slice(0, complete.lastIndexOf("\n") + 1);
     for (const [sequence] of settled.matchAll(SGR)) pen = applySgr(pen, sequence);
-    return { text: complete.replaceAll("\r\n", "\n"), pending, linePen: pen };
+    return {
+      text: complete.replaceAll("\r\n", "\n"),
+      pending: redrawn && settled === "" ? REDRAWN + pending : pending,
+      linePen: pen,
+    };
   }
   const lines = complete.split("\n");
   const last = lines.pop() ?? "";
   let text = "";
-  for (const line of lines) {
-    const folded = foldLine(line.replace(/\r+$/u, ""), pen);
+  for (const finished of lines) {
+    const folded = foldLine(finished, pen);
     text += `${folded.text}\n`;
     pen = folded.pen;
   }
   const folded = foldLine(last, pen);
   return {
     text: text + folded.text,
-    pending: folded.cursor + pending,
+    pending: (last.endsWith("\r") ? "\r" : folded.cursor) + pending,
     linePen: pen,
   };
 }
@@ -146,8 +174,8 @@ function copyTail(text: string): string {
 }
 
 /** Keeps the end of the text in its colours, starting on a fresh line when one is near the cut. */
-function keepTail(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
+function keepTail(text: string, maxChars: number) {
+  if (text.length <= maxChars) return { text, truncated: false };
   let start = text.length - maxChars;
   const newline = text.indexOf("\n", start - 1);
   if (newline !== -1 && newline - start < maxChars / 4) {
@@ -157,10 +185,24 @@ function keepTail(text: string, maxChars: number): string {
     if (escape !== -1) start = Math.max(start, text.indexOf("m", escape) + 1);
     if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
   }
+  const cut = restoreStyle(text.slice(0, start));
+  return { text: cut.style + text.slice(start), truncated: cut.truncated };
+}
+
+/** The style in effect after text cut from the front, and whether the cut lost more than styles. */
+function restoreStyle(dropped: string) {
   let pen: Pen = {};
-  for (const [sequence] of text.slice(0, start).matchAll(SGR)) pen = applySgr(pen, sequence);
+  // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
+  let styleChars = 0;
+  for (const [sequence] of dropped.matchAll(SGR)) {
+    pen = applySgr(pen, sequence);
+    styleChars += sequence.length;
+  }
   const style = penSgr(pen);
-  return (style === PLAIN_SGR ? "" : style) + text.slice(start);
+  return {
+    style: style === PLAIN_SGR ? "" : style,
+    truncated: dropped.length > styleChars,
+  };
 }
 
 export function appendTerminalOutput(
@@ -170,19 +212,103 @@ export function appendTerminalOutput(
 ): TerminalOutputState {
   // Only the current line can still change.
   const settled = state.text.lastIndexOf("\n") + 1;
-  const folded = foldTerminalOutput(
-    state.text.slice(settled) + state.pending + chunk,
-    state.linePen,
-  );
+  const folded = foldTerminalOutput(state.text.slice(settled), state.pending, chunk, state.linePen);
   const full = state.text.slice(0, settled) + folded.text;
-  const text = keepTail(full, maxChars);
+  const { text, truncated } = keepTail(full, maxChars);
   const oversized = chunk.length > 2 * maxChars;
   return {
     text: oversized ? copyTail(text) : text,
     pending: oversized ? copyTail(folded.pending) : folded.pending,
     linePen: folded.linePen,
-    truncated: state.truncated || text.length < full.length,
+    truncated: state.truncated || truncated,
   };
+}
+
+/** `appendTerminalOutput` for many small writes: each costs its own length and the open line's,
+ * not a copy of the whole tail. `read` returns what appending every chunk in turn would. */
+export class TerminalOutputBuffer {
+  /** The kept text is `style + settled.slice(start) + recent + line`; only `line` can still change. */
+  private style = "";
+  private settled = "";
+  private start = 0;
+  private recent = "";
+  private line = "";
+  private pending = "";
+  private linePen: Pen = {};
+  private hasDropped = false;
+  private readonly maxChars: number;
+
+  constructor(maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS) {
+    this.maxChars = maxChars;
+  }
+
+  get truncated(): boolean {
+    return this.hasDropped;
+  }
+
+  append(chunk: string): void {
+    const folded = foldTerminalOutput(this.line, this.pending, chunk, this.linePen);
+    const lineStart = folded.text.lastIndexOf("\n") + 1;
+    this.recent += folded.text.slice(0, lineStart);
+    this.line = folded.text.slice(lineStart);
+    this.linePen = folded.linePen;
+    const oversized = chunk.length > 2 * this.maxChars;
+    this.pending = oversized ? copyTail(folded.pending) : folded.pending;
+    if (oversized || !this.dropSettledLines()) {
+      const { text, truncated } = keepTail(this.text(), this.maxChars);
+      this.hasDropped ||= truncated;
+      this.replaceText(oversized ? copyTail(text) : text);
+    } else if (this.recent.length > this.maxChars / 4) {
+      this.settle();
+    }
+  }
+
+  read(): TerminalOutputState {
+    this.settle();
+    return {
+      text: this.settled + this.line,
+      pending: this.pending,
+      truncated: this.hasDropped,
+      linePen: this.linePen,
+    };
+  }
+
+  /** Makes keepTail's cut by moving `start`. False when the cut is not at a line within `settled`. */
+  private dropSettledLines(): boolean {
+    const { style, settled, start, maxChars } = this;
+    const kept = style.length + settled.length - start + this.recent.length + this.line.length;
+    if (kept <= maxChars) return true;
+    const cut = start + kept - maxChars - style.length;
+    const newline = settled.indexOf("\n", Math.max(start, cut - 1));
+    if (newline === -1 || newline === settled.length - 1 || newline - cut >= maxChars / 4) {
+      return false;
+    }
+    const dropped = restoreStyle(style + settled.slice(start, newline + 1));
+    this.style = dropped.style;
+    this.start = newline + 1;
+    this.hasDropped ||= dropped.truncated;
+    return true;
+  }
+
+  private text(): string {
+    return this.style + this.settled.slice(this.start) + this.recent + this.line;
+  }
+
+  private settle(): void {
+    if (this.style === "" && this.start === 0 && this.recent === "") return;
+    // Joining copies, so the chunks and the dropped lines can be collected.
+    this.settled = [this.style, this.settled.slice(this.start), this.recent].join("");
+    this.style = this.recent = "";
+    this.start = 0;
+  }
+
+  private replaceText(text: string): void {
+    const lineStart = text.lastIndexOf("\n") + 1;
+    this.settled = text.slice(0, lineStart);
+    this.line = text.slice(lineStart);
+    this.style = this.recent = "";
+    this.start = 0;
+  }
 }
 
 export function normalizeTerminalOutput(
@@ -194,7 +320,7 @@ export function normalizeTerminalOutput(
 }
 
 export function terminalOutputPlainText(text: string): string {
-  return foldTerminalOutput(text, {}).text.replace(SGR, "");
+  return foldTerminalOutput("", "", text, {}).text.replace(SGR, "");
 }
 
 export interface TerminalSpan {
