@@ -8,9 +8,8 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
-import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
+import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -89,11 +88,13 @@ import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
   buildModelOptions,
+  buildProviderUpdateNotices,
   findModelOption,
   groupByProvider,
-  isProviderUsable,
   type ModelOption,
+  type ModelPickerRail,
   optionDescriptors,
+  resolveModelPickerRail,
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
@@ -120,7 +121,7 @@ export type DraftModelPickerTarget = {
   };
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
-type Rail = "favorites" | string;
+type Rail = ModelPickerRail;
 
 function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerTarget {
   return target !== null && "kind" in target && target.kind === "draft";
@@ -847,16 +848,14 @@ function ModelPickerContent() {
     ),
   );
   const groups = groupByProvider(options, pickerConfig, projectId);
-  const validRailChoice =
-    railChoice !== null &&
-    (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
-      ? railChoice
-      : null;
-  const rail: Rail =
-    validRailChoice ??
-    (favoriteKeys.size > 0
-      ? "favorites"
-      : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites"));
+  const rail = resolveModelPickerRail({
+    railChoice,
+    groups,
+    options,
+    favoriteKeys,
+    current,
+    selection,
+  });
   const searching = query.trim().length > 0;
   const inRail = options.filter(
     (option) =>
@@ -946,6 +945,7 @@ function ModelPickerContent() {
       toggleFavorite: (option) => {
         const settings = config?.settings;
         if (target === null || !settings) return;
+        appAtomRegistry.set(railAtom, rail);
         void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
           environmentId: target.environmentId,
           input: {
@@ -1086,14 +1086,19 @@ function ModelPickerContent() {
     railDataSource.replaceData(railItems);
   }, [railDataSource, railItems]);
 
-  const updateNotices = (pickerConfig?.providers ?? []).flatMap((provider) => {
-    if (!isProviderUsable(pickerConfig, provider, projectId)) return [];
-    if (!searching && provider.instanceId !== rail) return [];
-    const text = formatProviderUpdateRequiredNotice(provider, query, m, locale);
-    return text
-      ? { type: "notice" as const, key: `notice:${provider.instanceId}`, data: { text } }
-      : [];
-  });
+  const updateNotices = buildProviderUpdateNotices({
+    config: pickerConfig,
+    projectId,
+    rail,
+    query,
+    favoriteKeys,
+    resolve: m,
+    locale,
+  }).map(({ instanceId, text }) => ({
+    type: "notice" as const,
+    key: `notice:${instanceId}`,
+    data: { text },
+  }));
 
   const mainItems: Array<
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }

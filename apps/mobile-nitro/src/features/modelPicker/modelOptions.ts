@@ -1,4 +1,5 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import {
   createProviderInstanceBadgeResolver,
   type ProviderInstanceBadge,
@@ -13,6 +14,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import type { M } from "gt-i18n";
 
 export type ModelOption = {
   readonly key: string;
@@ -118,7 +120,7 @@ function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
     : null;
 }
 
-export function isProviderUsable(
+function isProviderUsable(
   config: ServerConfig | null,
   provider: Provider,
   projectId: ProjectId | null,
@@ -226,6 +228,64 @@ export function groupByProvider(
       driver: provider.driver,
       models: [],
     };
+  });
+}
+
+export type ModelPickerRail = "favorites" | string;
+
+export function resolveModelPickerRail(params: {
+  readonly railChoice: ModelPickerRail | null;
+  readonly groups: ReadonlyArray<ProviderGroup>;
+  readonly options: ReadonlyArray<ModelOption>;
+  readonly favoriteKeys: ReadonlySet<string>;
+  readonly current: ModelOption | null;
+  readonly selection: ModelSelection | null;
+}): ModelPickerRail {
+  const { railChoice, groups, options, favoriteKeys, current, selection } = params;
+  if (
+    railChoice !== null &&
+    (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
+  ) {
+    return railChoice;
+  }
+  if (options.some((option) => favoriteKeys.has(option.key))) {
+    return "favorites";
+  }
+  return (
+    current?.providerKey ??
+    groups.find((group) => group.providerKey === selection?.instanceId)?.providerKey ??
+    groups[0]?.providerKey ??
+    "favorites"
+  );
+}
+
+export function buildProviderUpdateNotices(params: {
+  readonly config: ServerConfig | null;
+  readonly projectId: ProjectId | null;
+  readonly rail: ModelPickerRail;
+  readonly query: string;
+  readonly favoriteKeys: ReadonlySet<string>;
+  readonly resolve?: M;
+  readonly locale?: string;
+}): ReadonlyArray<{ readonly instanceId: string; readonly text: string }> {
+  const { config, projectId, rail, query, favoriteKeys, resolve, locale } = params;
+  const searching = query.trim().length > 0;
+  return (config?.providers ?? []).flatMap((provider) => {
+    if (!provider.updateRequiredModels?.length || !isProviderUsable(config, provider, projectId)) {
+      return [];
+    }
+    if (!searching && rail !== "favorites" && provider.instanceId !== rail) return [];
+    const target =
+      !searching && rail === "favorites"
+        ? {
+            ...provider,
+            updateRequiredModels: provider.updateRequiredModels.filter((model) =>
+              favoriteKeys.has(`${provider.instanceId}:${model.slug}`),
+            ),
+          }
+        : provider;
+    const text = formatProviderUpdateRequiredNotice(target, query, resolve, locale);
+    return text ? { instanceId: provider.instanceId, text } : [];
   });
 }
 
