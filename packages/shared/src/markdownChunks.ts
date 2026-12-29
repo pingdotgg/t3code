@@ -19,6 +19,23 @@ const MIN_FLOW_PARSE_COST = 512;
 
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
 
+/** Read just the candidate definition, including lazy lines and indented paragraphs.
+ * Bound the parse so selecting text never reparses the entire remainder of a large file. */
+export function markdownDefinitionAt(source: string, start: number) {
+  const candidate = source.slice(start, start + FLOW_PARSE_BUDGET_CHARS);
+  const boundary = /\n(?= {0,3}\[[^\]\n]+\]:|[ \t]*\n(?! {4}|\t))/.exec(candidate);
+  if (!boundary && start + candidate.length < source.length) return undefined;
+  try {
+    const node = flowParser.parse(candidate.slice(0, boundary?.index)).children[0];
+    if (node?.type !== "definition" && node?.type !== "footnoteDefinition") return undefined;
+    const end = node.position?.end.offset;
+    return end === undefined ? undefined : { type: node.type, end: start + end };
+  } catch {
+    // Deeply nested Markdown can overflow micromark's stack.
+    return undefined;
+  }
+}
+
 interface Blocks {
   /** Where each top-level block starts; `line` is 1-based. */
   readonly starts: ReadonlyArray<{

@@ -259,14 +259,28 @@ function markdownSelection(
     "[data-footnotes] li",
   );
   const runs: string[] = [];
+  let selectedChip: Element | null = null;
   let first = -1;
   let last = -1;
   for (const row of container.querySelectorAll("[data-markdown-find-row]")) {
     const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const chip = node.parentElement?.closest(".chat-markdown-file-link");
+      if (chip) {
+        if (chip !== selectedChip && range.intersectsNode(node) && node.nodeValue?.trim()) {
+          // Generated labels omit the path. Only quote chips with a literal source match.
+          const source = chip.getAttribute("data-markdown-copy");
+          if (chip.closest("[data-footnotes] li") !== note || !source?.startsWith("`")) return null;
+          selectedChip = chip;
+          if (first < 0) first = runs.length;
+          last = runs.length;
+          runs.push(source);
+        }
+        continue;
+      }
       if (
         node.parentElement?.closest(
-          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref],.chat-markdown-file-link',
+          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref]',
         )
       )
         continue;

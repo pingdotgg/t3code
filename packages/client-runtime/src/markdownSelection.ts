@@ -1,19 +1,16 @@
-import {
-  inlineCodeRanges,
-  markdownLinkDestinationScanner,
-  visitMarkdownLines,
-} from "@t3tools/shared/markdownLinks";
+import { markdownDefinitionAt } from "@t3tools/shared/markdownChunks";
+import { inlineCodeRanges, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { decodeHTMLStrict } from "entities";
 
 /** Decode prose only. Code displays entities literally and hidden comments
  * must not compete with visible text for a line number. */
-function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number[]) {
+function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks: number[]) {
   const markdown = text.replace(/\r\n?/g, "\n");
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
-    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?=\S)|\\([!-/:-@[-`{-~])|^( {0,3}\[\^[^\]\n]+\]:)|<!--|<\/?[a-z][\w-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|\]\(|\n(?=[ \t>])|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
+    /^ {0,3}\[[^\]\n]+\]:|\\([!-/:-@[-`{-~])|<!--|<\/?[a-z][\w-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|\]\(|\n(?=[ \t>])|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
   let match = tokens.exec(markdown);
   if (!match) return markdown;
   const links = new Map<number, number>();
@@ -45,7 +42,16 @@ function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number
   const inSpan = ascendingRangeLookup(spans);
   let result = "";
   let cursor = 0;
+  let note: { start: number; end: number } | undefined;
+  // Translate the original end into normalized offsets after processing the note's tokens.
+  const finishNote = (offset: number) => {
+    if (note && offset >= note.end) {
+      notes.push([note.start, result.length + Math.max(0, note.end - cursor)]);
+      note = undefined;
+    }
+  };
   for (; match; match = tokens.exec(markdown)) {
+    finishNote(match.index);
     if (match[0] === "\n") {
       const end = continuations.get(tokens.lastIndex);
       if (end !== undefined) {
@@ -60,17 +66,13 @@ function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number
     result += markdown.slice(cursor, match.index);
     if (match[1] !== undefined) {
       result += match[1];
-    } else if (match[2] !== undefined) {
-      notes.push(result.length);
     } else if (match[0].trimStart().startsWith("[")) {
-      // Reference definitions share the destination and optional title syntax of
-      // inline links. A partial match leaves the whole line visible as prose.
-      const newline = markdown.indexOf("\n", tokens.lastIndex);
-      const end = newline < 0 ? markdown.length : newline;
-      const link = `(${markdown.slice(tokens.lastIndex, end)})`;
-      if (markdownLinkDestinationScanner(link)(0)?.end === link.length) {
-        tokens.lastIndex = end;
-        result += " ";
+      const definition = markdownDefinitionAt(markdown, match.index);
+      if (definition?.type === "footnoteDefinition") {
+        note = { start: result.length, end: definition.end };
+      } else if (definition?.type === "definition") {
+        tokens.lastIndex = definition.end;
+        result += markdown.slice(match.index, definition.end).replace(/[^\n]/g, " ");
       } else {
         result += match[0];
       }
@@ -98,11 +100,12 @@ function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number
     }
     cursor = tokens.lastIndex;
   }
+  finishNote(markdown.length);
   return result + markdown.slice(cursor);
 }
 
 function prepareMarkdown(text: string) {
-  const notes: number[] = [];
+  const notes: MarkdownRange[] = [];
   const hiddenBreaks: number[] = [];
   const source = markdownMatchSource(text, notes, hiddenBreaks);
   // Preserve offsets for line numbers even when inline code folds a soft break.
@@ -114,11 +117,7 @@ function prepareMarkdown(text: string) {
   let body = "";
   let footer = "";
   let cursor = 0;
-  const definition = /[^\n]*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[^\n]*)*/y;
-  for (const start of notes) {
-    definition.lastIndex = start;
-    definition.exec(source);
-    const end = definition.lastIndex;
+  for (const [start, end] of notes) {
     body += shown.slice(cursor, start) + " ".repeat(end - start);
     footer += " ".repeat(start - cursor) + shown.slice(start, end);
     cursor = end;
