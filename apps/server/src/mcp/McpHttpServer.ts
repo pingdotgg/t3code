@@ -205,6 +205,43 @@ type McpAuthMiddleware = (
   HttpServerRequest.HttpServerRequest | Scope.Scope
 >;
 
+const isToolReply = Schema.is(
+  Schema.Struct({
+    id: McpSchema.RequestId,
+    result: Schema.Struct({ isError: Schema.optional(Schema.Literal(false)) }),
+  }),
+);
+
+// Effect omits cancelled calls from a batch and can finish a cancelled POST with an
+// empty 200 event stream. Its HTTP transport emits whole JSON-RPC messages per chunk.
+const trackToolReplies = (
+  response: HttpServerResponse.HttpServerResponse,
+  pending: Set<McpSchema.RequestId>,
+) => {
+  const record = (chunk: Uint8Array) => {
+    if (pending.size === 0) return;
+    for (const line of new TextDecoder().decode(chunk).split("\n")) {
+      if (!line) continue;
+      const data = decodeJsonText(line.startsWith("data:") ? line.slice(5) : line);
+      if (Option.isNone(data)) continue;
+      for (const reply of Array.isArray(data.value) ? data.value : [data.value]) {
+        if (isToolReply(reply)) pending.delete(reply.id);
+      }
+    }
+  };
+  const body = response.body;
+  if (body._tag === "Uint8Array") record(body.body);
+  if (body._tag !== "Stream") return response;
+  return HttpServerResponse.setBody(
+    response,
+    HttpBody.stream(
+      Stream.tap(body.stream, (chunk) => Effect.sync(() => record(chunk))),
+      body.contentType,
+      body.contentLength,
+    ),
+  );
+};
+
 const normalizeMcpHttpResponse = (
   response: HttpServerResponse.HttpServerResponse,
 ): HttpServerResponse.HttpServerResponse => {
@@ -549,24 +586,35 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     const requestScope = yield* Effect.scope;
+    const pending = new Set<McpSchema.RequestId>();
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...admitted,
         afterResponseSent: (work) =>
-          Scope.addFinalizerExit(requestScope, (exit) => {
-            const response = NodeHttpServerRequest.toServerResponse(request);
-            if (exit._tag === "Failure" || response.statusCode !== 200 || !response.writableEnded) {
-              return Effect.void;
-            }
-            // Node can still be flushing a small response when the HTTP request scope closes.
-            if (response.writableFinished) return work;
-            if (response.destroyed) return Effect.void;
-            return Effect.callback<void>((resume) => {
-              response.once("finish", () => resume(work));
-              response.once("close", () => resume(Effect.void));
+          Effect.withFiber((fiber) => {
+            const id = Context.getOrUndefined(
+              fiber.context,
+              McpSchema.McpRequestContext,
+            )?.requestId;
+            if (id === undefined) return Effect.void;
+            pending.add(id);
+            return Scope.addFinalizerExit(requestScope, (exit) => {
+              if (exit._tag === "Failure" || pending.has(id)) return Effect.void;
+              const response = NodeHttpServerRequest.toServerResponse(request);
+              if (response.statusCode !== 200 || !response.writableEnded) {
+                return Effect.void;
+              }
+              // Node can still be flushing a small response when the HTTP request scope closes.
+              if (response.writableFinished) return work;
+              if (response.destroyed) return Effect.void;
+              return Effect.callback<void>((resume) => {
+                response.once("finish", () => resume(work));
+                response.once("close", () => resume(Effect.void));
+              });
             });
           }),
       }),
+      Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
