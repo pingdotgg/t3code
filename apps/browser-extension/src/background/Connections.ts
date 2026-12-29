@@ -19,6 +19,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Socket from "effect/socket/Socket";
 
 import { Automation } from "./Automation.ts";
@@ -26,6 +27,7 @@ import { Dpop } from "./Dpop.ts";
 import { PageEngine } from "./PageEngine.ts";
 import { canServe } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
+import * as SelfUpdate from "./SelfUpdate.ts";
 import { call, WebExtension } from "./WebExtension.ts";
 import {
   approvalSummaries,
@@ -149,6 +151,7 @@ export const layer = Layer.effect(
     const httpClient = yield* HttpClient.HttpClient;
     const webSocket = yield* Socket.WebSocketConstructor;
     const browser = yield* describeBrowser;
+    const store = yield* KeyValueStore.KeyValueStore;
     const sockets = yield* FiberMap.make<EnvironmentId>();
 
     const setConnection = (environmentId: EnvironmentId, connection: PopupConnection) =>
@@ -287,6 +290,16 @@ export const layer = Layer.effect(
               Effect.ignore,
               Effect.forkScoped,
             );
+            if (browser.browserName !== "Safari") {
+              yield* SelfUpdate.reloadIfOutdated(
+                environment.httpBaseUrl,
+                message.extensionVersion,
+              ).pipe(
+                Effect.provideService(WebExtension, api),
+                Effect.provideService(KeyValueStore.KeyValueStore, store),
+                Effect.ignore,
+              );
+            }
             return;
           }
           case "ping":

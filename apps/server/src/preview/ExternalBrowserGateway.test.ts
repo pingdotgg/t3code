@@ -36,6 +36,7 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
+import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
@@ -65,7 +66,10 @@ const layerDependencies = Layer.mergeAll(
 /** Starts a broker and gateway in `scope`; closing that scope stands in for a server restart. */
 const startGateway = Effect.fn(function* (scope: Scope.Scope) {
   const context = yield* Layer.buildWithScope(
-    ExternalBrowserGateway.layer.pipe(Layer.provideMerge(PreviewAutomationBroker.layer)),
+    ExternalBrowserGateway.layer.pipe(
+      Layer.provideMerge(PreviewAutomationBroker.layer),
+      Layer.provide(ExternalBrowserInstaller.layer),
+    ),
     scope,
   );
   return {

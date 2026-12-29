@@ -130,6 +130,7 @@ const makeFakeBrowser = () => {
   let nextTabId = 100;
   const onUpdated = makeEvent<[number, { status?: string; url?: string }, FakeTab]>();
   const onRemoved = makeEvent<[number, { windowId: number; isWindowClosing: boolean }]>();
+  let reloads = 0;
 
   // A load finishes at once: the returned tab already reads "complete", and the event follows
   // in a microtask, as Chrome reports it after the call that started it.
@@ -192,6 +193,7 @@ const makeFakeBrowser = () => {
       getURL: (path: string) => `chrome-extension://${EXTENSION_ID}/${path.replace(/^\//, "")}`,
       getManifest: () => ({ name: "T3 Code", version: "0.1.0", manifest_version: 3 }),
       getPlatformInfo: () => Promise.resolve({ os: "linux", arch: "x86-64" }),
+      reload: () => void reloads++,
       onConnect: makeEvent<[unknown]>(),
       onMessage: makeEvent<[unknown, MessageSender]>(),
       onInstalled: makeEvent<[unknown]>(),
@@ -220,9 +222,15 @@ const makeFakeBrowser = () => {
       updateSessionRules: (_options: object) => Promise.resolve(),
       getSessionRules: () => Promise.resolve([]),
     },
+    management: { getSelf: () => Promise.resolve({ installType: "development" }) },
   };
 
-  return { api, hud, tabs: () => [...tabs.values()].map((tab) => ({ ...tab })) };
+  return {
+    api,
+    hud,
+    tabs: () => [...tabs.values()].map((tab) => ({ ...tab })),
+    reloads: () => reloads,
+  };
 };
 
 interface RecordedRequest {
@@ -704,6 +712,42 @@ it.effect("a revoked session shows as revoked and stops dialing", () =>
     assert.strictEqual(worker.dials.length, 1);
     const after = yield* snapshotWhere(worker, () => true);
     assert.strictEqual(connectionOf(after), "revoked");
+  }),
+);
+
+it.effect("reloads once for each newer build its local environment keeps", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    yield* pairAndConnect(worker);
+    /** Drops the socket, and welcomes the redial with the build the environment keeps. */
+    const reconnect = (extensionVersion: string) =>
+      Effect.gen(function* () {
+        worker.dials.at(-1)?.serverClose(1001);
+        yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "offline");
+        yield* TestClock.adjust("1 second");
+        const socket = yield* Queue.take(worker.sockets);
+        yield* nextMessage(socket, "hello");
+        socket.serverSend({
+          type: "welcome",
+          protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+          environmentId: "env-work",
+          sessionId: "session-1",
+          extensionVersion,
+        });
+        // Frames are handled in order, so the pong follows the welcome's handling.
+        socket.serverSend({ type: "ping" });
+        yield* nextMessage(socket, "pong");
+        return worker.browser.reloads();
+      });
+
+    assert.strictEqual(worker.browser.reloads(), 0);
+    assert.strictEqual(yield* reconnect("0.2.0"), 1);
+    // The reload left it at 0.1.0, so the browser loads some other folder: no second try.
+    assert.strictEqual(yield* reconnect("0.2.0"), 1);
+    assert.strictEqual(yield* reconnect("0.3.0-nightly.1"), 2);
+    // Another environment that keeps an older build does not take a turn.
+    assert.strictEqual(yield* reconnect("0.2.0"), 2);
+    assert.strictEqual(yield* reconnect("0.1.0"), 2);
   }),
 );
 

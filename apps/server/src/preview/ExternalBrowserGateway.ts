@@ -46,6 +46,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 import { appOwningLoopbackPeer } from "./localBrowserApp.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
@@ -174,6 +175,7 @@ const make = Effect.gen(function* () {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const digest = yield* Digest.Digest;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const installer = yield* ExternalBrowserInstaller.ExternalBrowserInstaller;
   const hosts = yield* SubscriptionRef.make<ReadonlyMap<string, ConnectedHost>>(new Map());
 
   const requireHost = Effect.fnUntraced(function* (clientId: string) {
@@ -328,11 +330,13 @@ const make = Effect.gen(function* () {
           }),
         );
         previous?.close();
+        const extensionVersion = yield* installer.installedVersion;
         yield* send(link, {
           type: "welcome",
           protocolVersion: Math.min(hello.protocolVersion, EXTERNAL_BROWSER_PROTOCOL_VERSION),
           environmentId,
           sessionId,
+          ...(extensionVersion === undefined ? {} : { extensionVersion }),
         });
       });
 
