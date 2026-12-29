@@ -1,5 +1,13 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import { attachWidgetApp } from "@t3tools/client-runtime/thread-widgets/live";
+import {
+  makeWidgetNewsReader,
+  unreadNotifications,
+  widgetKey,
+  widgetThreadRef,
+} from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { T3View } from "@t3tools/shared/mcpAppHostApi";
@@ -19,28 +27,23 @@ import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { presentWidgetNotification } from "./presentWidgetNotification";
-import { WIDGET_COPY } from "./widgetCopy";
 import { TONE_DOT, WidgetIcon } from "./WidgetIcon";
 import {
-  attachWidgetApp,
   closePeek,
   keepPeek,
   leavePeek,
-  markWidgetRead,
   openWidget,
   openWidgetNotification,
   setWidgetLive,
-  useWidgetLiveStore,
-  widgetKey,
+  useWidgetLive,
+  useWidgetViewStore,
 } from "./widgetLiveStore";
 import {
-  changeWidget,
   readWidgetPin,
-  unreadNotifications,
+  threadWidgets,
   useThreadWidgetPins,
   type WidgetPin,
 } from "./widgetPinsStore";
-import { useWidgetThread, widgetThreadRef } from "./widgetThread";
 
 const START_DELAY_MS = 1_200;
 /** How many closed widgets one thread keeps running. The rest start when they are opened. */
@@ -90,11 +93,11 @@ function WidgetSurface(props: {
   readonly onDraftMessage: (text: string) => boolean;
 }) {
   const { threadRef, pin } = props;
-  const { send } = useWidgetThread(threadRef, pin);
+  const m = useMessages();
   const view = useOwnerWindow();
   const key = widgetKey(threadRef, pin.id);
-  const slot = useWidgetLiveStore((state) => state.slots[key]);
-  const anchor = useWidgetLiveStore((state) =>
+  const slot = useWidgetViewStore((state) => state.slots[key]);
+  const anchor = useWidgetViewStore((state) =>
     state.peek?.key === key ? state.peek.anchor : undefined,
   );
   const maximized = useRightPanelStore(
@@ -185,7 +188,7 @@ function WidgetSurface(props: {
       view.removeEventListener("keydown", onKeyDown, true);
       view.removeEventListener("pointerdown", onPointerDown, true);
       view.removeEventListener("resize", closePeek);
-      markWidgetRead(threadRef, pin.id);
+      threadWidgets.markRead(threadRef, pin.id);
     };
   }, [anchor, inPanel, view, threadRef, pin.id]);
 
@@ -201,29 +204,24 @@ function WidgetSurface(props: {
       params: buildThreadRouteParams(threadRef),
     });
   });
-  const seen = useRef<ReadonlySet<string> | null>(null);
+  const [readNews] = useState(makeWidgetNewsReader);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops up news the server pushes, from an agent or the app
   useEffect(() => {
-    const unread = unreadNotifications(pin);
-    const known = seen.current;
-    seen.current = new Set(unread.map((entry) => `${entry.id}:${entry.at}`));
+    // What was already waiting when the thread opened stays on the icon.
+    const news = readNews(pin);
     if (inPanel && isWindowWatched(view)) {
-      markWidgetRead(threadRef, pin.id);
+      threadWidgets.markRead(threadRef, pin.id);
       return;
     }
-    // What was already waiting when the thread opened stays on the icon.
-    if (known === null) return;
-    for (const entry of unread) {
-      if (!known.has(`${entry.id}:${entry.at}`)) {
-        void presentWidgetNotification(threadRef, pin, entry, view, showThread);
-      }
+    for (const entry of news) {
+      void presentWidgetNotification(threadRef, pin, entry, view, showThread);
     }
-  }, [pin, inPanel, threadRef, view, showThread]);
+  }, [pin, inPanel, threadRef, view, showThread, readNews]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open app's news counts as seen once the user is back at the window
   useEffect(() => {
     if (!inPanel) return;
     const onReturn = () => {
-      if (isWindowWatched(view)) markWidgetRead(threadRef, pin.id);
+      if (isWindowWatched(view)) threadWidgets.markRead(threadRef, pin.id);
     };
     view.addEventListener("focus", onReturn);
     view.document.addEventListener("visibilitychange", onReturn);
@@ -239,9 +237,9 @@ function WidgetSurface(props: {
   const detach = useRef<(() => void) | undefined>(undefined);
   const attachRunning = () => () => {
     detach.current?.();
-    setWidgetLive("status", key, undefined);
-    setWidgetLive("commands", key, undefined);
-    setWidgetLive("context", key, undefined);
+    setWidgetLive(key, "status", undefined);
+    setWidgetLive(key, "commands", undefined);
+    setWidgetLive(key, "context", undefined);
   };
 
   if (!mounted) return null;
@@ -289,9 +287,18 @@ function WidgetSurface(props: {
             threadRef,
             pinId: pin.id,
             draft,
+            live: (field, value) => setWidgetLive(key, field, value),
+            open: (_pin, wanted) => {
+              const kept = readWidgetPin(threadRef, pin.id);
+              if (kept) openWidget(threadRef, kept, wanted === "panel" ? "side" : wanted);
+            },
+            close: (from) => {
+              if (from === "peek") closePeek();
+              else useRightPanelStore.getState().close(threadRef);
+            },
             pin: () => readWidgetPin(threadRef, pin.id),
             change: async (change) => {
-              const result = await changeWidget(threadRef, pin.id, change);
+              const result = await threadWidgets.change(threadRef, pin.id, change);
               return result._tag === "Success" ? result.value.version : undefined;
             },
             onReady: (emit) => {
@@ -300,7 +307,7 @@ function WidgetSurface(props: {
             },
           }}
           widgetData={{ data: pin.data, version: pin.version }}
-          onSendMessage={send}
+          onSendMessage={(text) => threadWidgets.send(threadRef, pin, text, m)}
         />
       </div>
     </div>
@@ -311,7 +318,7 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
   const { threadRef, pin } = props;
   const gt = useGT();
   const m = useMessages();
-  const status = useWidgetLiveStore((state) => state.status[widgetKey(threadRef, pin.id)]);
+  const { status } = useWidgetLive(widgetKey(threadRef, pin.id));
   const unread = unreadNotifications(pin).slice(0, 3);
   return (
     <>
@@ -401,7 +408,10 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
                       variant="ghost-muted"
                       aria-label={gt`Mark ${{ title: entry.title }} as done`}
                       onClick={() =>
-                        void changeWidget(threadRef, pin.id, { type: "dismiss", id: entry.id })
+                        void threadWidgets.change(threadRef, pin.id, {
+                          type: "dismiss",
+                          id: entry.id,
+                        })
                       }
                     />
                   }

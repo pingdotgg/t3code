@@ -175,6 +175,14 @@ export type DetailRoutes = AddProjectRoutes & {
     /** The app's server, for the title before the call loads. */
     readonly title: string;
   };
+  /** A pinned widget's app, with T3's message box under it. */
+  ThreadWidget: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly widgetId: string;
+  };
+  /** Picks the thread the widget's messages go to. */
+  ThreadWidgetThread: DetailRoutes["ThreadWidget"];
   /** The thread's server browser tabs, streamed; `tabId` picks one, else the latest. */
   ThreadBrowserPreview: {
     readonly environmentId: EnvironmentId;

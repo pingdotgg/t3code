@@ -1,3 +1,4 @@
+import { takeWidgetPopup } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadWidgetNotification } from "@t3tools/contracts/threadWidget";
 import { getMessages, msg } from "gt-react";
@@ -10,13 +11,9 @@ import {
   hasNotificationSound,
   playNotificationSound,
 } from "../threadNotifications";
-import { openWidgetNotification, trackWidgetPopup, useWidgetLiveStore } from "./widgetLiveStore";
+import { openWidgetNotification, trackWidgetPopup, useWidgetViewStore } from "./widgetLiveStore";
 import type { WidgetPin } from "./widgetPinsStore";
 import { WidgetIcon } from "./WidgetIcon";
-
-const POPUPS_PER_WINDOW = 3;
-const POPUP_WINDOW_MS = 10_000;
-const recent = new Map<string, ReadonlyArray<number>>();
 
 /**
  * Pops up a notification that is already on the widget's icon, in T3 or on the desktop, following
@@ -29,11 +26,7 @@ export async function presentWidgetNotification(
   view: Window,
   showThread: () => void,
 ) {
-  if (pin.muted === true) return;
-  const now = Date.now();
-  const popups = (recent.get(pin.id) ?? []).filter((at) => now - at < POPUP_WINDOW_MS);
-  if (popups.length >= POPUPS_PER_WINDOW) return;
-  recent.set(pin.id, [...popups, now]);
+  if (pin.muted === true || !takeWidgetPopup(pin.id, Date.now())) return;
 
   const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
   if (hasNotificationSound(notificationMode)) {
@@ -47,7 +40,7 @@ export async function presentWidgetNotification(
     openWidgetNotification(threadRef, pin, notification);
   };
   if (isWindowWatched(view)) {
-    if (!inAppNotificationsEnabled || useWidgetLiveStore.getState().peek !== null) return;
+    if (!inAppNotificationsEnabled || useWidgetViewStore.getState().peek !== null) return;
     const m = await getMessages();
     const toastId = toastManager.add({
       type: notification.tone,

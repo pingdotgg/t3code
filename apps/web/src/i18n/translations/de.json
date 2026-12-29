@@ -13466,5 +13466,6 @@
   "afdb7407044d7a89": ["Frag zu ", ["item"]],
   "f9aaa94253a73f96": [["count", "plural", { "one": [["count"], "-mal an einem Mini gearbeitet"], "other": [["count"], "-mal an einem Mini gearbeitet"] }]],
   "ddd68bc917f0038e": [["count", "plural", { "one": [["count"], "-mal versucht, an einem Mini zu arbeiten"], "other": [["count"], "-mal versucht, an einem Mini zu arbeiten"] }]],
-  "ded43a280aed9f20": "Thread öffnen"
+  "ded43a280aed9f20": "Thread öffnen",
+  "4d696e842184f690": "Thread nicht geändert"
 }

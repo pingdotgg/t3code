@@ -1,4 +1,3 @@
-import { McpAppHostRefusal } from "@t3tools/client-runtime/mcp-apps";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadWidgetChange, ThreadWidgetData } from "@t3tools/contracts/threadWidget";
 import {
@@ -13,18 +12,22 @@ import {
   type T3View,
   widgetIconDataUrl,
 } from "@t3tools/shared/mcpAppHostApi";
+import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
-import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
-import { randomUUID } from "../lib/utils";
-import { useRightPanelStore } from "../rightPanelStore";
-import { closePeek, openWidget, setWidgetLive, widgetKey } from "./widgetLiveStore";
-import type { WidgetPin } from "./widgetPinsStore";
+import { McpAppHostRefusal } from "../mcpApps/host.ts";
+import type { WidgetLive } from "./live.ts";
+import type { WidgetPin } from "./pins.ts";
 
 /** What each event carries to the page; `data` comes with the version the page orders it by. */
 export type WidgetWireEvents = Omit<T3HostEvents, "data"> & {
   readonly data: { readonly data: T3Data; readonly version: number };
 };
+
+export type WidgetEmit = <Name extends keyof WidgetWireEvents>(
+  name: Name,
+  value: WidgetWireEvents[Name],
+) => void;
 
 /** The running app a call came from, and what T3 can do for it there. */
 export interface WidgetFeatureHost {
@@ -36,10 +39,9 @@ export interface WidgetFeatureHost {
   readonly clicked: () => boolean;
   readonly send: (text: string) => Promise<void>;
   readonly confirm: (question: string) => Promise<boolean>;
-  readonly emit: <Name extends keyof WidgetWireEvents>(
-    name: Name,
-    value: WidgetWireEvents[Name],
-  ) => void;
+  readonly copy: (text: string) => Promise<boolean>;
+  readonly newId: () => string;
+  readonly emit: WidgetEmit;
   /** Absent for an app that is only shown in the conversation. */
   readonly widget?: WidgetHost | undefined;
 }
@@ -49,8 +51,12 @@ export interface WidgetHost {
   readonly pin: () => WidgetPin | undefined;
   /** Resolves to the widget's new version, or undefined when it was not saved. */
   readonly change: (change: ThreadWidgetChange) => Promise<number | undefined>;
+  readonly live: <Field extends keyof WidgetLive>(field: Field, value: WidgetLive[Field]) => void;
+  /** Without a view, the way the user last had it. */
+  readonly open: (pin: WidgetPin, view: "panel" | "cover" | undefined) => void;
+  readonly close: (view: T3View) => void;
   readonly draft: (text: string) => boolean;
-  readonly onReady: (emit: WidgetFeatureHost["emit"]) => void;
+  readonly onReady: (emit: WidgetEmit) => void;
 }
 
 type Params = Readonly<Record<PropertyKey, unknown>>;
@@ -74,7 +80,6 @@ const between = (value: unknown, min: number, max: number) =>
     ? Math.min(max, Math.max(min, value))
     : undefined;
 
-const keyOf = ({ widget }: PinnedHost) => widgetKey(widget.threadRef, widget.pinId);
 const saves = new WeakMap<WidgetHost, { pending: number; version: number }>();
 const change = async ({ widget }: PinnedHost, edit: ThreadWidgetChange) => {
   const save = saves.get(widget) ?? { pending: 0, version: 0 };
@@ -95,8 +100,8 @@ const settledPin = ({ widget }: PinnedHost) => {
 const APP_FEATURES: Readonly<Record<string, Feature<WidgetFeatureHost>>> = {
   send: ({ text: message }, host) => host.send(required(message, 20_000, "send")),
   confirm: ({ question }, host) => host.confirm(required(question, 500, "confirm")),
-  copy: async ({ text: copied }, host) =>
-    host.clicked() && typeof copied === "string" && (await writeTextToClipboard(copied)) !== false,
+  copy: ({ text: copied }, host) =>
+    host.clicked() && typeof copied === "string" && host.copy(copied),
 };
 
 /** These need an icon in the header, so only a pinned app has them. */
@@ -106,14 +111,14 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
     return change(host, {
       type: "notify",
       notification: {
-        id: text(params.id, 100) ?? randomUUID(),
+        id: text(params.id, 100) ?? host.newId(),
         title: required(params.title, 120, "notify"),
         ...(body === undefined ? {} : { body }),
         ...(params.data === undefined || JSON.stringify(params.data).length > 4096
           ? {}
           : { data: params.data as ThreadWidgetData[string] }),
         tone: readTone(params.tone) ?? "info",
-        at: new Date().toISOString(),
+        at: DateTime.formatIso(DateTime.nowUnsafe()),
         read: host.watched() && (host.view() === "panel" || host.view() === "cover"),
       },
     });
@@ -128,7 +133,7 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
     );
   },
   setStatus: ({ status }, host) => {
-    if (!Predicate.isObject(status)) return setWidgetLive("status", keyOf(host), undefined);
+    if (!Predicate.isObject(status)) return host.widget.live("status", undefined);
     const label = text(status.text, 80);
     const tone = readTone(status.tone);
     const progress = between(status.progress, 0, 1);
@@ -137,7 +142,7 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
       ...(tone === undefined ? {} : { tone }),
       ...(progress === undefined ? {} : { progress }),
     };
-    setWidgetLive("status", keyOf(host), next);
+    host.widget.live("status", next);
   },
   setIdentity: (params, host) => {
     const name = text(params.title, 40);
@@ -158,7 +163,7 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
         ? []
         : [{ id, title, open: (entry as T3Command).open !== false }];
     });
-    setWidgetLive("commands", keyOf(host), next.slice(0, MAX_COMMANDS));
+    host.widget.live("commands", next.slice(0, MAX_COMMANDS));
   },
   setPeek: ({ height }, host) => {
     const peekHeight = Math.round(between(height, 80, 480) ?? 0) || null;
@@ -171,27 +176,19 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
   setContext: ({ context }, host) => {
     const label = Predicate.isObject(context) ? text(context.label, 80) : undefined;
     const details = Predicate.isObject(context) ? text(context.text, 4_000) : undefined;
-    setWidgetLive(
+    host.widget.live(
       "context",
-      keyOf(host),
       label === undefined || details === undefined ? undefined : { label, text: details },
     );
   },
   open: ({ view }, host) => {
     const pin = host.widget.pin();
     if (pin === undefined || !host.clicked()) return false;
-    openWidget(
-      host.widget.threadRef,
-      pin,
-      view === "cover" ? "cover" : view === "panel" ? "side" : undefined,
-    );
+    host.widget.open(pin, view === "cover" || view === "panel" ? view : undefined);
     return true;
   },
   close: (_params, host) => {
-    if (host.view() === "peek") closePeek();
-    else if (host.view() !== "hidden") {
-      useRightPanelStore.getState().close(host.widget.threadRef);
-    }
+    if (host.view() !== "hidden") host.widget.close(host.view());
   },
   draft: ({ text: draft }, host) =>
     host.view() !== "hidden" && host.widget.draft(required(draft, 20_000, "draft")),
@@ -226,6 +223,7 @@ export function makeWidgetExtensions(host: WidgetFeatureHost) {
   );
   extensions.set(`${T3_HOST_API_PREFIX}hello`, async () => {
     // Its answer must arrive before anything that was waiting for the app.
+    // oxlint-disable-next-line effecttsgo/global-timers -- The bridge calls this outside an Effect runtime.
     if (widget) setTimeout(() => widget.onReady(host.emit));
     const pin = widget?.pin();
     return {

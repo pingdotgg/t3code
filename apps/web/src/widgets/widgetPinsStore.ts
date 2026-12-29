@@ -1,15 +1,21 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadWidget, ThreadWidgetChange } from "@t3tools/contracts/threadWidget";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type McpAppReference, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  toWidgetPins,
+  type WidgetPin as KeptWidgetPin,
+} from "@t3tools/client-runtime/thread-widgets/pins";
+import { createThreadWidgets } from "@t3tools/client-runtime/thread-widgets/threads";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "../lib/storage";
+import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { waitForThreadShell } from "../state/entities";
 import { mcpAppEnvironment } from "../state/mcpApps";
 import { useEnvironmentQueryData } from "../state/query";
+import { readEnvironmentScope } from "../state/session";
+import { environmentThreadShells, threadEnvironment, threadFamilies } from "../state/threads";
 
 /** How this person likes a widget on this device. Everything else about it is on the server. */
 interface WidgetPreference {
@@ -20,9 +26,7 @@ interface WidgetPreference {
   readonly layout?: "side" | "cover";
 }
 
-export interface WidgetPin extends Omit<ThreadWidget, "app">, WidgetPreference {
-  readonly app: McpAppReference;
-}
+export type WidgetPin = KeptWidgetPin & WidgetPreference;
 
 const usePreferences = create<{ readonly byId: Readonly<Record<string, WidgetPreference>> }>()(
   persist(() => ({ byId: {} }), {
@@ -38,51 +42,26 @@ export const setWidgetPreference = (id: string, preference: WidgetPreference) =>
     byId: { ...byId, [id]: { ...byId[id], ...preference } },
   }));
 
-const widgetsAtom = (ref: ScopedThreadRef) =>
-  mcpAppEnvironment.threadWidgets({
-    environmentId: ref.environmentId,
-    input: { threadId: ref.threadId },
-  });
-
-const toPins = (
-  widgets: ReadonlyArray<ThreadWidget>,
-  byId: Readonly<Record<string, WidgetPreference>>,
-): ReadonlyArray<WidgetPin> =>
-  widgets.flatMap((widget) => {
-    const app = readMcpAppReference(widget.app);
-    return app === undefined ? [] : [{ ...widget, ...byId[widget.id], app }];
-  });
+export const threadWidgets = createThreadWidgets({
+  registry: appAtomRegistry,
+  mcpApps: mcpAppEnvironment,
+  threads: threadEnvironment,
+  families: threadFamilies,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  waitForThreadShell,
+  canOperate: (environmentId) => readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+  newId: randomUUID,
+});
 
 export function useThreadWidgetPins(ref: ScopedThreadRef | null): ReadonlyArray<WidgetPin> {
-  const data = useEnvironmentQueryData(ref === null ? null : widgetsAtom(ref));
+  const data = useEnvironmentQueryData(ref === null ? null : threadWidgets.widgetsAtom(ref));
   const byId = usePreferences((state) => state.byId);
-  return toPins(data?.widgets ?? [], byId);
+  return toWidgetPins(data?.widgets ?? []).map((pin) => ({ ...pin, ...byId[pin.id] }));
 }
 
-export function readWidgetPins(ref: ScopedThreadRef): ReadonlyArray<WidgetPin> {
-  const { widgets } = AsyncResult.getOrElse(appAtomRegistry.get(widgetsAtom(ref)), () => ({
-    widgets: [],
-  }));
-  return toPins(widgets, usePreferences.getState().byId);
+export function readWidgetPin(ref: ScopedThreadRef, id: string): WidgetPin | undefined {
+  const pin = threadWidgets.readPin(ref, id);
+  return pin && { ...pin, ...usePreferences.getState().byId[id] };
 }
 
-export const readWidgetPin = (ref: ScopedThreadRef, id: string) =>
-  readWidgetPins(ref).find((pin) => pin.id === id);
-
-/** False also while the thread's widgets are not loaded, when nobody can tell. */
-export const isWidgetUnpinned = (ref: ScopedThreadRef, id: string) =>
-  AsyncResult.isSuccess(appAtomRegistry.get(widgetsAtom(ref))) &&
-  readWidgetPin(ref, id) === undefined;
-
-export const changeWidget = (
-  ref: ScopedThreadRef,
-  id: ThreadWidget["id"],
-  change: ThreadWidgetChange,
-): Promise<AtomCommandResult<{ readonly version: number }, unknown>> =>
-  runAtomCommand(appAtomRegistry, mcpAppEnvironment.changeWidget, {
-    environmentId: ref.environmentId,
-    input: { id, change },
-  });
-
-export const unreadNotifications = (pin: WidgetPin) =>
-  pin.notifications.filter((entry) => !entry.read);
+export const isWidgetMuted = (id: string) => usePreferences.getState().byId[id]?.muted === true;

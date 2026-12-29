@@ -1,5 +1,10 @@
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import {
+  widgetKey,
+  widgetThreadInfo,
+  widgetThreadRef,
+} from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
@@ -37,11 +42,9 @@ import {
   useThreadVisibleTurnItems,
 } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { WIDGET_COPY } from "./widgetCopy";
-import { setWidgetLive, useWidgetLiveStore, widgetKey } from "./widgetLiveStore";
-import { changeWidget, type WidgetPin } from "./widgetPinsStore";
+import { setWidgetLive, useWidgetLive } from "./widgetLiveStore";
+import { threadWidgets, type WidgetPin } from "./widgetPinsStore";
 import { textDirection } from "../textDirection";
-import { useWidgetThread, widgetThreadRef } from "./widgetThread";
 
 const SEARCH_THRESHOLD = 8;
 const MAX_ROWS = 40;
@@ -62,23 +65,14 @@ export function WidgetChatBar(props: {
   const gt = useGT();
   const m = useMessages();
   const key = widgetKey(threadRef, pin.id);
-  const draft = useWidgetLiveStore((state) => state.draft[key]) ?? "";
-  const context = useWidgetLiveStore((state) => state.context[key]);
-  const { send } = useWidgetThread(threadRef, pin);
-  const text = draft.trim();
+  const { draft = "", context } = useWidgetLive(key);
   const messageRef = useRef<HTMLTextAreaElement>(null);
 
-  const submit = async (event?: FormEvent) => {
+  const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (text === "") return;
-    setWidgetLive("draft", key, undefined);
-    try {
-      await send(context === undefined ? text : `${text}\n\n${context.text}`);
-    } catch (error) {
-      const typedMeanwhile = useWidgetLiveStore.getState().draft[key];
-      setWidgetLive("draft", key, typedMeanwhile ? `${text}\n\n${typedMeanwhile}` : draft);
-      showError(error, gt`Message not sent`);
-    }
+    void threadWidgets
+      .sendDraft(threadRef, pin, m)
+      .catch((error: unknown) => showError(error, gt`Message not sent`));
   };
 
   return (
@@ -86,7 +80,7 @@ export function WidgetChatBar(props: {
       <div className="mx-auto w-full max-w-3xl">
         <WidgetThreadActivity threadRef={threadRef} pin={pin} />
         <form
-          onSubmit={(event) => void submit(event)}
+          onSubmit={submit}
           className="rounded-xl border border-border bg-card transition-colors focus-within:border-ring/60"
         >
           {context === undefined ? null : (
@@ -99,7 +93,7 @@ export function WidgetChatBar(props: {
                   size="icon-micro"
                   variant="ghost-muted"
                   aria-label={gt`Remove ${{ label: context.label }}`}
-                  onClick={() => setWidgetLive("context", key, undefined)}
+                  onClick={() => setWidgetLive(key, "context", undefined)}
                 >
                   <XIcon />
                 </Button>
@@ -116,11 +110,11 @@ export function WidgetChatBar(props: {
                 ? gt`Ask about ${{ widget: pin.name }}`
                 : gt`Ask about ${{ item: context.label }}`
             }
-            onChange={(event) => setWidgetLive("draft", key, event.currentTarget.value)}
+            onChange={(event) => setWidgetLive(key, "draft", event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              void submit();
+              submit();
             }}
             className="field-sizing-content block max-h-40 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-foreground text-sm outline-none placeholder:text-muted-foreground"
           />
@@ -132,7 +126,7 @@ export function WidgetChatBar(props: {
                 <Button
                   type="submit"
                   size="icon-sm-pill"
-                  disabled={text === ""}
+                  disabled={draft.trim() === ""}
                   aria-label={m(WIDGET_COPY.send)}
                 />
               }
@@ -161,10 +155,9 @@ function WidgetThreadActivity(props: {
     ({ item }) => item.type === "assistant_message" || item.type === "user_message",
   )?.item;
   if (pin.linkedThreadId === undefined || shell === null) return null;
-  const status = resolveThreadListStatus(shell);
-  const working = status === "preparing" || status === "working" || status === "waiting";
-  const needsYou =
-    status === "approval" || status === "input" || status === "action" || status === "request";
+  const { status } = widgetThreadInfo(shell);
+  const working = status === "working";
+  const needsYou = status === "needs-you";
   const reply =
     last?.type === "assistant_message" ? markdownPlainText(last.text.slice(0, 600)) : "";
   if (!working && !needsYou && reply === "") return null;
@@ -211,7 +204,7 @@ function WidgetThreadMenu(props: {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const { linkNew } = useWidgetThread(threadRef, pin);
+  const m = useMessages();
   const linked = useQuietThreadShell(widgetThreadRef(threadRef, pin));
   const label = linked?.title ?? gt`Pick a thread`;
 
@@ -234,16 +227,14 @@ function WidgetThreadMenu(props: {
           pin={pin}
           onPick={(threadId) => {
             setOpen(false);
-            void changeWidget(threadRef, pin.id, {
-              type: "set",
-              linkedThreadId: threadId === threadRef.threadId ? null : threadId,
-            }).then((result) => {
-              if (result._tag === "Failure") showError(null, gt`Could not link the thread.`);
-            });
+            void threadWidgets
+              .link(threadRef, pin, threadId, m)
+              .catch((error: unknown) => showError(error, gt`Thread not changed`));
           }}
           onNew={() => {
             setCreating(true);
-            void linkNew()
+            void threadWidgets
+              .linkNew(threadRef, pin, m)
               .catch((error: unknown) => showError(error, gt`No thread created`))
               .finally(() => setCreating(false));
           }}

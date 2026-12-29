@@ -13172,5 +13172,6 @@
   "afdb7407044d7a89": ["Pergunte sobre ", ["item"]],
   "f9aaa94253a73f96": [["count", "plural", { "one": ["Trabalhou em um mini ", ["count"], " vez"], "other": ["Trabalhou em um mini ", ["count"], " vezes"] }]],
   "ddd68bc917f0038e": [["count", "plural", { "one": ["Tentou trabalhar em um mini ", ["count"], " vez"], "other": ["Tentou trabalhar em um mini ", ["count"], " vezes"] }]],
-  "ded43a280aed9f20": "Abrir thread"
+  "ded43a280aed9f20": "Abrir thread",
+  "4d696e842184f690": "Thread não alterada"
 }

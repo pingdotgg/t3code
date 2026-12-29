@@ -12952,5 +12952,6 @@
   "afdb7407044d7a89": ["Fråga om ", ["item"]],
   "f9aaa94253a73f96": [["count", "plural", { "one": ["Arbetade med en mini ", ["count"], " gång"], "other": ["Arbetade med en mini ", ["count"], " gånger"] }]],
   "ddd68bc917f0038e": [["count", "plural", { "one": ["Försökte arbeta med en mini ", ["count"], " gång"], "other": ["Försökte arbeta med en mini ", ["count"], " gånger"] }]],
-  "ded43a280aed9f20": "Öppna tråd"
+  "ded43a280aed9f20": "Öppna tråd",
+  "4d696e842184f690": "Tråden ändrades inte"
 }

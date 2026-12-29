@@ -1,84 +1,45 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  emitToWidget,
+  setWidgetLive as writeWidgetLive,
+  type WidgetLive,
+  widgetLiveAtom,
+} from "@t3tools/client-runtime/thread-widgets/live";
+import { widgetKey } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadWidgetNotification } from "@t3tools/contracts/threadWidget";
-import type { T3Command, T3Context, T3Status } from "@t3tools/shared/mcpAppHostApi";
+import type { T3Command } from "@t3tools/shared/mcpAppHostApi";
 import { create } from "zustand";
 
 import { toastManager } from "../components/ui/toast";
 import { isConfirmDialogActive } from "../confirmDialog";
 import { useRightPanelStore } from "../rightPanelStore";
-import type { WidgetWireEvents } from "./widgetFeatures";
-import {
-  changeWidget,
-  isWidgetUnpinned,
-  readWidgetPin,
-  setWidgetPreference,
-  unreadNotifications,
-  type WidgetPin,
-} from "./widgetPinsStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { setWidgetPreference, threadWidgets, type WidgetPin } from "./widgetPinsStore";
 
-export const widgetKey = (ref: ScopedThreadRef, pinId: string) =>
-  `${scopedThreadKey(ref)}|${pinId}`;
-
-interface WidgetLiveState {
+interface WidgetViewState {
   /** The widget whose mini page is showing, and the icon it hangs from. */
   readonly peek: { readonly key: string; readonly anchor: HTMLElement } | null;
   /** Where the right panel wants each open widget drawn. */
   readonly slots: Readonly<Record<string, HTMLElement>>;
-  readonly status: Readonly<Record<string, T3Status>>;
-  readonly commands: Readonly<Record<string, ReadonlyArray<T3Command>>>;
-  /** What the user has selected in the app, for the message box. */
-  readonly context: Readonly<Record<string, T3Context>>;
-  /** An unsent message. */
-  readonly draft: Readonly<Record<string, string>>;
 }
 
-/** What a widget is doing right now; `widgetPinsStore` holds what is kept. */
-export const useWidgetLiveStore = create<WidgetLiveState>()(() => ({
-  peek: null,
-  slots: {},
-  status: {},
-  commands: {},
-  context: {},
-  draft: {},
-}));
+/** Where each widget is on screen; `widgetLiveAtom` holds what its app is doing. */
+export const useWidgetViewStore = create<WidgetViewState>()(() => ({ peek: null, slots: {} }));
 
-export const setWidgetLive = <Field extends Exclude<keyof WidgetLiveState, "peek">>(
+export const setWidgetSlot = (key: string, element: HTMLElement | undefined) =>
+  useWidgetViewStore.setState(({ slots: { [key]: _previous, ...slots } }) => ({
+    slots: element === undefined ? slots : { ...slots, [key]: element },
+  }));
+
+const NOTHING_LIVE: WidgetLive = {};
+export const useWidgetLive = (key: string): WidgetLive =>
+  useAtomValue(widgetLiveAtom, (all) => all[key] ?? NOTHING_LIVE);
+export const setWidgetLive = <Field extends keyof WidgetLive>(
+  key: string,
   field: Field,
-  key: string,
-  value: WidgetLiveState[Field][string] | undefined,
-) =>
-  useWidgetLiveStore.setState((state) => {
-    const { [key]: _previous, ...rest } = state[field] as Record<string, unknown>;
-    return { [field]: value === undefined ? rest : { ...rest, [key]: value } };
-  });
-
-type Emit = <Name extends keyof WidgetWireEvents>(
-  name: Name,
-  value: WidgetWireEvents[Name],
-) => void;
-const running = new Map<string, Emit>();
-const waiting = new Map<string, Array<(emit: Emit) => void>>();
-
-/** Called once the app's page answers; it then gets what was meant for it while it loaded. */
-export function attachWidgetApp(key: string, emit: Emit) {
-  running.set(key, emit);
-  for (const deliver of waiting.get(key) ?? []) deliver(emit);
-  waiting.delete(key);
-  return () => {
-    if (running.get(key) === emit) running.delete(key);
-  };
-}
-
-function emitToWidget<Name extends keyof WidgetWireEvents>(
-  key: string,
-  name: Name,
-  value: WidgetWireEvents[Name],
-) {
-  const emit = running.get(key);
-  if (emit) emit(name, value);
-  else waiting.set(key, [...(waiting.get(key) ?? []), (later) => later(name, value)]);
-}
+  value: WidgetLive[Field],
+) => writeWidgetLive(appAtomRegistry, key, field, value);
 
 const popups: string[] = [];
 export const trackWidgetPopup = (toastId: string) => popups.push(toastId);
@@ -93,10 +54,10 @@ let peekTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function peekAt(key: string, anchor: HTMLElement) {
   clearTimeout(peekTimer);
-  const { peek } = useWidgetLiveStore.getState();
+  const { peek } = useWidgetViewStore.getState();
   const show = () => {
     dismissPopups();
-    useWidgetLiveStore.setState({ peek: { key, anchor } });
+    useWidgetViewStore.setState({ peek: { key, anchor } });
   };
   if (peek !== null) show();
   else peekTimer = setTimeout(show, PEEK_OPEN_MS);
@@ -104,26 +65,21 @@ export function peekAt(key: string, anchor: HTMLElement) {
 export const keepPeek = () => clearTimeout(peekTimer);
 export function closePeek() {
   clearTimeout(peekTimer);
-  if (useWidgetLiveStore.getState().peek !== null) useWidgetLiveStore.setState({ peek: null });
+  if (useWidgetViewStore.getState().peek !== null) useWidgetViewStore.setState({ peek: null });
 }
 export function leavePeek() {
   clearTimeout(peekTimer);
   peekTimer = setTimeout(() => {
-    const view = useWidgetLiveStore.getState().peek?.anchor.ownerDocument.defaultView;
+    const view = useWidgetViewStore.getState().peek?.anchor.ownerDocument.defaultView;
     // Going to answer a question the app asked is not leaving it.
     if (!isConfirmDialogActive(view ?? undefined)) closePeek();
   }, PEEK_CLOSE_MS);
 }
 
-export function markWidgetRead(ref: ScopedThreadRef, pinId: string) {
-  const pin = readWidgetPin(ref, pinId);
-  if (pin && unreadNotifications(pin).length > 0) void changeWidget(ref, pin.id, { type: "read" });
-}
-
 export function openWidget(ref: ScopedThreadRef, pin: WidgetPin, layout = pin.layout ?? "side") {
   closePeek();
   dismissPopups();
-  markWidgetRead(ref, pin.id);
+  threadWidgets.markRead(ref, pin.id);
   setWidgetPreference(pin.id, { layout });
   useRightPanelStore.getState().openWidget(ref, {
     pinId: pin.id,
@@ -143,7 +99,7 @@ export function openWidgetNotification(
   { id, data }: ThreadWidgetNotification,
 ) {
   // The widget may be gone by the time the user opens its news.
-  if (isWidgetUnpinned(ref, pin.id)) return;
+  if (threadWidgets.isUnpinned(ref, pin.id)) return;
   openWidget(ref, pin);
   emitToWidget(widgetKey(ref, pin.id), "notification", {
     id,

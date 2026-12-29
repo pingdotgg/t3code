@@ -96,6 +96,7 @@ import {
   useSelectedThreadDetailStatus,
 } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { ThreadWidgetNews } from "../thread-widgets/ThreadWidgetStrip";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
   buildTerminalMenuSessions,
@@ -1664,6 +1665,7 @@ function ThreadRouteContent(
         onDismiss={() => dismissGitActionResult(gitActionThreadRef)}
         onOpenPullRequest={openPullRequest}
       />
+      <ThreadWidgetNews threadRef={selectedThreadDetailRef} />
       <ThreadScreenBinding
         header={
           props.inspectorPresentation ? null : (

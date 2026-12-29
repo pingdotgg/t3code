@@ -149,6 +149,9 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
       pin: () => stored,
       change,
       draft: () => true,
+      live: () => undefined,
+      open: () => undefined,
+      close: () => undefined,
       onReady: () => undefined,
     };
     const frame = (current?: typeof pin) => (
@@ -242,6 +245,9 @@ t3.setBadge(1);
                   pin: () => undefined,
                   change,
                   draft: () => true,
+                  live: () => undefined,
+                  open: () => undefined,
+                  close: () => undefined,
                   onReady: () => undefined,
                 }}
                 onSendMessage={send}

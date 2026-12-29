@@ -1,4 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import {
+  unreadNotifications,
+  widgetKey,
+  widgetNameForServer,
+} from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadWidget } from "@t3tools/contracts/threadWidget";
@@ -15,7 +21,6 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { Button } from "../components/ui/button";
-import { WIDGET_COPY } from "./widgetCopy";
 import { WidgetIcon, WidgetProgress } from "./WidgetIcon";
 import {
   closePeek,
@@ -23,13 +28,12 @@ import {
   openWidget,
   peekAt,
   runWidgetCommand,
-  useWidgetLiveStore,
-  widgetKey,
+  useWidgetLive,
+  useWidgetViewStore,
 } from "./widgetLiveStore";
 import {
-  changeWidget,
   setWidgetPreference,
-  unreadNotifications,
+  threadWidgets,
   useThreadWidgetPins,
   type WidgetPin,
 } from "./widgetPinsStore";
@@ -73,9 +77,8 @@ function WidgetButton(props: {
   const gt = useGT();
   const m = useMessages();
   const key = widgetKey(threadRef, pin.id);
-  const status = useWidgetLiveStore((state) => state.status[key]);
-  const commands = useWidgetLiveStore((state) => state.commands[key]);
-  const peeking = useWidgetLiveStore((state) => state.peek?.key === key);
+  const { status, commands } = useWidgetLive(key);
+  const peeking = useWidgetViewStore((state) => state.peek?.key === key);
   const unread = unreadNotifications(pin);
   const count = unread.length;
   const title = pin.name;
@@ -119,7 +122,7 @@ function WidgetButton(props: {
     if (clicked === "side" || clicked === "cover") openWidget(threadRef, pin, clicked);
     else if (clicked === "mute") setWidgetPreference(pin.id, { muted: !pin.muted });
     else if (clicked === "sleep") setWidgetPreference(pin.id, { sleeps: !pin.sleeps });
-    else if (clicked === "unpin") void changeWidget(threadRef, pin.id, { type: "remove" });
+    else if (clicked === "unpin") void threadWidgets.change(threadRef, pin.id, { type: "remove" });
     else if (command) runWidgetCommand(threadRef, pin, command);
   };
 
@@ -207,14 +210,14 @@ export function WidgetPinButton(props: {
         variant="ghost-muted"
         onClick={() => {
           if (pinned) {
-            void changeWidget(threadRef, pinned.id, { type: "remove" });
+            void threadWidgets.change(threadRef, pinned.id, { type: "remove" });
             return;
           }
           void pin({
             environmentId: threadRef.environmentId,
             input: {
               threadId: threadRef.threadId,
-              name: serverTitle(app.server),
+              name: widgetNameForServer(app.server),
               app: { ...app } as unknown as ThreadWidget["app"],
               source: {
                 threadId: props.sourceThreadId,
@@ -231,11 +234,3 @@ export function WidgetPinButton(props: {
     </div>
   );
 }
-
-const serverTitle = (server: string) =>
-  server
-    .split(/[-_\s]+/)
-    .filter(Boolean)
-    .map((word) => word[0]!.toUpperCase() + word.slice(1))
-    .join(" ")
-    .slice(0, 40);

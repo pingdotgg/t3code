@@ -14041,5 +14041,6 @@
   "afdb7407044d7a89": ["Zapytaj o ", ["item"]],
   "f9aaa94253a73f96": [["count", "plural", { "few": ["Praca nad mini: ", ["count"], " razy"], "many": ["Praca nad mini: ", ["count"], " razy"], "one": ["Praca nad mini: ", ["count"], " raz"], "other": ["Praca nad mini: ", ["count"], " razu"] }]],
   "ddd68bc917f0038e": [["count", "plural", { "few": ["Próba pracy nad mini: ", ["count"], " razy"], "many": ["Próba pracy nad mini: ", ["count"], " razy"], "one": ["Próba pracy nad mini: ", ["count"], " raz"], "other": ["Próba pracy nad mini: ", ["count"], " razu"] }]],
-  "ded43a280aed9f20": "Otwórz wątek"
+  "ded43a280aed9f20": "Otwórz wątek",
+  "4d696e842184f690": "Nie zmieniono wątku"
 }

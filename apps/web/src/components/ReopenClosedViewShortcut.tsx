@@ -46,7 +46,7 @@ import { usePagePanelRef } from "../state/pagePanel";
 import { previewEnvironment } from "../state/preview";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentShell } from "../state/shell";
-import { readThreadFamily } from "../state/threads";
+import { threadFamilies } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import {
@@ -94,6 +94,19 @@ const readWorkflowRunIds = (environmentId: EnvironmentId) =>
       serverEnvironment.workflowsLive({ environmentId, input: {} }),
     ).pipe(
       Effect.map((snapshot) => new Set(snapshot.runs.map((run) => run.runId))),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+
+/** The thread's family, which has rows the shell leaves out, or null when it does not arrive. */
+const readThreadFamily = (ref: ScopedThreadRef) =>
+  Effect.runPromise(
+    AtomRegistry.getResult(
+      appAtomRegistry,
+      threadFamilies.familyAtom(ref.environmentId, ref.threadId),
+      { suspendOnWaiting: true },
+    ).pipe(
       Effect.timeout("5 seconds"),
       Effect.orElseSucceed(() => null),
     ),

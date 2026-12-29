@@ -13271,5 +13271,6 @@
   "afdb7407044d7a89": ["Posez une question sur ", ["item"]],
   "f9aaa94253a73f96": [["count", "plural", { "one": ["A travaillé sur un mini ", ["count"], " fois"], "other": ["A travaillé sur un mini ", ["count"], " fois"] }]],
   "ddd68bc917f0038e": [["count", "plural", { "one": ["A essayé de travailler sur un mini ", ["count"], " fois"], "other": ["A essayé de travailler sur un mini ", ["count"], " fois"] }]],
-  "ded43a280aed9f20": "Ouvrir le fil"
+  "ded43a280aed9f20": "Ouvrir le fil",
+  "4d696e842184f690": "Fil non modifié"
 }

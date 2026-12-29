@@ -11,7 +11,14 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import {
+  makeWidgetExtensions,
+  type WidgetEmit,
+  type WidgetHost,
+  type WidgetWireEvents,
+} from "@t3tools/client-runtime/thread-widgets/features";
+import { widgetThreadInfo } from "@t3tools/client-runtime/thread-widgets/pins";
 import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
@@ -21,7 +28,7 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
-import { T3_HOST_EVENT, type T3ThreadInfo, type T3View } from "@t3tools/shared/mcpAppHostApi";
+import { T3_HOST_EVENT, type T3View } from "@t3tools/shared/mcpAppHostApi";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
@@ -33,6 +40,7 @@ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
 import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -50,13 +58,6 @@ import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { WIDGET_COPY } from "~/widgets/widgetCopy";
-import {
-  makeWidgetExtensions,
-  type WidgetFeatureHost,
-  type WidgetHost,
-  type WidgetWireEvents,
-} from "~/widgets/widgetFeatures";
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -67,15 +68,6 @@ const commandFailure = (result: {
       error instanceof Error && error.message.trim() !== "" ? error.message : "Request failed.",
   });
 };
-
-const appThreadStatus = (
-  status: ReturnType<typeof resolveThreadListStatus>,
-): T3ThreadInfo["status"] =>
-  status === "preparing" || status === "working" || status === "waiting"
-    ? "working"
-    : status === "approval" || status === "input" || status === "action" || status === "request"
-      ? "needs-you"
-      : "idle";
 
 const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
@@ -217,8 +209,9 @@ export function McpAppFrame(props: {
   const threadShell = useQuietThreadShell(
     scopeThreadRef(props.environmentId, props.conversationThreadId),
   );
-  const threadTitle = threadShell?.title;
-  const threadStatus = threadShell ? appThreadStatus(resolveThreadListStatus(threadShell)) : null;
+  const thread = threadShell === null ? null : widgetThreadInfo(threadShell);
+  const threadTitle = thread?.title;
+  const threadStatus = thread?.status;
   const widgetView = props.widget?.view ?? "chat";
   const fill = props.widget !== undefined;
 
@@ -240,10 +233,7 @@ export function McpAppFrame(props: {
     displayMode,
     toolDefinition,
     widgetView,
-    thread:
-      threadTitle === undefined || threadStatus === null
-        ? null
-        : { title: threadTitle, status: threadStatus },
+    thread,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
 
@@ -364,8 +354,7 @@ export function McpAppFrame(props: {
       requireCurrentDocument();
       await send(text);
     };
-    const emit: WidgetFeatureHost["emit"] = (name, value) =>
-      host.notify(T3_HOST_EVENT, { name, value });
+    const emit: WidgetEmit = (name, value) => host.notify(T3_HOST_EVENT, { name, value });
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
@@ -441,6 +430,8 @@ export function McpAppFrame(props: {
         clicked,
         send: sendMessage,
         confirm: ask,
+        copy: async (copied) => (await writeTextToClipboard(copied)) !== false,
+        newId: randomUUID,
         emit,
         widget: props.widget,
       }),
@@ -553,7 +544,7 @@ export function McpAppFrame(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app in the iframe what its thread is doing
   useEffect(() => {
-    if (threadTitle === undefined || threadStatus === null) return;
+    if (threadTitle === undefined || threadStatus === undefined) return;
     hostRef.current?.notify(T3_HOST_EVENT, {
       name: "thread",
       value: { title: threadTitle, status: threadStatus },

@@ -1,6 +1,6 @@
 /**
  * `window.t3`, which T3 adds to every app's page. A new function needs its type in `T3HostApi`, a
- * line in the script, and a handler of the same name in `apps/web/src/widgets/widgetFeatures.ts`.
+ * line in the script, and a handler of the same name in `packages/client-runtime/src/threadWidgets/features.ts`.
  */
 export const T3_HOST_API_VERSION = 1;
 export const T3_HOST_API_PREFIX = "t3/";

@@ -11,7 +11,7 @@ import {
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
-import { isWidgetUnpinned } from "./widgets/widgetPinsStore";
+import { threadWidgets } from "./widgets/widgetPinsStore";
 
 export interface ReopenOwnerState {
   environmentKnown: boolean;
@@ -176,7 +176,7 @@ function reopenPanelTab(
       panels.openLinkedThread(ref, surface);
       break;
     case "widget":
-      if (isWidgetUnpinned(ref, surface.pinId)) return false;
+      if (threadWidgets.isUnpinned(ref, surface.pinId)) return false;
       panels.openWidget(ref, { pinId: surface.pinId, title: surface.title, cover: false });
       break;
     case "workflow-run":

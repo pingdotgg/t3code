@@ -1,3 +1,4 @@
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -44,6 +45,8 @@ import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx"
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
+import { ThreadWidgetScreen } from "../features/thread-widgets/ThreadWidgetScreen.tsx";
+import { WidgetThreadScreen } from "../features/thread-widgets/WidgetThreadScreen.tsx";
 import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
 import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
@@ -204,6 +207,16 @@ export function detailScreens(m: MessageResolver) {
         name="McpApp"
         component={McpAppScreen}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="ThreadWidget"
+        component={ThreadWidgetScreen}
+        options={{ title: m(WIDGET_COPY.toolbar) }}
+      />
+      <DetailStack.Screen
+        name="ThreadWidgetThread"
+        component={WidgetThreadScreen}
+        options={{ title: m(msg("Send messages to")) }}
       />
       <DetailStack.Screen
         name="ThreadBrowserPreview"

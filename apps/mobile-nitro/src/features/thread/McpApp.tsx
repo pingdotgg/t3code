@@ -10,6 +10,13 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import {
+  makeWidgetExtensions,
+  type WidgetHost,
+  type WidgetWireEvents,
+} from "@t3tools/client-runtime/thread-widgets/features";
+import { widgetThreadInfo } from "@t3tools/client-runtime/thread-widgets/pins";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import { type EnvironmentId, type TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -19,16 +26,19 @@ import {
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import { T3_HOST_EVENT, type T3View } from "@t3tools/shared/mcpAppHostApi";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
+import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { currentAppState } from "../../platform/deviceSignals.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
@@ -40,7 +50,7 @@ import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, shareFile } from "../../ui/uikit.ts";
+import { confirmAlert, copyText, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, type RunScript, WebView } from "../../ui/WebView.tsx";
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
@@ -62,6 +72,10 @@ function inlineHeight(height: number | undefined): number | undefined {
   return Math.min(INLINE_MAX_HEIGHT, clampMcpAppHeight(height));
 }
 
+const NO_TOOL_INFO: ReturnType<typeof mcpAppEnvironment.toolInfoQuery> = Atom.make(
+  AsyncResult.initial(),
+);
+
 const newDocumentIdentity = () => ({ id: randomUUID(), relaySecret: randomUUID() });
 
 const commandFailure = (result: {
@@ -76,8 +90,6 @@ const commandFailure = (result: {
 
 const confirm = (title: string, message: string, confirmTitle: string) =>
   confirmAlert({ title, message, confirmTitle });
-
-const declined = () => new McpAppHostRefusal({ message: "Declined by the user." });
 
 // The feed omits tool input and output; the app needs both.
 function storedToolCall(
@@ -124,13 +136,20 @@ export function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;
-  readonly itemId: TurnItemId;
+  /** Null for a widget an agent published: there is no MCP server behind it. */
+  readonly itemId: TurnItemId | null;
   readonly revision: string;
   readonly app: McpAppReference;
   readonly width: number;
   readonly displayMode?: "inline" | "fullscreen";
   readonly onExitFullscreen?: () => void;
   readonly height?: number;
+  /** Set for a pinned widget: its page fills the box it is in and can use its icon. */
+  readonly widget?: WidgetHost & {
+    readonly view: T3View;
+    readonly data: WidgetWireEvents["data"];
+    readonly send: (text: string) => Promise<void>;
+  };
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -154,6 +173,7 @@ export function McpAppFrame(props: {
     setDocumentIdentity(newDocumentIdentity());
   }
   const fullscreen = props.displayMode === "fullscreen";
+  const fills = fullscreen || props.widget !== undefined;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   const insets = useSafeArea("left", "right", "top");
@@ -213,15 +233,20 @@ export function McpAppFrame(props: {
     return navigation.addListener("focus", () => returnedFromFullscreen());
   }, [navigation, presentedFullscreen]);
 
-  const detailAtom = orchestrationEnvironment.turnItem({
-    environmentId: props.environmentId,
-    input: { threadId: props.threadId, itemId: props.itemId, revision: props.revision },
-  });
+  const detailAtom =
+    props.itemId === null
+      ? null
+      : orchestrationEnvironment.turnItem({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, itemId: props.itemId, revision: props.revision },
+        });
   const toolInfo = useAtomValue(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
+    props.itemId === null
+      ? NO_TOOL_INFO
+      : mcpAppEnvironment.toolInfoQuery({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
+        }),
   );
   const toolDefinition = AsyncResult.isSuccess(toolInfo) ? toolInfo.value.tool : undefined;
   // Read per message, so the host and its session are not rebuilt.
@@ -233,8 +258,10 @@ export function McpAppFrame(props: {
   );
   const awaitingUser =
     conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
+  const thread = conversation === null ? null : widgetThreadInfo(conversation);
   const live = {
     awaitingUser,
+    thread,
     theme: htmlTheme,
     props,
     insets,
@@ -261,7 +288,7 @@ export function McpAppFrame(props: {
   // The host sends the stored call once the app initializes, so one that lands late still
   // reaches it; a completed call can arrive under a new revision, a new atom.
   useEffect(() => {
-    if (host === null) return;
+    if (host === null || detailAtom === null) return;
     return appAtomRegistry.subscribe(
       detailAtom,
       (result) => {
@@ -271,6 +298,29 @@ export function McpAppFrame(props: {
       { immediate: true },
     );
   }, [host, detailAtom]);
+  const { widget } = props;
+  const widgetView = widget?.view;
+  useEffect(() => {
+    if (widgetView !== undefined) host?.notify(T3_HOST_EVENT, { name: "view", value: widgetView });
+  }, [host, widgetView]);
+  const sharedData = widget?.data.data;
+  const sharedVersion = widget?.data.version;
+  useEffect(() => {
+    if (sharedData === undefined || sharedVersion === undefined) return;
+    host?.notify(T3_HOST_EVENT, {
+      name: "data",
+      value: { data: sharedData, version: sharedVersion },
+    });
+  }, [host, sharedData, sharedVersion]);
+  const threadTitle = thread?.title;
+  const threadStatus = thread?.status;
+  useEffect(() => {
+    if (threadTitle === undefined || threadStatus === undefined) return;
+    host?.notify(T3_HOST_EVENT, {
+      name: "thread",
+      value: { title: threadTitle, status: threadStatus },
+    });
+  }, [host, threadTitle, threadStatus]);
   const userActive = useRef(false);
   // Teardown completions check this so a replaced document's late callback is ignored.
   const currentHost = useRef<{ readonly id: string; readonly host: McpAppHost } | null>(null);
@@ -284,7 +334,43 @@ export function McpAppFrame(props: {
     };
     const scope = () => {
       const { environmentId, threadId, itemId } = latest.current.props;
+      if (itemId === null) {
+        throw new McpAppHostRefusal({ message: "This app has no MCP server." });
+      }
       return { environmentId, input: { threadId, itemId } };
+    };
+    const ask = async (title: string, message: string, action: string) => {
+      if (latest.current.props.widget?.view === "hidden") {
+        throw new McpAppHostRefusal({ message: mNow(WIDGET_COPY.closedRefusal) });
+      }
+      return confirm(title, message, action);
+    };
+    const requireApproval = async (title: string, message: string, action: string) => {
+      if (!(await ask(title, message, action))) {
+        throw new McpAppHostRefusal({ message: "Declined by the user." });
+      }
+      requireCurrentDocument();
+    };
+    const sendFromApp = async (text: string) => {
+      // T3 cannot see taps in the web view here, and the page can claim one, so it always asks.
+      await requireApproval(
+        mNow(msg`Send this message from ${{ server: app.server }}?`),
+        text,
+        mNow(msg({ context: "verb, sends the message" })`Send`),
+      );
+      const { widget, environmentId, conversationThreadId } = latest.current.props;
+      if (widget !== undefined) {
+        await widget.send(text);
+        return;
+      }
+      const result = await sendMessage({
+        environmentId,
+        threadId: conversationThreadId,
+        text,
+        followUp: "queue",
+      });
+      if (result === null) throw new McpAppHostRefusal({ message: "Request failed." });
+      if (result._tag !== "Success") throw commandFailure(result);
     };
     const run = <W, A, E>(
       command: Parameters<typeof runAtomCommand<W, A, E>>[1],
@@ -302,13 +388,13 @@ export function McpAppFrame(props: {
         theme: current.theme.appearance,
         styles: { variables: mcpAppStyleVariables(current.theme.variables) },
         displayMode: isFullscreen ? "fullscreen" : "inline",
-        availableDisplayModes: ["inline", "fullscreen"],
+        availableDisplayModes: current.props.widget ? ["inline"] : ["inline", "fullscreen"],
         containerDimensions: isFullscreen
           ? { width: current.props.width, height: current.props.height ?? INLINE_MAX_HEIGHT }
           : {
               // A framed row's border sits inside its width.
               width: Math.max(0, current.props.width - (app.prefersBorder === true ? 2 : 0)),
-              maxHeight: INLINE_MAX_HEIGHT,
+              maxHeight: current.props.height ?? INLINE_MAX_HEIGHT,
             },
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
@@ -342,17 +428,13 @@ export function McpAppFrame(props: {
         if (!info.callable) {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         }
-        if (
-          !info.readOnly &&
-          !(await confirm(
+        if (!info.readOnly) {
+          await requireApproval(
             mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
             JSON.stringify(args, null, 2),
             mNow(msg({ context: "verb, confirm button" })`Allow`),
-          ))
-        ) {
-          throw declined();
+          );
         }
-        requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
           environmentId,
           input: { ...input, name, arguments: args },
@@ -367,16 +449,11 @@ export function McpAppFrame(props: {
       },
       openLink: async (url) => {
         // WebViews cannot prove user activation; confirm links so a timer cannot leave T3.
-        if (
-          !(await confirm(
-            mNow(msg`Open a link from ${{ server: app.server }}?`),
-            url,
-            mNow(msg({ context: "verb, opens a link" })`Open`),
-          ))
-        ) {
-          throw declined();
-        }
-        requireCurrentDocument();
+        await requireApproval(
+          mNow(msg`Open a link from ${{ server: app.server }}?`),
+          url,
+          mNow(msg({ context: "verb, opens a link" })`Open`),
+        );
         const { environmentId, conversationThreadId } = latest.current.props;
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
@@ -410,26 +487,22 @@ export function McpAppFrame(props: {
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }
       },
-      sendMessage: async (text) => {
-        if (
-          !(await confirm(
-            mNow(msg`Send this message from ${{ server: app.server }}?`),
-            text,
-            mNow(msg({ context: "verb, sends the message" })`Send`),
-          ))
-        ) {
-          throw declined();
-        }
-        requireCurrentDocument();
-        const result = await sendMessage({
-          environmentId: latest.current.props.environmentId,
-          threadId: latest.current.props.conversationThreadId,
-          text,
-          followUp: "queue",
-        });
-        if (result === null) throw new McpAppHostRefusal({ message: "Request failed." });
-        if (result._tag !== "Success") throw commandFailure(result);
-      },
+      sendMessage: sendFromApp,
+      extensions: makeWidgetExtensions({
+        view: () => latest.current.props.widget?.view ?? "chat",
+        watched: () => currentAppState() === "active" && latest.current.navigation.isFocused(),
+        thread: () => latest.current.thread,
+        clicked: () => userActive.current,
+        send: sendFromApp,
+        confirm: (question) => ask(app.server, question, mNow(msg("Confirm"))),
+        copy: async (text) => {
+          copyText(text);
+          return true;
+        },
+        newId: randomUUID,
+        emit: (name, value) => documentHost.notify(T3_HOST_EVENT, { name, value }),
+        widget: latest.current.props.widget,
+      }),
       updateModelContext: async (context) => {
         const { environmentId, input } = scope();
         await run(mcpAppEnvironment.updateModelContext, {
@@ -446,13 +519,18 @@ export function McpAppFrame(props: {
         // receive dispatches synchronously; read activation before awaiting teardown.
         if (
           mode === "fullscreen" &&
-          (!userActive.current ||
+          (current.widget !== undefined ||
+            !userActive.current ||
             latest.current.awaitingUser ||
             !latest.current.navigation.isFocused())
         ) {
           return current.displayMode ?? "inline";
         }
-        if (mode === "fullscreen" && current.displayMode !== "fullscreen") {
+        if (
+          mode === "fullscreen" &&
+          current.displayMode !== "fullscreen" &&
+          current.itemId !== null
+        ) {
           await documentHost.teardown();
           // A crash restart or reload during the wait already replaced this document.
           if (currentHost.current?.host !== documentHost) return "inline";
@@ -481,15 +559,11 @@ export function McpAppFrame(props: {
       },
       downloadFile: async (files) => {
         const names = files.map((file) => file.name).join(", ");
-        if (
-          !(await confirm(
-            mNow(msg`Save a file from ${{ server: app.server }}?`),
-            names,
-            mNow(msg({ context: "verb, confirm button" })`Save`),
-          ))
-        ) {
-          throw declined();
-        }
+        await requireApproval(
+          mNow(msg`Save a file from ${{ server: app.server }}?`),
+          names,
+          mNow(msg({ context: "verb, confirm button" })`Save`),
+        );
         for (const file of files) {
           requireCurrentDocument();
           let bytes: Uint8Array | undefined;
@@ -524,7 +598,8 @@ export function McpAppFrame(props: {
         });
       },
       onSizeChanged: (size) => {
-        if (latest.current.props.displayMode === "fullscreen") return;
+        const { displayMode, widget } = latest.current.props;
+        if (displayMode === "fullscreen" || widget !== undefined) return;
         const next = inlineHeight(size.height);
         if (next !== undefined) setHeight(next);
       },
@@ -541,8 +616,8 @@ export function McpAppFrame(props: {
   };
 
   // Layout borders sit inside a view's height, as in React Native, so a framed row adds it back.
-  const framed = app.prefersBorder === true && !fullscreen && !unsupported;
-  const frame = fullscreen
+  const framed = app.prefersBorder === true && !fills && !unsupported;
+  const frame = fills
     ? { flex: 1 }
     : {
         height: app.prefersBorder === true ? height + 2 : height,
@@ -610,7 +685,7 @@ export function McpAppFrame(props: {
           source={source}
           allowedURLs={["about:blank"]}
           layout={{ flex: 1 }}
-          nested={!fullscreen}
+          nested={!fills}
           onAttach={attach}
           onTerminate={restart}
           onLoadEnd={() => setLoaded(true)}

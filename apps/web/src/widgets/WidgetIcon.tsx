@@ -1,3 +1,4 @@
+import { widgetInitials } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { T3Status, T3Tone } from "@t3tools/shared/mcpAppHostApi";
 
 import { cn } from "~/lib/utils";
@@ -22,12 +23,7 @@ export function WidgetIcon({ pin }: { readonly pin: WidgetPin }) {
   }
   return (
     <span aria-hidden className="shrink-0 text-3xs font-semibold tracking-tight">
-      {pin.name
-        .split(/[-_\s]+/)
-        .map((word) => word[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase()}
+      {widgetInitials(pin.name)}
     </span>
   );
 }

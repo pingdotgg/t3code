@@ -202,6 +202,7 @@ import {
   type ThreadLifecycle,
   useThreadLifecycle,
 } from "./ThreadLifecycleRow.tsx";
+import { ThreadWidgetStrip } from "../thread-widgets/ThreadWidgetStrip.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
@@ -1320,6 +1321,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
+        <ThreadWidgetStrip threadRef={threadRef} />
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}

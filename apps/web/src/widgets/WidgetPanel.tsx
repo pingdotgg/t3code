@@ -1,11 +1,12 @@
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import { widgetKey } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useMessages } from "gt-react";
 
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { Button } from "../components/ui/button";
 import { WidgetChatBar } from "./WidgetChatBar";
-import { WIDGET_COPY } from "./widgetCopy";
-import { setWidgetLive, widgetKey } from "./widgetLiveStore";
+import { setWidgetSlot } from "./widgetLiveStore";
 import { useThreadWidgetPins } from "./widgetPinsStore";
 
 /** The widget's tab in the right panel. `WidgetLayer` draws the running app over the slot here. */
@@ -19,8 +20,8 @@ export function WidgetPanel(props: {
   const pin = useThreadWidgetPins(threadRef).find((entry) => entry.id === surface.pinId);
   const key = widgetKey(threadRef, surface.pinId);
   const attachSlot = (element: HTMLDivElement) => {
-    setWidgetLive("slots", key, element);
-    return () => setWidgetLive("slots", key, undefined);
+    setWidgetSlot(key, element);
+    return () => setWidgetSlot(key, undefined);
   };
 
   if (pin === undefined) {

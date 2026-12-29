@@ -155,7 +155,7 @@ export function useComposerLocalCommands(
   };
 }
 
-function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
+export function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
   const atom = environmentThreadShells.threadShellAtom(ref);
   if (appAtomRegistry.get(atom) !== null) return Promise.resolve(true);
   return new Promise((resolve) => {

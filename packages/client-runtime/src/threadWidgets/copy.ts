@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg } from "gt-i18n";
 
 /**
  * Every place the user reads what this feature is called. To rename it (say, to Apps), edit the
@@ -17,4 +17,10 @@ export const WIDGET_COPY = {
     `(Sent from the ${title}${id === undefined ? "" : ` [${id}]`} mini)`,
   notPinned: (title: string) => msg`${{ title }} is no longer pinned to this thread`,
   closedRefusal: msg("Open the mini to do this."),
+  notSent: msg("Could not send the message."),
+  threadGone: msg("The linked thread is gone. Pick another one."),
+  ownerNotLoaded: msg("This thread is not loaded yet."),
+  threadNotCreated: msg("Could not create the thread."),
+  threadNotLinked: msg("Could not link the thread."),
+  denied: msg("This connection cannot change threads or projects."),
 };
