@@ -1,3 +1,4 @@
+import type { PullRequestAttachment } from "./SourceControlProvider.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -689,6 +690,7 @@ export interface PullRequestProviderApi {
   /** Requires edit capability and at least one field. */
   readonly updateChangeRequest?: (
     input: ProviderRepositoryRef & {
+      readonly attachments?: ReadonlyArray<PullRequestAttachment>;
       readonly maintainerCanModify?: boolean | undefined;
       readonly number: number;
       readonly title?: string | undefined;

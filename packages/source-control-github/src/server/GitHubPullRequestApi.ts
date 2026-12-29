@@ -1,3 +1,4 @@
+import type { PullRequestAttachment } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { isCommitSha, normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
@@ -64,6 +65,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
+import { bodyWithAttachments, type AttachmentError } from "./gitHubPullRequestAttachments.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubPullRequestEvents from "./gitHubPullRequestEvents.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -374,6 +376,7 @@ class GitHubMergeMethodUnavailableError extends Schema.TaggedError<GitHubMergeMe
 }
 
 export type GitHubPullRequestApiError =
+  | AttachmentError
   | GitHubBranchDeletionRefusedError
   | GitHubMergeMethodUnavailableError
   | GitHubStackActionError
@@ -1047,6 +1050,7 @@ export class GitHubPullRequestApi extends Context.Service<
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
     readonly updatePullRequest: (input: {
+      readonly attachments?: ReadonlyArray<PullRequestAttachment>;
       readonly maintainerCanModify?: boolean | undefined;
       readonly cwd: string;
       readonly repository: string;
@@ -4444,9 +4448,19 @@ export const make = Effect.gen(function* () {
       );
     }),
 
-    updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function (input) {
+    updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function* (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
-      return api
+      const body =
+        input.attachments === undefined
+          ? input.body
+          : yield* bodyWithAttachments({
+              host: input.host,
+              repository: `${owner}/${name}`,
+              number: input.number,
+              body: input.body,
+              attachments: input.attachments,
+            }).pipe(Effect.provideService(GitHubRest.GitHubRest, api));
+      return yield* api
         .rest({
           host: input.host,
           operation: "updatePullRequest",
@@ -4457,7 +4471,7 @@ export const make = Effect.gen(function* () {
               ? {}
               : { maintainer_can_modify: input.maintainerCanModify }),
             ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.body === undefined ? {} : { body: input.body }),
+            ...(body === undefined ? {} : { body }),
           },
           discardSuccessBody: true,
         })

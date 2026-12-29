@@ -12,6 +12,13 @@ import type {
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts/sourceControl";
 
+export interface PullRequestAttachment {
+  readonly path: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface SourceControlLinkSubject {
   readonly title: string;
   readonly body: string | null;
@@ -246,6 +253,7 @@ export class SourceControlProvider extends Context.Service<
       readonly headSelector: string;
       readonly title: string;
       readonly bodyFile: string;
+      readonly attachments?: ReadonlyArray<PullRequestAttachment>;
       /** Honored only by a provider with `createsDraftChangeRequests`. */
       readonly draft?: boolean;
       /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */

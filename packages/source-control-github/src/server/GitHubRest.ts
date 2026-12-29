@@ -36,6 +36,8 @@ export interface GitHubRestInput {
   /** Relative to the API root, including query string. */
   readonly path: string;
   readonly body?: unknown;
+  /** Raw file bytes for the uploads subdomain. */
+  readonly upload?: Uint8Array;
   /** Defaults to `application/vnd.github+json`. */
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
@@ -192,8 +194,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const rest: GitHubRest["Service"]["rest"] = (input) => {
-    const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
+  const rest: GitHubRest["Service"]["rest"] = Effect.fnUntraced(function* (input) {
+    const root =
+      input.upload === undefined ? gitHubApiUrls(input.host).rest : `https://uploads.${input.host}`;
+    const url = `${root}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
     );
@@ -202,24 +206,23 @@ export const make = Effect.gen(function* () {
         ? base
         : base.pipe(HttpClientRequest.setHeader("if-none-match", input.ifNoneMatch));
     const request =
-      input.body === undefined
-        ? withEtag
-        : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-    return SourceControlRateLimit.Interactive.pipe(
-      Effect.flatMap((interactive) =>
-        send({
-          host: input.host,
-          operation: input.operation,
-          request,
-          maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
-          timeout: input.timeout,
-          allowReserve: input.allowReserve ?? interactive,
-          acceptNotModified: input.ifNoneMatch !== undefined,
-          discardSuccessBody: input.discardSuccessBody === true,
-        }),
-      ),
-    );
-  };
+      input.upload !== undefined
+        ? withEtag.pipe(HttpClientRequest.bodyUint8Array(input.upload, "application/octet-stream"))
+        : input.body === undefined
+          ? withEtag
+          : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
+    const interactive = yield* SourceControlRateLimit.Interactive;
+    return yield* send({
+      host: input.host,
+      operation: input.operation,
+      request,
+      maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+      timeout: input.timeout,
+      allowReserve: input.allowReserve ?? interactive,
+      acceptNotModified: input.ifNoneMatch !== undefined,
+      discardSuccessBody: input.discardSuccessBody === true,
+    });
+  });
 
   return GitHubRest.of({
     rest,

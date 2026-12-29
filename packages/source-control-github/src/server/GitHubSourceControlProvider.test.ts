@@ -623,6 +623,9 @@ describe("GitHubSourceControlProvider writes", () => {
         rest: (input) =>
           Effect.sync(() => {
             requests.push(input);
+            if (input.path === "repos/acme/web") return restResponse({ id: 42 });
+            if (input.upload)
+              return restResponse({ url: "https://github.com/user-attachments/assets/view" });
             // The first reply names no more than its number.
             return restResponse(requests.length === 1 ? { number: 1 } : restNode(9, null), 201);
           }),
@@ -651,6 +654,7 @@ describe("GitHubSourceControlProvider writes", () => {
         body: "Body",
         maintainer_can_modify: true,
       });
+      yield* fs.writeFileString(bodyFile, "![View](./view.png)");
       const opened = yield* gh.createChangeRequest({
         cwd: "/repo",
         baseRefName: "main",
@@ -658,8 +662,25 @@ describe("GitHubSourceControlProvider writes", () => {
         title: "Title",
         bodyFile,
         draft: true,
+        attachments: [
+          {
+            path: "./view.png",
+            name: "view.png",
+            mimeType: "image/png",
+            bytes: new Uint8Array([1]),
+          },
+        ],
       });
-      assert.strictEqual((requests[1]!.body as { draft?: unknown }).draft, true);
+      assert.strictEqual(requests[1]!.path, "repos/acme/web");
+      assert.include(requests[2]!.path, "repository_id=42");
+      assert.deepStrictEqual(requests[3]!.body, {
+        base: "main",
+        head: "me:feature",
+        title: "Title",
+        draft: true,
+        maintainer_can_modify: true,
+        body: "![View](https://github.com/user-attachments/assets/view)",
+      });
       assert.include(opened, {
         number: 9,
         url: "https://github.com/acme/web/pull/9",
