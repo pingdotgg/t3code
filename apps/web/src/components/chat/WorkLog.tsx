@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../../lib/utils";
+import { observeResize } from "../../lib/observeResize";
 
 const GroupedRows = createContext(false);
 
@@ -170,6 +171,11 @@ export function WorkLogRow({
 
 const LIVE_EDGE_PX = 4;
 
+function pinToLiveEdge(scroller: HTMLDivElement, lastScrollTopRef: { current: number }) {
+  scroller.scrollTop = scroller.scrollHeight;
+  lastScrollTopRef.current = scroller.scrollTop;
+}
+
 export function WorkLogDetails({
   children,
   kind = "text",
@@ -181,26 +187,44 @@ export function WorkLogDetails({
   followLive?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const atLiveEdgeRef = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
+  const lastScrollTopRef = useRef(0);
+  const wasFollowingRef = useRef(followLive);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output (including the final completion commit)
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    if (followLive && atLiveEdgeRef.current && scroller) {
-      scroller.scrollTop = scroller.scrollHeight;
+    if ((followLive || wasFollowingRef.current) && atLiveEdgeRef.current && scroller) {
+      pinToLiveEdge(scroller, lastScrollTopRef);
     }
+    wasFollowingRef.current = followLive;
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- isolated reasoning children grow without re-rendering WorkLogDetails, so observe inner content height while following live output
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const content = contentRef.current;
+    if (!followLive || !scroller || !content) return;
+    return observeResize(content, () => {
+      if (atLiveEdgeRef.current) pinToLiveEdge(scroller, lastScrollTopRef);
+    });
+  }, [followLive]);
   return (
     <div
       ref={scrollerRef}
       aria-keyshortcuts={kind === "text" ? "Space Shift+Space" : undefined}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
-        atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
+        if (scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX) {
+          atLiveEdgeRef.current = true;
+        } else if (scrollTop < lastScrollTopRef.current) {
+          atLiveEdgeRef.current = false;
+        }
+        lastScrollTopRef.current = scrollTop;
       }}
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-7 max-h-96 overflow-auto px-0.5 py-1 select-text"
           : kind === "panel"
             ? "ms-1 mt-0.5 mb-1.5 pb-2"
             : kind === "compact-panel"
@@ -210,7 +234,13 @@ export function WorkLogDetails({
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      {children}
+      {kind === "text" ? (
+        <div ref={contentRef} className="flex flex-col gap-3">
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </div>
   );
 }

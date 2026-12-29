@@ -50,7 +50,7 @@ describe("createMarkdownRenderer", () => {
 
   it("prunes static subtrees inside container islands while mounting nested interactive islands", () => {
     const { tree } = renderer.parse(
-      "| Col | Val |\n|---|---|\n| static | **bold** |\n| linked | [site](https://example.com) |\n",
+      "| Col | Mid | Val |\n|:---|:---:|---:|\n| static | mid | **bold** |\n| linked | center | [site](https://example.com) |\n",
     );
     const rendered = renderHastWithIslands(tree, {
       components: {
@@ -70,8 +70,14 @@ describe("createMarkdownRenderer", () => {
 
     const html = renderToStaticMarkup(rendered);
     expect(html).toContain('<table data-container="true"><thead>');
-    expect(html).toContain("<strong>bold</strong>");
-    expect(html).toContain('<a data-island="true" href="https://example.com#seen">site</a>');
+    expect(html).toContain('<th style="text-align:left">Col</th>');
+    expect(html).toContain('<th style="text-align:center">Mid</th>');
+    expect(html).toContain('<th style="text-align:right">Val</th>');
+    expect(html).toContain('<td style="text-align:right"><strong>bold</strong></td>');
+    expect(html).toContain(
+      '<td style="text-align:right"><a data-island="true" href="https://example.com#seen">site</a></td>',
+    );
+    expect(html).not.toContain(' align="');
 
     // Verify the static header and static body row were serialized as HTML rather than React cell trees.
     const staticHtmlElements: Array<string> = [];
@@ -87,7 +93,30 @@ describe("createMarkdownRenderer", () => {
       collectStaticHtml(node.props.children as ReactNode);
     };
     collectStaticHtml(rendered);
-    expect(staticHtmlElements).toContain("thead");
     expect(staticHtmlElements).toContain("tr");
+    expect(staticHtmlElements).not.toContain("tbody");
+    expect(staticHtmlElements).not.toContain("thead");
+  });
+
+  it("drops untrusted table cell align values to prevent CSS injection", () => {
+    const { tree } = renderer.parse(
+      '<table><tr><td align="left;position:fixed;inset:0;z-index:99999;background:#fff">Session expired</td><td align="RIGHT">ok</td></tr></table>',
+    );
+    const rendered = renderHastWithIslands(tree, {
+      components: {
+        table: ({ children }) => <table>{children}</table>,
+      },
+      isContainerIsland: (node) => node.tagName === "table",
+      isIsland: () => false,
+      staticElement: (node) => node,
+      variant: "0",
+      islandInputs: [],
+    });
+
+    const html = renderToStaticMarkup(rendered);
+    expect(html).toContain("<td>Session expired</td>");
+    expect(html).toContain('<td style="text-align:right">ok</td>');
+    expect(html).not.toContain("position:fixed");
+    expect(html).not.toContain(' align="');
   });
 });

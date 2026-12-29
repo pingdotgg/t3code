@@ -1713,9 +1713,53 @@ describe("v2 run and attempt history", () => {
         },
       },
     };
+    const streamingAssistant: TimelineEntry = {
+      id: "assistant-msg-id",
+      kind: "message",
+      createdAt: at(18),
+      message: {
+        id: MessageId.make("assistant-msg-id"),
+        role: "assistant",
+        text: "Drafting reply",
+        createdAt: at(18),
+        updatedAt: at(18),
+        streaming: true,
+        runId: RunId.make("run-1"),
+      },
+      projectedItem: {
+        position: 2,
+        sourceThreadId: ThreadId.make("thread-1"),
+        sourceItemId: TurnItemId.make("assistant-turn-item-id"),
+        visibility: "local",
+        item: {
+          id: TurnItemId.make("assistant-turn-item-id"),
+          threadId: ThreadId.make("thread-1"),
+          runId: RunId.make("run-1"),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          type: "assistant_message",
+          status: "running",
+          title: null,
+          messageId: MessageId.make("assistant-msg-id"),
+          streaming: true,
+          text: "Drafting reply",
+          startedAt: DateTime.makeUnsafe(at(18)),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(at(18)),
+        },
+      },
+    };
     expect(liveAnswerPreviewSource([user, streamingReasoning])).toEqual({
       kind: "reasoning",
       itemId: "reason-live",
+    });
+    expect(liveAnswerPreviewSource([user, streamingReasoning, streamingAssistant])).toEqual({
+      kind: "assistant",
+      itemId: "assistant-turn-item-id",
     });
     expect(liveAnswerPreviewSource([user, streamingReasoning, step])).toBeNull();
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);

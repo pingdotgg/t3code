@@ -10,19 +10,21 @@ const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // Require trailing space so partial list markers cannot match during streaming.
 const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
+// ATX headings interrupt paragraphs and GFM tables even when the title contains pipes.
+const ATX_HEADING_PATTERN = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
-// Matches GFM table delimiter rows (requiring a pipe so thematic breaks `---` never match).
-const TABLE_SEPARATOR_PATTERN =
-  /^ {0,3}(?:\|[ \t]*:?-{1,}:?[ \t]*\|?|\|?[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?)[ \t]*$/;
+// Disjoint character classes around `-+` keep delimiter-cell matching strictly linear-time.
+const TABLE_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/;
 const BLOCKQUOTE_LINE_PATTERN = /^ {0,3}>/;
+const BLOCKQUOTE_PREFIX_PATTERN = /^ {0,3}>[ \t]?/;
 const BLOCKQUOTE_CONTENT_PATTERN = /^ {0,3}>[ \t]*\S/;
-const ALERT_HEADER_PATTERN = /^ {0,3}>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i;
+const ALERT_HEADER_PATTERN = /^ {0,3}>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i;
 
 // Matches LIST_ITEM_START_PATTERN on the trimmed partial line without copying it.
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
 
-type TableScanState = "none" | "header" | "body";
+type TableScanState = "none" | "header" | "body" | "quote-header" | "quote-body";
 
 interface AssistantTextScan {
   readonly text: string;
@@ -69,6 +71,34 @@ function skipIndent(line: string, i: number, col: number): { i: number; col: num
 }
 
 const leadingIndent = (line: string) => skipIndent(line, 0, 0).col;
+
+// Matches GFM table delimiter rows in linear time (requiring a pipe so thematic breaks `---` never match).
+function isTableSeparatorLine(line: string): boolean {
+  let start = 0;
+  while (start < 3 && start < line.length && line.charCodeAt(start) === 32) start++;
+  if (start >= line.length || line.charCodeAt(start) === 32 || line.charCodeAt(start) === 9) {
+    return false;
+  }
+  let end = line.length;
+  let hasPipe = false;
+  if (line.charCodeAt(start) === 124) {
+    hasPipe = true;
+    start++;
+  }
+  if (end > start && line.charCodeAt(end - 1) === 124) {
+    hasPipe = true;
+    end--;
+  }
+  if (start >= end) return false;
+  let cellStart = start;
+  for (let i = start; i <= end; i++) {
+    if (i < end && line.charCodeAt(i) !== 124) continue;
+    if (i < end) hasPipe = true;
+    if (!TABLE_DELIMITER_CELL_PATTERN.test(line.slice(cellStart, i))) return false;
+    cellStart = i + 1;
+  }
+  return hasPipe;
+}
 
 // A fence opened after list markers ("- ```", "1. - ~~~"); `indent` is its content column.
 function matchListItemFence(line: string): { marker: string; indent: number } | null {
@@ -168,29 +198,45 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
       if (!titleAwaitingContent) {
         boundary = newline + 1;
       }
-    } else {
+    } else if (ATX_HEADING_PATTERN.test(line)) {
+      tableState = "none";
       if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
         boundary = lineStart;
       }
-      if (tableState === "body" && line.includes("|")) {
+      titleAwaitingContent = true;
+    } else if (BLOCKQUOTE_LINE_PATTERN.test(line)) {
+      const quoteLine = line.replace(BLOCKQUOTE_PREFIX_PATTERN, "");
+      if (ALERT_HEADER_PATTERN.test(line)) {
+        tableState = "none";
+        titleAwaitingContent = true;
+      } else if (tableState === "quote-body" && quoteLine.includes("|")) {
         boundary = newline + 1;
         titleAwaitingContent = false;
-      } else if (tableState === "header" && TABLE_SEPARATOR_PATTERN.test(line)) {
-        tableState = "body";
+      } else if (tableState === "quote-header" && isTableSeparatorLine(quoteLine)) {
+        tableState = "quote-body";
+        titleAwaitingContent = false;
+      } else if (quoteLine.includes("|")) {
+        tableState = "quote-header";
         titleAwaitingContent = false;
       } else {
-        tableState = line.includes("|") ? "header" : "none";
-        if (BLOCKQUOTE_LINE_PATTERN.test(line)) {
-          if (ALERT_HEADER_PATTERN.test(line)) {
-            titleAwaitingContent = true;
-          } else if (!titleAwaitingContent || BLOCKQUOTE_CONTENT_PATTERN.test(line)) {
-            boundary = newline + 1;
-            titleAwaitingContent = false;
-          }
-        } else {
-          titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
+        tableState = "none";
+        if (!titleAwaitingContent || BLOCKQUOTE_CONTENT_PATTERN.test(line)) {
+          boundary = newline + 1;
+          titleAwaitingContent = false;
         }
       }
+    } else if (LIST_ITEM_START_PATTERN.test(line)) {
+      tableState = "none";
+      titleAwaitingContent = false;
+    } else if (tableState === "body" && line.includes("|")) {
+      boundary = newline + 1;
+      titleAwaitingContent = false;
+    } else if (tableState === "header" && isTableSeparatorLine(line)) {
+      tableState = "body";
+      titleAwaitingContent = false;
+    } else {
+      tableState = line.includes("|") ? "header" : "none";
+      titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
     }
     lineStart = newline + 1;
     searchFrom = lineStart;
@@ -313,6 +359,7 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
+    const previousHeldText = previous?.held ? streamedMessage(previous.held)?.text : undefined;
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
       delivered: null,
       key,
@@ -324,8 +371,8 @@ export function makeAssistantStreamingFilter(
         // reasoning) may never pause. Keep the first pending deadline while replacing the
         // snapshot it will deliver; a rewrite or truncation starts a fresh deadline.
         dueAt:
-          previous?.held && extendsPrefix(message.text, delivered)
-            ? previous.dueAt
+          previousHeldText !== undefined && extendsPrefix(message.text, previousHeldText)
+            ? previous!.dueAt
             : now + idleFlushMs,
         scan,
       },

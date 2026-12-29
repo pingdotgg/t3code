@@ -30,8 +30,15 @@ const VOID_ELEMENTS = new Set(
   "area base br col embed hr img input link meta source track wbr".split(" "),
 );
 // Mirrors hast-util-to-jsx-runtime: whitespace text nodes directly under table structure tags
-// trigger React DOM nesting warnings if passed as React children.
+// trigger React DOM nesting warnings if passed as React children, and valid cell `align` values
+// become inline `text-align` styles so author stylesheets cannot override column alignment.
 const TABLE_STRUCTURE_ELEMENTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+// Keeping table sections as structural React elements lets each static <tr> keep its own DOM node
+// while rows stream in, preserving browser text selection and avoiding full-tbody DOM teardown.
+const TABLE_SECTION_ELEMENTS = new Set(["thead", "tbody", "tfoot"]);
+const TABLE_CELL_ELEMENTS = new Set(["td", "th"]);
+const TABLE_CELL_ALIGN_VALUES = new Set(["left", "right", "center", "justify", "start", "end"]);
+const HTML_WHITESPACE_PATTERN = /^[ \t\n\f\r]*$/;
 
 function renderChildren(
   node: Element,
@@ -42,7 +49,9 @@ function renderChildren(
   const rendered: Array<ReactNode> = [];
   for (let index = 0; index < node.children.length; index++) {
     const child = node.children[index]!;
-    if (skipWhitespace && child.type === "text" && child.value.trim() === "") continue;
+    if (skipWhitespace && child.type === "text" && HTML_WHITESPACE_PATTERN.test(child.value)) {
+      continue;
+    }
     rendered.push(renderContent(child, index, options, plan));
   }
   return rendered;
@@ -86,7 +95,9 @@ function innerHtml(node: Element, options: MarkdownIslandOptions): string {
   const skipWhitespace = TABLE_STRUCTURE_ELEMENTS.has(node.tagName);
   let html = "";
   for (const child of node.children) {
-    if (skipWhitespace && child.type === "text" && child.value.trim() === "") continue;
+    if (skipWhitespace && child.type === "text" && HTML_WHITESPACE_PATTERN.test(child.value)) {
+      continue;
+    }
     html += serialize(transformStatic(child, options.staticElement));
   }
   innerHtmlCache.set(node, { variant: options.variant, html });
@@ -133,7 +144,15 @@ function serialize(node: ElementContent, inSvg = false): string {
   const svg = inSvg || node.tagName === "svg";
   let html = `<${node.tagName}`;
   const { properties } = node;
+  const isTableCell = !svg && TABLE_CELL_ELEMENTS.has(node.tagName);
+  const rawAlign =
+    isTableCell && typeof properties.align === "string"
+      ? properties.align.trim().toLowerCase()
+      : null;
+  const cellAlign = rawAlign !== null && TABLE_CELL_ALIGN_VALUES.has(rawAlign) ? rawAlign : null;
+  let hasStyle = false;
   for (const key in properties) {
+    if (isTableCell && key === "align") continue;
     const value = properties[key];
     if (value === null || value === undefined || value === false || Number.isNaN(value)) continue;
     const info = infoFor(key, svg);
@@ -141,18 +160,32 @@ function serialize(node: ElementContent, inSvg = false): string {
       html += ` ${info.name}`;
       continue;
     }
-    const text = Array.isArray(value)
+    let text = Array.isArray(value)
       ? value.join(info.separator)
       : value === true
         ? ""
         : String(value);
+    if (cellAlign !== null && info.name === "style") {
+      hasStyle = true;
+      text =
+        text === ""
+          ? `text-align:${cellAlign}`
+          : text.endsWith(";")
+            ? `${text}text-align:${cellAlign}`
+            : `${text};text-align:${cellAlign}`;
+    }
     html += ` ${info.name}="${escapeAttribute(text)}"`;
+  }
+  if (cellAlign !== null && !hasStyle) {
+    html += ` style="text-align:${cellAlign}"`;
   }
   html += ">";
   if (VOID_ELEMENTS.has(node.tagName)) return html;
   const skipWhitespace = TABLE_STRUCTURE_ELEMENTS.has(node.tagName);
   for (const child of node.children) {
-    if (skipWhitespace && child.type === "text" && child.value.trim() === "") continue;
+    if (skipWhitespace && child.type === "text" && HTML_WHITESPACE_PATTERN.test(child.value)) {
+      continue;
+    }
     html += serialize(child, svg);
   }
   return `${html}</${node.tagName}>`;
@@ -259,7 +292,7 @@ function renderElement(
 ): ReactNode {
   if (plan.containerIslands.has(node)) {
     const Component = (options.components as Record<string, unknown>)[node.tagName];
-    if (typeof Component === "function") {
+    if (typeof Component === "function" || (typeof Component === "object" && Component !== null)) {
       const props: Record<string, unknown> = {
         ...shallowProps(node, options.components),
         node,
@@ -327,7 +360,13 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
         below = true;
         continue;
       }
-      if (visit(child)) {
+      if (
+        visit(child) ||
+        (node.type === "element" &&
+          plan.containerIslands.has(node) &&
+          node.tagName === "table" &&
+          TABLE_SECTION_ELEMENTS.has(child.tagName))
+      ) {
         plan.ancestors.add(child);
         below = true;
       }

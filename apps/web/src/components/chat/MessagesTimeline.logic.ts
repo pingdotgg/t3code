@@ -1877,7 +1877,10 @@ export function liveAnswerPreviewSource(
     const entry = entries[index]!;
     if (entry.kind === "message" && entry.message.role === "assistant") {
       if (entry.message.streaming) {
-        return { kind: "assistant", itemId: entry.message.id };
+        const item = entry.projectedItem?.item;
+        if (item?.type === "assistant_message") {
+          return { kind: "assistant", itemId: item.id };
+        }
       }
       if (entry.message.text && liveThoughtLine(entry.message.text) !== "") return null;
       continue;

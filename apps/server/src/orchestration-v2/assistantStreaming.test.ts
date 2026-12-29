@@ -281,6 +281,61 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "rewrites before delivery reset the idle deadline while post-rewrite appends keep it",
+    reasoning: true,
+    steps: [
+      { at: 0, text: "Original draft", shows: null },
+      { at: 500, text: "Replacement draft", shows: null },
+      { idle: 800, shows: [] },
+      { dueAt: 1_300 },
+      { idle: 1_300, shows: ["Replacement draft"] },
+      { at: 1_400, text: "Fresh rewrite", shows: null },
+      { at: 1_700, text: "Fresh rewrite grows", shows: null },
+      { at: 2_000, text: "Fresh rewrite grows continuously", shows: null },
+      { idle: 2_200, shows: ["Fresh rewrite grows continuously"] },
+    ],
+  },
+  {
+    name: "headings, alerts, and list items with pipes interrupt a GFM table",
+    steps: [
+      {
+        at: 0,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\npartial",
+        shows: "| A | B |\n|---|---|\n| 1 | 2 |\n",
+      },
+      {
+        at: 400,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n",
+        shows:
+          "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n",
+      },
+      {
+        at: 800,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n",
+        shows:
+          "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n",
+      },
+      {
+        at: 1_200,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n| P | Q |\n|---|---|\n| 5 | 6 |\n- item | pipe\n",
+        shows:
+          "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n| P | Q |\n|---|---|\n| 5 | 6 |\n",
+      },
+    ],
+  },
+  {
+    name: "blockquoted tables hold until the first body row instead of flashing raw pipes",
+    steps: [
+      { at: 0, text: "> | A | B |\n", shows: null },
+      { at: 400, text: "> | A | B |\n> |---|---|\n", shows: null },
+      {
+        at: 800,
+        text: "> | A | B |\n> |---|---|\n> | 1 | 2 |\n",
+        shows: "> | A | B |\n> |---|---|\n> | 1 | 2 |\n",
+      },
+    ],
+  },
+  {
     name: "nothing of a browser-complete marker",
     steps: [
       { at: 0, text: "::browser-", shows: null },
@@ -328,4 +383,22 @@ it("paragraph streaming defaults to 200ms throttle and 400ms idle flush", () => 
   assert.equal(shown(filter.filter(snapshot("m", "A\n\nB\n\nC", true), 200)), "A\n\nB\n\n");
   assert.deepEqual(filter.takeIdleFlushes(599).map(shown), []);
   assert.deepEqual(filter.takeIdleFlushes(600).map(shown), ["A\n\nB\n\nC"]);
+});
+
+it("table separator detection rejects malformed and wide-whitespace delimiter lines", () => {
+  const filter = makeAssistantStreamingFilter("paragraph");
+  const pathological = `| a | b |\n|---${" ".repeat(64_000)}x\n| 1 | 2 |\n`;
+  assert.equal(shown(filter.filter(snapshot("m1", pathological, true), 0)), null);
+  assert.equal(
+    shown(filter.filter(snapshot("m2", "| a | b |\n    |---|---|\n| 1 | 2 |\n", true), 0)),
+    null,
+  );
+  assert.equal(
+    shown(filter.filter(snapshot("m3", "| a | b |\n| --- | |\n| 1 | 2 |\n", true), 0)),
+    null,
+  );
+  assert.equal(
+    shown(filter.filter(snapshot("m4", "| a | b |\n| :--- | ---: |\n| 1 | 2 |\n", true), 0)),
+    "| a | b |\n| :--- | ---: |\n| 1 | 2 |\n",
+  );
 });

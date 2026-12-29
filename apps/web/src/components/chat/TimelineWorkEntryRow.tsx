@@ -275,7 +275,7 @@ function ReasoningTraceEntry({
   const ctx = use(TimelineRowCtx);
   const projected = entry.projectedItem;
   const streamingItemId =
-    isStreaming && projected?.item.type === "reasoning" && projected.item.streaming
+    projected?.item.type === "reasoning" && projected.item.streaming
       ? projected.item.id
       : undefined;
   const liveReasoningText = useReasoningText(ctx.threadRef, streamingItemId);
@@ -703,7 +703,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? canExpand
         : isReasoning
           ? Boolean(
-              workEntry.detail?.trim() || (item.type === "reasoning" && item.textOmitted === true),
+              effectiveWorkEntry.detail?.trim() ||
+              (item.type === "reasoning" && item.textOmitted === true),
             )
           : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
   const iconWrapperClass = cn(

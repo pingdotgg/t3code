@@ -31,7 +31,6 @@ import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
-import { useReasoningText } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
@@ -388,15 +387,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     streamsOutput,
   );
   const item = fetched.item;
-  const reasoningThreadRef =
-    item.type === "reasoning" && item.streaming && props.source === undefined
-      ? { environmentId: props.environmentId, threadId: props.projectedItem.sourceThreadId }
-      : null;
-  const liveReasoningText = useReasoningText(
-    reasoningThreadRef,
-    reasoningThreadRef !== null ? item.id : undefined,
-  );
-  const reasoningText = item.type === "reasoning" ? (liveReasoningText ?? item.text) : "";
   const filePaths =
     item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
   const showFileChangeCounts =
@@ -412,19 +402,17 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
       data-v2-item-inspector={item.type}
     >
-      {item.type === "reasoning" && (reasoningText || showsOutputStatus) ? (
+      {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
-          {reasoningText ? (
+          {item.text ? (
             <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
               <ChatMarkdown
-                text={reasoningText}
+                text={item.text}
                 cwd={props.cwd}
                 threadRef={{
                   environmentId: props.environmentId,
                   threadId: props.projectedItem.sourceThreadId,
                 }}
-                isStreaming={item.streaming}
-                streamingId={item.id}
                 lineBreaks
               />
             </div>
