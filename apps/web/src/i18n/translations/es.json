@@ -1187,8 +1187,11 @@
   "cba52a6b34d8905d": "Indefinidamente",
   "2f6c81d757321d23": "ahora",
   "8d962e28492f3fd6": [["minutes"], " min"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "one": ["Pospuesto, queda ", ["remaining"]], "other": ["Pospuesto, quedan ", ["remaining"]] }]],
   "410d2dafa1c24692": [["hours"], " h"],
+  "1b43172eb12c288d": [["hours", "plural", { "one": ["Pospuesto, queda ", ["remaining"]], "other": ["Pospuesto, quedan ", ["remaining"]] }]],
   "82e06f1c9780e8ed": [["days"], " d"],
+  "fcc134741bd4606a": [["days", "plural", { "one": ["Pospuesto, queda ", ["remaining"]], "other": ["Pospuesto, quedan ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -5824,7 +5827,6 @@
   "47858a23ae75e538": "Se cambió el checkout, pero no se pudo actualizar el hilo",
   "61538f025c25d18f": "No se pudo detener el trabajo en segundo plano.",
   "7675677d0e0f3d4d": "Este hilo ya no está disponible",
-  "28b9ab2fb372233a": ["Pospuesto, quedan ", ["remaining"]],
   "5d941e754e3b1b2f": "Pospuesto",
   "4a837115df4980bb": "Reactivando...",
   "623ede11df14bf5a": ["Resuelto ", ["time"]],
@@ -8082,6 +8084,7 @@
   "deac3ea8d60804a3": "Desactivar",
   "568aae4a722512f5": "Ámbitos concedidos",
   "95e792b0c8b0121a": "Crea un enlace nuevo para compartir desde este cliente.",
+  "2dd5b32bd8fa8e0e": ["El acceso a la red está desactivado, por lo que este enlace no tiene código QR. Para emparejar a través de tu red local, activa «Acceso a la red» en «Compartir y acceso». Cuando ", { "i": 1, "v": "v" }, " se reinicie, crea un enlace nuevo."],
   "c70997735272aa6c": "Copia el token y empareja desde otro cliente usando el host accesible de este backend.",
   "13488d9b83ff07dc": "Compartir",
   "5adbfd44f824ee4e": "Acceder a esta máquina mediante",

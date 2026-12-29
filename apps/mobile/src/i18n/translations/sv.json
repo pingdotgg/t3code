@@ -4264,6 +4264,9 @@
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " d"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["Snoozad, ", ["remaining"], " kvar"] }]],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["Snoozad, ", ["remaining"], " kvar"] }]],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["Snoozad, ", ["remaining"], " kvar"] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -6760,7 +6763,6 @@
   "4ae5ac137a95b084": "Det gick inte att uppdatera målet",
   "8464aaadfb90bbfd": "Stoppa bakgrundsarbete",
   "21e816caa15266ba": "Snoozad",
-  "c92b6506debbe40f": ["Snoozad, ", ["time"], " kvar"],
   "26eefc67379c4b39": "Klar",
   "a94e98bb5f6ae323": "Vaknade från snooze",
   "4a837115df4980bb": "Väcker...",

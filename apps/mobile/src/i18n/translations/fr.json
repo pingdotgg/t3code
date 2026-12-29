@@ -4254,6 +4254,9 @@
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " j"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["Reporté, encore ", ["remaining"]] }]],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["Reporté, encore ", ["remaining"]] }]],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["Reporté, encore ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -7018,7 +7021,6 @@
   "4ae5ac137a95b084": "Impossible de mettre à jour l’objectif",
   "8464aaadfb90bbfd": "Arrêter le travail en arrière-plan",
   "21e816caa15266ba": "Reporté",
-  "c92b6506debbe40f": ["Reporté, encore ", ["time"]],
   "26eefc67379c4b39": "Clos",
   "a94e98bb5f6ae323": "Sorti du report",
   "4a837115df4980bb": "Réveil...",

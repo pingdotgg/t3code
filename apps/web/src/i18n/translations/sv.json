@@ -1200,8 +1200,11 @@
   "cba52a6b34d8905d": "Tills vidare",
   "2f6c81d757321d23": "nu",
   "8d962e28492f3fd6": [["minutes"], " min"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["Snoozad, ", ["remaining"], " kvar"] }]],
   "410d2dafa1c24692": [["hours"], " h"],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["Snoozad, ", ["remaining"], " kvar"] }]],
   "82e06f1c9780e8ed": [["days"], " d"],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["Snoozad, ", ["remaining"], " kvar"] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -5579,7 +5582,6 @@
   "47858a23ae75e538": "Utcheckningen byttes, men tråden kunde inte uppdateras",
   "61538f025c25d18f": "Det gick inte att stoppa bakgrundsarbetet.",
   "7675677d0e0f3d4d": "Den här tråden är inte längre tillgänglig",
-  "28b9ab2fb372233a": ["Snoozad, ", ["remaining"], " kvar"],
   "5d941e754e3b1b2f": "Snoozad",
   "4a837115df4980bb": "Väcker...",
   "623ede11df14bf5a": ["Klar ", ["time"]],
@@ -7823,6 +7825,7 @@
   "deac3ea8d60804a3": "Inaktivera",
   "568aae4a722512f5": "Beviljade omfång",
   "95e792b0c8b0121a": "Skapa en ny länk att dela från den här klienten.",
+  "2dd5b32bd8fa8e0e": ["Nätverksåtkomst är av, så den här länken har ingen QR-kod. Om du vill parkoppla via ditt lokala nätverk aktiverar du ”Nätverksåtkomst” i ”Delning och åtkomst”. Skapa en ny länk när ", { "i": 1, "v": "v" }, " har startat om."],
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
   "13488d9b83ff07dc": "Dela",
   "5adbfd44f824ee4e": "Nå den här datorn via",
