@@ -208,7 +208,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
       ? Stream.concat(Stream.fromEffect(Effect.sync(() => latest)), updates)
       : updates;
   };
-  const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
+  const metadataFeedOptions = {
     label: "environment-data:terminal:metadata",
     subscribe: (_input: null) =>
       subscribeDynamicWithSession(WS_METHODS.subscribeTerminalMetadata, () =>
@@ -225,13 +225,22 @@ export function createTerminalEnvironmentAtoms<R, E>(
         // The scan seed is not an authoritative empty server snapshot.
         Stream.drop(1),
       ),
+  };
+  const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, metadataFeedOptions);
+  const metadataRead = createEnvironmentSubscriptionAtomFamily(runtime, {
+    ...metadataFeedOptions,
+    label: "environment-data:terminal:metadata-read",
+    idleTtlMs: 0,
   });
   const terminalMetadataSummaries = Atom.family((feed: ReturnType<typeof metadataFeed>) =>
     Atom.mapResult(feed, ({ terminals }) => terminals),
   );
-  const sessionMetadata = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const feed = get(metadataFeed({ environmentId, input: null }));
+  const sessionMetadata = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
+    const target = { environmentId, input: null };
+    const openFeed = metadataFeed(target);
+    const feedAtom = registry.getNodes().has(openFeed) ? openFeed : metadataRead(target);
+    return Atom.make((get) => {
+      const feed = get(feedAtom);
       const connection = AsyncResult.getOrElse(
         get(environmentConnectionAtom(runtime, environmentId)),
         () => null,
@@ -240,8 +249,11 @@ export function createTerminalEnvironmentAtoms<R, E>(
       return AsyncResult.isSuccess(feed) && feed.value.session !== session
         ? AsyncResult.initial(true)
         : AsyncResult.map(feed, ({ terminals }) => terminals);
-    }).pipe(Atom.withLabel(`environment-data:terminal:session-metadata:${environmentId}`)),
-  );
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-data:terminal:session-metadata:${environmentId}`),
+    );
+  };
   const atoms = {
     observe: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:observe",
@@ -322,7 +334,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
     metadataFeed,
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
-    /** `metadata`, but initial after a reconnect until the new session has sent its own list. */
+    /**
+     * `metadata` for one read: initial after a reconnect until the new session has sent its own
+     * list, and with no feed open yet, a subscription that closes when the read is done.
+     */
     sessionMetadata,
     open,
     write: createEnvironmentRpcCommand(runtime, {
@@ -370,6 +385,15 @@ const readTerminalSummaries = <E>(
     Effect.timeout("2 seconds"),
     Effect.catchCause(() => Effect.succeed(null)),
   );
+
+let lastQuestion: Promise<unknown> = Promise.resolve();
+
+/** Shows one dialog after another: on Android a new one closes the open one unanswered. */
+export function askInTurn(ask: () => Promise<boolean>): Promise<boolean> {
+  const answer = lastQuestion.then(ask, ask);
+  lastQuestion = answer;
+  return answer;
+}
 
 export interface ThreadArchiveQuestion {
   /** What archiving stops, or null when no running terminal is known. */

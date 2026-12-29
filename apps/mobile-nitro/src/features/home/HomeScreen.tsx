@@ -33,6 +33,7 @@ import {
   beginThreadSelectionDelete,
   enterThreadSelection,
   exitThreadSelection,
+  exitThreadSelectionOf,
   finishThreadSelectionDelete,
   IDLE_THREAD_SELECTION,
   pruneThreadSelection,
@@ -1840,8 +1841,10 @@ function ChatsContent() {
     void Actions.markThreadsUnread(bulkPlan.markUnread);
   };
   const handleBulkArchive = () => {
-    if (deletingSelection || bulkPlan.archive.length === 0) return;
-    void Actions.archiveThreads(bulkPlan.archive, cancelSelection);
+    if (deletingSelection || selectedThreadKeys === null || bulkPlan.archive.length === 0) return;
+    void Actions.archiveThreads(bulkPlan.archive, () =>
+      setSelection((current) => exitThreadSelectionOf(current, selectedThreadKeys)),
+    );
   };
   const handleBulkDelete = () => {
     if (deletingSelection || bulkPlan.delete.length === 0) return;

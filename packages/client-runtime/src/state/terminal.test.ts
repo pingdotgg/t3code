@@ -1612,33 +1612,39 @@ it("asks before archiving stops a running terminal, waiting for terminals nothin
 effectIt.effect("asks again about terminals started while the connection was down", () =>
   Effect.gen(function* () {
     const answered = yield* Deferred.make<void>();
+    const readClosed = yield* Deferred.make<void>();
     const harness = yield* makeTerminalAtomsHarness({
       metadataStream: (attempt) =>
         Stream.concat(
-          attempt === 1 ? Stream.empty : Stream.drain(Stream.fromEffect(Deferred.await(answered))),
+          attempt < 3 ? Stream.empty : Stream.drain(Stream.fromEffect(Deferred.await(answered))),
           Stream.concat(
             Stream.make<ReadonlyArray<TerminalMetadataStreamEvent>>({
               type: "snapshot",
-              terminals: [terminalSummary(threadId, attempt > 1)],
+              terminals: [terminalSummary(threadId, attempt === 3)],
             }),
             Stream.never,
           ),
+        ).pipe(
+          Stream.ensuring(attempt === 1 ? Deferred.succeed(readClosed, undefined) : Effect.void),
         ),
     });
-    const registry = AtomRegistry.make();
+    const registry = AtomRegistry.make({ defaultIdleTTL: 60_000 });
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-    const metadata = harness.atoms.sessionMetadata(environmentId);
-    yield* AtomRegistry.mount(registry, metadata);
     const ask = () =>
       resolveThreadArchiveQuestion({
         registry,
         threads: [{ environmentId, threadId }],
-        metadata: () => metadata,
+        metadata: (id) => harness.atoms.sessionMetadata(registry, id),
         settings: { confirmThreadArchive: false, confirmTerminalClose: true },
         resolve: mSource,
       });
     expect(yield* Effect.promise(ask)).toBeNull();
+    // Nothing else shows terminals, so the read must not leave a subscription behind.
+    yield* Deferred.await(readClosed);
 
+    yield* AtomRegistry.mount(registry, harness.atoms.metadata({ environmentId, input: null }));
+    expect(yield* Effect.promise(ask)).toBeNull();
+    const metadata = harness.atoms.sessionMetadata(registry, environmentId);
     const stale = yield* Deferred.make<void>();
     const unsubscribe = registry.subscribe(metadata, (result) => {
       if (result._tag === "Initial") Deferred.doneUnsafe(stale, Exit.void);

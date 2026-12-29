@@ -10,6 +10,7 @@ import {
   beginThreadSelectionDelete,
   enterThreadSelection,
   exitThreadSelection,
+  exitThreadSelectionOf,
   finishThreadSelectionDelete,
   pruneThreadSelection,
   resolveBulkThreadActions,
@@ -253,7 +254,9 @@ export function useThreadListSelection(input: {
   };
   const handleArchive = () => {
     if (deleting || plan.archive.length === 0) return;
-    void input.actions.archiveThreads(plan.archive, cancelSelection);
+    void input.actions.archiveThreads(plan.archive, () =>
+      input.onSelectionChange((current) => exitThreadSelectionOf(current, selectedThreadKeys)),
+    );
   };
   const handleDelete = () => {
     if (deleting || plan.delete.length === 0) return;

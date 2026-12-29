@@ -86,7 +86,7 @@ export async function confirmThreadArchive(
     threads: [threadRef],
     metadata: (environmentId) =>
       readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? terminalEnvironment.sessionMetadata(environmentId)
+        ? terminalEnvironment.sessionMetadata(appAtomRegistry, environmentId)
         : null,
     settings,
     resolve: m,

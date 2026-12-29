@@ -12,7 +12,7 @@ import {
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
+import { askInTurn, resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
 import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -128,7 +128,7 @@ async function confirmArchiveThreads(threads: ReadonlyArray<Thread>): Promise<bo
     threads: threads.map(({ environmentId, id }) => ({ environmentId, threadId: id })),
     metadata: (environmentId) =>
       readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? terminalEnvironment.sessionMetadata(environmentId)
+        ? terminalEnvironment.sessionMetadata(appAtomRegistry, environmentId)
         : null,
     // Mobile has neither setting; these are their defaults.
     settings: { confirmThreadArchive: false, confirmTerminalClose: true },
@@ -144,12 +144,14 @@ async function confirmArchiveThreads(threads: ReadonlyArray<Thread>): Promise<bo
       },
     )}`,
   );
-  return confirm({
-    title,
-    message: question.consequence ?? "",
-    confirmText: m(msg("Archive")),
-    destructive: question.destructive,
-  });
+  return askInTurn(() =>
+    confirm({
+      title,
+      message: question.consequence ?? "",
+      confirmText: m(msg("Archive")),
+      destructive: question.destructive,
+    }),
+  );
 }
 
 const pendingActions = new Map<string, ListAction>();
@@ -1525,21 +1527,22 @@ export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Pr
   return succeededCount;
 }
 
-let confirmingBulkArchive = false;
+const confirmingBulkArchives = new Set<string>();
 
 /** `onConfirmed` runs once the user agreed, or right away when there is nothing to ask. */
 export async function archiveThreads(
   inputThreads: ReadonlyArray<Thread>,
   onConfirmed?: () => void,
 ): Promise<number> {
-  if (confirmingBulkArchive) return 0;
   const selected = deduplicateLiveThreads(inputThreads);
   if (selected.length === 0) return 0;
-  confirmingBulkArchive = true;
+  const request = selected.map(threadKey).sort().join("\n");
+  if (confirmingBulkArchives.has(request)) return 0;
+  confirmingBulkArchives.add(request);
   const confirmed = await confirmArchiveThreads(
     selected.filter((thread) => hasPermission(thread) && threadRuntimeCanArchive(thread.runtime)),
   ).finally(() => {
-    confirmingBulkArchive = false;
+    confirmingBulkArchives.delete(request);
   });
   if (!confirmed) return 0;
   onConfirmed?.();

@@ -7,7 +7,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
-import { resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
+import { askInTurn, resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -157,7 +157,7 @@ async function confirmArchiveThreads(
     threads: threads.map(({ environmentId, id }) => ({ environmentId, threadId: id })),
     metadata: (environmentId) =>
       readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? terminalEnvironment.sessionMetadata(environmentId)
+        ? terminalEnvironment.sessionMetadata(appAtomRegistry, environmentId)
         : null,
     // Mobile has neither setting; these are their defaults.
     settings: { confirmThreadArchive: false, confirmTerminalClose: true },
@@ -173,16 +173,19 @@ async function confirmArchiveThreads(
       },
     )}`,
   );
-  return new Promise((resolve) => {
-    Dialog.confirm({
-      title,
-      ...(question.consequence === null ? {} : { message: question.consequence }),
-      confirmText: m(msg("Archive")),
-      destructive: question.destructive,
-      onConfirm: () => resolve(true),
-      onCancel: () => resolve(false),
-    });
-  });
+  return askInTurn(
+    () =>
+      new Promise((resolve) => {
+        Dialog.confirm({
+          title,
+          ...(question.consequence === null ? {} : { message: question.consequence }),
+          confirmText: m(msg("Archive")),
+          destructive: question.destructive,
+          onConfirm: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      }),
+  );
 }
 
 function useThreadActionExecutor(
@@ -391,7 +394,7 @@ export function useThreadListActions(): {
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
-  const confirmingBulkArchive = useRef(false);
+  const confirmingBulkArchives = useRef(new Set<string>());
 
   const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const runUndoPlan = async (
@@ -1618,17 +1621,21 @@ export function useThreadListActions(): {
     inputThreads: ReadonlyArray<EnvironmentThreadShell>,
     onConfirmed?: () => void,
   ) => {
-    if (confirmingBulkArchive.current) return 0;
     const selected = deduplicateLiveThreads(inputThreads);
     if (selected.length === 0) return 0;
-    confirmingBulkArchive.current = true;
+    const request = selected
+      .map((thread) => scopedThreadKey(thread.environmentId, thread.id))
+      .sort()
+      .join("\n");
+    if (confirmingBulkArchives.current.has(request)) return 0;
+    confirmingBulkArchives.current.add(request);
     const confirmed = await confirmArchiveThreads(
       m,
       selected.filter(
         (thread) => hasThreadOperationPermission(thread) && threadCanArchive(thread.runtime),
       ),
     ).finally(() => {
-      confirmingBulkArchive.current = false;
+      confirmingBulkArchives.current.delete(request);
     });
     if (!confirmed) return 0;
     onConfirmed?.();

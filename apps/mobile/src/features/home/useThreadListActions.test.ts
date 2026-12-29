@@ -4,9 +4,16 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
+import {
+  enterThreadSelection,
+  exitThreadSelectionOf,
+  threadSelectionKey,
+} from "@t3tools/client-runtime/state/thread-selection";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+type ArchiveQuestion = { consequence: string | null; destructive: boolean } | null;
 
 const state = vi.hoisted(() => ({
   connectedEnvironmentIds: [] as EnvironmentId[],
@@ -22,7 +29,7 @@ const state = vi.hoisted(() => ({
   onArchivedRefresh: undefined as (() => void) | undefined,
   scopes: new Map<string, Set<string>>(),
   shells: [] as EnvironmentThreadShell[],
-  archiveQuestion: null as { consequence: string | null; destructive: boolean } | null,
+  archiveQuestion: null as ArchiveQuestion | Promise<ArchiveQuestion>,
   requests: [] as {
     action: string;
     environmentId: string;
@@ -133,7 +140,8 @@ vi.mock("../../state/atom-registry", async () => {
 vi.mock("../../state/terminal", () => ({
   terminalEnvironment: { sessionMetadata: () => "terminals" },
 }));
-vi.mock("@t3tools/client-runtime/state/terminal", () => ({
+vi.mock("@t3tools/client-runtime/state/terminal", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/terminal")>()),
   resolveThreadArchiveQuestion: async () => state.archiveQuestion,
 }));
 vi.mock("../../state/use-atom-command", () => ({
@@ -533,6 +541,37 @@ describe("thread archive guard", () => {
     expect(confirmed).toHaveBeenCalledOnce();
     expect(state.requests.map(({ input }) => input.threadId)).toEqual(["first"]);
     expect(state.alerts).toHaveLength(1);
+  });
+
+  it("archives a second selection made while the first still waits for terminals", async () => {
+    const terminals = Promise.withResolvers<ArchiveQuestion>();
+    state.archiveQuestion = terminals.promise;
+    const actions = useThreadListActions();
+    const first = makeThread({ id: ThreadId.make("first") });
+    const second = makeThread({ id: ThreadId.make("second") });
+    let selection = enterThreadSelection(threadSelectionKey(first));
+    const archive = (thread: EnvironmentThreadShell) =>
+      actions.archiveThreads([thread], () => {
+        selection = exitThreadSelectionOf(selection, new Set([threadSelectionKey(thread)]));
+      });
+
+    const pending = [archive(first), archive(first)];
+    const newer = enterThreadSelection(threadSelectionKey(second));
+    selection = newer;
+    state.archiveQuestion = { consequence: null, destructive: true };
+    pending.push(archive(second));
+    await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
+
+    // The first question waits its turn instead of replacing the open one.
+    terminals.resolve({ consequence: null, destructive: true });
+    expect(await pending[1]).toBe(0);
+    expect(state.dialogs).toHaveLength(1);
+    state.dialogs.pop()!.onCancel?.();
+    await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
+    state.dialogs.pop()!.onConfirm();
+    expect(await Promise.all(pending)).toEqual([1, 0, 0]);
+    expect(selection).toBe(newer);
+    expect(state.requests.map(({ input }) => input.threadId)).toEqual(["first"]);
   });
 });
 

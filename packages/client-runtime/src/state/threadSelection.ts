@@ -32,6 +32,19 @@ export function exitThreadSelection(): ThreadSelectionState {
   return IDLE_THREAD_SELECTION;
 }
 
+/** Exits only the selection an action started from, not one the user made while it waited. */
+export function exitThreadSelectionOf(
+  state: ThreadSelectionState,
+  keys: ReadonlySet<string>,
+): ThreadSelectionState {
+  return state.active &&
+    state.phase === "selecting" &&
+    state.selectedKeys.size === keys.size &&
+    Array.from(keys).every((key) => state.selectedKeys.has(key))
+    ? IDLE_THREAD_SELECTION
+    : state;
+}
+
 export function beginThreadSelectionDelete(state: ThreadSelectionState): ThreadSelectionState {
   if (!state.active || state.phase === "deleting") return state;
   return { active: true, phase: "deleting", selectedKeys: state.selectedKeys };
