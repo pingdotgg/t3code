@@ -120,8 +120,8 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(editor()).toHaveValue("second prompt");
 });
 
-it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Backspace", async () => {
-  await using _screen = await render(<Composer />);
+it("ignores Shift and Alt on Mod+Backspace while plain Mod+Backspace deletes on from the highlighted row", async () => {
+  await using _screen = await render(<Composer entryIds={["first", "second", "third"]} />);
   await focus(editor().element());
 
   for (const chord of [
@@ -133,26 +133,15 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
     await expect.element(stash().getByText("second prompt")).toBeVisible();
   }
 
-  await press("{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("first prompt")).not.toBeInTheDocument();
-  await expect.element(stash().getByText("second prompt")).toBeVisible();
+  await press("{ArrowDown}{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("second prompt")).not.toBeInTheDocument();
 
   await press("{Meta>}{Backspace}{/Meta}");
-  await expect.element(stash()).not.toBeInTheDocument();
-});
-
-it("keeps deleting forward from a middle row instead of jumping back to the first", async () => {
-  await using _screen = await render(<Composer entryIds={["first", "middle", "next", "last"]} />);
-  await focus(editor().element());
-
-  await press("{ArrowDown}");
-  await press("{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("middle prompt")).not.toBeInTheDocument();
-
-  await press("{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("next prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("third prompt")).not.toBeInTheDocument();
   await expect.element(stash().getByText("first prompt")).toBeVisible();
-  await expect.element(stash().getByText("last prompt")).toBeVisible();
+
+  await press("{Control>}{Backspace}{/Control}");
+  await expect.element(stash()).not.toBeInTheDocument();
 });
 
 it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced code block", () => {

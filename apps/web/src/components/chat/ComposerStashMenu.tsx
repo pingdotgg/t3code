@@ -173,10 +173,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   });
 
   const handleDelete = (entry: PromptStashEntry) => {
-    const deletedIndex = entries.findIndex(({ id }) => id === entry.id);
-    const nextEntry =
-      deletedIndex >= 0 ? (entries[deletedIndex + 1] ?? entries[deletedIndex - 1]) : undefined;
-    setHighlightedId(nextEntry?.id ?? null);
+    const index = entries.findIndex(({ id }) => id === entry.id);
+    const neighbor = entries[index + 1] ?? entries[index - 1];
+    setHighlightedId(neighbor?.id ?? null);
     onDelete(entry);
   };
 
