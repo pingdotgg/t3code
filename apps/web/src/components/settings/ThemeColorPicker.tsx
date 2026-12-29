@@ -1,3 +1,4 @@
+import { shortHexColor, typedHexColor } from "@t3tools/client-runtime/hex-color";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -149,13 +150,25 @@ function ThemeColorPickerPanel({
     committer.schedule(nextColor + alphaSuffix, onChange);
   };
 
+  const applyHexColor = (nextColor: string) => {
+    setHsv(hexToHsv(nextColor));
+    setRgbDraft(themeRgbValue(nextColor));
+    onChange(nextColor + alphaSuffix);
+  };
+
   const handleHexChange = (nextValue: string) => {
     setHexDraft(nextValue);
-    if (!/^#[0-9a-f]{6}$/i.test(nextValue)) return;
-    const nextHsv = hexToHsv(nextValue);
-    setHsv(nextHsv);
-    setRgbDraft(themeRgbValue(nextValue));
-    onChange(nextValue.toLowerCase() + alphaSuffix);
+    const nextColor = typedHexColor(nextValue);
+    if (!nextColor) return;
+    applyHexColor(nextColor);
+  };
+
+  const commitShortHex = () => {
+    const nextColor = shortHexColor(hexDraft);
+    if (!nextColor) return false;
+    setHexDraft(nextColor);
+    applyHexColor(nextColor);
+    return true;
   };
 
   const handleRgbChange = (nextValue: string) => {
@@ -209,12 +222,27 @@ function ThemeColorPickerPanel({
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
-                  setHexDraft(currentColor);
-                  setRgbDraft(currentRgb);
+                  if (!commitShortHex()) {
+                    setHexDraft(currentColor);
+                    setRgbDraft(currentRgb);
+                  }
                 }}
                 onChange={(event) => handleHexChange(event.currentTarget.value)}
                 onFocus={() => {
                   setIsEditingText(true);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Enter" ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  ) {
+                    return;
+                  }
+                  if (!commitShortHex() && typedHexColor(hexDraft) !== null) {
+                    setHexDraft(currentColor);
+                    setRgbDraft(currentRgb);
+                  }
                 }}
                 spellCheck={false}
                 value={hexDraft}
