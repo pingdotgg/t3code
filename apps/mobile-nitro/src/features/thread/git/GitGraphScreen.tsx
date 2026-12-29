@@ -703,6 +703,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
     activeScopeKeyRef.current = scopeKey;
     return () => {
       paginationGenRef.current += 1;
+      setLoadingMoreScopeKey((current) => (current === scopeKey ? null : current));
     };
   }, [scopeKey]);
 

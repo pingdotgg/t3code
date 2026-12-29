@@ -759,6 +759,7 @@ export default function GitGraphPanel({
     activeScopeKeyRef.current = scopeKey;
     return () => {
       paginationGenRef.current += 1;
+      setLoadingMoreScopeKey((current) => (current === scopeKey ? null : current));
     };
   }, [scopeKey]);
 
