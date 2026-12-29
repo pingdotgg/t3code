@@ -767,7 +767,10 @@ export const make = Effect.gen(function* () {
               current === undefined || stale()
                 ? sendUnlessStale()
                 : paintUntilAnswered(tab, sendUnlessStale);
-            return change === null ? run() : change.then(run);
+            // A page paused on a dialog confirms no focus change until this answers the dialog.
+            return change === null || method === "Page.handleJavaScriptDialog"
+              ? run()
+              : change.then(run);
           };
           return method === "Page.captureScreenshot"
             ? takeScreenshot(

@@ -826,6 +826,18 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("answers a page dialog although the paused page cannot confirm a focus change", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ deferFocus: true });
+      host.attach(key, debuggee.tab);
+
+      yield* command(host, 1, "Page.handleJavaScriptDialog");
+      yield* settle;
+      expect(debuggee.sent).toEqual([1]);
+    }),
+  );
+
   it.effect(
     "emulates focus in a late cross-site frame without holding the page behind its reply",
     () =>
