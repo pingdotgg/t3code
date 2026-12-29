@@ -17,6 +17,9 @@ export function GuestMessageName(props: { readonly name: string }) {
   );
 }
 
+/** `bg-fuchsia-500/14`, for colors that have to be blended in code. */
+export const GUEST_BUBBLE_TINT = "rgba(225, 42, 251, 0.14)";
+
 /**
  * First child of a sent guest bubble. Over the bubble color it gives the web's 14% fuchsia mix,
  * which every theme gets without a per-theme token.

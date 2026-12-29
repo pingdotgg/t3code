@@ -9,6 +9,8 @@ export interface NativeMarkdownTextStyle {
   readonly codeColor: string;
   readonly codeBackgroundColor: string;
   readonly codeBlockBackgroundColor: string;
+  /** The opaque color behind the text, for flattening a translucent code block background. */
+  readonly surfaceColor: string;
   readonly fileTextColor: string;
   readonly quoteMarkerColor: string;
   readonly dividerColor: string;
