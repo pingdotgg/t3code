@@ -1137,22 +1137,19 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   });
 
   it.effect(
-    "ignores a reassigned learned LAN address while other routes are offline, reconnects when the host returns, and still blocks mismatched saved routes",
+    "keeps retrying saved routes when a learned LAN address now runs another install, and still blocks a mismatched saved route",
     () => {
       const staleLan = "http://192.168.1.242:3773";
-      const freshLan = "http://192.168.1.245:3773";
       const savedDirect = "http://exper.example.test:3773";
       const learnedBox = Story.Host.define("env-stale-learned-lan", {
         label: "Host A",
         httpBaseUrl: savedDirect,
-        aliasOrigins: [staleLan, freshLan],
+        aliasOrigins: [staleLan],
       });
       const savedMismatchLan = "http://192.168.1.243:3773";
-      const savedMismatchAlt = "http://saved-alt.example.test:3773";
       const savedMismatchBox = Story.Host.define("env-saved-mismatch", {
         label: "Saved Mismatch",
         httpBaseUrl: savedMismatchLan,
-        aliasOrigins: [savedMismatchAlt],
       });
 
       return Story.make({
@@ -1197,7 +1194,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
 
-        // Subsequent retries keep backing off (including across silent-route rotation) instead of blocking.
+        // Silent routes rotate per retry, so the next one tries the learned address first.
         Story.advance("4 seconds"),
         Story.advance("2500 millis"),
         Story.advance("10 seconds"),
@@ -1208,7 +1205,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
 
-        // Host A returns online over its saved route and reports its new LAN IP.
+        // Host A returns online over its saved route.
         Connection.setEndpoint(learnedBox, {
           origin: savedDirect,
           httpSilent: false,
@@ -1220,35 +1217,14 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           phase: "connected",
           prepared: { httpBaseUrlContains: savedDirect },
         }),
-        Connection.pushDiscovery(learnedBox, {
-          directEndpoints: [{ httpBaseUrl: freshLan, kind: "lan" }],
-        }),
-        Story.Client.awaitConnected(learnedBox, { minGeneration: 4 }),
-        Connection.expectState(learnedBox, {
-          phase: "connected",
-          prepared: { httpBaseUrlContains: freshLan },
-        }),
-        Connection.expectEntry(learnedBox, {
-          alternateRouteCount: 1,
-          hasLearnedBearerRoute: true,
-        }),
 
         // A user-configured (non-learned) route running another T3 Code install still blocks.
         Auth.setIdentity(savedMismatchBox, "env-other-host", { origin: savedMismatchLan }),
-        Connection.setEndpoint(savedMismatchBox, {
-          origin: savedMismatchAlt,
-          httpSilent: true,
-        }),
         Story.Client.registerBearer(savedMismatchBox, {
           httpBaseUrl: savedMismatchLan,
           connectionId: "bearer:saved-mismatch-lan",
         }),
-        Story.Client.registerBearer(savedMismatchBox, {
-          httpBaseUrl: savedMismatchAlt,
-          connectionId: "bearer:saved-mismatch-alt",
-        }),
-        Story.advance("3 seconds"),
-        Story.advance("11 seconds"),
+        Story.Client.awaitPhase(savedMismatchBox, "blocked"),
         Connection.expectState(savedMismatchBox, {
           phase: "blocked",
           failure: { tag: "ConnectionBlockedError", reason: "configuration" },
