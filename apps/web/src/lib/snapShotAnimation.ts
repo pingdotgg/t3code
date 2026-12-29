@@ -100,6 +100,17 @@ export function pendingSnapShotAnimationIdsForTarget(
     .map((capture) => capture.id);
 }
 
+/** Lets desktop activate the window that shows the target before the capture lands in it. */
+export function reportSnapShotReceivingPopout(id: string, target: SnapShotTarget): void {
+  if (typeof target === "string") return;
+  const key = targetKey(target);
+  const popout = useThreadPopoutStore.getState().popouts.find((open) => open.key === key);
+  if (!popout) return;
+  void getDesktopSnapShotBridge()
+    ?.setSnapShotReceivingPopout(id, popout.name)
+    .catch(() => undefined);
+}
+
 export function setSnapShotAnimationDestination(
   id: string,
   target: HTMLElement,

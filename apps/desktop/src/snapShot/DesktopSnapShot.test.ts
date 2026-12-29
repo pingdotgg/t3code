@@ -508,7 +508,7 @@ const layerTest = (
             prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
             dispatchMenuAction: () => Effect.void,
             dispatchSnapShotEvent: () => Effect.void,
-            focusedAppWindow: Effect.succeedNone,
+            threadWindow: () => Effect.succeedNone,
           } as unknown as DesktopWindow.DesktopWindow["Service"]),
         ),
         FileSystem.layerNoop(fileSystemOverrides),
@@ -679,7 +679,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
           state.preparedWithoutOverlay &&= flashWindows.every((window) => window.destroyed);
         }),
         dispatchMenuAction: () => Effect.void,
-        focusedAppWindow: Effect.succeedNone,
+        threadWindow: () => Effect.succeedNone,
         dispatchSnapShotEvent: (event: DesktopSnapShotEvent) => {
           switch (event.type) {
             case "requested":

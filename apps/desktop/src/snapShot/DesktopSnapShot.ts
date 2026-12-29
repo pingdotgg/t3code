@@ -216,6 +216,8 @@ export class DesktopSnapShot extends Context.Service<
       DesktopSnapShotError
     >;
     readonly read: (id: string) => Effect.Effect<DesktopSnapShotValue, DesktopSnapShotError>;
+    /** The pop-out whose thread receives capture `id`. Without one, the main window does. */
+    readonly setReceivingPopout: (id: string, threadPopoutName: string) => Effect.Effect<void>;
     readonly setAnimationDestination: (
       id: string,
       destination: SnapShotAnimationDestination & {
@@ -469,7 +471,7 @@ async function captureSource({
   hyprlandCapturePaths,
   accessibilityProcessPool,
   regionSnapShotPool,
-  destinationWindow,
+  resolveDestinationWindow,
   prepareReveal,
   onLinuxFeedback,
 }: {
@@ -485,7 +487,7 @@ async function captureSource({
   hyprlandCapturePaths: HyprlandCapturePaths;
   accessibilityProcessPool: AccessibilityProcessPool;
   regionSnapShotPool: RegionSnapShotPool;
-  destinationWindow: Electron.BrowserWindow | undefined;
+  resolveDestinationWindow: () => Promise<Electron.BrowserWindow | undefined>;
   prepareReveal: () => Promise<void>;
   onLinuxFeedback: (feedback: LinuxCaptureFeedback) => void;
 }) {
@@ -493,7 +495,6 @@ async function captureSource({
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
-  const destinationWindowBounds = destinationWindow?.getBounds();
   {
     const revealPreparation =
       platform === "win32" ? prepareReveal().catch(() => undefined) : Promise.resolve();
@@ -584,6 +585,7 @@ async function captureSource({
     }
     const contextPromise = accessibilityRead?.result ?? Promise.resolve(undefined);
     await revealPreparation;
+    const destinationWindow = await resolveDestinationWindow();
     if (linuxFeedback && destinationWindow && !destinationWindow.isDestroyed()) {
       if (destinationWindow.isMinimized()) destinationWindow.restore();
       if (!destinationWindow.isVisible()) destinationWindow.show();
@@ -601,13 +603,14 @@ async function captureSource({
         settings,
         active,
         platform,
-        destinationWindowBounds,
+        destinationWindow?.getBounds(),
       ));
     return {
       source,
       active,
       linuxWindow,
       linuxActivationFailure,
+      destinationWindow,
       contextPromise,
       animationStarted,
       png,
@@ -854,8 +857,9 @@ export const make = Effect.gen(function* () {
     alwaysOnTopLevel: environment.platform === "linux" ? undefined : "pop-up-menu",
   });
   let linuxFeedback:
-    | { id: string; feedback: LinuxCaptureFeedback; window: Electron.BrowserWindow | undefined }
+    | { id: string; feedback: LinuxCaptureFeedback; window?: Electron.BrowserWindow | undefined }
     | undefined;
+  let receivingPopout: { readonly id: string; readonly name: string } | undefined;
   const closeLinuxFeedback = (id?: string) => {
     if (!linuxFeedback || (id !== undefined && linuxFeedback.id !== id)) return;
     linuxFeedback.feedback.close();
@@ -889,8 +893,8 @@ export const make = Effect.gen(function* () {
     stopShiftShortcut = undefined;
   };
 
-  const emit = (event: DesktopSnapShotEvent) =>
-    desktopWindow.dispatchSnapShotEvent(event).pipe(Effect.ignoreCause);
+  const emit = (event: DesktopSnapShotEvent, options?: { readonly reveal?: boolean }) =>
+    desktopWindow.dispatchSnapShotEvent(event, options).pipe(Effect.ignoreCause);
   const setFailure = (message: string, captureId?: string) =>
     Ref.update(stateRef, (state) => ({ ...state, message })).pipe(
       Effect.andThen(
@@ -940,7 +944,8 @@ export const make = Effect.gen(function* () {
       transition.dispose();
       yield* fileSystem.makeDirectory(captureDirectory, { recursive: true });
       yield* emit({ type: "requested", id: id as DesktopSnapShotId });
-      const destinationWindow = Option.getOrUndefined(yield* desktopWindow.focusedAppWindow);
+      const receivingPopoutName = () =>
+        receivingPopout?.id === id ? receivingPopout.name : undefined;
       const snapshot = yield* Effect.tryPromise({
         try: () =>
           captureSource({
@@ -956,24 +961,38 @@ export const make = Effect.gen(function* () {
             hyprlandCapturePaths,
             accessibilityProcessPool,
             regionSnapShotPool,
-            destinationWindow,
+            resolveDestinationWindow: () =>
+              runPromise(
+                Effect.suspend(() => desktopWindow.threadWindow(receivingPopoutName())),
+              ).then(Option.getOrUndefined),
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
             onLinuxFeedback: (feedback) => {
-              linuxFeedback = { id, feedback, window: destinationWindow };
+              linuxFeedback = { id, feedback };
             },
           }),
         catch: (cause) => captureFailure(cause, id),
       });
       const capturedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
+      if (linuxFeedback?.id === id) linuxFeedback.window = snapshot.destinationWindow;
       if (snapshot.linuxActivationFailure) {
         yield* Effect.logWarning(
           "The compositor could not activate T3 Code after the snapshot",
           snapshot.linuxActivationFailure.cause,
         );
       }
+      // Revealing the main window would take focus back from the pop-out the compositor activated.
+      const popoutName = environment.platform === "linux" ? receivingPopoutName() : undefined;
+      const revealPopout =
+        popoutName !== undefined && Option.isSome(yield* desktopWindow.threadPopout(popoutName));
       if (snapshot.animationStarted) {
-        yield* emit({ type: "started", id: id as DesktopSnapShotId });
-      } else {
+        yield* emit(
+          { type: "started", id: id as DesktopSnapShotId },
+          revealPopout ? { reveal: false } : undefined,
+        );
+      }
+      if (revealPopout) {
+        yield* desktopWindow.revealThreadPopout(popoutName).pipe(Effect.ignoreCause);
+      } else if (!snapshot.animationStarted) {
         yield* desktopWindow.activate.pipe(Effect.ignoreCause);
       }
       return { id, capturedAt, ...snapshot };
@@ -1781,6 +1800,11 @@ export const make = Effect.gen(function* () {
           ),
         ),
     ),
+    setReceivingPopout: Effect.fn("DesktopSnapShot.setReceivingPopout")(function (id, name) {
+      return Effect.sync(() => {
+        receivingPopout = { id, name };
+      });
+    }),
     setAnimationDestination: Effect.fn("DesktopSnapShot.setAnimationDestination")(
       function (id, destination) {
         return Effect.promise(async () => {

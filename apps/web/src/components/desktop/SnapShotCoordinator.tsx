@@ -45,6 +45,7 @@ import {
   dismissSnapShotAnimation,
   finishSnapShotAnimation,
   getPendingSnapShotAnimations,
+  reportSnapShotReceivingPopout,
   updateSnapShotAnimationSource,
   waitForSnapShotAnimationDestination,
 } from "../../lib/snapShotAnimation";
@@ -483,6 +484,7 @@ function Active({
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.
           if (target) {
+            reportSnapShotReceivingPopout(event.id, target);
             resolveSnapShotAttachmentTarget(questionPinsRef.current, event.id, target);
             void resolveSnapShotDeliveryTarget(captureTargetsRef.current, event.id, () =>
               Promise.resolve(target),

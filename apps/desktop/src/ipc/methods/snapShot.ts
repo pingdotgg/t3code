@@ -184,6 +184,19 @@ export const readSnapShot = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const setSnapShotReceivingPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_SNAP_SHOT_RECEIVING_POPOUT_CHANNEL,
+  payload: Schema.Struct({ id: DesktopSnapShotId, threadPopoutName: Schema.String }),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.snapShot.setReceivingPopout")(function* (request, event) {
+    yield* ensureTrustedSnapShotSender(event);
+    yield* (yield* DesktopSnapShot.DesktopSnapShot).setReceivingPopout(
+      request.id,
+      request.threadPopoutName,
+    );
+  }),
+});
+
 export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_SNAP_SHOT_ANIMATION_DESTINATION_CHANNEL,
   payload: DesktopSnapShotAnimationDestination,
@@ -204,7 +217,7 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
         const popout = yield* (yield* DesktopWindow.DesktopWindow).threadPopout(
           destination.threadPopoutName,
         );
-        // Capture reveals only the main window, which can still be restoring here.
+        // Only pop-outs: the main window can still be restoring from minimized here.
         if (Option.isNone(popout) || popout.value.isMinimized() || !popout.value.isVisible()) {
           return;
         }

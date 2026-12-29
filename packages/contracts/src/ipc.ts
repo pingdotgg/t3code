@@ -1187,6 +1187,8 @@ export interface DesktopBridge {
   setSnapShotShortcutSuppressed: (suppressed: boolean) => Promise<void>;
   listPendingSnapShots: () => Promise<readonly DesktopPendingSnapShot[]>;
   readSnapShot: (id: string) => Promise<DesktopSnapShot>;
+  /** Names the pop-out whose thread receives a capture that was just requested. */
+  setSnapShotReceivingPopout: (id: DesktopSnapShotId, threadPopoutName: string) => Promise<void>;
   setSnapShotAnimationDestination: (
     destination: DesktopSnapShotAnimationDestination,
   ) => Promise<void>;

@@ -161,6 +161,7 @@ export class DesktopWindow extends Context.Service<
     ) => Effect.Effect<void, DesktopWindowError>;
     readonly dispatchSnapShotEvent: (
       event: DesktopSnapShotEvent,
+      options?: { readonly reveal?: boolean },
     ) => Effect.Effect<void, DesktopWindowError>;
     // Electron zoom roles target focused guests; zoomMain must always target the app.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
@@ -169,8 +170,10 @@ export class DesktopWindow extends Context.Service<
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
-    /** The focused main or thread pop-out window, or the main window when unfocused. */
-    readonly focusedAppWindow: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    /** The thread pop-out window open under `popoutName`, or else the main window. */
+    readonly threadWindow: (
+      popoutName: string | undefined,
+    ) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
   }
@@ -1630,15 +1633,17 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ action });
       yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
     }),
-    dispatchSnapShotEvent: Effect.fn("desktop.window.dispatchSnapShotEvent")(function* (event) {
-      yield* Effect.annotateCurrentSpan({
-        event: event.type,
-        captureId: "id" in event ? (event.id ?? null) : null,
-      });
-      yield* dispatchRendererEvent(SNAP_SHOT_EVENT_CHANNEL, event, {
-        reveal: event.type === "started",
-      });
-    }),
+    dispatchSnapShotEvent: Effect.fn("desktop.window.dispatchSnapShotEvent")(
+      function* (event, options) {
+        yield* Effect.annotateCurrentSpan({
+          event: event.type,
+          captureId: "id" in event ? (event.id ?? null) : null,
+        });
+        yield* dispatchRendererEvent(SNAP_SHOT_EVENT_CHANNEL, event, {
+          reveal: options?.reveal ?? event.type === "started",
+        });
+      },
+    ),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
       const window = yield* electronWindow.main;
@@ -1660,13 +1665,10 @@ export const make = Effect.gen(function* () {
       const popout = yield* Effect.sync(() => threadPopouts.get(name));
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
     }),
-    focusedAppWindow: Effect.gen(function* () {
-      const focused = yield* Effect.sync(() => Electron.BrowserWindow.getFocusedWindow());
-      if (focused && !focused.isDestroyed() && [...threadPopouts.values()].includes(focused)) {
-        return Option.some(focused);
-      }
-      return yield* electronWindow.main;
-    }).pipe(Effect.withSpan("desktop.window.focusedAppWindow")),
+    threadWindow: Effect.fn("desktop.window.threadWindow")(function* (popoutName) {
+      const popout = popoutName === undefined ? undefined : threadPopouts.get(popoutName);
+      return popout && !popout.isDestroyed() ? Option.some(popout) : yield* electronWindow.main;
+    }),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
       // A focused OAuth popup must not receive the app's Reload command.

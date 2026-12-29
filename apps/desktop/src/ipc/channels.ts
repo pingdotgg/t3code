@@ -66,6 +66,7 @@ export const LIST_PENDING_SNAP_SHOTS_CHANNEL = "desktop:list-pending-snap-shots"
 export const READ_SNAP_SHOT_CHANNEL = "desktop:read-snap-shot";
 export const SET_SNAP_SHOT_ANIMATION_DESTINATION_CHANNEL =
   "desktop:set-snap-shot-animation-destination";
+export const SET_SNAP_SHOT_RECEIVING_POPOUT_CHANNEL = "desktop:set-snap-shot-receiving-popout";
 export const DISMISS_SNAP_SHOT_ANIMATION_CHANNEL = "desktop:dismiss-snap-shot-animation";
 export const ACKNOWLEDGE_SNAP_SHOT_CHANNEL = "desktop:acknowledge-snap-shot";
 export const GET_CONNECTION_CATALOG_CHANNEL = "desktop:get-connection-catalog";

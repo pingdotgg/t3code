@@ -86,6 +86,7 @@ import {
   readSnapShot,
   requestSnapShotPermissions,
   setSnapShotAnimationDestination,
+  setSnapShotReceivingPopout,
   setSnapShotShortcutSuppressed,
 } from "./methods/snapShot.ts";
 import * as PreviewIpc from "./methods/preview.ts";
@@ -146,6 +147,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setSnapShotShortcutSuppressed);
   yield* ipc.handle(listPendingSnapShots);
   yield* ipc.handle(readSnapShot);
+  yield* ipc.handle(setSnapShotReceivingPopout);
   yield* ipc.handle(setSnapShotAnimationDestination);
   yield* ipc.handle(dismissSnapShotAnimation);
   yield* ipc.handle(acknowledgeSnapShot);
