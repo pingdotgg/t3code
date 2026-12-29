@@ -238,6 +238,16 @@ export class Connection implements Socket.WebSocketLike {
   }
 }
 
+/**
+ * On iOS nitro-networking opens every socket on one shared URLSession and receives before the
+ * upgrade, so reconnects after a network change kept failing. Only Android keeps it, for sockets
+ * that need no handshake headers.
+ */
+export const usesNitroNetworking = (
+  os: "ios" | "android",
+  headers: Readonly<Record<string, string>>,
+): boolean => os === "android" && Object.keys(headers).length === 0;
+
 export const makeConstructor =
   (
     open: (url: string, headers?: Readonly<Record<string, string>>) => NativeSocket,

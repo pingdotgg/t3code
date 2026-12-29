@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { isMachineLocalUrlHost } from "@t3tools/shared/hostClassification";
 import { parseUrl } from "@t3tools/shared/url";
 import { type M, mSource, msg } from "gt-i18n";
 
@@ -128,7 +129,7 @@ export interface UsageSourceCell {
   readonly source: UsageLimitSourceConfig;
 }
 
-/** A place quotas are read from, once for every environment that reads it. */
+/** A place quotas are read from. Environments share one unless its address is local to each. */
 export interface UsageSourceRow extends MatrixRow {
   readonly kind: UsageSourceKind;
   readonly url: string;
@@ -141,8 +142,16 @@ export const usageSourceError = ({ environment, id, source }: UsageSourceCell) =
     ? environment.config?.usageLimitSources?.find((reading) => reading.id === id)?.error
     : undefined;
 
-const usageSourceKey = ({ kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">) =>
-  `${kind}:${url}`;
+function usageSourceKey(
+  environmentId: EnvironmentId,
+  { kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">,
+): string {
+  // Native URL polyfills can misparse IPv6 hosts.
+  const host = url.match(/^https?:\/\/(\[[^\]]*\]|[^:/?#]+)/i)?.[1];
+  return host !== undefined && isMachineLocalUrlHost(host)
+    ? `${environmentId}:${kind}:${url}`
+    : `${kind}:${url}`;
+}
 
 export function buildUsageSourceRows(
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -152,7 +161,7 @@ export function buildUsageSourceRows(
     for (const [id, source] of Object.entries(
       environment.config?.settings.usageLimitSources ?? {},
     )) {
-      const key = usageSourceKey(source);
+      const key = usageSourceKey(environment.environmentId, source);
       const cells = found.get(key) ?? [];
       cells.push({ environment, id: UsageLimitSourceId.make(id), source });
       found.set(key, cells);
