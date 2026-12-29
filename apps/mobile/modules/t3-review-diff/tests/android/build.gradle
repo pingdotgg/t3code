@@ -53,7 +53,7 @@ tasks.register('instrumentTokenFixture') {
   doLast {
     def source = original.text
     def decode = '      val decodedTokens = parseTokensObject(value)'
-    def publish = '        canvasView.tokensByRowId = decodedTokens'
+    def publish = '        canvasView.setTokens(decodedTokens)'
     assert source.count(decode) == 1
     assert source.count(publish) == 1
     source = source.replace(decode, '      TokenDecodeProbe.enter()\n' + decode)

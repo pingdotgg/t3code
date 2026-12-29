@@ -194,11 +194,35 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     textPaint.isUnderlineText = fontStyle and 4 != 0
   }
 
+  private var tokens = mutableMapOf<String, List<DiffToken>>()
+  private var tokensShared = false
+  val tokensByRowId: Map<String, List<DiffToken>> get() = tokens
+
+  @Synchronized
+  fun updateTokens(
+    value: MutableMap<String, List<DiffToken>>,
+    isPatch: Boolean,
+    style: DiffStyle,
+    codeWrap: CodeWrapLayout
+  ): Boolean {
+    if (isPatch && tokensShared) tokens = tokens.toMutableMap()
+    tokensShared = false
+    val relayout = if (style.wordWrap) {
+      codeWrap.needsTokenLayout(tokens, value, isPatch)
+    } else {
+      tokensChangeWidth(tokens, value, style, isPatch)
+    }
+    if (isPatch) tokens.putAll(value) else tokens = value
+    // A patch mutates the same map, so identity alone cannot invalidate its cached width.
+    widthTokens = if (style.wordWrap || relayout) null else tokens
+    return relayout
+  }
+
   var codeLayouts = CodeLayoutCache()
 
   /** Capture paint on the UI thread; the decode worker owns the new cache until publication. */
+  @Synchronized
   fun prepareRows(
-    tokens: Map<String, List<DiffToken>>,
     style: DiffStyle,
     width: Int,
     isCancelled: () -> Boolean = { false }
@@ -206,19 +230,21 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     configureCodePaint(theme.text, 0, style)
     val paint = TextPaint(textPaint)
     val colors = theme
+    // The decode worker reads this map while it wraps rows, so the next patch must copy it.
+    if (style.wordWrap) tokensShared = true
+    val snapshot = if (style.wordWrap) tokens else emptyMap()
     val cache = codeLayouts.copyForPreparation()
     val availableWidth = (
       width - style.changeBarWidthPx - style.gutterWidthPx -
         style.codePaddingPx * 2f
       ).toInt()
     return { rows ->
-      cache.apply { layout(rows, tokens, paint, style, colors, availableWidth, isCancelled) }
+      cache.apply { layout(rows, snapshot, paint, style, colors, availableWidth, isCancelled) }
     }
   }
 
   fun codeWrapLayout(
     rows: List<DiffRow>,
-    tokens: Map<String, List<DiffToken>>,
     style: DiffStyle,
     width: Int
   ): CodeWrapLayout {
@@ -242,7 +268,8 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   fun tokensChangeWidth(
     previous: Map<String, List<DiffToken>>,
     next: Map<String, List<DiffToken>>,
-    style: DiffStyle
+    style: DiffStyle,
+    isPatch: Boolean = false
   ): Boolean {
     if (widthStyle != style) return true
 
@@ -265,10 +292,8 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
           before.sumOf { it.content.length } != after.sumOf { it.content.length }
       }
     }
-    val changed = next.keys.any(::changed) || previous.keys.any { it !in next && changed(it) }
-    // Paint-only patches must not make the next comment/viewport update remeasure rows.
-    if (!changed) widthTokens = next
-    return changed
+    return next.keys.any(::changed) ||
+      (!isPatch && previous.keys.any { it !in next && changed(it) })
   }
 
   fun contentWidth(

@@ -41,7 +41,12 @@ internal class CodeWrapLayout(
   fun needsTokenLayout(
     previous: Map<String, List<DiffToken>>,
     next: Map<String, List<DiffToken>>,
-  ): Boolean = linesByRowId.keys.any { previous[it] != next[it] }
+    isPatch: Boolean,
+  ): Boolean = if (isPatch) {
+    next.keys.any { it in linesByRowId && previous[it] != next[it] }
+  } else {
+    linesByRowId.keys.any { previous[it] != next[it] }
+  }
 
   fun lines(row: DiffRow): CodeLines = linesByRowId[row.id] ?: if (enabled) {
     CodeLines(IntArray(asciiLineCount(row)) { it * asciiColumns }, asciiLineHeight)

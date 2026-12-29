@@ -40,8 +40,13 @@ internal class CodeWrapLayout(
 ) {
   fun needsTokenLayout(
     previous: Map<String, List<DiffToken>>,
-    next: Map<String, List<DiffToken>>
-  ): Boolean = linesByRowId.keys.any { previous[it] != next[it] }
+    next: Map<String, List<DiffToken>>,
+    isPatch: Boolean
+  ): Boolean = if (isPatch) {
+    next.keys.any { it in linesByRowId && previous[it] != next[it] }
+  } else {
+    linesByRowId.keys.any { previous[it] != next[it] }
+  }
 
   // Only visible ASCII rows need line starts; offscreen heights use the same arithmetic.
   fun lines(row: DiffRow): CodeLines = linesByRowId[row.id] ?: if (enabled) {
