@@ -5561,6 +5561,70 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("keeps an unfinished image cancelled after its thread closes", () =>
+    Effect.gen(function* () {
+      const image = (id: string, phase: "started" | "completed") => ({
+        phase,
+        threadId: "fake-codex-thread-1",
+        turnId: "fake-codex-turn-1",
+        item: {
+          type: "imageGeneration" as const,
+          id,
+          revisedPrompt: "A friendly green tree",
+          transparentBackground: true,
+          status: phase === "started" ? "inProgress" : "completed",
+          result: "",
+          ...(phase === "completed" ? { savedPath: `/tmp/${id}.png` } : {}),
+        },
+      });
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "codex-orphaned-image",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (turnId === "fake-codex-turn-1") {
+                yield* controller.emitItem(image("finished", "started"));
+                yield* controller.emitItem(image("finished", "completed"));
+                yield* controller.emitItem(image("unfinished", "started"));
+                // Retains the settled turn, so the late completion below still finds it.
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "dynamicToolCall",
+                    id: "persistent-monitor",
+                    namespace: "grok",
+                    tool: "monitor",
+                    status: "inProgress",
+                    arguments: { persistent: true, command: "tail -f" },
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const statuses = () =>
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen"
+              ? [item.status]
+              : [],
+          );
+
+      yield* thread.turn("Generate two.");
+      assert.deepEqual(statuses(), ["completed", "running"]);
+      yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+      yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+      yield* controller.emitItem(image("unfinished", "completed"));
+      yield* thread.turn("Again.");
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
@@ -7247,6 +7311,59 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("ends both nodes before an interrupted child's turn can close the stream", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-late-child-interrupted",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: threadId,
+                parentTurnId: turnId,
+                childThreadId,
+                childTurnId: "worker-turn",
+              });
+              yield* controller.completeTurn({ threadId, turnId });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  type: "subAgentActivity",
+                  id: "worker-interrupted",
+                  kind: "interrupted",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/worker",
+                },
+              });
+            }),
+        },
+      });
+      yield* thread.turn("Spawn.");
+      const task = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.status === "interrupted",
+      );
+      yield* controller.completeTurn({
+        threadId: childThreadId,
+        turnId: "worker-turn",
+        status: "interrupted",
+      });
+      const terminal = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "interrupted",
+      );
+      const beforeEnd = harness.events().slice(0, harness.events().indexOf(terminal));
+      assert.sameMembers(
+        beforeEnd.flatMap((e) =>
+          e.type === "node.updated" && e.node.status === "interrupted" ? [e.node.id] : [],
+        ),
+        [task.subagent.id, terminal.providerTurn.nodeId],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps an outliving subagent open until Codex confirms Stop", () =>
     Effect.gen(function* () {
       const { harness, thread, controller, continuationRequests, hasPendingBackgroundWork } =
@@ -7486,6 +7603,39 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         }
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("asks again when Codex is too busy to take a Stop", () =>
+    Effect.gen(function* () {
+      let interrupts = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "overloaded-stop",
+        client: {
+          onTurnStart: () => Effect.void,
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method !== "turn/interrupt") return fallback();
+            interrupts += 1;
+            if (interrupts === 1) {
+              return Effect.fail(codexRpcError(method, -32001, "Server overloaded; retry later."));
+            }
+            const { threadId, turnId } = params as CodexSchema.V2TurnInterruptParams;
+            return ctrl
+              .schedule(ctrl.completeTurn({ threadId, turnId, status: "interrupted" }))
+              .pipe(Effect.as({}));
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("work");
+      yield* turn.awaitStarted();
+      const stopping = yield* turn.interrupt().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("999 millis");
+      assert.equal(interrupts, 1);
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("1 millis");
+      yield* Fiber.join(stopping);
+      assert.equal(interrupts, 2);
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 
