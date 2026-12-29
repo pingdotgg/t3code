@@ -268,7 +268,7 @@ export function hydrateQueuedEditContext(input: {
   }
 
   const withoutReply = reply
-    ? removeInlineContextReference(input.sentText, reply.contextId).prompt
+    ? removeInlineContextReference(input.sentText, reply.contextId, "chips").prompt
     : input.sentText;
   return {
     text: restoreTrailingTokenSpace(

@@ -1519,7 +1519,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
       ? trimMessageText(
-          removeInlineContextReference(messageText, contents.replyTo.contextId).prompt,
+          removeInlineContextReference(messageText, contents.replyTo.contextId, "chips").prompt,
         )
       : messageText,
   };

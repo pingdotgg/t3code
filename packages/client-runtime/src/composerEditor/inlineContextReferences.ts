@@ -149,11 +149,14 @@ export function appendInlineContextReference(
 export function removeInlineContextReference(
   prompt: string,
   contextId: string | ReadonlySet<string>,
+  // A reply moves to its card: only its chip goes, a link quoted in a code block is the user's text.
+  scope: "links" | "chips" = "links",
 ): { prompt: string; cursor: number } {
   const targets = typeof contextId === "string" ? new Set([contextId]) : contextId;
-  const occurrences = collectComposerContextReferences(prompt, targets).filter((candidate) =>
-    targets.has(candidate.contextId),
-  );
+  const occurrences = collectComposerContextReferences(
+    prompt,
+    scope === "links" ? targets : undefined,
+  ).filter((candidate) => targets.has(candidate.contextId));
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;
   let cursor = prompt.length;

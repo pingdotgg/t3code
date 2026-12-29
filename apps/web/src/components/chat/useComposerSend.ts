@@ -157,6 +157,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -216,9 +217,13 @@ function liveAttachmentCapabilities(
 }
 
 // The reply leads the message, so its card sits above the text it is about. Text that
-// already points at that response, from a pasted card, keeps its one reference.
+// already points at that response, from a pasted card, keeps its one reference. A link
+// quoted in a code block draws no chip, so it does not stand in for the reply.
 function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null) {
-  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
+  return replyTo &&
+    !collectComposerContextReferences(prompt).some(
+      (reference) => reference.contextId === replyTo.contextId,
+    )
     ? `${formatInlineContextReference(responseContextReference(replyTo))} ${prompt}`
     : prompt;
 }

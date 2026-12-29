@@ -306,12 +306,17 @@ export function collectComposerContextReferences(
     // A closed fence must open before the link ends and close after it starts.
     // Links are ordered, so a missing closer rules out every later link too.
     if (
-      ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) &&
-      !boundIds?.has(parsed.contextId)
+      boundIds !== ANY_ID &&
+      ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end))
     ) {
       fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
       while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
-      if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+      if (
+        fences[fenceIndex] !== undefined &&
+        end > fences[fenceIndex]!.start &&
+        !boundIds?.has(parsed.contextId)
+      )
+        continue;
     }
     occurrences.push({
       ...parsed,
@@ -582,7 +587,7 @@ export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
-  // Asked only about a link that follows a code fence, so the records need no index here.
+  // Asked only about a link inside a closed code block, so the records need no index here.
   const occurrences = collectComposerContextReferences(input.text, {
     has: (contextId) => input.records.some((record) => record.contextId === contextId),
   });

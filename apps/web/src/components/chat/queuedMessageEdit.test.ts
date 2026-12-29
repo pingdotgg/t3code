@@ -180,6 +180,17 @@ describe("queued message file edits", () => {
     );
   });
 
+  it("moves a reply's chip to its card and keeps the link quoted in a code block", () => {
+    const chip = formatComposerContextReference(reply);
+    const sample = `~~~\nsample = "${chip}"\n~~~`;
+    const loaded = hydrateQueuedEditContext({
+      threadId: threadTarget.threadId,
+      sentText: `${chip} Explain\n${sample}`,
+      context: { version: 1, records: [reply] },
+    });
+    expect(loaded).toMatchObject({ reply, text: `Explain\n${sample}` });
+  });
+
   it("loads the records an older saved edit lacks, except those whose chip was deleted", () => {
     const store = useComposerDraftStore.getState();
     const records = [comment("kept"), comment("deleted")];
