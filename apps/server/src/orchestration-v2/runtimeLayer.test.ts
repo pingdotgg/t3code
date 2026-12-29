@@ -6580,7 +6580,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "parent-archived",
     "parent-reopened",
     "parent-settled-explicit-resume",
-    "parent-settled-explicit-resume-snoozed",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6680,65 +6679,27 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
         if (scenario === "auto-settle-disabled") return;
       }
-      const explicitResume = scenario.startsWith("parent-settled-explicit-resume");
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const nextRecovery = Effect.gen(function* () {
-        const at = yield* DateTime.now;
-        const [candidate] = yield* projections.getLimitRecoveryCandidates({
-          threadId,
-          now: at,
-          autoResume: !explicitResume,
-          snooze: false,
-        });
-        assert(candidate, "missing usage-limit recovery candidate");
-        return limitRecoveryCommand(candidate, !explicitResume, DateTime.toEpochMillis(at));
-      });
-      const settleParent = orchestrator.dispatch({
-        type: scenario === "parent-archived" ? "thread.archive" : "thread.settle",
-        commandId: CommandId.make(`recovery:settle-parent:${scenario}`),
-        threadId: parentThreadId,
-      });
-      if (explicitResume) {
-        yield* orchestrator.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make(`recovery:explicit:${scenario}`),
-          threadId,
-          limitRecovery: { runId: run.id, resetAt, autoResume: true },
-        });
-        // The provider gives the retry a new reset, so the next arm has a server request ID.
-        yield* TestClock.adjust("1 minute");
-        const resume = yield* nextRecovery;
-        assert(resume?.type === "message.dispatch");
-        yield* orchestrator.dispatch(resume);
-        yield* settleParent;
-        const retry = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-        yield* failRun(
-          retry,
-          DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 })),
-        );
-      }
-      const arm = yield* nextRecovery;
+      const explicitResume = scenario === "parent-settled-explicit-resume";
+      const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id === threadId,
+      )!;
+      const arm = limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now), false);
       assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
       const automaticArm = {
         commandId: arm.commandId,
         threadId,
         limitRecovery: arm.limitRecovery,
       };
-      if (scenario === "parent-settled-explicit-resume-snoozed") {
-        // A snooze can commit before the automatic arm does; it is not an opt-out.
-        yield* orchestrator.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make(`recovery:snooze:${scenario}`),
-          threadId,
-          limitRecovery: {
-            runId: arm.limitRecovery.runId,
-            resetAt: arm.limitRecovery.resetAt,
-            snooze: true,
-          },
-        });
-      }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
-      if (changeParent && !explicitResume) {
+      if (changeParent) {
+        if (explicitResume) {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:explicit:${scenario}`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: true },
+          });
+        }
         if (scenario === "parent-archived") {
           yield* orchestrator.dispatch({
             type: "thread.metadata.update",
@@ -6747,7 +6708,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             limitRecovery: { runId: run.id, resetAt, snooze: true },
           });
         }
-        yield* settleParent;
+        yield* orchestrator.dispatch({
+          type: scenario === "parent-archived" ? "thread.archive" : "thread.settle",
+          commandId: CommandId.make(`recovery:settle-parent:${scenario}`),
+          threadId: parentThreadId,
+        });
         if (scenario === "parent-reopened") {
           yield* orchestrator.dispatch({
             type: "thread.unsettle",
@@ -6815,9 +6780,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         );
       }
       yield* TestClock.adjust("1 minute");
-      const resume = explicitResume
-        ? yield* nextRecovery
-        : limitRecoveryCommand(armedShell, true, DateTime.toEpochMillis(yield* DateTime.now));
+      const resume = limitRecoveryCommand(
+        armedShell,
+        true,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
       assert.isNotNull(resume);
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
@@ -6848,6 +6815,27 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
+      }
+      if (explicitResume) {
+        // The choice covers one limit: with the defaults off, a new reset waits for the user.
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`recovery:reopen-parent:${scenario}`),
+          threadId: parentThreadId,
+          reason: "user",
+        });
+        const limitedAt = yield* DateTime.now;
+        const nextReset = DateTime.formatIso(DateTime.add(limitedAt, { hours: 5 }));
+        yield* failRun(after.runs.at(-1)!, nextReset);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        assert.isEmpty(
+          yield* projections.getLimitRecoveryCandidates({
+            threadId,
+            now: limitedAt,
+            autoResume: false,
+            snooze: false,
+          }),
+        );
       }
     }),
   );

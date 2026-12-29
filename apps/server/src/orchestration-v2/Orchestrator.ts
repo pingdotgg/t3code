@@ -6559,7 +6559,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? command.limitRecovery.autoResume
           : previous?.autoResume === true &&
             ((previous.runId === run.id && previous.resetAt === resetAt) ||
-              previous.runId === run.usageLimitContinuationOfRunId) &&
+              // A refused retry keeps the choice; a limit with a later reset is a new one.
+              (previous.runId === run.usageLimitContinuationOfRunId &&
+                latestRootProviderFailure(run, projection.turnItems)?.resetAt !== resetAt)) &&
             explicitLimitResume(previous);
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
@@ -6837,9 +6839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {
                     ...command.limitRecovery,
                     autoResume:
-                      command.limitRecovery.autoResume ??
-                      previousRecovery?.autoResume ??
-                      explicitResume,
+                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     explicitResume,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,

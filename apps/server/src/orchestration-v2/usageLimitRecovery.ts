@@ -9,7 +9,7 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
 // Older servers persisted only the request ID. Resume at reset uses a client ID.
-export const automaticLimitRequestPrefixes = [
+const automaticLimitRequestPrefixes = [
   "limit-arm:",
   "limit-resume:",
   "command:fixture:usage-limit-recovery:",
@@ -54,7 +54,10 @@ export function limitRecoveryCommand(
   const recovery = thread.limitRecovery;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
-    const resumes = autoResume || thread.resumeContinuation === true;
+    // A per-thread resume of the run a refused continuation retries still applies.
+    const resumes =
+      autoResume ||
+      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
