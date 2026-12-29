@@ -167,7 +167,7 @@ function threadOwnsPullRequest(
     link.source === "manual" ||
     link.reviewTarget === true ||
     (link.snapshot?.state === "merged" &&
-      thread.settleOnMerge?.[threadPullRequestKeyOf(link)] !== undefined) ||
+      thread.settleOnMerge?.[threadPullRequestKeyOf(link)] === true) ||
     (branch != null && threadPullRequestKeysEqual(link, branch));
 }
 

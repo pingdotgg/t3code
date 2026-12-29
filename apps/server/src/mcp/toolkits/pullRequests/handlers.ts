@@ -1826,29 +1826,44 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(forgeFailure));
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
+        const { settleThread } = input;
         const saved =
-          input.settleThread === undefined ||
-          (yield* engine
-            .dispatch({
-              type: "thread.pull-request.merge-settlement",
-              commandId: yield* commandId("merge-settlement", thread.id),
-              threadId: thread.id,
-              pullRequests: layers.map(({ number }) => ({ ...target, number })),
-              settleThread: input.settleThread,
-            })
-            .pipe(Effect.isSuccess));
+          settleThread === undefined ||
+          (yield* commandId("merge-settlement", thread.id).pipe(
+            Effect.flatMap((id) =>
+              engine.dispatch({
+                type: "thread.pull-request.merge-settlement",
+                commandId: id,
+                threadId: thread.id,
+                pullRequests: layers.map(({ number }) => ({ ...target, number })),
+                settleThread,
+              }),
+            ),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "Failed to save the thread preference after the host accepted the merge request",
+                { threadId: thread.id, ...identityOf(target), settleThread },
+                cause,
+              ).pipe(Effect.as(false)),
+            ),
+          ));
         const identity = {
           ...identityOf(target),
           ...(!saved
             ? {
-                next: "The merge request succeeded but the thread preference was not saved. Do not merge again. Use t3_thread_organize unsettle to keep the thread open.",
+                next:
+                  "The host accepted the merge request but the thread preference was not saved. Do not merge again. " +
+                  (settleThread === false
+                    ? "Use t3_thread_organize unsettle to keep the thread open."
+                    : "This thread may stay open."),
               }
             : {}),
         };
         const mergeResult = (state: PullRequestState) => ({
           ...identity,
           state,
-          ...(saved && input.settleThread !== false && state === "merged"
+          ...(saved && settleThread !== false && state === "merged"
             ? { next: PULL_REQUEST_ENDED_CLOSING }
             : {}),
         });

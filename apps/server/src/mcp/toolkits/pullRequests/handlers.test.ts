@@ -1431,6 +1431,27 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("a settlement write defect never turns an accepted merge into a failed merge", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            runAction: () => Effect.succeed(makeSummary({ state: "merged" })),
+          },
+          reject: () => {
+            throw new Error("Settlement write failed");
+          },
+        });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "abc123",
+          settleThread: true,
+        });
+        expect(result.state).toBe("merged");
+        expect(result.next).toContain("Do not merge again");
+        expect(result.next).not.toContain("unsettle");
+      }),
+    );
+
     it.effect("a stack merge pins every open layer up to the PR", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
