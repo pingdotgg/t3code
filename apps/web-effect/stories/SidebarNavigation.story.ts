@@ -503,31 +503,40 @@ it.effect(
     ),
 );
 
-it.effect("General hides a navigation entry from the sidebar until it is shown again", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const usage = HtmlLocator.role("button", { name: "Usage" });
-    yield* play.expect(usage).toExist();
+it.effect(
+  "General hides a navigation entry from the sidebar until it is shown again, and names the links that are on (#67788)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const usage = HtmlLocator.role("button", { name: "Usage" });
+      yield* play.expect(usage).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Navigation entries: 3 of 3 on" }));
-    const usageItem = HtmlLocator.role("menuitemcheckbox", { name: "Usage" });
-    yield* play.click(usageItem);
-    yield* play.expect(usageItem).toHaveAttribute("aria-checked", "false");
-    yield* play.expect(usage).toBeAbsent();
-    yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
+      yield* play.click(
+        HtmlLocator.role("button", { name: "Navigation entries: Pull requests, Issues, Usage" }),
+      );
+      const usageItem = HtmlLocator.role("menuitemcheckbox", { name: "Usage" });
+      yield* play.click(usageItem);
+      yield* play.expect(usageItem).toHaveAttribute("aria-checked", "false");
+      yield* play.expect(usage).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Navigation entries: Pull requests, Issues" }))
+        .toExist();
 
-    yield* play.press("Escape");
-    yield* play.click(HtmlLocator.role("button", { name: "Show all navigation entries" }));
-    yield* play.expect(usage).toExist();
-    yield* play
-      .expect(HtmlLocator.role("button", { name: "Navigation entries: 3 of 3 on" }))
-      .toExist();
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        makePlayApp({ url: "/settings/general", primary: { shell: { threads: threeThreads } } }),
-        TestGlobalEvents.layer,
+      yield* play.press("Escape");
+      yield* play.click(HtmlLocator.role("button", { name: "Show all navigation entries" }));
+      yield* play.expect(usage).toExist();
+      yield* play
+        .expect(
+          HtmlLocator.role("button", { name: "Navigation entries: Pull requests, Issues, Usage" }),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({ url: "/settings/general", primary: { shell: { threads: threeThreads } } }),
+          TestGlobalEvents.layer,
+        ),
       ),
     ),
-  ),
 );

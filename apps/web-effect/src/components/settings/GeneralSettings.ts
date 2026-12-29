@@ -24,7 +24,7 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
+import { localeOf, SUPPORTED_LOCALES } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { lastEnabledGroupingMode } from "./projectGroupingMemory.ts";
@@ -122,8 +122,13 @@ function navigationEntriesRow(
   hidden: CoreFormContext["device"]["hiddenNavigationEntries"],
   open: boolean,
 ) {
-  const enabled = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => !hidden.includes(entry)).length;
-  const total = OPTIONAL_NAVIGATION_ENTRIES.length;
+  const visible = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => !hidden.includes(entry));
+  const summary =
+    visible.length > 0
+      ? new Intl.ListFormat(localeOf(m), { type: "conjunction", style: "narrow" }).format(
+          visible.map((entry) => m(NAVIGATION_ENTRY_LABELS[entry])),
+        )
+      : m(msg("None"));
   return Settings.Row(h, {
     id: "navigation-entries",
     title: settingTitle("navigation-entries", m),
@@ -172,9 +177,9 @@ function navigationEntriesRow(
             align: "between",
             element: menu.trigger({ element: h.button }),
           })
-            .attr("aria-label", m(msg`Navigation entries: ${{ enabled }} of ${{ total }} on`))
-            .class("w-full sm:w-44")
-            .children(m(msg`${{ enabled }} of ${{ total }} on`), Icons.chevronDown(h, 12)),
+            .attr("aria-label", m(msg`Navigation entries: ${{ views: summary }}`))
+            .class("w-full sm:w-auto sm:max-w-80")
+            .children(h.span.class("truncate").children(summary), Icons.chevronDown(h, 12)),
           Menu.Popup(h, menu).children(
             OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
               const label = m(NAVIGATION_ENTRY_LABELS[entry]);
