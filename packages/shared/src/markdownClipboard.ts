@@ -1604,6 +1604,8 @@ function cloneWithListMarkers(range: Range, container: Element): void {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
+      // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
+      if (firstCopied && isList(firstCopied)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
         taskBoxes.push([clone, checkbox]);
