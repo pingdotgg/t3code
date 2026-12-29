@@ -298,7 +298,7 @@ const NUMBER_TERM = /^#?\d+$/u;
  * Scores how plainly a row shows what a search asked for, parsing the search once for all rows.
  * Host search also matches bodies and commits absent from visible row fields; those score 10.
  */
-function pullRequestMatchScorer(query: string): (entry: PullRequestListEntry) => number {
+export function pullRequestMatchScorer(query: string): (entry: PullRequestListEntry) => number {
   const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return () => 0;
   const loneNumber = needle.replace(/^#/u, "");
@@ -347,9 +347,6 @@ function pullRequestMatchScorer(query: string): (entry: PullRequestListEntry) =>
     return 10;
   };
 }
-
-export const scorePullRequestMatch = (entry: PullRequestListEntry, query: string): number =>
-  pullRequestMatchScorer(query)(entry);
 
 export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
@@ -449,18 +446,11 @@ export function filterPullRequestList<
   if (unique.size < 2) return [...unique.values()];
   const sortByCreated = controls.sort === "created";
   const direction = controls.sort === "oldest" ? 1 : -1;
-  // One plain word keeps the date order alone; a number or several words can name a row outright.
-  const score =
-    controls.sort === "updated" &&
-    (words.length > 1 || words.some((word) => NUMBER_TERM.test(word)))
-      ? pullRequestMatchScorer(parsed.text)
-      : null;
   return Array.from(unique.values(), (entry) => ({
     entry,
-    score: score === null ? 0 : score(entry),
     timestamp: parseTimestamp(sortByCreated ? entry.createdAt : entry.updatedAt),
   }))
-    .sort((a, b) => b.score - a.score || direction * (a.timestamp - b.timestamp))
+    .sort((a, b) => direction * (a.timestamp - b.timestamp))
     .map(({ entry }) => entry);
 }
 

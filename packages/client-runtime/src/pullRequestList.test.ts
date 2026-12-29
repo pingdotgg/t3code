@@ -7,7 +7,7 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
   rankPullRequestMatches,
-  scorePullRequestMatch,
+  pullRequestMatchScorer,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -89,8 +89,8 @@ describe("ranking what a pull request search found", () => {
     });
 
     expect(ranked([hidden, partial, spread, offTitle], "layout julius")).toEqual([3, 47, 2, 1]);
-    expect(scorePullRequestMatch(offTitle, "layout julius")).toBeGreaterThan(10);
-    expect(scorePullRequestMatch(hidden, "layout julius")).toBe(10);
+    expect(pullRequestMatchScorer("layout julius")(offTitle)).toBeGreaterThan(10);
+    expect(pullRequestMatchScorer("layout julius")(hidden)).toBe(10);
   });
 
   it("keeps the pull request a search names by number above ones that mention that number", () => {
@@ -103,7 +103,7 @@ describe("ranking what a pull request search found", () => {
     for (const query of ["#1574", "#1574 julius", "julius 1574"]) {
       expect(ranked([mentions, named], query)).toEqual([1574, 1575]);
     }
-    expect(scorePullRequestMatch(named, "#1574 hidden")).toBe(10);
+    expect(pullRequestMatchScorer("#1574 hidden")(named)).toBe(10);
   });
 
   it("keeps a title that says the search above a row that only has its number", () => {
@@ -113,22 +113,19 @@ describe("ranking what a pull request search found", () => {
     expect(ranked([numbered, titled], "phase 2")).toEqual([3, 2]);
   });
 
-  it("orders a mobile search by relevance before the date, for a number or several words", () => {
+  it("leaves a mobile list in the date order its sort control names while searching", () => {
     const named = row(1574, "2026-07-01T00:00:00Z", { title: "Update docs" });
     const mentions = row(1575, "2026-08-01T00:00:00Z", { title: "Fix #1574 columns" });
-    const filtered = (query: string, sort: PullRequestListControls["sort"] = "updated") =>
+    const filtered = (sort: PullRequestListControls["sort"]) =>
       filterPullRequestList(
-        [mentions, named],
+        [named, mentions],
         { ...DEFAULT_PR_LIST_CONTROLS, sort },
         {},
-        query,
+        "#1574 code",
         new Set(["github.com"]),
       ).map((pullRequest) => pullRequest.number);
 
-    expect(filtered("#1574 code")).toEqual([1574, 1575]);
-    expect(filtered("#1574")).toEqual([1574, 1575]);
-    expect(filtered("#1574 code", "created")).toEqual([1575, 1574]);
-    expect(filtered("code")).toEqual([1575, 1574]);
-    expect(filtered("")).toEqual([1575, 1574]);
+    expect(filtered("updated")).toEqual([1575, 1574]);
+    expect(filtered("oldest")).toEqual([1574, 1575]);
   });
 });
