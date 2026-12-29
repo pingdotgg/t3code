@@ -22,7 +22,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs.ts";
 import type { HeaderMenu } from "../../ui/NavigationBar.tsx";
-import { alert, hideToast, showToast } from "../../ui/uikit.ts";
+import { alert, showToast } from "../../ui/uikit.ts";
 import { openExistingPullRequest } from "../thread/git/threadGit.ts";
 import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
@@ -132,13 +132,14 @@ export function useDraftGitMenu(
     }
     const { title, description } = result.value.toast;
     clearTimeout(toastTimer);
-    showToast({
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const dismiss = showToast({
       message: description ? `${title}\n${description}` : title,
       actionTitle: "",
       onAction: () => {},
-      onDismiss: () => clearTimeout(toastTimer),
+      onDismiss: () => clearTimeout(timer),
     });
-    toastTimer = setTimeout(hideToast, 5_000);
+    toastTimer = timer = setTimeout(dismiss, 5_000);
   };
 
   const afterFirstMessage = m(msg("Available after the first message"));

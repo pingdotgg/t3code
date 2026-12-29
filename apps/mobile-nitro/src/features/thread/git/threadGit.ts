@@ -49,7 +49,7 @@ import {
   threadEnvironment,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
-import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+import { showAlert, showToast } from "../../../ui/uikit.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -137,13 +137,14 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 /** apps/mobile's git result toast: five seconds, with View when the action left a PR. */
 function showResult(title: string, description?: string, prUrl?: string, onOpen?: () => void) {
   clearTimeout(toastTimer);
-  showToast({
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const dismiss = showToast({
     message: description ? `${title}\n${description}` : title,
     actionTitle: prUrl ? m(msg({ context: "verb, opens the pull request" })`View`) : "",
     onAction: () => onOpen?.(),
-    onDismiss: () => clearTimeout(toastTimer),
+    onDismiss: () => clearTimeout(timer),
   });
-  toastTimer = setTimeout(hideToast, RESULT_DISMISS_MS);
+  toastTimer = timer = setTimeout(dismiss, RESULT_DISMISS_MS);
 }
 
 function showFailure(message: string) {

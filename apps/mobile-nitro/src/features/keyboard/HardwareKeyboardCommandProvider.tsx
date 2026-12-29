@@ -18,7 +18,7 @@ import {
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -36,6 +36,7 @@ import {
 } from "./hardwareKeyboardCommands.ts";
 
 const NO_THREAD = Atom.make(null);
+let copyToastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
@@ -122,13 +123,15 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        showToast({
+        clearTimeout(copyToastTimer);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",
           onAction: () => {},
-          onDismiss: () => {},
+          onDismiss: () => clearTimeout(timer),
         });
-        setTimeout(() => hideToast(), 2_500);
+        copyToastTimer = timer = setTimeout(dismiss, 2_500);
         return;
       }
 
