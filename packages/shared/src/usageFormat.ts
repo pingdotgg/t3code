@@ -349,7 +349,7 @@ export function formatRelativeHourShort(
 }
 
 export function makeWindow(
-  days: number,
+  days: number | "all",
   now = new Date(),
   resolution: UsageResolution = "day",
 ): UsageSummaryInput {
@@ -386,6 +386,14 @@ export function makeWindow(
       untilTime: untilTime.toISOString(),
     };
   }
+  if (days === "all") {
+    return {
+      sinceDay: UsageDay.make("1970-01-01"),
+      untilDay: UsageDay.make(untilDay),
+      timeZone,
+      resolution,
+    };
+  }
   // Use calendar arithmetic in UTC; fixed millisecond subtraction crosses DST days incorrectly.
   const [year = 0, month = 1, dayOfMonth = 1] = untilDay
     .split("-")
@@ -397,4 +405,22 @@ export function makeWindow(
     timeZone,
     resolution,
   };
+}
+
+/** Returns the earliest day with non-zero usage, or `fallbackDay` when none exists. */
+export function firstActiveUsageDay(
+  daily: ReadonlyArray<{
+    readonly day: string;
+    readonly totalTokens: number;
+    readonly costUsd?: number;
+  }>,
+  fallbackDay: string,
+): string {
+  let earliest: string | null = null;
+  for (const entry of daily) {
+    if ((entry.totalTokens > 0 || (entry.costUsd ?? 0) > 0) && (earliest === null || entry.day < earliest)) {
+      earliest = entry.day;
+    }
+  }
+  return earliest ?? fallbackDay;
 }

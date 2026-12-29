@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts/usage";
 
 import {
+  firstActiveUsageDay,
   formatRelativeHourShort,
   formatTokens,
   makeWindow,
@@ -96,5 +97,24 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+
+  it("builds an all-time window starting at 1970-01-01 and trims leading empty days", () => {
+    const window = makeWindow("all", new Date("2026-12-29T12:00:00.000Z"));
+    expect(window.sinceDay).toBe("1970-01-01");
+    expect(window.untilDay).toBe("2026-12-29");
+    expect(window.resolution).toBe("day");
+
+    expect(
+      firstActiveUsageDay(
+        [
+          { day: "2026-08-05", totalTokens: 0, costUsd: 0 },
+          { day: "2026-08-06", totalTokens: 1200, costUsd: 0.01 },
+          { day: "2026-08-10", totalTokens: 500, costUsd: 0 },
+        ],
+        "2026-12-29",
+      ),
+    ).toBe("2026-08-06");
+    expect(firstActiveUsageDay([], "2026-12-29")).toBe("2026-12-29");
   });
 });
