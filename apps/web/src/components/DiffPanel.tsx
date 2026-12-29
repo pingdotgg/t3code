@@ -1075,7 +1075,7 @@ export default function DiffPanel({
   const fileTreeEntries = fileTreeOpen
     ? diffFileTreeEntries(shownFileEntries.map((entry) => entry.fileDiff))
     : EMPTY_FILE_TREE_ENTRIES;
-  const codeViewReveal = useCodeViewFileReveal();
+  const codeViewReveal = useCodeViewFileReveal(codeViewMountKey);
   const loadPlaceholderFile = useStableCallback((fileKey: string) => {
     const file = renderableFileEntries.find((entry) => entry.fileKey === fileKey);
     if (!file?.fileDiff.cacheKey?.endsWith(":pending")) return false;
@@ -1129,13 +1129,31 @@ export default function DiffPanel({
     collapseScopeKey === null || !selectedFilePath
       ? null
       : JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
+  const scopedExternalRevealKey =
+    collapseScopeKey === null || externalRevealKey === null
+      ? null
+      : JSON.stringify([collapseScopeKey, externalRevealKey]);
   const rememberedExternalReveal = useDiffPanelSessionStore((state) =>
     collapseScopeKey === null ? undefined : state.revealedFileRequestByScopeKey[collapseScopeKey],
   );
   const queuedExternalRevealRef = useRef<string | null>(null);
+  const rememberExternalReveal = () => {
+    if (collapseScopeKey === null || externalRevealKey === null) return;
+    useDiffPanelSessionStore.getState().rememberRevealedFile(collapseScopeKey, externalRevealKey);
+  };
+  const cancelCodeViewReveal = () => {
+    codeViewReveal.cancel();
+    if (
+      scopedExternalRevealKey !== null &&
+      queuedExternalRevealRef.current === scopedExternalRevealKey
+    ) {
+      queuedExternalRevealRef.current = null;
+      rememberExternalReveal();
+    }
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
-    if (!selectedFilePath || collapseScopeKey === null || externalRevealKey === null) {
+    if (!selectedFilePath || scopedExternalRevealKey === null) {
       if (queuedExternalRevealRef.current !== null) {
         queuedExternalRevealRef.current = null;
         codeViewReveal.cancel();
@@ -1143,31 +1161,31 @@ export default function DiffPanel({
       return;
     }
     if (rememberedExternalReveal === externalRevealKey) {
+      if (
+        queuedExternalRevealRef.current !== null &&
+        queuedExternalRevealRef.current !== scopedExternalRevealKey
+      ) {
+        codeViewReveal.cancel();
+      }
       queuedExternalRevealRef.current = null;
       return;
     }
-    const scopedExternalRevealKey = JSON.stringify([collapseScopeKey, externalRevealKey]);
     if (queuedExternalRevealRef.current === scopedExternalRevealKey) return;
     if (queuedExternalRevealRef.current !== null) {
       queuedExternalRevealRef.current = null;
       codeViewReveal.cancel();
     }
-    if (
-      revealDiffFile(selectedFilePath, () => {
-        useDiffPanelSessionStore
-          .getState()
-          .rememberRevealedFile(collapseScopeKey, externalRevealKey);
-      })
-    ) {
+    if (revealDiffFile(selectedFilePath, rememberExternalReveal)) {
       queuedExternalRevealRef.current = scopedExternalRevealKey;
     }
   }, [
     codeViewReveal,
-    collapseScopeKey,
     externalRevealKey,
+    rememberExternalReveal,
     rememberedExternalReveal,
-    selectedFilePath,
     revealDiffFile,
+    scopedExternalRevealKey,
+    selectedFilePath,
   ]);
 
   // A tracked repository's file is named from the thread's folder; on disk it belongs to the
@@ -2100,10 +2118,10 @@ export default function DiffPanel({
                 <div
                   className="min-h-0 min-w-0 flex-1"
                   aria-keyshortcuts="Space Shift+Space"
-                  onWheelCapture={codeViewReveal.cancel}
-                  onTouchStartCapture={codeViewReveal.cancel}
-                  onPointerDownCapture={codeViewReveal.cancel}
-                  onKeyDownCapture={codeViewReveal.cancel}
+                  onWheelCapture={cancelCodeViewReveal}
+                  onTouchStartCapture={cancelCodeViewReveal}
+                  onPointerDownCapture={cancelCodeViewReveal}
+                  onKeyDownCapture={cancelCodeViewReveal}
                   onClickCapture={(event) => {
                     const action = getDiffHeaderClickAction(event.nativeEvent);
                     if (action?.type === "open") openDiffFile(action.filePath);
@@ -2223,16 +2241,7 @@ export default function DiffPanel({
                       selectedPath={selectedFilePath}
                       revealRequestId={selectedFileRevealRequestId}
                       onSelectFile={(filePath) => {
-                        revealDiffFile(
-                          filePath,
-                          collapseScopeKey !== null && externalRevealKey !== null
-                            ? () => {
-                                useDiffPanelSessionStore
-                                  .getState()
-                                  .rememberRevealedFile(collapseScopeKey, externalRevealKey);
-                              }
-                            : undefined,
-                        );
+                        revealDiffFile(filePath, rememberExternalReveal);
                       }}
                     />
                   </FileExplorerPane>
