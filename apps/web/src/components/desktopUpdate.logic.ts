@@ -212,8 +212,16 @@ export function getDesktopUpdateCardTitle(
 export function getDesktopUpdateInstallConfirmationMessage(
   state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
   resolve: MessageResolver = mSource,
+  waits = false,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
+  if (version && waits) {
+    return resolve(
+      msg`Install update ${{ version }} and restart T3 Code?
+
+It restarts once no thread is working, so nothing is interrupted.`,
+    );
+  }
   return version
     ? resolve(
         msg`Install update ${{ version }} and restart T3 Code?

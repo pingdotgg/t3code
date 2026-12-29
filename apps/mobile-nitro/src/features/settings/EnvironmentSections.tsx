@@ -21,6 +21,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import { scheduledUpdateText } from "@t3tools/client-runtime/state/scheduled-update";
 import {
   refusedUpdateReason,
   serverUpdateFailureText,
@@ -32,7 +33,7 @@ import {
   AuthProvidersManageScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerSelfUpdateInput } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -228,12 +229,13 @@ export function ServerUpdateSection(props: {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const state = useAtomValue(serverEnvironment.updateStateAtom(props.environmentId));
+  const scheduled = useAtomValue(serverEnvironment.scheduledUpdateAtom(props.environmentId));
   const canMaintain = useEnvironmentScope(props.environmentId, AuthEnvironmentMaintainScope);
   const [check, setCheck] = useState<{
     readonly fromVersion: string;
     readonly targetVersion: string | null;
   } | null>(null);
-  const [busy, setBusy] = useState<"check" | "update" | null>(null);
+  const [busy, setBusy] = useState<"check" | "update" | "cancel" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const version = config?.environment.serverVersion ?? check?.fromVersion ?? null;
@@ -278,23 +280,42 @@ export function ServerUpdateSection(props: {
     else setError(failureText(result, mNow));
   };
 
-  const runUpdate = async (targetVersion: string, fromVersion: string) => {
+  const runUpdate = async (
+    input: ServerSelfUpdateInput,
+    fromVersion: string | null,
+    restartNow = false,
+  ) => {
     if (busy !== null || running) return;
     setBusy("update");
     setError(null);
+    setNotice(null);
     const result = props.outdated
       ? await runAtomCommand(appAtomRegistry, updateOutdatedServer, {
           environmentId: props.environmentId,
-          input: { targetVersion },
-          fromVersion,
+          input,
+          ...(fromVersion === null ? {} : { fromVersion }),
         })
       : await runAtomCommand(appAtomRegistry, serverEnvironment.updateServer, {
           environmentId: props.environmentId,
-          input: { targetVersion },
+          input,
+          restartNow,
         });
     setBusy(null);
-    if (result._tag === "Success") setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
-    else setError(failureText(result, mNow));
+    if (result._tag !== "Success") setError(failureText(result, mNow));
+    else if (!("scheduled" in result.value && result.value.scheduled === true))
+      setNotice(mNow(msg`Updated to ${{ version: input.targetVersion }}.`));
+  };
+
+  const cancelScheduled = async () => {
+    if (busy !== null) return;
+    setBusy("cancel");
+    setError(null);
+    const result = await runAtomCommand(appAtomRegistry, serverEnvironment.cancelScheduledUpdate, {
+      environmentId: props.environmentId,
+      input: {},
+    });
+    setBusy(null);
+    if (result._tag !== "Success") setError(failureText(result, mNow));
   };
 
   const status = running
@@ -303,19 +324,28 @@ export function ServerUpdateSection(props: {
       : state.stage === "installing"
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
-    : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
-      : release === null
-        ? null
-        : release.targetVersion === null
-          ? m(msg("You are up to date."))
-          : m(msg`Version ${{ version: release.targetVersion }} is available.`);
+    : scheduled !== null
+      ? scheduled.failure === undefined
+        ? scheduledUpdateText(scheduled, m)
+        : null
+      : props.outdated && release === null
+        ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
+        : release === null
+          ? null
+          : release.targetVersion === null
+            ? m(msg("You are up to date."))
+            : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
   const refusal =
     release?.targetVersion != null ? refusedUpdateReason(config, release.targetVersion) : null;
   const failureMessage =
-    error ?? (state.status === "failed" ? serverUpdateFailureText(state, m) : refusal);
-  const failure = failureMessage === null ? null : splitMoreInfoLink(failureMessage);
+    error ??
+    (scheduled !== null
+      ? scheduled.failure
+      : state.status === "failed"
+        ? serverUpdateFailureText(state, m)
+        : refusal);
+  const failure = failureMessage ? splitMoreInfoLink(failureMessage) : null;
 
   return (
     <GroupedSection title="T3 Code">
@@ -332,7 +362,7 @@ export function ServerUpdateSection(props: {
             ? undefined
             : m(msg`Managed by ${{ organization: managedPolicy.organization }}.`),
           updatesDenial,
-          updatesDenial === undefined ? status : undefined,
+          updatesDenial === undefined || scheduled !== null ? status : undefined,
           notice,
           capabilities?.serverSelfUpdate === "desktop-managed"
             ? m(msg("The desktop app on this machine closes and relaunches to update."))
@@ -364,8 +394,31 @@ export function ServerUpdateSection(props: {
           onPress={() => void runCheck()}
         />
       )}
+      {scheduled !== null && canMaintain ? (
+        <>
+          {updatesDenial !== undefined ? null : (
+            <ActionRow
+              icon="arrow.up.circle"
+              title={
+                scheduled.failure === undefined ? m(msg("Restart now")) : m(msg("Retry update"))
+              }
+              disabled={busy !== null}
+              onPress={() =>
+                void runUpdate(scheduled.request, version, scheduled.failure === undefined)
+              }
+            />
+          )}
+          <ActionRow
+            icon="xmark.circle"
+            title={scheduled.failure === undefined ? m(msg("Cancel update")) : m(msg("Dismiss"))}
+            disabled={busy !== null}
+            onPress={() => void cancelScheduled()}
+          />
+        </>
+      ) : null}
       {release?.targetVersion != null &&
       canUpdate &&
+      scheduled === null &&
       refusal === null &&
       updatesDenial === undefined ? (
         <ConfirmRow
@@ -375,11 +428,15 @@ export function ServerUpdateSection(props: {
               ? m(msg("Retry update"))
               : m(msg`Update to ${{ version: release.targetVersion }}`)
           }
-          confirmTitle={m(
-            msg("Tap again to update and restart. Running threads may be interrupted."),
-          )}
+          confirmTitle={
+            capabilities?.serverUpdateWaitsForWork === true
+              ? m(msg("Tap again to update. It restarts once running threads finish."))
+              : m(msg("Tap again to update and restart. Running threads may be interrupted."))
+          }
           disabled={busy !== null || running}
-          onConfirm={() => void runUpdate(release.targetVersion!, release.fromVersion)}
+          onConfirm={() =>
+            void runUpdate({ targetVersion: release.targetVersion! }, release.fromVersion)
+          }
         />
       ) : null}
     </GroupedSection>

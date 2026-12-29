@@ -130,13 +130,19 @@ import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
+import {
+  environmentScheduledUpdatesAtom,
+  environmentUpdateStatesAtom,
+  primaryScheduledUpdateAtom,
+  primaryServerUpdateStateAtom,
+} from "~/state/server";
 import {
   ServerUpdateAction,
   ServerUpdateProgress,
   ServerUpdatesAction,
   type ServerUpdateTarget,
 } from "../ServerUpdateAction";
+import { ScheduledServerUpdateActions, ScheduledServerUpdateText } from "../ScheduledServerUpdate";
 import {
   AdvertisedEndpointListRow,
   CreatePairingLink,
@@ -345,13 +351,20 @@ function ConnectionsSettingsContent({
       environmentIdsKey(savedEnvironments.map(({ environmentId }) => environmentId)),
     ),
   );
+  const savedScheduledUpdates = useAtomValue(
+    environmentScheduledUpdatesAtom(
+      environmentIdsKey(savedEnvironments.map(({ environmentId }) => environmentId)),
+    ),
+  );
   const savedServerUpdateStates = savedEnvironments.map((environment, index) => ({
     environment,
     updateStatus: savedUpdateStates[index]!.status,
+    scheduledUpdate: savedScheduledUpdates[index]!,
   }));
   const savedServerUpdateTargets = savedServerUpdateStates.flatMap(
-    ({ environment, updateStatus }): ServerUpdateTarget[] => {
+    ({ environment, updateStatus, scheduledUpdate }): ServerUpdateTarget[] => {
       const mismatch = resolveServerConfigVersionMismatch(environment.serverConfig, m);
+      if (scheduledUpdate !== null) return [];
       const selfUpdate = resolveServerSelfUpdateCapability(environment.serverConfig);
       const desktopAppUpdate = supportsDesktopAppUpdate(environment.serverConfig);
       if (
@@ -456,9 +469,8 @@ function ConnectionsSettingsContent({
     m,
   );
   const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, m);
-  const primaryServerUpdateState = useAtomValue(
-    serverEnvironment.updateStateAtom(primaryEnvironmentId),
-  );
+  const primaryServerUpdateState = useAtomValue(primaryServerUpdateStateAtom);
+  const primaryScheduledUpdate = useAtomValue(primaryScheduledUpdateAtom);
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
   const defaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.defaultAdvertisedEndpointKey,
@@ -1250,7 +1262,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <SettingsRow
                 title={gt`Version`}
                 description={
-                  primaryServerUpdateState.status !== "idle" ? (
+                  primaryScheduledUpdate !== null ? (
+                    <ScheduledServerUpdateText scheduled={primaryScheduledUpdate} />
+                  ) : primaryServerUpdateState.status !== "idle" ? (
                     <ServerUpdateProgress state={primaryServerUpdateState} />
                   ) : (
                     [
@@ -1266,9 +1280,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   )
                 }
                 control={
-                  primaryVersionMismatch &&
-                  primaryEnvironmentId !== null &&
-                  primaryServerUpdateState.status !== "running" ? (
+                  primaryScheduledUpdate !== null && primaryEnvironmentId !== null ? (
+                    <ScheduledServerUpdateActions
+                      environmentId={primaryEnvironmentId}
+                      serverLabel={primaryEnvironment?.label ?? gt`server`}
+                      scheduled={primaryScheduledUpdate}
+                    />
+                  ) : primaryVersionMismatch &&
+                    primaryEnvironmentId !== null &&
+                    primaryServerUpdateState.status !== "running" ? (
                     <ServerUpdateAction
                       size="sm"
                       environmentId={primaryEnvironmentId}

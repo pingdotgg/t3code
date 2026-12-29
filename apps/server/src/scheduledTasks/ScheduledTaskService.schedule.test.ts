@@ -29,6 +29,7 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RestartGate from "../restartGate.ts";
 import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
@@ -646,6 +647,87 @@ it.effect(
         expect(yield* Ref.get(sends)).toBe(0);
       }).pipe(Effect.provide(serviceLayer));
     }),
+);
+
+it.effect(
+  "a scheduled run and a webhook that arrive while an update restarts the server run after it",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+      const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+      const sql = yield* SqlClient.SqlClient;
+      const restarting = RestartGate.make();
+      yield* restarting.pause;
+      const withServer = <A, E>(
+        gate: RestartGate.RestartGateShape,
+        effect: Effect.Effect<A, E, ScheduledTaskService.ScheduledTaskService>,
+      ) =>
+        effect.pipe(
+          Effect.provide(
+            Layer.fresh(
+              makeScheduledTaskServiceLayer({
+                sql,
+                decorateLaunch: (real) => ({
+                  ...real,
+                  isNonGitProject: () => Effect.succeed(false),
+                  launch: (input) =>
+                    Ref.update(launches, (titles) => [...titles, input.title ?? ""]).pipe(
+                      Effect.as(makeStubLaunchResult(ThreadId.make("thread-after-restart"), input)),
+                    ),
+                }),
+              }),
+            ),
+          ),
+          Effect.provideService(RestartGate.RestartGate, gate),
+        );
+
+      yield* withServer(
+        restarting,
+        Effect.gen(function* () {
+          const service = yield* ScheduledTaskService.ScheduledTaskService;
+          const create = (title: string, schedule: unknown) =>
+            decodeUpsertInput({
+              title,
+              prompt: "Triage new issues.",
+              enabled: true,
+              schedule,
+              projectId: "project-restart",
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }).pipe(
+              Effect.flatMap(service.upsert),
+              Effect.map(({ task }) => task),
+            );
+          const task = yield* create("scheduled", {
+            type: "once",
+            runAt: "2026-07-01T09:01:00.000Z",
+          });
+          const hook = yield* create("webhook", { type: "webhook" });
+          const delivery = yield* service.triggerWebhook({
+            hookId: hook.id,
+            token: hook.webhook?.path.split("/").at(-1) ?? "",
+            method: "POST",
+            path: `/api/hooks/${hook.id}`,
+            query: "",
+            headers: {},
+            body: new Uint8Array(),
+            bodyText: "",
+          });
+          expect(delivery).toMatchObject({ _tag: "accepted", outcome: "accepted" });
+          yield* TestClock.adjust("61 seconds");
+          // Claimed runs show as failed once the server is back, so nothing may be stored yet.
+          expect(yield* service.find(task.id)).toMatchObject({
+            lastRunAt: null,
+            nextRunAt: task.nextRunAt,
+          });
+        }),
+      );
+      expect(yield* Ref.get(launches)).toEqual([]);
+      yield* withServer(RestartGate.make(), TestClock.adjust("1 minute"));
+      expect((yield* Ref.get(launches)).toSorted()).toEqual(["scheduled", "webhook"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a dispatch that never returns does not stop other due tasks", () =>

@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import type { EnvironmentPresentation } from "~/state/environments";
-import { environmentUpdateStatesAtom } from "~/state/server";
+import { environmentScheduledUpdatesAtom, environmentUpdateStatesAtom } from "~/state/server";
 import {
   buildVersionMismatchDismissalKey,
   dismissServerUpdateFailure,
@@ -32,14 +32,13 @@ export function useAutoBalanceUpdateBanner(
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const m = useMessages();
-  const updateStates = useAtomValue(
-    environmentUpdateStatesAtom(
-      environmentIdsKey(environments.map(({ environmentId }) => environmentId)),
-    ),
-  );
+  const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
+  const updateStates = useAtomValue(environmentUpdateStatesAtom(environmentIds));
+  const scheduledUpdates = useAtomValue(environmentScheduledUpdatesAtom(environmentIds));
   const states = environments.flatMap((environment, index) => {
     const state = updateStates[index];
-    return state ? [{ environment, state }] : [];
+    // The sidebar shows an update that waits for threads, with its actions.
+    return state && scheduledUpdates[index] == null ? [{ environment, state }] : [];
   });
   const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<string | ServerUpdateState>>(
     () => new Set(),

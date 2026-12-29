@@ -1,6 +1,7 @@
 import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import { scheduledUpdateText } from "@t3tools/client-runtime/state/scheduled-update";
 import {
   refusedUpdateReason,
   serverUpdateFailureText,
@@ -12,7 +13,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerSelfUpdateInput } from "@t3tools/contracts/server";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
@@ -75,10 +76,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const session = useAtomValue(environmentSession.sessionStateValueAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+  const scheduledUpdate = useAtomValue(serverEnvironment.scheduledUpdateAtom(environmentId));
   const outdated =
     useAtomValue(environmentPresentations.presentationAtom(environmentId))?.entry
       .serverUpdateRequired === true;
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
+  const cancelScheduledUpdate = useAtomCommand(serverEnvironment.cancelScheduledUpdate);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
   const [connectionExpanded, setConnectionExpanded] = useState(false);
@@ -121,12 +124,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const refusal = checkedRelease?.targetVersion
     ? refusedUpdateReason(config, checkedRelease.targetVersion)
     : null;
-  const updateFailure =
-    updateState.status === "failed"
-      ? splitMoreInfoLink(serverUpdateFailureText(updateState, messages))
-      : refusal !== null
-        ? splitMoreInfoLink(refusal)
-        : null;
+  const updateFailureText = scheduledUpdate
+    ? scheduledUpdate.failure
+    : updateState.status === "failed"
+      ? serverUpdateFailureText(updateState, messages)
+      : refusal;
+  const updateFailure = updateFailureText ? splitMoreInfoLink(updateFailureText) : null;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -151,6 +154,25 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     }
   }
 
+  function sendServerUpdate(input: ServerSelfUpdateInput, restartNow: boolean) {
+    return run("server", async () => {
+      if (
+        AsyncResult.isFailure(
+          appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+        ) ||
+        !canMaintainEnvironment(
+          appAtomRegistry.get(environmentSession.sessionStateValueAtom(environmentId)),
+          connected,
+        )
+      )
+        return;
+      const result = await updateServer({ environmentId, input, restartNow });
+      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+      if (result.value.scheduled !== true)
+        setNotice(gt`Updated to ${{ version: result.value.targetVersion }}.`);
+    });
+  }
+
   function requestServerUpdate() {
     const targetVersion = checkedRelease?.targetVersion;
     if (disabled || !targetVersion || !capabilities || !supportsEnvironmentUpdate(capabilities))
@@ -159,32 +181,16 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       environment
         ? gt`Update ${{ environment: environment.environmentLabel }}?`
         : gt`Update environment?`,
-      capabilities.serverSelfUpdate === "desktop-managed"
-        ? gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
-        : gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+      capabilities.serverUpdateWaitsForWork === true
+        ? gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. ${{ product: "T3 Code" }} restarts on that machine once its running threads finish.`
+        : capabilities.serverSelfUpdate === "desktop-managed"
+          ? gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+          : gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
           text: gt({ context: "verb, install an update" })`Update`,
-          onPress: () =>
-            void run("server", async () => {
-              if (
-                AsyncResult.isFailure(
-                  appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
-                ) ||
-                !canMaintainEnvironment(
-                  appAtomRegistry.get(environmentSession.sessionStateValueAtom(environmentId)),
-                  connected,
-                )
-              )
-                return;
-              const result = await updateServer({
-                environmentId,
-                input: { targetVersion },
-              });
-              if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
-              setNotice(gt`Updated to ${{ version: result.value.targetVersion }}.`);
-            }),
+          onPress: () => void sendServerUpdate({ targetVersion }, false),
         },
       ],
     );
@@ -347,8 +353,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       <Text selectable className="text-sm text-danger-foreground">
                         {updateFailure.text}
                       </Text>
+                    ) : scheduledUpdate ? (
+                      <Text className="text-sm text-foreground-muted">
+                        {scheduledUpdateText(scheduledUpdate, messages)}
+                      </Text>
                     ) : null}
-                    {checkedRelease && !updatesDenial ? (
+                    {checkedRelease && !updatesDenial && !scheduledUpdate ? (
                       <Text className="text-sm text-foreground-muted">
                         {checkedRelease.targetVersion
                           ? gt`Version ${{ version: checkedRelease.targetVersion }} is available.`
@@ -379,6 +389,46 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       onPress={() => void tryOpenExternalUrl(supportUrl)}
                     />
                   ) : null}
+                  {scheduledUpdate ? (
+                    <>
+                      {updatesDenial ? null : (
+                        <SettingsActionRow
+                          icon="arrow.up.circle"
+                          label={
+                            scheduledUpdate.failure === undefined
+                              ? gt`Restart now`
+                              : gt({ context: "verb, retries the server update" })`Retry`
+                          }
+                          disabled={disabled}
+                          loading={pending === "server"}
+                          onPress={() =>
+                            void sendServerUpdate(
+                              scheduledUpdate.request,
+                              scheduledUpdate.failure === undefined,
+                            )
+                          }
+                        />
+                      )}
+                      <SettingsActionRow
+                        icon="xmark.circle"
+                        label={
+                          scheduledUpdate.failure === undefined ? gt`Cancel update` : gt`Dismiss`
+                        }
+                        disabled={!allowed || providerUpdateBlocked}
+                        loading={pending === "cancel-update"}
+                        onPress={() =>
+                          void run("cancel-update", async () => {
+                            const result = await cancelScheduledUpdate({
+                              environmentId,
+                              input: {},
+                            });
+                            if (AsyncResult.isFailure(result))
+                              throw squashAtomCommandFailure(result);
+                          })
+                        }
+                      />
+                    </>
+                  ) : null}
                   {updatesDenial ? null : (
                     <SettingsActionRow
                       icon="arrow.clockwise"
@@ -398,6 +448,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   )}
                   {checkedRelease?.targetVersion &&
                   !updatesDenial &&
+                  !scheduledUpdate &&
                   refusal === null &&
                   supportsEnvironmentUpdate(config.environment.capabilities) ? (
                     <SettingsActionRow

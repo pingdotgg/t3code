@@ -77,6 +77,7 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { RestartGate } from "../restartGate.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -104,6 +105,7 @@ import {
 import {
   acceptWebhookDedupe,
   acceptImmediateWebhookDedupe,
+  storePendingWebhook,
   releaseWebhookReplay,
   decodePendingTask,
   encodePendingTask,
@@ -589,6 +591,7 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
+    const restartGate = yield* RestartGate;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const serviceScope = yield* Effect.scope;
@@ -2069,7 +2072,7 @@ export const layer = Layer.effect(
         }),
         (reserved) =>
           reserved
-            ? run
+            ? restartGate.admit(run)
             : trigger !== "scheduled"
               ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
               : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
@@ -3252,23 +3255,28 @@ export const layer = Layer.effect(
     });
 
     const triggerWebhook: ScheduledTaskService["Service"]["triggerWebhook"] = (request) =>
-      triggerWebhookUnobserved(request).pipe(
-        // Accepted deliveries may have queued a coalescing window.
-        Effect.ensuring(pendingWebhooks.invalidate),
-        Effect.tapError(() => observeDelivery(request, "error", undefined, undefined)),
-        Metrics.withMetrics({ timer: Metrics.webhookDeliveryDuration }),
-        Effect.withSpan("ScheduledTaskService.triggerWebhook", {
-          attributes: {
-            "scheduled_task.webhook.method": request.method,
-            "scheduled_task.webhook.body_bytes": request.body.byteLength,
-            "scheduled_task.webhook.source":
-              request.relayDeliveryId === undefined ? "direct" : "relay",
-          },
-        }),
-      );
+      restartGate
+        .admitOr(triggerWebhookUnobserved(request, false), triggerWebhookUnobserved(request, true))
+        .pipe(
+          // Accepted deliveries may have queued a coalescing window.
+          Effect.ensuring(pendingWebhooks.invalidate),
+          Effect.tapError(() => observeDelivery(request, "error", undefined, undefined)),
+          Metrics.withMetrics({ timer: Metrics.webhookDeliveryDuration }),
+          Effect.withSpan("ScheduledTaskService.triggerWebhook", {
+            attributes: {
+              "scheduled_task.webhook.method": request.method,
+              "scheduled_task.webhook.body_bytes": request.body.byteLength,
+              "scheduled_task.webhook.source":
+                request.relayDeliveryId === undefined ? "direct" : "relay",
+            },
+          }),
+        );
 
     // triggerWebhook owns the operation span and its task-id annotation.
-    const triggerWebhookUnobserved = Effect.fnUntraced(function* (request: WebhookTriggerRequest) {
+    const triggerWebhookUnobserved = Effect.fnUntraced(function* (
+      request: WebhookTriggerRequest,
+      restarting: boolean,
+    ) {
       // Refused before any lookup or log, so a blocked hook neither runs nor records a delivery.
       if (webhookPolicyBlock !== undefined) {
         return yield* observeDelivery(request, "blocked_by_policy", undefined, undefined).pipe(
@@ -3605,12 +3613,20 @@ export const layer = Layer.effect(
               if (outcome === "duplicate") {
                 if (yield* takeDedupeLogSlot(task.id, DateTime.toEpochMillis(now)))
                   yield* log("duplicate", { signatureVerified: signature !== null });
-              } else
+              } else {
                 yield* log("accepted", {
                   signatureVerified: signature !== null,
                   missing: rendered.missing,
                   renderedPrompt: rendered.prompt,
                 });
+                // Most senders never repeat a request, so an update's restart must not lose it.
+                if (restarting)
+                  yield* storePendingWebhook(task, request, deliveryId, {
+                    state: "dispatching",
+                    coalesceKey: "",
+                    dueAt: DateTime.toEpochMillis(now),
+                  }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+              }
               return outcome;
             }),
           ).pipe(Effect.onError(() => release));
@@ -3633,14 +3649,21 @@ export const layer = Layer.effect(
             } as const);
           }
           yield* observe("accepted");
+          if (restarting) {
+            yield* release;
+            claimAcquired = false;
+            return { _tag: "accepted", deliveryId, outcome: "accepted" } as const;
+          }
           const permit = yield* webhookPermit(task.id);
           yield* runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(
             permit.withPermits(1),
             Effect.ensuring(release),
+            // Admitted before this request's own admission ends, so no update pauses in between.
+            restartGate.admit,
             // A relay-delivered webhook is traced to the relay; the run it starts is local work
             // whose spans carry workspace paths.
             withLocalTracing,
-            Effect.forkIn(serviceScope),
+            Effect.forkIn(serviceScope, { startImmediately: true }),
           );
           // Dispatch owns the accepted delivery now; retries must keep its claim.
           claimAcquired = false;

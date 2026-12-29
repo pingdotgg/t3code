@@ -92,6 +92,7 @@ const layerDesktopUpdates = ({ updates }: MenuServices) =>
     check: () => Effect.die("unexpected check"),
     download: Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
+    forgetMissingDownload: () => Effect.die("unexpected forgetMissingDownload"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
     ...updates,
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
