@@ -1,5 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import com.margelo.nitro.core.Callback
@@ -38,7 +39,9 @@ private constructor(
   private fun showPopup() {
     val sections = filterMenuSections(items.toList())
     val view = nativeState.view
-    val menu = T3Menu.show(view, sections, onDismiss = { feedback.open = false }) { id ->
+    // A menu over a whole row belongs to the value at the row's end.
+    val gravity = if (!opensOnLongPress && view.width > view.rootView.width / 2) Gravity.END else Gravity.START
+    val menu = T3Menu.show(view, sections, gravity = gravity, onDismiss = { feedback.open = false }) { id ->
       onSelectListener?.callAndForget(id)
     }
     if (menu != null) feedback.open = true
