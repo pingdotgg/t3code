@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { DisclosureToggleContext } from "./disclosureToggleContext";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
 
 const focusOnMount = (element: HTMLElement | null) => {
@@ -30,6 +31,7 @@ export function MarkdownDetails({
   const [isOpen, setIsOpen] = useState(open);
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
+  const holdPosition = use(DisclosureToggleContext);
   const expanded = isOpen;
   const revealForFind = () => setIsOpen(true);
   // Base UI only listens for `beforematch` on a panel mounted at its first
@@ -65,6 +67,7 @@ export function MarkdownDetails({
               flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
+              holdPosition?.(event.currentTarget);
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -96,6 +99,7 @@ export function MarkdownDetails({
           data-markdown-details-summary=""
           // The swap replaced a focused placeholder button.
           ref={armed === "focus" ? focusOnMount : undefined}
+          onClick={(event) => holdPosition?.(event.currentTarget)}
         >
           <ChevronRightIcon
             className="size-4 shrink-0 text-muted-foreground transition-transform [&:dir(rtl)]:group-not-data-panel-open/details-summary:rotate-180 group-data-panel-open/details-summary:rotate-90"

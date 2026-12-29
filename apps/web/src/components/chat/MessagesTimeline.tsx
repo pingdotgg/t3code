@@ -22,6 +22,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import { DisclosureToggleContext } from "./disclosureToggleContext";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
@@ -604,6 +605,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
+  });
+  const onToggleDisclosure = useStableCallback((trigger: HTMLElement) => {
+    const rowId = trigger.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+    if (rowId) preserveDisclosurePosition(rowId, true);
   });
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
@@ -1857,7 +1862,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <DisclosureToggleContext value={onToggleDisclosure}>
+              <TimelineRowContent row={item} />
+            </DisclosureToggleContext>
           </AudioPreviewUnmountContext>
         </div>
       </div>

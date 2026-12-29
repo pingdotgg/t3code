@@ -168,6 +168,7 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
 import {
+  createContext,
   memo,
   useCallback,
   useContext,
@@ -1724,12 +1725,16 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
+/** Holds the fold's feed row in place; a fold calls it before it toggles. */
+const MarkdownFoldToggleContext = createContext<(() => void) | null>(null);
+
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
+  const holdPosition = useContext(MarkdownFoldToggleContext);
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1741,6 +1746,7 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
+          holdPosition?.();
           setExpanded((value) => !value);
         }}
       >
@@ -3639,10 +3645,12 @@ function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
+  onHoldPosition: (itemKey: string) => void;
   dimmed: boolean;
   children: ReactNode;
 }) {
-  const { itemKey, layout } = props;
+  const { itemKey, layout, onHoldPosition } = props;
+  const holdPosition = useCallback(() => onHoldPosition(itemKey), [itemKey, onHoldPosition]);
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -3698,7 +3706,7 @@ function DisclosureRow(props: {
             : undefined
       }
     >
-      {props.children}
+      <MarkdownFoldToggleContext value={holdPosition}>{props.children}</MarkdownFoldToggleContext>
     </Animated.View>
   );
 }
@@ -5180,6 +5188,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
+  const holdRowPosition = useStableCallback((anchorKey: string) => {
+    listRef.current?.cancelScroll();
+    listRef.current?.anchorVisibleContent({ key: anchorKey });
+  });
+
   // A cached row needs the current feed and motion preference when toggled.
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
 
@@ -5450,6 +5463,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
+      onHoldPosition={holdRowPosition}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&
