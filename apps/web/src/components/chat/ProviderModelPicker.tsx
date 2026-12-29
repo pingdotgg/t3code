@@ -584,7 +584,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         {...(docked
           ? { side: "top" as const, collisionAvoidance: { side: "shift", align: "shift" } as const }
           : {})}
-        className="before:hidden"
+        className={cn(
+          "before:hidden",
+          // Keep Floating UI's placement updates from restyling every model and effort row.
+          docked &&
+            "[--anchor-height:initial] [--anchor-width:initial] [--transform-origin:initial]",
+        )}
         padding="none"
         keepMounted={docked && (preparing || isMenuOpen)}
         instant={docked}
@@ -598,7 +603,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
                 {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}
-                <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
+                <div className="flex h-86.5 min-h-0 [--available-height:initial] [--available-width:initial] max-sm:h-auto max-sm:flex-col">
                   {picker}
                   <div
                     data-model-picker-effort
