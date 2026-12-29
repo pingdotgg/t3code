@@ -1060,6 +1060,23 @@ it.effect(
         expect(apiCalls.get("cd")).toBe(1);
         expect(reenabled[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(27);
         expect(reenabled[0]?.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(11);
+
+        // When a previously healthy account's credentials later fail in auth-files, surface the
+        // re-authentication error instead of masking it behind the stale 11% bar.
+        deadAuthStatus = {
+          status: "error",
+          status_message: "unauthorized (refresh token invalid)",
+          unavailable: true,
+        };
+        yield* sources.refresh;
+        const afterExpiry = yield* sources.current;
+        expect(apiCalls.get("cd")).toBe(1);
+        expect(afterExpiry[0]?.accounts[1]?.usageLimits.windows).toEqual([]);
+        expect(afterExpiry[0]?.accounts[1]?.usageLimits.unavailable).toEqual({
+          reason: "probeFailed",
+          message:
+            "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.",
+        });
       }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources }, client)));
     });
   },

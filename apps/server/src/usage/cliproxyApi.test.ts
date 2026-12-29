@@ -933,6 +933,13 @@ describe("CLIProxyAPI built-in management API", () => {
         yield* api.readAccounts(config);
         expect(callsFor("eh")).toBe(5);
 
+        // Replacing login email in place under the same id/auth_index clears the old 429 hold.
+        hubAccounts[1] = { ...hubAccounts[1]!, email: "eh-new@example.com" };
+        edgeReply = { status: 200, body: { five_hour: { utilization: 19, resets_at: null } } };
+        const replaced = yield* api.readAccounts(config);
+        expect(callsFor("eh")).toBe(6);
+        expect(replaced.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(19);
+
         // Timestamp-free 401 account stays suppressed until 60m, then probes and recovers.
         noTsStatus = 200;
         yield* TestClock.adjust("36 minutes");
@@ -942,6 +949,30 @@ describe("CLIProxyAPI built-in management API", () => {
         const afterHour = yield* api.readAccounts(config);
         expect(callsFor("nots")).toBe(2);
         expect(afterHour.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(33);
+
+        // Concurrent 429 (Retry-After: 7200) followed by a slower 401 preserves the full 2h 429 hold.
+        let concurrent401Calls = 0;
+        const concurrentTest = fixture({
+          accounts: [
+            { id: "race.json", auth_index: "race", provider: "claude", email: "race@example.com" },
+          ],
+          upstream: () => {
+            concurrent401Calls += 1;
+            return concurrent401Calls === 1
+              ? { status: 429, delayMs: 100, header: { "Retry-After": ["7200"] }, body: {} }
+              : { status: 401, delayMs: 500, body: {} };
+          },
+        });
+        const concurrentApi = yield* concurrentTest.api;
+        const firstRace = yield* Effect.forkChild(concurrentApi.readAccounts(config));
+        const secondRace = yield* Effect.forkChild(concurrentApi.readAccounts(config));
+        yield* TestClock.adjust(500);
+        yield* Fiber.join(firstRace);
+        yield* Fiber.join(secondRace);
+        expect(concurrent401Calls).toBe(2);
+        yield* TestClock.adjust("61 minutes");
+        yield* concurrentApi.readAccounts(config);
+        expect(concurrent401Calls).toBe(2);
       }),
   );
 });

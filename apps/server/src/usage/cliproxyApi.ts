@@ -49,7 +49,6 @@ const AuthFile = Schema.Struct({
   unavailable: Schema.optional(Schema.NullOr(Schema.Boolean)),
   last_refresh: AuthTimestamp,
   modtime: AuthTimestamp,
-  updated_at: AuthTimestamp,
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -212,7 +211,7 @@ const UNAUTHORIZED_NO_METADATA_COOLDOWN_MS = 60 * 60_000;
 
 const RATE_LIMIT_USAGE_DETAIL =
   "The provider is rate-limiting usage checks for this account. T3 Code will retry after the cooldown.";
-const AUTH_REAUTH_DETAIL =
+export const CLIPROXY_AUTH_REAUTH_DETAIL =
   "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.";
 
 const AUTH_ERROR_STATUSES = new Set([
@@ -375,55 +374,51 @@ function hasAuthRefreshMetadata(account: AuthFile): boolean {
     (account.last_refresh !== undefined &&
       account.last_refresh !== null &&
       account.last_refresh !== "") ||
-    (account.modtime !== undefined && account.modtime !== null && account.modtime !== "") ||
-    (account.updated_at !== undefined && account.updated_at !== null && account.updated_at !== "")
+    (account.modtime !== undefined && account.modtime !== null && account.modtime !== "")
   );
 }
 
+function accountLoginIdentity(account: AuthFile): string {
+  return JSON.stringify([account.email ?? null, account.id_token?.chatgpt_account_id ?? null]);
+}
+
 function accountAuthFingerprint(account: AuthFile): string {
-  // Exclude mutable status / status_message so countdown text changes cannot bypass a 401 hold.
+  // Exclude mutable status / status_message / updated_at so runtime status churn cannot bypass a 401 hold.
   return JSON.stringify([
     account.auth_index,
     account.last_refresh ?? null,
     account.modtime ?? null,
-    account.updated_at ?? null,
     account.email ?? null,
     account.id_token?.chatgpt_account_id ?? null,
   ]);
 }
 
-interface UpstreamHttpFailure {
-  readonly _tag: "UpstreamHttpFailure";
-  readonly statusCode: number;
-  readonly detail: string;
-  readonly retryAfterMs: number | undefined;
+class UpstreamHttpFailure extends Schema.TaggedError<UpstreamHttpFailure>()("UpstreamHttpFailure", {
+  statusCode: Schema.Number,
+  detail: Schema.String,
+  retryAfterMs: Schema.optional(Schema.Number),
+}) {}
+const isUpstreamHttpFailure = Schema.is(UpstreamHttpFailure);
+
+interface RateLimitHold {
+  readonly retryUntilMs: number;
+  readonly consecutiveCount: number;
+  readonly message: string;
 }
 
-function isUpstreamHttpFailure(error: unknown): error is UpstreamHttpFailure {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "UpstreamHttpFailure"
-  );
+interface UnauthorizedHold {
+  readonly fingerprint: string;
+  /** Undefined when the hub provides refresh timestamps; bounded fallback otherwise. */
+  readonly retryUntilMs: number | undefined;
+  readonly message: string;
 }
 
-type AccountBackoff =
-  | {
-      readonly kind: "rateLimited";
-      readonly authIndex: string;
-      readonly retryUntilMs: number;
-      readonly consecutiveCount: number;
-      readonly message: string;
-    }
-  | {
-      readonly kind: "unauthorized";
-      readonly authIndex: string;
-      readonly fingerprint: string;
-      /** Undefined when the hub provides refresh timestamps; bounded fallback otherwise. */
-      readonly retryUntilMs: number | undefined;
-      readonly message: string;
-    };
+interface AccountBackoff {
+  readonly authIndex: string;
+  readonly loginIdentity: string;
+  readonly rateLimit?: RateLimitHold;
+  readonly unauthorized?: UnauthorizedHold;
+}
 
 // Hub responses can contain credentials; expose only failure kind, HTTP status or Node code.
 const describeManagementFailure = (error: unknown) => {
@@ -659,40 +654,74 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const backoffByHub = new Map<string, Map<string, AccountBackoff>>();
   const presentAccountsByHub = new Map<string, Set<string>>();
 
+  const accountPresenceKey = (account: AuthFile) =>
+    `${account.id}\0${account.auth_index}\0${accountLoginIdentity(account)}`;
+
+  const matchingBackoff = (hubKey: string, account: AuthFile): AccountBackoff | undefined => {
+    const entry = backoffByHub.get(hubKey)?.get(account.id);
+    return entry &&
+      entry.authIndex === account.auth_index &&
+      entry.loginIdentity === accountLoginIdentity(account)
+      ? entry
+      : undefined;
+  };
+
   const clearAccountBackoff = (
     hubKey: string,
     accountId: string,
-    authIndex?: string,
-    expected?: AccountBackoff,
+    options?: {
+      readonly authIndex?: string;
+      readonly loginIdentity?: string;
+      readonly observed?: {
+        readonly rateLimit: RateLimitHold | undefined;
+        readonly unauthorized: UnauthorizedHold | undefined;
+      };
+    },
   ) => {
     const hubBackoffs = backoffByHub.get(hubKey);
     if (!hubBackoffs) return;
     const current = hubBackoffs.get(accountId);
-    if (
-      !current ||
-      (authIndex !== undefined && current.authIndex !== authIndex) ||
-      (expected !== undefined && current !== expected)
-    ) {
+    if (!current) return;
+    if (options?.authIndex !== undefined && current.authIndex !== options.authIndex) return;
+    if (options?.loginIdentity !== undefined && current.loginIdentity !== options.loginIdentity) {
       return;
     }
-    hubBackoffs.delete(accountId);
-    if (hubBackoffs.size === 0) backoffByHub.delete(hubKey);
+    const nextRateLimit = options?.observed
+      ? current.rateLimit === options.observed.rateLimit
+        ? undefined
+        : current.rateLimit
+      : undefined;
+    const nextUnauthorized = options?.observed
+      ? current.unauthorized === options.observed.unauthorized
+        ? undefined
+        : current.unauthorized
+      : undefined;
+    if (nextRateLimit === undefined && nextUnauthorized === undefined) {
+      hubBackoffs.delete(accountId);
+      if (hubBackoffs.size === 0) backoffByHub.delete(hubKey);
+      return;
+    }
+    hubBackoffs.set(accountId, {
+      authIndex: current.authIndex,
+      loginIdentity: current.loginIdentity,
+      ...(nextRateLimit ? { rateLimit: nextRateLimit } : {}),
+      ...(nextUnauthorized ? { unauthorized: nextUnauthorized } : {}),
+    });
   };
 
-  const setAccountBackoff = (
+  const updateAccountBackoff = (
     hubKey: string,
-    accountId: string,
-    authIndex: string,
-    next: AccountBackoff,
+    account: AuthFile,
+    update: (current: AccountBackoff | undefined) => AccountBackoff,
   ) => {
-    // Ignore late completions for hubs or accounts removed while the request was in flight.
-    if (!presentAccountsByHub.get(hubKey)?.has(`${accountId}\0${authIndex}`)) return;
+    // Ignore late completions for hubs or accounts removed/replaced while the request was in flight.
+    if (!presentAccountsByHub.get(hubKey)?.has(accountPresenceKey(account))) return;
     let hubBackoffs = backoffByHub.get(hubKey);
     if (!hubBackoffs) {
       hubBackoffs = new Map();
       backoffByHub.set(hubKey, hubBackoffs);
     }
-    hubBackoffs.set(accountId, next);
+    hubBackoffs.set(account.id, update(matchingBackoff(hubKey, account)));
   };
 
   const pruneHubs = (activeHubUrls: ReadonlyArray<string>) => {
@@ -792,11 +821,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
         Effect.gen(function* () {
           if (httpResponse.status === 429) {
             const nowMs = yield* Clock.currentTimeMillis;
-            return yield* Effect.fail<UpstreamHttpFailure>({
-              _tag: "UpstreamHttpFailure",
+            const retryAfterMs = parseRetryAfterMs(httpResponse.headers, nowMs);
+            return yield* new UpstreamHttpFailure({
               statusCode: 429,
               detail: rateLimitDetail,
-              retryAfterMs: parseRetryAfterMs(httpResponse.headers, nowMs),
+              ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
             });
           }
           return yield* HttpClientResponse.filterStatusOk(httpResponse).pipe(
@@ -807,15 +836,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
       const nowMs = yield* Clock.currentTimeMillis;
-      return yield* Effect.fail<UpstreamHttpFailure>({
-        _tag: "UpstreamHttpFailure",
+      const retryAfterMs =
+        response.status_code === 429 ? parseRetryAfterMs(response.header, nowMs) : undefined;
+      return yield* new UpstreamHttpFailure({
         statusCode: response.status_code,
         detail:
           response.status_code === 429
             ? rateLimitDetail
             : `The provider refused the hub request (HTTP ${response.status_code}).`,
-        retryAfterMs:
-          response.status_code === 429 ? parseRetryAfterMs(response.header, nowMs) : undefined,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       });
     }
     return response.body;
@@ -840,32 +869,50 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
     if (isAuthErrorAccount(account)) {
       // Preserve any active 429 cooldown so a transient auth-status flap cannot clear it.
-      return { id: account.id, driver: provider.driver, ...unavailableReading(AUTH_REAUTH_DETAIL) };
+      return {
+        id: account.id,
+        driver: provider.driver,
+        ...unavailableReading(CLIPROXY_AUTH_REAUTH_DETAIL),
+      };
     }
 
     const fingerprint = accountAuthFingerprint(account);
-    const existing = backoffByHub.get(hubKey)?.get(account.id);
-    if (existing && existing.authIndex === account.auth_index) {
-      if (existing.kind === "rateLimited" && nowMs < existing.retryUntilMs) {
-        return { id: account.id, driver: provider.driver, ...unavailableReading(existing.message) };
-      }
-      if (
-        existing.kind === "unauthorized" &&
-        existing.fingerprint === fingerprint &&
-        (existing.retryUntilMs === undefined || nowMs < existing.retryUntilMs)
-      ) {
-        return { id: account.id, driver: provider.driver, ...unavailableReading(existing.message) };
-      }
+    const loginIdentity = accountLoginIdentity(account);
+    const existing = matchingBackoff(hubKey, account);
+    if (existing?.rateLimit && nowMs < existing.rateLimit.retryUntilMs) {
+      return {
+        id: account.id,
+        driver: provider.driver,
+        ...unavailableReading(existing.rateLimit.message),
+      };
+    }
+    if (
+      existing?.unauthorized &&
+      existing.unauthorized.fingerprint === fingerprint &&
+      (existing.unauthorized.retryUntilMs === undefined ||
+        nowMs < existing.unauthorized.retryUntilMs)
+    ) {
+      return {
+        id: account.id,
+        driver: provider.driver,
+        ...unavailableReading(existing.unauthorized.message),
+      };
     }
 
+    const observedRateLimit = existing?.rateLimit;
+    const observedUnauthorized = existing?.unauthorized;
     const call: HubCall = (url, data) =>
       apiCall(hub, account, provider.header(account), url, RATE_LIMIT_USAGE_DETAIL, data);
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          // Only clear the hold observed before this call so a concurrent 429 is never clobbered.
-          if (existing !== undefined) {
-            clearAccountBackoff(hubKey, account.id, account.auth_index, existing);
+          // Only clear holds observed before this call so a concurrent 429/401 is never clobbered.
+          if (observedRateLimit !== undefined || observedUnauthorized !== undefined) {
+            clearAccountBackoff(hubKey, account.id, {
+              authIndex: account.auth_index,
+              loginIdentity,
+              observed: { rateLimit: observedRateLimit, unauthorized: observedUnauthorized },
+            });
           }
         }),
       ),
@@ -874,36 +921,45 @@ export const makeCliproxyApi = Effect.gen(function* () {
           if (isUpstreamHttpFailure(error)) {
             if (error.statusCode === 429) {
               const responseNowMs = yield* Clock.currentTimeMillis;
-              const current = backoffByHub.get(hubKey)?.get(account.id);
-              const sameRateLimit =
-                current?.kind === "rateLimited" && current.authIndex === account.auth_index;
-              const consecutiveCount = sameRateLimit ? current.consecutiveCount + 1 : 1;
-              const delayMs = error.retryAfterMs ?? fallbackRateLimitDelayMs(consecutiveCount);
-              const retryUntilMs = Math.max(
-                sameRateLimit ? current.retryUntilMs : 0,
-                responseNowMs + delayMs,
-              );
-              setAccountBackoff(hubKey, account.id, account.auth_index, {
-                kind: "rateLimited",
-                authIndex: account.auth_index,
-                retryUntilMs,
-                consecutiveCount,
-                message: error.detail,
+              updateAccountBackoff(hubKey, account, (current) => {
+                const consecutiveCount = (current?.rateLimit?.consecutiveCount ?? 0) + 1;
+                const delayMs = error.retryAfterMs ?? fallbackRateLimitDelayMs(consecutiveCount);
+                const retryUntilMs = Math.max(
+                  current?.rateLimit?.retryUntilMs ?? 0,
+                  responseNowMs + delayMs,
+                );
+                return {
+                  authIndex: account.auth_index,
+                  loginIdentity,
+                  ...(current?.unauthorized ? { unauthorized: current.unauthorized } : {}),
+                  rateLimit: {
+                    retryUntilMs,
+                    consecutiveCount,
+                    message: error.detail,
+                  },
+                };
               });
             } else if (error.statusCode === 401) {
               const responseNowMs = yield* Clock.currentTimeMillis;
-              setAccountBackoff(hubKey, account.id, account.auth_index, {
-                kind: "unauthorized",
+              updateAccountBackoff(hubKey, account, (current) => ({
                 authIndex: account.auth_index,
-                fingerprint,
-                retryUntilMs: hasAuthRefreshMetadata(account)
-                  ? undefined
-                  : responseNowMs + UNAUTHORIZED_NO_METADATA_COOLDOWN_MS,
-                message: error.detail,
+                loginIdentity,
+                ...(current?.rateLimit ? { rateLimit: current.rateLimit } : {}),
+                unauthorized: {
+                  fingerprint,
+                  retryUntilMs: hasAuthRefreshMetadata(account)
+                    ? undefined
+                    : responseNowMs + UNAUTHORIZED_NO_METADATA_COOLDOWN_MS,
+                  message: error.detail,
+                },
+              }));
+            } else if (observedRateLimit !== undefined || observedUnauthorized !== undefined) {
+              // Non-429/401 upstream response ends the observed expired rate-limit or auth holds.
+              clearAccountBackoff(hubKey, account.id, {
+                authIndex: account.auth_index,
+                loginIdentity,
+                observed: { rateLimit: observedRateLimit, unauthorized: observedUnauthorized },
               });
-            } else if (existing !== undefined) {
-              // Non-429/401 upstream response ends the observed expired rate-limit or auth hold.
-              clearAccountBackoff(hubKey, account.id, account.auth_index, existing);
             }
             return unavailableReading(error.detail);
           }
@@ -943,13 +999,17 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const readableById = new Map(readable.map(({ account }) => [account.id, account]));
     presentAccountsByHub.set(
       hubKey,
-      new Set(readable.map(({ account }) => `${account.id}\0${account.auth_index}`)),
+      new Set(readable.map(({ account }) => accountPresenceKey(account))),
     );
     const hubBackoffs = backoffByHub.get(hubKey);
     if (hubBackoffs) {
       for (const [accountId, entry] of hubBackoffs) {
         const current = readableById.get(accountId);
-        if (!current || current.auth_index !== entry.authIndex) {
+        if (
+          !current ||
+          current.auth_index !== entry.authIndex ||
+          accountLoginIdentity(current) !== entry.loginIdentity
+        ) {
           hubBackoffs.delete(accountId);
         }
       }
@@ -1031,7 +1091,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       )[response.code];
       if (outcome !== "reset" && outcome !== "alreadyRedeemed") return { outcome };
       const hubKey = normalizeHubBaseUrl(hub.url);
-      if (hubKey) clearAccountBackoff(hubKey, account.id, account.auth_index);
+      if (hubKey) {
+        clearAccountBackoff(hubKey, account.id, {
+          authIndex: account.auth_index,
+          loginIdentity: accountLoginIdentity(account),
+        });
+      }
       const cleared = yield* management(hub, "reset-quota", {
         auth_index: account.auth_index,
       }).pipe(Effect.result);

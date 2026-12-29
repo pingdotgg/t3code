@@ -37,7 +37,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { CLIPROXY_AUTH_REAUTH_DETAIL, makeCliproxyApi } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -110,6 +110,8 @@ function keepLastGoodReadings(
           return account;
         }
         if (account.usageLimits.unavailable?.reason !== "probeFailed") return account;
+        // Surface invalid-credential errors instead of masking them behind stale bars.
+        if (account.usageLimits.unavailable.message === CLIPROXY_AUTH_REAUTH_DETAIL) return account;
         // Without a listed login, a reused auth file name cannot be told apart from the old one.
         if (account.email === undefined && account.workspaceId === undefined) return account;
         const last = before.accounts.find(
