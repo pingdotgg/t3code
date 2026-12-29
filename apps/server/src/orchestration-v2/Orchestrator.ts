@@ -1877,6 +1877,31 @@ function forkTransferSupersededEvent(
   };
 }
 
+function mergeBackTransferSupersededEvent(
+  transfer: OrchestrationV2ContextTransfer,
+  runId: RunId,
+  providerInstanceId: ProviderInstanceId,
+  now: DateTime.Utc,
+  supersededBy: OrchestrationV2ContextTransfer | undefined,
+): Omit<OrchestrationV2DomainEvent, "id"> {
+  return {
+    type: "context-transfer.updated",
+    threadId: transfer.targetThreadId,
+    runId,
+    providerInstanceId,
+    occurredAt: now,
+    payload: {
+      ...transfer,
+      status: "superseded",
+      error:
+        supersededBy === undefined
+          ? "Superseded while consuming merge-back transfer."
+          : `Superseded by merge-back transfer ${supersededBy.id}.`,
+      updatedAt: now,
+    },
+  };
+}
+
 function pendingMergeBackTransfersForThread(
   projection: Pick<OrchestrationV2ThreadProjection, "contextTransfers" | "thread">,
 ): ReadonlyArray<OrchestrationV2ContextTransfer> {
@@ -11072,6 +11097,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
       }
+      for (const supersededTransfer of supersededMergeBackTransfers) {
+        yield* emitEvent(
+          mergeBackTransferSupersededEvent(
+            supersededTransfer,
+            runId,
+            modelSelection.instanceId,
+            now,
+            pendingMergeBackTransfer,
+          ),
+        );
+      }
       yield* emitEvent({
         type: "run-attempt.created",
         threadId: command.threadId,
@@ -12122,22 +12158,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     for (const supersededTransfer of supersededMergeBackTransfers) {
-      yield* emitEvent({
-        type: "context-transfer.updated",
-        threadId: command.threadId,
-        runId,
-        providerInstanceId: modelSelection.instanceId,
-        occurredAt: now,
-        payload: {
-          ...supersededTransfer,
-          status: "superseded",
-          error:
-            pendingMergeBackTransfer === undefined
-              ? "Superseded while consuming merge-back transfer."
-              : `Superseded by merge-back transfer ${pendingMergeBackTransfer.id}.`,
-          updatedAt: now,
-        },
-      });
+      yield* emitEvent(
+        mergeBackTransferSupersededEvent(
+          supersededTransfer,
+          runId,
+          modelSelection.instanceId,
+          now,
+          pendingMergeBackTransfer,
+        ),
+      );
     }
     if (pendingMergeBackTransfer !== undefined && mergeBackResolution !== null) {
       yield* emitEvent({

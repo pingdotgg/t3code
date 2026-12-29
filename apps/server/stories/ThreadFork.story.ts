@@ -416,13 +416,21 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       Story.when(Thread.mergeBack(side, parent)),
 
       // The merge is pending, but its source point is now discarded. A new turn must not consume
-      // that pending side-chat result after the rewind.
+      // that pending side-chat result after the rewind, and must supersede it so queued turns work.
       Story.advance("1 second"),
       Story.when(Thread.rollback(parent, 0, { restoreFiles: false })),
       Story.call(Provider.rollbackThread, { threadId: parent }),
       Story.succeed(Provider.rollbackThread),
       Story.when(Thread.send(parent, "start over")),
       Story.turnStarts(parent, "start over"),
+      Story.when(Thread.send(parent, "queued follow-up")),
+      Story.projection(parent, (p) => {
+        const mergeBacks = p.contextTransfers.filter((transfer) => transfer.type === "merge_back");
+        assert.lengthOf(mergeBacks, 1);
+        assert.equal(mergeBacks[0]?.status, "superseded");
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, "queued follow-up"),
       Story.emit(Provider.turnCompleted(parent)),
     );
   });

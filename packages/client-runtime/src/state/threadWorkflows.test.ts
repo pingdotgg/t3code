@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 
 import {
   canForkProjectedAssistantItem,
@@ -511,21 +512,57 @@ describe("thread workflows", () => {
 
   it("distinguishes a pending merge-back from the handoff attached to its run", () => {
     const target = ThreadId.make("target");
+    const baseRunId = RunId.make("base-run");
+    const rolledBackBaseRunId = RunId.make("rolled-back-base");
     const pending = {
       thread: { id: "target" },
-      runs: [],
+      runs: [{ id: baseRunId, status: "completed" }],
       contextHandoffs: [],
       contextTransfers: [
         {
           id: "merge-transfer",
           type: "merge_back",
+          sourceThreadId: "side-1",
           targetThreadId: "target",
+          basePoint: { threadId: "target", runId: baseRunId },
           status: "pending",
           error: null,
+          updatedAt: DateTime.makeUnsafe("2026-12-28T00:00:01.000Z"),
         },
       ],
     } as never;
     expect(resolveMergeBackState(target, pending)).toBe("pending");
+    expect(resolveMergeBackState(target, { ...(pending as object), runs: [] } as never)).toBe(
+      "pending",
+    );
+    expect(
+      resolveMergeBackState(target, {
+        ...(pending as object),
+        runs: [{ id: baseRunId, status: "rolled_back" }],
+      } as never),
+    ).toBe("none");
+    expect(
+      resolveMergeBackState(target, {
+        ...(pending as object),
+        runs: [
+          { id: baseRunId, status: "completed" },
+          { id: rolledBackBaseRunId, status: "rolled_back" },
+        ],
+        contextTransfers: [
+          ...(pending as { contextTransfers: ReadonlyArray<unknown> }).contextTransfers,
+          {
+            id: "newer-merge-transfer",
+            type: "merge_back",
+            sourceThreadId: "side-1",
+            targetThreadId: "target",
+            basePoint: { threadId: "target", runId: rolledBackBaseRunId },
+            status: "pending",
+            error: null,
+            updatedAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
+          },
+        ],
+      } as never),
+    ).toBe("none");
 
     const attached = {
       thread: { id: "target" },
