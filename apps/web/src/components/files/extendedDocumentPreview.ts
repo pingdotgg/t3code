@@ -288,7 +288,12 @@ async function odfHtml(
       archive,
       archivePath("content.xml", node.attrs["xlink:href"] ?? ""),
     );
-    return src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
+    const image = src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
+    // Impress saves words typed on a picture as paragraphs or lists inside it; most hold one empty paragraph.
+    const words = node.children.filter((child) => child.name.startsWith("text:"));
+    if (!words.some((child) => text(child).trim())) return image;
+    const box = { ...node, name: "draw:text-box", children: words };
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol)}`;
   }
   if (
     [
