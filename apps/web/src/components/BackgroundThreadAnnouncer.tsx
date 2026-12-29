@@ -57,6 +57,8 @@ export function startBackgroundThreadAnnouncements(
         runStatus: resolveBackgroundThreadRunStatus(thread),
         activeRunId: thread.runtime?.activeRunId ?? null,
         snoozed: effectiveSnoozed(thread, { now }),
+        quietCompletion:
+          thread.source.settledOverride === "settled" || thread.source.closesAfterRun === true,
       });
     }
     const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey, m);

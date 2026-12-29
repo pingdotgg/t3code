@@ -99,4 +99,25 @@ describe("nextBackgroundThreadAnnouncement", () => {
       ]),
     ).toEqual([]);
   });
+
+  it("stays quiet when a self-closing run finishes, even if unsettled later, while still announcing failure", () => {
+    expect(
+      speak([
+        { threads: [login(), docs()] },
+        {
+          threads: [
+            login({ runStatus: "completed", quietCompletion: true }),
+            docs({ runStatus: "failed", quietCompletion: true }),
+          ],
+        },
+        // Unsettling later must not replay the already-suppressed completion.
+        {
+          threads: [
+            login({ runStatus: "completed", quietCompletion: false }),
+            docs({ runStatus: "failed", quietCompletion: false }),
+          ],
+        },
+      ]),
+    ).toEqual(["Failed: Update docs"]);
+  });
 });

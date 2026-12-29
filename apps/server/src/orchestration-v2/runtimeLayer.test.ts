@@ -3984,6 +3984,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const during = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.isNull(during.settledOverride);
         assert.isNull(during.archivedAt);
+        const shellDuring = yield* threadManagement.getThreadShell(threadId);
+        assert.equal(shellDuring?.closesAfterRun, true);
+        const awarenessDuring = yield* threadManagement.getAgentAwarenessSnapshot(threadId);
+        assert.equal(awarenessDuring.threads[0]?.closesAfterRun, true);
         const now = yield* DateTime.now;
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-${action}-after-run-completed`),
@@ -4002,6 +4006,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "completed");
+        const shellAfter = yield* threadManagement.getThreadShell(threadId);
+        assert.isUndefined(shellAfter?.closesAfterRun);
         const sideChat = (yield* orchestrator.getThreadProjection(sideChatId)).thread;
         if (action === "archive") {
           assert.isNotNull(projection.thread.archivedAt);
@@ -4044,6 +4050,39 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.equal(settled.settledOverride, "settled");
+      }),
+  );
+
+  it.effect(
+    "clears closesAfterRun on the shell once the user unsettles a thread during its turn",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const threadId = ThreadId.make("runtime-layer-closes-after-run-unsettle");
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("work", "user", true);
+        const result = yield* threadManagement.closeThread({
+          action: "settle",
+          threadId,
+          commandId: CommandId.make(`${threadId}:settle`),
+          byOwnAgent: true,
+        });
+        assert.deepEqual(result, { settlesWhenTurnEnds: true });
+        assert.equal((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun, true);
+
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${threadId}:unsettle`),
+          threadId,
+          reason: "user",
+        });
+        assert.isUndefined((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
+        yield* thread.end("work", "completed");
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride,
+          "active",
+        );
       }),
   );
 

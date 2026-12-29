@@ -25,6 +25,7 @@ describe("projectThreadAwarenessV2", () => {
       Pick<
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
+        | "closesAfterRun"
         | "latestRunBackgroundWake"
         | "latestRunStopRequested"
         | "status"
@@ -286,5 +287,22 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
+  });
+
+  it("suppresses completion awareness while a thread is closing after its run, but still reports failure", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status: "completed", closesAfterRun: true }),
+      }),
+    ).toBeNull();
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status: "failed", closesAfterRun: true }),
+      }),
+    ).toMatchObject({ phase: "failed" });
   });
 });

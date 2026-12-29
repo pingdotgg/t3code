@@ -687,3 +687,138 @@ it.each(["macOS notification", "toast"])(
     else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
   },
 );
+
+it("stays quiet when a thread settles itself as its turn ends", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.shells.set(
+    "one",
+    shell(
+      { id: "t-pending-close", title: "Closing thread" },
+      { id: "t-settled", title: "Settled thread" },
+      { id: "t-closing-failed", title: "Failed closing thread" },
+      { id: "t-normal", title: "Normal thread" },
+    ),
+  );
+  app.start();
+
+  // First snapshot: t-pending-close completed before thread.settled landed (marked closesAfterRun),
+  // t-settled completed already settled, t-closing-failed failed while closing, and t-normal completed normally (control).
+  const closingCompleted = toV2ThreadShell({
+    ...thread,
+    id: ThreadId.make("t-pending-close"),
+    title: "Closing thread",
+    latestTurn: {
+      turnId: "turn-0",
+      state: "completed",
+      completedAt: "2026-09-13T07:05:00.000Z",
+    },
+  });
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        { ...closingCompleted, closesAfterRun: true },
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            id: ThreadId.make("t-settled"),
+            title: "Settled thread",
+            latestTurn: {
+              turnId: "turn-1",
+              state: "completed",
+              completedAt: "2026-09-13T07:05:00.000Z",
+            },
+          }),
+          settledOverride: "settled",
+          settledAt: DateTime.makeUnsafe("2026-09-13T07:05:00.000Z"),
+        },
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            id: ThreadId.make("t-closing-failed"),
+            title: "Failed closing thread",
+            latestTurn: {
+              turnId: "turn-failed",
+              state: "error",
+              completedAt: "2026-09-13T07:05:00.000Z",
+            },
+          }),
+          closesAfterRun: true,
+        },
+        toV2ThreadShell({
+          ...thread,
+          id: ThreadId.make("t-normal"),
+          title: "Normal thread",
+          latestTurn: {
+            turnId: "turn-2",
+            state: "completed",
+            completedAt: "2026-09-13T07:05:00.000Z",
+          },
+        }),
+      ],
+    }),
+  });
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent.map((n) => [n.title, n.options?.body])).toEqual([
+    ["Thread failed", "Failed closing thread"],
+    ["Thread completed", "Normal thread"],
+  ]);
+  expect(state.sound).toHaveBeenCalledTimes(2);
+
+  // Follow-up snapshot: thread.settled arrives and closesAfterRun clears — still silent.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...closingCompleted,
+          settledOverride: "settled",
+          settledAt: DateTime.makeUnsafe("2026-09-13T07:05:00.015Z"),
+        },
+        toV2ThreadShell({
+          ...thread,
+          id: ThreadId.make("t-normal"),
+          title: "Normal thread",
+          latestTurn: {
+            turnId: "turn-2",
+            state: "completed",
+            completedAt: "2026-09-13T07:05:00.000Z",
+          },
+        }),
+      ],
+    }),
+  });
+
+  // Unsettling later must not replay the already-suppressed completion; a new turn on t-normal
+  // flushes the async presentation queue so any stray alert would have landed before it.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...closingCompleted,
+          settledOverride: "active",
+          unsettledAt: DateTime.makeUnsafe("2026-09-13T07:06:00.000Z"),
+        },
+        toV2ThreadShell({
+          ...thread,
+          id: ThreadId.make("t-normal"),
+          title: "Normal thread",
+          latestTurn: {
+            turnId: "turn-3",
+            state: "completed",
+            completedAt: "2026-09-13T07:06:01.000Z",
+          },
+        }),
+      ],
+    }),
+  });
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  expect(TestNotification.sent.map((n) => [n.title, n.options?.body])).toEqual([
+    ["Thread failed", "Failed closing thread"],
+    ["Thread completed", "Normal thread"],
+    ["Thread completed", "Normal thread"],
+  ]);
+  expect(state.sound).toHaveBeenCalledTimes(3);
+});
