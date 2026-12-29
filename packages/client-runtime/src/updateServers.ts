@@ -5,10 +5,11 @@ import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
-import type { ServerUpdateState } from "./state/server.ts";
+import { refusedUpdateReason, type ServerUpdateState } from "./state/server.ts";
 
 interface ManagedConfig {
   readonly managedPolicy?: ServerConfig["managedPolicy"];
+  readonly refusedUpdates?: NonNullable<ServerConfig["refusedUpdates"]>;
 }
 
 export interface UpdatableMachine {
@@ -156,7 +157,9 @@ export async function updateServers(
       try {
         const targetVersion = await lookup;
         if (targetVersion === null) return;
-        const reason = serverUpdateSkipReason(machine, targetVersion, resolve);
+        const reason =
+          serverUpdateSkipReason(machine, targetVersion, resolve) ??
+          refusedUpdateReason(machine.serverConfig, targetVersion);
         if (reason === null) plan.push({ environmentId, label, targetVersion });
         else issues.push({ label, reason });
       } catch (error) {

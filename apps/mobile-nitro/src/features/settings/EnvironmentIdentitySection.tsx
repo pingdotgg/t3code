@@ -35,7 +35,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { prompt } from "../../ui/uikit.ts";
 import { ValueRow } from "./controls.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { showReason } from "./ProblemRow.tsx";
 
 /** The environment's name and icon, which its server keeps for every device, and its MCP address. */
@@ -105,7 +105,7 @@ export function EnvironmentIdentitySection({
       <ValueRow
         label={m(msg("Icon"))}
         value={m(ENVIRONMENT_MACHINE_KIND_LABELS[icon])}
-        chevron="down"
+        chevron="menu"
         disabled={iconLock !== null}
         menu={
           <MenuOverlay
