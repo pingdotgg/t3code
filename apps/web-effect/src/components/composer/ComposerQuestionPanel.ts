@@ -219,86 +219,101 @@ export function ComposerQuestionPanel(
       !collapsed &&
         h.div
           .key(`question:${question.id}`)
-          .class("max-h-[min(24rem,40dvh)] overflow-y-auto")
+          .class("flex max-h-[min(24rem,40dvh)] flex-col")
           .children(
-            h.div.class("min-w-0 ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5").children(
-              h.div.attr("id", questionTextId).children(
-                questionMarkdown(h, options, {
-                  key: "question",
-                  markdown: question.question,
-                  className: `pt-0.5 text-foreground/85 ${align}`,
-                }),
-              ),
-              // Rows span the header's width, so the marks align with the question text and the
-              // number keys sit under the dismiss button.
-              h.div
-                .attr("role", "group")
-                .attr("aria-labelledby", questionTextId)
-                .class("-ms-2 mt-1.5 sm:-ms-1.5")
-                .on("focusin", () => ComposerMessage.FocusedQuestionOptions())
-                .on("focusout", ({ within }) =>
-                  within ? undefined : ComposerMessage.LeftQuestionOptions(),
-                )
-                .children(
-                  question.options.map((option, index) => {
-                    const checked = progress.selected.includes(option.value);
-                    const focusTarget =
-                      progress.selected.length === 0
-                        ? index === 0
-                        : option.value === progress.selected[0];
-                    const button = h.button
-                      .attr("type", "button")
-                      .attr("aria-pressed", checked ? "true" : "false")
-                      .attr("disabled", disabled ? "" : undefined)
-                      .class(
-                        OPTION,
-                        align,
-                        checked ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
-                        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-                      )
-                      .on("click", ComposerMessage.PickedQuestionOption({ value: option.value }))
-                      .children(
-                        // The h-5 slots match the label's line box, so the mark and the key stay
-                        // on its first line.
-                        h.span
-                          .class("pointer-events-none flex h-5 shrink-0 items-center")
-                          .children(
-                            question.multiSelect
-                              ? CheckboxMark(h, checked)
-                              : OptionRadio(h, checked),
-                          ),
-                        h.span
-                          .class("flex min-w-0 flex-1 flex-col gap-0.5")
-                          .children(
-                            h.span
-                              .attr("dir", textDirection(option.label))
-                              .class("text-sm font-medium")
-                              .children(option.label),
-                            option.description.length > 0 &&
-                              option.description !== option.label &&
-                              h.span
-                                .attr("dir", textDirection(option.description))
-                                .class("text-2xs text-secondary-label")
-                                .children(option.description),
-                          ),
-                        index < 9 &&
-                          h.span
-                            .class("flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6")
-                            .children(Kbd(h).children(`${options.shortcutPrefix}${index + 1}`)),
-                      );
-                    return h.div.key(`${question.id}:${option.value}`).children(
-                      focusTarget ? button.ref(QuestionOptionRef) : button,
-                      // The preview sits outside the button: it can hold links.
-                      option.preview !== undefined &&
-                        option.preview.length > 0 &&
-                        questionMarkdown(h, options, {
-                          key: "preview",
-                          markdown: option.preview,
-                          className: "ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8",
-                        }),
-                    );
-                  }),
+            // apps/web: the options get their room first. A longer question shrinks to this
+            // height, at most half of the card, and scrolls; a shorter one keeps its own.
+            h.div
+              .class("flex h-[min(5rem,20dvh)] min-h-0 shrink-999 basis-[content] flex-col")
+              .children(
+                h.div.class("min-h-0 overflow-y-auto").children(
+                  h.div
+                    .attr("id", questionTextId)
+                    .class("min-w-0 ps-6 pe-4 wrap-anywhere sm:ps-5.5")
+                    .children(
+                      questionMarkdown(h, options, {
+                        key: "question",
+                        markdown: question.question,
+                        className: `pt-0.5 text-foreground/85 ${align}`,
+                      }),
+                    ),
                 ),
+              ),
+            h.div.class("min-h-0 overflow-y-auto").children(
+              h.div.class("min-w-0 ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5").children(
+                // Rows span the header's width, so the marks align with the question text and the
+                // number keys sit under the dismiss button.
+                h.div
+                  .attr("role", "group")
+                  .attr("aria-labelledby", questionTextId)
+                  .class("-ms-2 mt-1.5 sm:-ms-1.5")
+                  .on("focusin", () => ComposerMessage.FocusedQuestionOptions())
+                  .on("focusout", ({ within }) =>
+                    within ? undefined : ComposerMessage.LeftQuestionOptions(),
+                  )
+                  .children(
+                    question.options.map((option, index) => {
+                      const checked = progress.selected.includes(option.value);
+                      const focusTarget =
+                        progress.selected.length === 0
+                          ? index === 0
+                          : option.value === progress.selected[0];
+                      const button = h.button
+                        .attr("type", "button")
+                        .attr("aria-pressed", checked ? "true" : "false")
+                        .attr("disabled", disabled ? "" : undefined)
+                        .class(
+                          OPTION,
+                          align,
+                          checked ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
+                          disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                        )
+                        .on("click", ComposerMessage.PickedQuestionOption({ value: option.value }))
+                        .children(
+                          // The h-5 slots match the label's line box, so the mark and the key stay
+                          // on its first line.
+                          h.span
+                            .class("pointer-events-none flex h-5 shrink-0 items-center")
+                            .children(
+                              question.multiSelect
+                                ? CheckboxMark(h, checked)
+                                : OptionRadio(h, checked),
+                            ),
+                          h.span
+                            .class("flex min-w-0 flex-1 flex-col gap-0.5")
+                            .children(
+                              h.span
+                                .attr("dir", textDirection(option.label))
+                                .class("text-sm font-medium")
+                                .children(option.label),
+                              option.description.length > 0 &&
+                                option.description !== option.label &&
+                                h.span
+                                  .attr("dir", textDirection(option.description))
+                                  .class("text-2xs text-secondary-label")
+                                  .children(option.description),
+                            ),
+                          index < 9 &&
+                            h.span
+                              .class(
+                                "flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6",
+                              )
+                              .children(Kbd(h).children(`${options.shortcutPrefix}${index + 1}`)),
+                        );
+                      return h.div.key(`${question.id}:${option.value}`).children(
+                        focusTarget ? button.ref(QuestionOptionRef) : button,
+                        // The preview sits outside the button: it can hold links.
+                        option.preview !== undefined &&
+                          option.preview.length > 0 &&
+                          questionMarkdown(h, options, {
+                            key: "preview",
+                            markdown: option.preview,
+                            className: "ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8",
+                          }),
+                      );
+                    }),
+                  ),
+              ),
             ),
           ),
     );
