@@ -134,7 +134,7 @@ async function publishRelease({
           },
           body: fs.createReadStream(file),
           duplex: "half",
-          signal: AbortSignal.timeout(5 * 60_000),
+          signal: AbortSignal.timeout(3 * 60_000),
         });
         if (response.status !== 201) {
           throw new Error(`HTTP ${response.status} ${(await response.text()).slice(0, 500)}`);

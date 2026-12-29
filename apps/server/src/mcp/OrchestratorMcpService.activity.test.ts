@@ -21,7 +21,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpThreadReadPage } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
@@ -384,7 +384,12 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         let callerUnavailable = false;
         let shellState: Pick<
           OrchestrationV2ThreadShell,
-          "status" | "latestRunId" | "activeRunId" | "activityRunStatus"
+          | "status"
+          | "latestRunId"
+          | "activeRunId"
+          | "activityRunStatus"
+          | "lastErrorClass"
+          | "usageLimitResetAt"
         > = {
           status: "running",
           latestRunId: activeRunId,
@@ -560,12 +565,18 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           currentRuns = [makeRun({ id: activeRunId, ordinal: 1, status: "failed" })];
           shellState = {
             status: "failed",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: "2099-01-01T00:00:00.000Z",
             latestRunId: activeRunId,
             activeRunId: null,
             activityRunStatus: null,
           };
           const failed = yield* service.readThread(makeScope(), { threadId: parentThreadId });
-          expect(failed.thread.status).toBe("failed");
+          expect(failed.thread).toMatchObject({
+            status: "failed",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: "2099-01-01T00:00:00.000Z",
+          });
 
           currentRuns = [makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" })];
           shellState = {
@@ -1350,7 +1361,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             value: "482916",
             clientRequestId: "pin-1",
           });
-          expect(pasted.status).toBe("saved");
+          expect(pasted).toMatchObject({ status: "saved", note: SECRET_FILE_NOTE });
           expect("file" in pasted && typeof pasted.file === "string").toBe(true);
           expect(JSON.stringify(pasted)).not.toContain("482916");
           if ("file" in pasted && pasted.file !== undefined) {
@@ -1686,7 +1697,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getRunCount: () => Effect.succeed(1),
         listActiveThreadPage: () =>
           Effect.succeed({ threads: [...threads.values()], total: threads.size }),
-        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([...threads.values()])),
+        readShellSnapshot: () =>
+          Effect.succeed(Effect.succeed(makeShellSnapshot([...threads.values()]))),
         sendToThread: (input) => {
           sends.push(input.threadId);
           return Effect.succeed(makeSendResult(input, RunId.make("run-follow-up")));

@@ -4,7 +4,7 @@ import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestR
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type { ShortcutMatchContext } from "~/keybindings";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
@@ -15,7 +15,7 @@ import { Spinner } from "../ui/spinner";
 import type { ExcerptCommenting } from "./guide/GuideExcerpt";
 import { GuideProseContext } from "./guide/GuideProse";
 import { GuideTour } from "./guide/GuideTour";
-import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import type { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -27,7 +27,7 @@ import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 export function PullRequestGuideTab({
   environmentId,
   reference,
-  title,
+  writer,
   workspaceRoot,
   active,
   getShortcutContext,
@@ -42,7 +42,7 @@ export function PullRequestGuideTab({
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
-  title: string | null;
+  writer: ReturnType<typeof useReviewGuideWriter>;
   workspaceRoot: string;
   active: boolean;
   getShortcutContext: () => ShortcutMatchContext;
@@ -58,11 +58,7 @@ export function PullRequestGuideTab({
   onTourShown?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const { query, data, running, canWrite, write } = useReviewGuideWriter({
-    environmentId,
-    reference,
-    title,
-  });
+  const { data, error, isPending, running, canWrite, write } = writer;
   const reviewKey = pullRequestReviewKey(reference);
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
@@ -87,7 +83,10 @@ export function PullRequestGuideTab({
           onRemove: (commentId) => removeComment(reviewKey, commentId),
           onAskAgent: onAskAboutLines,
         };
-  const guide = data?.guide ?? null;
+  // Keep unsent inline comments mounted while disabled and until the query answers on re-enable.
+  const [lastGuide, setLastGuide] = useState(data?.guide ?? null);
+  const guide = data === null && error === null ? lastGuide : (data?.guide ?? null);
+  if (guide !== lastGuide) setLastGuide(guide);
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause
@@ -100,7 +99,7 @@ export function PullRequestGuideTab({
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
   // Until a read answers, whether a guide exists is unknown.
-  const unread = data === null && query.error !== null;
+  const unread = data === null && error !== null;
   const guideSettings = {
     to: "/settings/source-control",
     search: { machine: environmentId },
@@ -112,7 +111,7 @@ export function PullRequestGuideTab({
       <Button
         size={size}
         variant="outline"
-        disabled={running || (unread && query.isPending)}
+        disabled={running || (unread && isPending)}
         onClick={() => void write()}
       >
         {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
@@ -121,7 +120,7 @@ export function PullRequestGuideTab({
     ) : null;
 
   if (guide === null) {
-    if (query.isPending && data === null && query.error === null) {
+    if (isPending && data === null && error === null) {
       return (
         <div
           tabIndex={-1}
@@ -149,10 +148,10 @@ export function PullRequestGuideTab({
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running ? (
-            (query.error ??
+            (error ??
             gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
           ) : failure === null ? (
-            (query.error ??
+            (error ??
             gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
           ) : (
             <T>
