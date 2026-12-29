@@ -476,7 +476,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 ...command,
                 keepContextLinks: true,
                 rewrittenBy: {
-                  createdBy: "agent",
                   creationSource: "mcp",
                   senderThreadId: scope.thread?.threadId,
                   linkedSender: scope.client?.senderThread,

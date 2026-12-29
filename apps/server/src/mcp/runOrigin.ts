@@ -65,14 +65,14 @@ const authorOf = (
   if (message.notification !== undefined || message.delegatedCompletion !== undefined) {
     return { kind: "continuation" };
   }
-  if (message.createdBy === "user") {
+  if (message.createdBy === "user" && message.creationSource !== "mcp") {
     // An agent's answer to a question without a waiting call is sent in the user's name.
     const requestId = /^async-answer:(.+)$/s.exec(message.id)?.[1];
     if (requestId === undefined || message.creationSource !== "server") return { kind: "person" };
     const answerer = answeredBy.get(requestId);
     return answerer === undefined ? { kind: "unattended" } : agentAuthor(answerer);
   }
-  // Without a thread to name, it came from an MCP client outside T3 Code.
+  // Without a thread to name, an MCP client outside T3 Code sent it, or rewrote the user's.
   return message.creationSource === "mcp" ? { kind: "unattended" } : { kind: "continuation" };
 };
 
