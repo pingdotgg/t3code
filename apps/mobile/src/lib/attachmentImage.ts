@@ -11,6 +11,9 @@ import { environmentPresentations, useEnvironmentConnection } from "../state/pre
 
 const refusedImages = createStoredImageRefusals();
 
+// Both platforms answer with a bare path.
+const toFileUri = (path: string) => (path.startsWith("file:") ? path : `file://${path}`);
+
 export function clearStoredAttachmentImageRefusal(
   environmentId: EnvironmentId,
   resource: AssetResource,
@@ -18,6 +21,12 @@ export function clearStoredAttachmentImageRefusal(
   if (resource._tag !== "attachment") return;
   const cacheKey = assetImageCacheKey(environmentId, resource);
   if (cacheKey !== undefined) refusedImages.clear(cacheKey);
+}
+
+export function clearStoredAttachmentImageRefusalsForEnvironment(
+  environmentId: EnvironmentId,
+): void {
+  refusedImages.clearEnvironment(environmentId);
 }
 
 /**
@@ -32,12 +41,12 @@ export async function readStoredAttachmentImageUri(
   const cacheKey = assetImageCacheKey(environmentId, resource);
   if (cacheKey === undefined) return null;
   const phase = appAtomRegistry.get(environmentPresentations.connectionAtom(environmentId))?.phase;
-  const refused = refusedImages.sync(environmentId, cacheKey, { _tag: "Failure" }, phase);
-  if (storedImageUse({ _tag: "Failure" }, phase, refused) === "none") return null;
+  if (storedImageUse({ _tag: "Failure" }, phase, refusedImages.isRefused(cacheKey)) === "none") {
+    return null;
+  }
   const path = await Image.getCachePathAsync(cacheKey).catch(() => null);
   if (!path || refusedImages.isRefused(cacheKey)) return null;
-  // Both platforms answer with a bare path.
-  return path.startsWith("file:") ? path : `file://${path}`;
+  return toFileUri(path);
 }
 
 /** The image cache's file of an attachment whose `state` has no URL while its environment is away. */
@@ -66,8 +75,7 @@ export function useStoredAttachmentImageUri(
     Image.getCachePathAsync(lookUpKey).then(
       (path) => {
         if (!active || !path || refusedImages.isRefused(lookUpKey)) return;
-        // Both platforms answer with a bare path.
-        setStored({ key: lookUpKey, uri: path.startsWith("file:") ? path : `file://${path}` });
+        setStored({ key: lookUpKey, uri: toFileUri(path) });
       },
       () => undefined,
     );

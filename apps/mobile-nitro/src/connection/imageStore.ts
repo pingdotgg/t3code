@@ -16,6 +16,14 @@ export const isImage = (bytes: ArrayBuffer) =>
   imageMimeTypeFromBytes(new Uint8Array(bytes)) !== null;
 
 /**
+ * Cache-relative path for a temporary preview copy of an environment's stored image.
+ * Lives directly inside the environment's existing cache directory so iOS `copyCacheFile`
+ * does not need to create missing parent folders and environment cache cleanup removes it.
+ */
+export const imagePreviewCopyPath = (environmentId: EnvironmentId, id: string) =>
+  `${encodeURIComponent(environmentId)}/image-preview-${id}`;
+
+/**
  * Images of each environment as files in its cache folder, so whatever clears that folder deletes
  * them too. Two folders take turns: when an image no longer fits, the older one is emptied and
  * used next. The file `newer` tells the two apart after an app start.
@@ -104,6 +112,8 @@ export function createImageStore(files: ImageStoreBackend) {
           for (const folder of [0, 1]) {
             await files.removeFiles(`${path}/${folder}/${name}`).catch(() => undefined);
           }
+          // Recompute the active folder's byte count on the next write instead of keeping a stale total.
+          newer.delete(environmentId);
         })
         .catch(() => undefined);
       return queue;

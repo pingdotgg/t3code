@@ -23,6 +23,7 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
+import { liveAssetUrlState, watchAssetUrlAtoms } from "./watchAssetUrl.ts";
 
 export type { AssetUrlState };
 
@@ -88,10 +89,7 @@ export function useShownAssetUrl(
   const refused = isAssetUrlRefused(state, connectionPhase, waiting);
   const next = retainShownAssetUrl(shown, key, state, refused);
   if (next !== shown) setShown(next);
-  const liveState =
-    state._tag === "Failure" && waiting && connectionPhase === "connected"
-      ? ({ _tag: "Loading" } as const)
-      : state;
+  const liveState = liveAssetUrlState(state, connectionPhase, waiting);
   return { state: state._tag === "Success" ? state : (next?.state ?? liveState), refused };
 }
 
@@ -112,23 +110,13 @@ export function watchAssetUrlState(
   resource: AssetResource,
   onChange: (state: AssetUrlState) => void,
 ): () => void {
-  const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
-  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
-  const emit = () => {
-    const connection = appAtomRegistry.get(connectionAtom);
-    onChange(
-      assetUrlStateFromResult(
-        appAtomRegistry.get(atom) as Parameters<typeof assetUrlStateFromResult>[0],
-        connection._tag === "Some" ? connection.value.httpBaseUrl : null,
-      ),
-    );
-  };
-  const stopUrl = appAtomRegistry.subscribe(atom, emit);
-  const stopConnection = appAtomRegistry.subscribe(connectionAtom, emit, { immediate: true });
-  return () => {
-    stopUrl();
-    stopConnection();
-  };
+  return watchAssetUrlAtoms({
+    registry: appAtomRegistry,
+    atom: assetEnvironment.createUrl({ environmentId, input: { resource } }),
+    connectionAtom: environmentSession.preparedConnectionValueAtom(environmentId),
+    phaseAtom: environmentPresentations.connectionPhaseAtom(environmentId),
+    onChange,
+  });
 }
 
 /** {@link useShownAssetUrl}'s URL, or null while it is first minted or once it is refused. */

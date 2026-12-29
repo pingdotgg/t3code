@@ -96,6 +96,7 @@ async function resolvePreviewUri(
       return value;
     })
     .catch(async (error: unknown) => {
+      if (signal.aborted) throw error;
       // The server cannot fetch this host (an older release, or the host turned off), so the
       // inline image loaded it directly; the preview does the same.
       if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {
@@ -111,6 +112,15 @@ async function resolvePreviewUri(
       });
     });
   return { uri: url + (item.srcFragment ?? "") };
+}
+
+function localActionsSource(
+  source: MediaActionsSource | undefined,
+  uri: string | null | undefined,
+): MediaActionsSource | undefined {
+  if (!uri || !/^file:/i.test(uri) || !source || !("resource" in source)) return source;
+  const { environmentId: _env, threadId: _thread, resource: _resource, ...metadata } = source;
+  return { ...metadata, uri };
 }
 
 // Shares from the unresolved item so remote URLs refresh and draft files take their own lease.
@@ -192,18 +202,7 @@ function ResolvedFilePreview(
     if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
     const images = items.map((item, index) => {
       const uri = uris[index];
-      const actionsSource =
-        uri && /^file:/i.test(uri) && item.actionsSource && "resource" in item.actionsSource
-          ? {
-              name: item.actionsSource.name,
-              mimeType: item.actionsSource.mimeType,
-              ...(item.actionsSource.sourceIdentifier
-                ? { sourceIdentifier: item.actionsSource.sourceIdentifier }
-                : {}),
-              ...(item.actionsSource.reference ? { reference: item.actionsSource.reference } : {}),
-              uri,
-            }
-          : item.actionsSource;
+      const actionsSource = localActionsSource(item.actionsSource, uri);
       return {
         ...item,
         ...(actionsSource ? { actionsSource } : {}),

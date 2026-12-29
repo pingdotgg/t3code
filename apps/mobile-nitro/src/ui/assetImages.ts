@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useReducer, useState } from "react";
 
 import { imageStore } from "../connection/cache.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
-import { isImage } from "../connection/imageStore.ts";
+import { imagePreviewCopyPath, isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { NO_CONNECTION_PHASE_ATOM } from "../state/assets.ts";
@@ -169,15 +169,6 @@ function holdImage(image: AssetImage) {
   };
 }
 
-export function clearStoredAttachmentImageRefusal(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-): void {
-  if (resource._tag !== "attachment") return;
-  const key = assetImageCacheKey(environmentId, resource);
-  if (key !== undefined) refusedImages.clear(key);
-}
-
 /** Evaluates stored-image access outside React, keeping refusal tracking in sync. */
 export function storedAttachmentImageUse(
   environmentId: EnvironmentId,
@@ -187,6 +178,10 @@ export function storedAttachmentImageUse(
   if (resource._tag !== "attachment") return "none";
   const key = assetImageCacheKey(environmentId, resource);
   if (key === undefined) return "none";
+  if (state._tag === "Success") {
+    refusedImages.clear(key);
+    return "none";
+  }
   const connectionPhase = appAtomRegistry.get(
     environmentPresentations.connectionPhaseAtom(environmentId),
   );
@@ -196,16 +191,22 @@ export function storedAttachmentImageUse(
   return storedImageUse(state, connectionPhase, refused);
 }
 
-async function copyStoredImageKey(
+/**
+ * Copies a cached attachment image to a temporary file URL for full-screen preview while the host
+ * is away and has not refused it. Call `dispose` once the preview closes.
+ */
+export async function copyStoredAttachmentImageUrl(
   environmentId: EnvironmentId,
-  key: string,
+  resource: AssetResource,
 ): Promise<{ readonly url: string; readonly dispose: () => void } | null> {
-  if (refusedImages.isRefused(key)) return null;
+  if (resource._tag !== "attachment") return null;
+  const key = assetImageCacheKey(environmentId, resource);
+  if (key === undefined || refusedImages.isRefused(key)) return null;
   const storedPath = await imageStore.locatePath(environmentId, key);
   if (storedPath === undefined || !isRegistered(environmentId) || refusedImages.isRefused(key)) {
     return null;
   }
-  const copyPath = `image-previews/${randomUUID()}`;
+  const copyPath = imagePreviewCopyPath(environmentId, randomUUID());
   const url = await t3Platform()
     .copyCacheFile(storedPath, copyPath)
     .catch(() => null);
@@ -220,20 +221,6 @@ async function copyStoredImageKey(
     return null;
   }
   return { url, dispose };
-}
-
-/**
- * Copies a cached attachment image to a temporary file URL for full-screen preview while the host
- * is away and has not refused it. Call `dispose` once the preview closes.
- */
-export async function copyStoredAttachmentImageUrl(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-): Promise<{ readonly url: string; readonly dispose: () => void } | null> {
-  if (resource._tag !== "attachment") return null;
-  const key = assetImageCacheKey(environmentId, resource);
-  if (key === undefined) return null;
-  return copyStoredImageKey(environmentId, key);
 }
 
 /**
@@ -263,28 +250,32 @@ export function useStoredAttachmentImageUrl(
   const storedUse = mayUseStored ? storedImageUse(state, connectionPhase, refused) : "none";
   const [stored, setStored] = useState<{ readonly key: string; readonly url: string } | null>(null);
   if (storedUse === "none" && stored !== null) setStored(null);
-  const lookUpKey =
-    storedUse === "look-up" || (storedUse === "keep" && stored !== null && stored.key === key)
-      ? key
+  const lookUpAttachmentId =
+    resource._tag === "attachment" &&
+    (storedUse === "look-up" || (storedUse === "keep" && stored !== null && stored.key === key))
+      ? resource.attachmentId
       : undefined;
   useEffect(() => {
-    if (lookUpKey === undefined) return;
+    if (lookUpAttachmentId === undefined || key === undefined) return;
     let active = true;
     let dispose: (() => void) | undefined;
-    void copyStoredImageKey(environmentId, lookUpKey).then((copy) => {
+    void copyStoredAttachmentImageUrl(environmentId, {
+      _tag: "attachment",
+      attachmentId: lookUpAttachmentId,
+    }).then((copy) => {
       if (copy === null) return;
       if (!active) {
         copy.dispose();
         return;
       }
       dispose = copy.dispose;
-      setStored({ key: lookUpKey, url: copy.url });
+      setStored({ key, url: copy.url });
     });
     return () => {
       active = false;
       dispose?.();
     };
-  }, [environmentId, lookUpKey]);
+  }, [environmentId, key, lookUpAttachmentId]);
   return storedUse !== "none" && stored !== null && stored.key === key ? stored.url : null;
 }
 

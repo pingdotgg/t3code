@@ -164,4 +164,16 @@ describe("createImageStore", () => {
     expect(await store.locatePath(environmentId, "photo")).toBeUndefined();
     expect(await store.read(environmentId, "photo")).toBeUndefined();
   });
+
+  it("recomputes folder bytes after remove so a subsequent write does not prematurely rotate", async () => {
+    const { open, stored } = setup(10);
+    const { load, store } = open();
+    // 6 x 10 MB fills folder 0; the next 6 x 10 MB fills folder 1.
+    for (const key of "abcdefghijkl") await load(key);
+
+    // Removing one image from folder 1 frees 10 MB, so "m" must fit in folder 1 without wiping folder 0.
+    await store.remove(environmentId, "g");
+    await load("m");
+    expect(stored().sort().join("")).toBe("abcdefhijklm");
+  });
 });

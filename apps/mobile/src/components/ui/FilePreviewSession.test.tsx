@@ -15,6 +15,7 @@ const harness = vi.hoisted(() => ({
       (
         environmentId: string,
         resource: { url?: string; attachmentId?: string },
+        signal?: AbortSignal,
       ) => Promise<string | null>
     >(),
   readStoredAttachmentImageUri: vi.fn<() => Promise<string | null>>(async () => null),
@@ -299,6 +300,42 @@ it.each([true, false])(
     });
   },
 );
+
+it("does not fall back to stored cache for an aborted sibling attachment", async () => {
+  harness.readStoredAttachmentImageUri.mockClear();
+  const siblingAbort = Promise.withResolvers<void>();
+  harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource, signal) => {
+    if (resource.attachmentId === "att-selected") throw new Error("not found");
+    return new Promise<string | null>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => {
+        siblingAbort.resolve();
+        reject(new Error("aborted"));
+      });
+    });
+  });
+  harness.readStoredAttachmentImageUri.mockResolvedValue(null);
+  const selected: FilePreviewItem = {
+    kind: "image",
+    name: "selected.jpg",
+    environmentId,
+    resource: { _tag: "attachment", attachmentId: "att-selected" },
+  };
+  const sibling: FilePreviewItem = {
+    kind: "image",
+    name: "sibling.jpg",
+    environmentId,
+    resource: { _tag: "attachment", attachmentId: "att-sibling" },
+  };
+  await using _preview = await openGallery(selected, [selected, sibling], true);
+  await siblingAbort.promise;
+  await act(async () => {});
+
+  expect(harness.readStoredAttachmentImageUri).toHaveBeenCalledTimes(1);
+  expect(harness.readStoredAttachmentImageUri).toHaveBeenCalledWith(
+    environmentId,
+    selected.resource,
+  );
+});
 
 it("still alerts and closes when an offline attachment has no cached copy", async () => {
   harness.refreshAssetUrl.mockResolvedValue(null);
