@@ -15,7 +15,8 @@ const COMMAND_TIMEOUT = "10 seconds";
 
 /**
  * Packaged apps use their manifest logo; a shared ApplicationFrameHost
- * executable cannot identify their icon. Arguments travel as environment
+ * executable cannot identify their icon. Cua Driver names one by its package
+ * family, the part of an AppID before the `!`. Arguments travel as environment
  * variables so the name is never spliced into the script.
  */
 const WINDOWS_APP_ICON_SCRIPT = `
@@ -23,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $name = $env:T3_APP_NAME
 $exe = $null
-$packaged = Get-StartApps | Where-Object { $_.Name -ieq $name -or $_.AppID -ieq $name } | Select-Object -First 1
+$packaged = Get-StartApps | Where-Object { $_.Name -ieq $name -or $_.AppID -ieq $name -or $_.AppID.StartsWith("$name!", [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
 if ($packaged -and $packaged.AppID -match '^([^!]+)!(.+)$') {
   $family = $Matches[1]
   $applicationId = $Matches[2]
