@@ -35,6 +35,7 @@ import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
   type StartThreadTurnInput,
+  type SetThreadRuntimeModeInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -563,6 +564,14 @@ export function createThreadEnvironmentAtoms<R, E>(
           registry,
           target,
         ),
+    },
+    setRuntimeModeWithReceipt: {
+      label: commands.setRuntimeMode.label,
+      run: (registry: AtomRegistry.AtomRegistry, target: Target<SetThreadRuntimeModeInput>) =>
+        withCommandDispatch(commands.setRuntimeMode.run(registry, target), (session) => ({
+          session,
+          history: registry.get(commandHistoryAtom(target.environmentId)),
+        })).pipe(Effect.map(({ value, dispatched }) => ({ ...value, dispatched }))),
     },
     setModelSelection: optimistic.wrap(
       commands.setModelSelection,

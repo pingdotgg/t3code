@@ -59,6 +59,7 @@ const NewChat = Schema.Struct({
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  runtimeModePickId: Schema.optionalKey(Schema.String),
   attachments: Schema.Array(SavedDraftAttachment),
 });
 
@@ -133,9 +134,18 @@ function mergeNewChatPicks(
   recovered: ComposerDraft["newChatPicks"],
 ): ComposerDraft["newChatPicks"] {
   if (!existing || !recovered) return existing ?? recovered;
+  const modePick = existing.runtimeMode === undefined ? recovered : existing;
+  const { runtimeMode: _mode, runtimeModePickId: _pickId, ...rest } = { ...recovered, ...existing };
   return {
-    ...recovered,
-    ...existing,
+    ...rest,
+    ...(modePick.runtimeMode === undefined
+      ? {}
+      : {
+          runtimeMode: modePick.runtimeMode,
+          ...(modePick.runtimeModePickId === undefined
+            ? {}
+            : { runtimeModePickId: modePick.runtimeModePickId }),
+        }),
     attachments: mergeSavedDraftAttachments(existing.attachments, recovered.attachments),
   };
 }

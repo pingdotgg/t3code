@@ -5,6 +5,15 @@ import type {
   StartThreadTurnInput,
 } from "../operations/index.ts";
 import type { AtomCommandResult } from "./runtime.ts";
+import {
+  shellCommandHistoryInvalidated,
+  type EnvironmentShellState,
+  type ShellCommandDispatch,
+} from "./environmentShells.ts";
+import * as Cause from "effect/Cause";
+import { msg } from "gt-i18n";
+import { translatableMessage } from "../errors/translatable.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -22,37 +31,89 @@ type Command<Input, E> = (request: {
  */
 export function createThreadRuntimeModeSync() {
   const tails = new Map<string, Promise<unknown>>();
-  const saved = new Map<string, { readonly runtimeMode: RuntimeMode; readonly sequence: number }>();
+  const saved = new Map<
+    string,
+    {
+      readonly runtimeMode: RuntimeMode;
+      readonly sequence: number;
+      readonly observedSequence: number;
+      readonly dispatched: ShellCommandDispatch;
+    }
+  >();
   return <A, E>(input: {
     readonly thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId };
     /** The composer's pick; without one the send keeps the thread's mode. */
     readonly runtimeMode: RuntimeMode | undefined;
     /** The thread's mode and the snapshot sequence it was read at. */
-    readonly current: () => { readonly runtimeMode: RuntimeMode; readonly sequence: number };
+    readonly current: () => {
+      readonly runtimeMode: RuntimeMode;
+      readonly sequence: number;
+      readonly commandHistory?: EnvironmentShellState["commandHistory"];
+    };
     readonly setRuntimeMode: (
       runtimeMode: RuntimeMode,
-    ) => Promise<AtomCommandResult<{ readonly sequence: number }, E>>;
-    readonly run: (runtimeMode: RuntimeMode, sequence: number) => Promise<AtomCommandResult<A, E>>;
-  }): Promise<AtomCommandResult<A, E>> => {
+    ) => Promise<
+      AtomCommandResult<
+        { readonly sequence: number; readonly dispatched?: ShellCommandDispatch | undefined },
+        E
+      >
+    >;
+    readonly run: (
+      runtimeMode: RuntimeMode,
+      sequence: number,
+      dispatched?: ShellCommandDispatch,
+    ) => Promise<AtomCommandResult<A, E>>;
+  }): Promise<AtomCommandResult<A, E | EnvironmentRpcUnavailableError>> => {
     const key = `${input.thread.environmentId}:${input.thread.id}`;
-    const step = async (): Promise<AtomCommandResult<A, E>> => {
+    const step = async (): Promise<AtomCommandResult<A, E | EnvironmentRpcUnavailableError>> => {
       const current = input.current();
       const pending = saved.get(key);
       let threadMode = current.runtimeMode;
       let sequence = current.sequence;
-      if (pending !== undefined && current.sequence < pending.sequence) {
+      let dispatched: ShellCommandDispatch | undefined;
+      if (
+        pending !== undefined &&
+        current.sequence < pending.sequence &&
+        !shellCommandHistoryInvalidated(pending.dispatched, current.commandHistory) &&
+        (current.commandHistory !== undefined || current.sequence >= pending.observedSequence)
+      ) {
         threadMode = pending.runtimeMode;
         sequence = pending.sequence;
+        dispatched = pending.dispatched;
+        saved.set(key, { ...pending, observedSequence: current.sequence });
       } else {
         saved.delete(key);
       }
       if (input.runtimeMode === undefined || input.runtimeMode === threadMode) {
-        return input.run(threadMode, sequence);
+        return input.run(threadMode, sequence, dispatched);
       }
       const result = await input.setRuntimeMode(input.runtimeMode);
       if (result._tag === "Failure") return AsyncResult.failure(result.cause);
-      saved.set(key, { runtimeMode: input.runtimeMode, sequence: result.value.sequence });
-      return input.run(input.runtimeMode, result.value.sequence);
+      const latest = input.current();
+      const { sequence: acknowledgedSequence, dispatched: receipt } = result.value;
+      if (
+        receipt === undefined ||
+        shellCommandHistoryInvalidated(receipt, latest.commandHistory) ||
+        (latest.commandHistory === undefined && latest.sequence < current.sequence) ||
+        (latest.sequence >= acknowledgedSequence && latest.runtimeMode !== input.runtimeMode)
+      ) {
+        saved.delete(key);
+        return AsyncResult.failure(
+          Cause.fail(
+            new EnvironmentRpcUnavailableError({
+              environmentId: input.thread.environmentId,
+              ...translatableMessage(msg("The connection dropped before this finished.")),
+            }),
+          ),
+        );
+      }
+      saved.set(key, {
+        runtimeMode: input.runtimeMode,
+        sequence: acknowledgedSequence,
+        observedSequence: latest.sequence,
+        dispatched: receipt,
+      });
+      return input.run(input.runtimeMode, acknowledgedSequence, receipt);
     };
     const sent = (tails.get(key) ?? Promise.resolve()).then(step);
     const tail = sent.then(
@@ -65,6 +126,47 @@ export function createThreadRuntimeModeSync() {
     });
     return sent;
   };
+}
+
+export type ComposerRuntimeModePick = {
+  readonly runtimeMode?: RuntimeMode;
+  readonly runtimeModePickId?: string | undefined;
+};
+
+export function ownsComposerRuntimeModePick(
+  current: ComposerRuntimeModePick,
+  saved: ComposerRuntimeModePick & { readonly runtimeMode: RuntimeMode },
+): boolean {
+  return (
+    current.runtimeMode === saved.runtimeMode &&
+    current.runtimeModePickId === saved.runtimeModePickId
+  );
+}
+
+export function runtimeModePickReleaseOutcome(input: {
+  readonly current: ComposerRuntimeModePick;
+  readonly saved: ComposerRuntimeModePick & { readonly runtimeMode: RuntimeMode };
+  readonly shellLive: boolean;
+  readonly snapshotSequence: number | undefined;
+  readonly pendingThread: boolean;
+  readonly threadRuntimeMode: RuntimeMode | undefined;
+  readonly acknowledgedSequence: number | undefined;
+  readonly dispatched?: ShellCommandDispatch | undefined;
+  readonly commandHistory?: EnvironmentShellState["commandHistory"];
+}) {
+  if (!ownsComposerRuntimeModePick(input.current, input.saved)) return "superseded";
+  if (shellCommandHistoryInvalidated(input.dispatched, input.commandHistory)) return "invalidated";
+  if (
+    !input.shellLive ||
+    input.snapshotSequence === undefined ||
+    (input.acknowledgedSequence !== undefined &&
+      input.snapshotSequence < input.acknowledgedSequence) ||
+    input.pendingThread ||
+    input.threadRuntimeMode === undefined
+  ) {
+    return "pending";
+  }
+  return "saved";
 }
 
 /** Resolves to the first failed command's result, or the last successful one. */

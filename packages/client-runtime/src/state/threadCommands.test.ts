@@ -258,6 +258,36 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   };
 });
 
+it.effect("returns the permission save's actual dispatch receipt", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness();
+    const history = { rewind: { generation: 1, session: undefined, bootstrap: true } };
+    h.registry.set(h.history(ENVIRONMENT_ID), history);
+    const saving = yield* Effect.forkChild(
+      h.commands.setRuntimeModeWithReceipt.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: {
+          threadId: THREAD_ID,
+          runtimeMode: "approval-required",
+          createdAt: "2026-10-30T00:00:00.000Z",
+        },
+      }),
+      { startImmediately: true },
+    );
+    const request = yield* Queue.take(h.requests);
+    expect(request.command).toMatchObject({
+      type: "thread.runtime-mode.set",
+      threadId: THREAD_ID,
+      runtimeMode: "approval-required",
+    });
+    yield* Deferred.succeed(request.reply, { sequence: 2 });
+    const result = yield* Fiber.join(saving);
+    expect(result.sequence).toBe(2);
+    expect(result.dispatched?.session).toBeDefined();
+    expect(result.dispatched?.history).toBe(history);
+  }),
+);
+
 it.effect.each(["queue", "auto"] as const)(
   "%s releases the next send when the host shows both the queued run and its message",
   (dispatchMode) =>

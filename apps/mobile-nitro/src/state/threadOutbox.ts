@@ -73,6 +73,7 @@ const QueuedNewChat = Schema.Struct({
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
+  runtimeModePickId: Schema.optional(Schema.String),
   interactionMode: ProviderInteractionMode,
   projectId: ProjectId,
   projectTitle: Schema.String,
@@ -324,7 +325,7 @@ function finish(
   sequence?: number,
 ) {
   releaseSavedModelPick(chat, chat.modelSelection);
-  releaseSavedRuntimeModePick(chat, chat.runtimeMode, sequence);
+  releaseSavedRuntimeModePick(chat, chat, sequence);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
