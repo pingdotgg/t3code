@@ -462,25 +462,24 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
 });
 
 it.each(["manual", "promoted"] as const)("keeps the machine for %s drafts", async (kind) => {
-    const { a, draftId, input, store } = setup();
-    if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
-    const guardedInput = {
-      ...input,
-      automaticEnvironment: kind !== "manual",
-      draftThread:
-        kind === "promoted"
-          ? {
-              ...input.draftThread!,
-              promotedTo: { environmentId: a, threadId: input.draftThread!.threadId },
-            }
-          : input.draftThread,
-    };
-    await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
-    await screen.getByRole("button", { name: "Send" }).click();
-    expect(resources.refreshSelection).not.toHaveBeenCalled();
-    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-  },
-);
+  const { a, draftId, input, store } = setup();
+  if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
+  const guardedInput = {
+    ...input,
+    automaticEnvironment: kind !== "manual",
+    draftThread:
+      kind === "promoted"
+        ? {
+            ...input.draftThread!,
+            promotedTo: { environmentId: a, threadId: input.draftThread!.threadId },
+          }
+        : input.draftThread,
+  };
+  await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(resources.refreshSelection).not.toHaveBeenCalled();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
 
 it("re-checks the machine for attachments drafts when local bytes remain", async () => {
   const { a, b, draftId, input, store } = setup();
