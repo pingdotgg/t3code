@@ -1092,7 +1092,7 @@ export const make = Effect.gen(function* () {
         }
         const matched: Array<typeof SearchRow.Type> = [];
         let beforeRowid: number | undefined;
-        while (matched.length < MESSAGE_HIT_LIMIT) {
+        while (matched.length < MESSAGE_CANDIDATE_LIMIT) {
           const batch = yield* searchRows({
             ...messageSearch.request,
             ...(beforeRowid === undefined ? {} : { beforeRowid }),
@@ -1102,7 +1102,7 @@ export const make = Effect.gen(function* () {
           for (const row of batch) {
             if (matchMessage(readableMessageText(row)) !== null) {
               matched.push(row);
-              if (matched.length >= MESSAGE_HIT_LIMIT) break;
+              if (matched.length >= MESSAGE_CANDIDATE_LIMIT) break;
             }
           }
           if (batch.length < messageSearch.request.hitLimit) break;
