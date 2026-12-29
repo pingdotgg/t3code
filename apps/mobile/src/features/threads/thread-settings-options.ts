@@ -1,4 +1,5 @@
 import {
+  firstManagedRuntimeModeDenial,
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
@@ -59,9 +60,7 @@ export function withManagedRuntimeModeLimits(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<RuntimeModeChoice> {
   return choices.map((choice) => {
-    const reason = policies
-      .map((policy) => managedRuntimeModeDenial(policy, choice.mode, resolve))
-      .find((denial) => denial !== undefined);
+    const reason = firstManagedRuntimeModeDenial(policies, choice.mode, resolve);
     return reason === undefined ? choice : { ...choice, disabledReason: reason };
   });
 }

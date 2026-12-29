@@ -34,6 +34,7 @@ import { useUpdateScopedSettings } from "./useScopedSettings";
 const hook = vi.hoisted(() => ({
   settings: null as ServerSettings | null,
   scope: null as unknown,
+  context: {} as object,
   persistServer: vi.fn(),
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -54,6 +55,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     scope: hook.scope,
     environments: [environment("Server", { settings: hook.settings! })],
     deviceOnly: false,
+    ...hook.context,
   })) as never,
 }));
 
@@ -654,6 +656,56 @@ describe("scoped settings writes", () => {
       third.label,
     ]);
     expect(persistServer).toHaveBeenCalledTimes(4);
+  });
+
+  // regression: #66184 "Apply to all" sent a permission mode the environment's policy forbids
+  it("does not copy a permission mode to an environment whose policy forbids it", async () => {
+    const source = environment("Laptop", { settings: { defaultRuntimeMode: "auto-accept-edits" } });
+    const managed = environment("Server", {
+      settings: { defaultRuntimeMode: "approval-required" },
+    });
+    const selected = [
+      source,
+      {
+        ...managed,
+        serverConfig: {
+          ...managed.serverConfig!,
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: { maxRuntimeMode: "approval-required" as const },
+          },
+        },
+      },
+    ];
+    const scope = resolveSettingsScope({}, [], selected);
+    const targets = resolveScopedSettingsTargets(scope, selected);
+    hook.settings = managed.serverConfig!.settings;
+    hook.scope = scope;
+    hook.context = {
+      environments: selected,
+      connectedEnvironments: selected,
+      targets,
+      target: targets[0],
+    };
+    hook.persistServer.mockReset();
+    hook.persistServer.mockImplementation(async () => ({ _tag: "Success", value: hook.settings }));
+    try {
+      let update: ReturnType<typeof useUpdateScopedSettings> | undefined;
+      renderToStaticMarkup(
+        createElement(() => {
+          update = useUpdateScopedSettings();
+          return null;
+        }),
+      );
+      update!({ defaultRuntimeMode: "auto-accept-edits" }, { source: targets[0]! });
+      await vi.waitFor(() => expect(hook.persistServer).toHaveBeenCalled());
+      expect(hook.persistServer.mock.calls.map(([request]) => request.environmentId)).toEqual([
+        source.environmentId,
+      ]);
+    } finally {
+      hook.context = {};
+    }
   });
 
   describe("rapid project saves on one environment", () => {

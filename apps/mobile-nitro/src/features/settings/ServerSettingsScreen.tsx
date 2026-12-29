@@ -1,4 +1,5 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
+import { firstManagedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -623,6 +624,7 @@ export function ServerSettingsScreen() {
     title: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
     nullable = false,
+    denialOf?: (value: ServerSettings[K]) => string | undefined,
   ) => {
     const mixed = !pending && (nullable ? isMixed(key) : uniform(key) === null);
     const filtered =
@@ -632,16 +634,19 @@ export function ServerSettingsScreen() {
         title={mixed ? `${title} · ${m(msg("Mixed"))}` : title}
         {...footerOf(managed(key))}
       >
-        {filtered.map((option) => (
-          <ChoiceRow
-            key={String(option.value)}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
-            disabled={disabledFor(key)}
-            onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
-          />
-        ))}
+        {filtered.map((option) => {
+          const denial = denialOf?.(option.value);
+          return (
+            <ChoiceRow
+              key={String(option.value)}
+              title={m(option.title)}
+              description={denial ?? m(option.description)}
+              selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
+              disabled={disabledFor(key) || denial !== undefined}
+              onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
+            />
+          );
+        })}
       </GroupedSection>
     );
   };
@@ -717,7 +722,18 @@ export function ServerSettingsScreen() {
         {page === "threads" ? (
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
-            {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
+            {choices(
+              "defaultRuntimeMode",
+              m(msg("Default permissions")),
+              RUNTIME_MODE_CHOICES,
+              false,
+              (mode) =>
+                firstManagedRuntimeModeDenial(
+                  targets.map((target) => target.environment.serverConfig.managedPolicy),
+                  mode,
+                  m,
+                ),
+            )}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             {projectSelected ? null : (
               <GroupedSection>
