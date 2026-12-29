@@ -72,13 +72,14 @@ async function renderAndRelease(context: ImageManipulatorContext) {
   }
 }
 
-async function removeDiscardedRender(uri: string): Promise<void> {
+/** Deletes a render once it is copied or discarded; expo-image-manipulator never cleans its cache. */
+export async function removePhotoRender(uri: string): Promise<void> {
   try {
     const { File } = await import("expo-file-system");
-    const discarded = new File(uri);
-    if (discarded.exists) discarded.delete();
+    const render = new File(uri);
+    if (render.exists) render.delete();
   } catch (error) {
-    console.warn("[composer-images] could not remove discarded render", error);
+    console.warn("[composer-images] could not remove a render", error);
   }
 }
 
@@ -105,27 +106,25 @@ async function renderPhotoLoop(
         compress: PHOTO_JPEG_QUALITY,
         base64: includeBase64,
       });
-      let sizeBytes = 0;
+      let returned = false;
       try {
-        sizeBytes = estimateBase64ByteSize(saved.base64 ?? "");
+        let sizeBytes = estimateBase64ByteSize(saved.base64 ?? "");
         if (!includeBase64) {
           const { File } = await import("expo-file-system");
           sizeBytes = new File(saved.uri).size ?? 0;
         }
-      } catch (error) {
-        await removeDiscardedRender(saved.uri);
-        throw error;
+        if (sizeBytes <= 0) {
+          throw new Error("The rendered photo has no bytes.");
+        }
+        // PNG ignores compress, so a resampled PNG can encode larger than its original.
+        size = shrinks < MAX_BYTE_LIMIT_SHRINKS ? shrinkToByteLimit(image, sizeBytes) : null;
+        if (size === null) {
+          returned = true;
+          return { base64: saved.base64, sizeBytes, uri: saved.uri };
+        }
+      } finally {
+        if (!returned) await removePhotoRender(saved.uri);
       }
-      if (sizeBytes <= 0) {
-        await removeDiscardedRender(saved.uri);
-        throw new Error("The rendered photo has no bytes.");
-      }
-      // PNG ignores compress, so a resampled PNG can encode larger than its original.
-      size = shrinks < MAX_BYTE_LIMIT_SHRINKS ? shrinkToByteLimit(image, sizeBytes) : null;
-      if (size === null) {
-        return { base64: saved.base64, sizeBytes, uri: saved.uri };
-      }
-      await removeDiscardedRender(saved.uri);
     }
   } finally {
     image.release();
