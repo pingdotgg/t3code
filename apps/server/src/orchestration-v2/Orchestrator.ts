@@ -6642,7 +6642,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
-            closesAfterRunId: null,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
@@ -6658,7 +6657,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
-            closesAfterRunId: null,
             lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -6686,8 +6684,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "active",
             settledAt: null,
-            // Keeping the thread open withdraws its agent's request to close it.
-            closesAfterRunId: null,
+            // Keeping the thread open withdraws its agent's request to close it. Once that close
+            // has landed the run stays named, or reopening would announce its old completion.
+            ...(thread.settledOverride === "settled" ? {} : { closesAfterRunId: null }),
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -6725,10 +6724,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.close-after-run.set":
-          // A withdrawal names its run, so it leaves a newer request alone.
+          // A withdrawal names its run, so it leaves a newer request alone, and it comes too late
+          // once the thread has closed: the name is then what keeps that run's completion quiet.
           return command.pending
             ? { ...thread, closesAfterRunId: command.runId }
-            : thread.closesAfterRunId === command.runId
+            : thread.closesAfterRunId === command.runId &&
+                thread.settledOverride !== "settled" &&
+                thread.archivedAt === null
               ? { ...thread, closesAfterRunId: null }
               : thread;
         case "thread.pin": {

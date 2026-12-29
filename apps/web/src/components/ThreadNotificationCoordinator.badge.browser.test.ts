@@ -472,13 +472,17 @@ it("[#68384] stays quiet when a thread's own agent settles it as its turn ends",
   const other = { id: "other", title: "Other thread" };
   state.shells.set("one", shell({ closesAfterRunId: "turn" }, other));
   app.start();
-  // The run ends first; the settle is a later update. A thread finishing after both shows
-  // that neither raised an alert.
-  state.shells.set("one", shell({ closesAfterRunId: "turn", latestTurn: done }, other));
-  state.shells.set("one", shell({ settledOverride: "settled", latestTurn: done }, other));
+  const closing = { closesAfterRunId: "turn", latestTurn: done };
+  // The run ends first; the settle is a later update. The other thread, which the server
+  // settles in the same update as its completion, still alerts, and after both of those.
+  state.shells.set("one", shell(closing, other));
+  state.shells.set("one", shell({ ...closing, settledOverride: "settled" }, other));
   state.shells.set(
     "one",
-    shell({ settledOverride: "settled", latestTurn: done }, { ...other, latestTurn: done }),
+    shell(
+      { ...closing, settledOverride: "settled" },
+      { ...other, settledOverride: "settled", latestTurn: done },
+    ),
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map((sent) => sent.options.body)).toEqual(["Other thread"]);

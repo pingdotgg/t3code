@@ -5,6 +5,7 @@ import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
   nextBackgroundThreadAnnouncement,
+  resolveBackgroundThreadRunStatus,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -24,7 +25,6 @@ function thread(
     runStatus: "running",
     activeRunId: null,
     snoozed: false,
-    settled: false,
     ...state,
   };
 }
@@ -84,20 +84,6 @@ describe("nextBackgroundThreadAnnouncement", () => {
     ).toEqual(["Done: Fix login redirect", "Done: Fix login redirect"]);
   });
 
-  it("[#68384] does not speak a completion that arrives with the thread's settlement", () => {
-    expect(
-      speak([
-        { threads: [login()] },
-        // The run the thread closes after reads as no ending until the close lands.
-        { threads: [login({ runStatus: null })] },
-        { threads: [login({ runStatus: "completed", settled: true })] },
-        // Reopening the thread later does not bring the old ending back.
-        { threads: [login({ runStatus: "completed" })] },
-        { threads: [login({ runId: secondRun, runStatus: "failed", settled: true })] },
-      ]),
-    ).toEqual(["Failed: Fix login redirect"]);
-  });
-
   it("stays quiet for threads it sees for the first time, like on launch or reconnect", () => {
     expect(
       speak([
@@ -113,5 +99,21 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("resolveBackgroundThreadRunStatus", () => {
+  it("[#68384] reads no ending for the run a thread's own agent closes it after", () => {
+    const status = (closesAfterRunId: RunId | null, status: "completed" | "failed") =>
+      resolveBackgroundThreadRunStatus({
+        latestRun: { status },
+        pendingBackgroundTasks: [],
+        source: { closesAfterRunId, latestRunId: firstRun },
+      });
+    expect(status(firstRun, "completed")).toBeNull();
+    expect(status(firstRun, "failed")).toBe("failed");
+    // The request named an earlier run, or there was none: a settlement alone silences nothing.
+    expect(status(secondRun, "completed")).toBe("completed");
+    expect(status(null, "completed")).toBe("completed");
   });
 });

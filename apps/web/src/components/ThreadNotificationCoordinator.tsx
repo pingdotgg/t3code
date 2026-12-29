@@ -501,8 +501,6 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          // Settling ends the thread's work, so a completion that arrives with it has no news.
-          state.raw.settledOverride === "settled" ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
         closing: closesAfterLatestRun(state.raw),

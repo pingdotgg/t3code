@@ -9203,6 +9203,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect("[#68384] awareness reads the run a thread's own agent closes it after", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:projection-closes-after-run");
+      const runId = RunId.make("run:projection-closes-after-run");
+      yield* projectionStore.apply(
+        threadCreatedEvent(
+          "event:projection-closes-after-run:thread",
+          makeThread(threadId, now, { closesAfterRunId: runId }),
+        ),
+      );
+      yield* projectionStore.apply(
+        runEvent(
+          "event:projection-closes-after-run:completed",
+          "run.created",
+          makeRun(threadId, runId, now, { status: "completed", completedAt: now }),
+        ),
+      );
+      const { threads } = yield* projectionStore.getAgentAwarenessSnapshot(threadId);
+      assert.equal(threads[0]?.status, "completed");
+      assert.equal(threads[0]?.closesAfterRunId, runId);
+      yield* assertShellIndexCoversShells();
+    }),
+  );
+
   it.effect("only exposes interruptible runs through the shell activeRunId", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

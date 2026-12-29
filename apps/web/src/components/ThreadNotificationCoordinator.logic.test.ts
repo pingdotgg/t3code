@@ -72,9 +72,8 @@ describe("createThreadNotificationGate", () => {
     const { notify, observe } = harness();
     observe(working, closing);
     observe(completed(1), closing);
-    // Settled by its own agent: the held completion never notifies, also once reopened.
-    observe(completed(1), { ...visible, quiet: true });
-    observe(completed(1));
+    // Settled by its own agent, the row still names the run, also once reopened.
+    observe({ ...completed(1) }, closing);
     expect(notify).not.toHaveBeenCalled();
 
     observe(working, closing);
@@ -88,6 +87,17 @@ describe("createThreadNotificationGate", () => {
       ["thread", "input"],
       ["thread", "completion"],
     ]);
+  });
+
+  it("keeps a wake's grace when the server settles the thread without a close request", () => {
+    using _ = fakeTimers();
+    const { notify, observe } = harness();
+    observe(waking);
+    observe(woke(1));
+    // The same completion on a row the server auto-settled.
+    observe({ ...woke(1) });
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(notify.mock.calls).toEqual([["thread", "completion"]]);
   });
 
   it("notifies each newer completion immediately", () => {

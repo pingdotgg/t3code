@@ -4005,7 +4005,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "completed");
-        assert.isNull(projection.thread.closesAfterRunId);
+        // Still named after the close, and after reopening: that run's completion stays quiet.
+        assert.equal(projection.thread.closesAfterRunId, run.id);
+        if (action === "settle") {
+          yield* orchestrator.dispatch({
+            type: "thread.unsettle",
+            commandId: CommandId.make("runtime-layer-settle-after-run-reopen"),
+            threadId,
+            reason: "user",
+          });
+          const reopened = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          assert.equal(reopened.settledOverride, "active");
+          assert.equal(reopened.closesAfterRunId, run.id);
+        }
         const sideChat = (yield* orchestrator.getThreadProjection(sideChatId)).thread;
         if (action === "archive") {
           assert.isNotNull(projection.thread.archivedAt);
@@ -4088,7 +4100,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* Fiber.join(settled);
         const after = yield* orchestrator.getThreadShell(threadId);
         assert.equal(after?.settledOverride, "settled");
-        assert.isNull(after?.closesAfterRunId);
+        assert.isTrue(after !== null && closesAfterLatestRun(after));
       }),
   );
 

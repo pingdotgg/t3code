@@ -797,8 +797,8 @@ const make = Effect.gen(function* () {
     readonly action: "settle" | "archive";
     readonly threadId: ThreadId;
   }) => `${input.action}:${input.threadId}`;
-  /** The run each pending self-close has the thread row name, so two requests can share one. */
-  const namedCloseRuns = new Map<string, { readonly request: object; runId: RunId }>();
+  /** Pending self-closes by action and thread, so a settle and an archive can share one run's name. */
+  const namedCloseRuns = new Map<string, { readonly runId: RunId }>();
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2013,20 +2013,7 @@ const make = Effect.gen(function* () {
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     // Clients hold the completion alert of the run the thread row names, so the row has to stop
     // naming it once the request is void. A request for the other action may still stand on it.
-    const named = { request: input, runId: input.runId };
-    namedCloseRuns.set(closeRequestKey(input), named);
-    const nameRun = (pending: boolean) =>
-      orchestrator
-        .dispatch({
-          type: "thread.close-after-run.set",
-          commandId: CommandId.make(
-            `server:${input.action}-after-run:${input.runId}:${pending ? "name" : "withdraw"}:${named.runId}:${requestedSequence}`,
-          ),
-          threadId: input.threadId,
-          runId: named.runId,
-          pending,
-        })
-        .pipe(Effect.ignoreCause({ log: true }));
+    namedCloseRuns.set(closeRequestKey(input), input);
     // A void request must stop the thread row naming its run, or that run's alert never fires.
     // A request for the other action that names the same run keeps it named.
     const withdraw = Effect.suspend(() => {
@@ -2034,7 +2021,19 @@ const make = Effect.gen(function* () {
       const other = namedCloseRuns.get(
         closeRequestKey({ ...input, action: input.action === "settle" ? "archive" : "settle" }),
       );
-      return other?.runId === named.runId ? Effect.void : nameRun(false);
+      return other?.runId === input.runId
+        ? Effect.void
+        : orchestrator
+            .dispatch({
+              type: "thread.close-after-run.set",
+              commandId: CommandId.make(
+                `server:${input.action}-after-run:${input.runId}:withdraw:${requestedSequence}`,
+              ),
+              threadId: input.threadId,
+              runId: input.runId,
+              pending: false,
+            })
+            .pipe(Effect.ignoreCause({ log: true }));
     });
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return yield* withdraw;
@@ -2111,13 +2110,6 @@ const make = Effect.gen(function* () {
           following.some((candidate) => !automaticMessageIds.has(candidate.userMessageId))
         ) {
           return "void" as const;
-        }
-        // The thread still closes after these automatic runs, so the last one's completion is
-        // no more a result to announce than the requested run's was.
-        const last = following.reduce((a, b) => (b.ordinal > a.ordinal ? b : a));
-        if (last.id !== named.runId) {
-          named.runId = last.id;
-          yield* nameRun(true);
         }
         if (
           following.some(
@@ -2217,7 +2209,7 @@ const make = Effect.gen(function* () {
       yield* closeAfterRun(request).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            if (namedCloseRuns.get(key)?.request === request) namedCloseRuns.delete(key);
+            if (namedCloseRuns.get(key) === request) namedCloseRuns.delete(key);
           }),
         ),
         Effect.ignoreCause({ log: true }),

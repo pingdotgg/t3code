@@ -675,7 +675,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  /** The run after which the thread's own agent asked to settle or archive it. Stays set once that run is no longer the latest. */
+  /** The run after which the thread's own agent asked to settle or archive it. Stays set after that close and once the run is no longer the latest. */
   closesAfterRunId: Schema.optional(Schema.NullOr(RunId)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2928,7 +2928,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  /** The run after which the thread's own agent asked to settle or archive it. Stays set once that run is no longer the latest. */
+  /** The run after which the thread's own agent asked to settle or archive it. Stays set after that close and once the run is no longer the latest. */
   closesAfterRunId: Schema.optional(Schema.NullOr(RunId)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2957,7 +2957,8 @@ export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
 /**
  * The latest run is the one the thread's own agent asked to settle or archive it after, so its
- * completion is not a result to announce unless the server withdraws the request.
+ * completion is not a result to announce unless the server withdraws the request. Still true
+ * once that close has landed, which tells it from a settlement nobody in the thread asked for.
  */
 export const closesAfterLatestRun = (
   shell: Pick<OrchestrationV2ThreadShell, "closesAfterRunId" | "latestRunId">,
