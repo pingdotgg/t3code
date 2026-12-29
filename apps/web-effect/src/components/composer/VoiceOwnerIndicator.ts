@@ -225,6 +225,47 @@ class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
 }
 
 /**
+ * apps/web's attachStoredVoiceRecording: a finished raw recording joins draft `key` through its
+ * composer when one is mounted, else uploaded and added to the stored draft.
+ */
+export const attachRecordingToDraft = Effect.fn("VoiceOwners.attachRecordingToDraft")(function* (
+  owners: VoiceOwnersService,
+  api: ComposerApi.ComposerApi["Service"],
+  uploads: AttachmentUploads.AttachmentUploads["Service"],
+  key: string,
+  environmentId: EnvironmentId,
+  file: File,
+) {
+  if (yield* owners.deliverRecording(key, file)) return;
+  yield* uploads.start({
+    id: file.name,
+    owner: key,
+    environmentId,
+    type: "file",
+    name: file.name,
+    mimeType: file.type,
+    file,
+  });
+  const landed = yield* uploads.await(file.name);
+  const attachment = {
+    type: "file" as const,
+    id: ChatAttachmentId.make(landed.id),
+    name: landed.name,
+    mimeType: landed.mimeType,
+    sizeBytes: landed.sizeBytes,
+    environmentId,
+  };
+  const saved = Option.getOrNull(yield* api.loadDraft(key));
+  const text = saved?.text ?? "";
+  const reference = attachmentReference(attachment);
+  yield* api.saveDraft(key, {
+    ...(saved ?? { attachments: [] }),
+    text: text.length === 0 || /\s$/.test(text) ? `${text}${reference}` : `${text} ${reference}`,
+    attachments: [...(saved?.attachments ?? []), attachment],
+  });
+});
+
+/**
  * Stops the detached raw recording of `key` and attaches it to its draft, as apps/web's session
  * keeps the recording tied to the draft: through the draft's composer when it is back, otherwise
  * uploaded and added to the stored draft. It is never transcribed.
@@ -245,36 +286,7 @@ class FinishDetachedRawVoice extends Command.Service<FinishDetachedRawVoice>()(
           if (pcm === null) return yield* owners.endDetached(key);
           const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
           yield* Effect.sync(() => saveVoiceRecording(file));
-          if (yield* owners.deliverRecording(key, file)) return yield* owners.endDetached(key);
-          yield* uploads.start({
-            id: file.name,
-            owner: key,
-            environmentId,
-            type: "file",
-            name: file.name,
-            mimeType: file.type,
-            file,
-          });
-          const landed = yield* uploads.await(file.name);
-          const attachment = {
-            type: "file" as const,
-            id: ChatAttachmentId.make(landed.id),
-            name: landed.name,
-            mimeType: landed.mimeType,
-            sizeBytes: landed.sizeBytes,
-            environmentId,
-          };
-          const saved = Option.getOrNull(yield* api.loadDraft(key));
-          const text = saved?.text ?? "";
-          const reference = attachmentReference(attachment);
-          yield* api.saveDraft(key, {
-            ...(saved ?? { attachments: [] }),
-            text:
-              text.length === 0 || /\s$/.test(text)
-                ? `${text}${reference}`
-                : `${text} ${reference}`,
-            attachments: [...(saved?.attachments ?? []), attachment],
-          });
+          yield* attachRecordingToDraft(owners, api, uploads, key, environmentId, file);
           yield* owners.endDetached(key);
         }).pipe(
           // There is no transcription to retry; the pill only dismisses.

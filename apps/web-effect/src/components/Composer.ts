@@ -135,6 +135,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
@@ -447,6 +448,7 @@ import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.t
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RAW_AUDIO_HINT_TOAST_ID, recordingFile } from "./composer/voiceRawAudio.ts";
+import { attachRecordingToDraft } from "./composer/VoiceOwnerIndicator.ts";
 import { readVoiceRecording, saveVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import {
@@ -1489,21 +1491,46 @@ class StartRawVoice extends Command.Service<StartRawVoice>()("t3/ComposerStartRa
   );
 }
 
-/** Ends a raw recording as the WAV it attaches, instead of transcribing it. */
+/**
+ * Ends a raw recording as the WAV it attaches, instead of transcribing it. A composer that leaves
+ * while the recording is read hands it to its own draft, as apps/web's attachStoredAudio.
+ */
 class StopRawVoice extends Command.Service<StopRawVoice>()("t3/ComposerStopRawVoice", {
-  args: {},
+  args: { key: Schema.NullOr(Schema.String), environmentId: EnvironmentId },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return () =>
+      const owners = yield* VoiceOwners;
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ key, environmentId }) =>
         Effect.gen(function* () {
-          const pcm = yield* api.voice.stopRecording;
-          if (pcm === null) return ComposerMessage.FoundVoiceOff();
-          const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
-          yield* Effect.sync(() => saveVoiceRecording(file));
-          return ComposerMessage.SucceededRawVoice({ file });
+          const read = yield* Effect.forkDetach(
+            Effect.gen(function* () {
+              const pcm = yield* api.voice.stopRecording;
+              if (pcm === null) return null;
+              const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
+              yield* Effect.sync(() => saveVoiceRecording(file));
+              return file;
+            }),
+          );
+          const file = yield* Fiber.join(read).pipe(
+            Effect.onInterrupt(() =>
+              Fiber.join(read).pipe(
+                Effect.flatMap((left) =>
+                  left === null || key === null
+                    ? Effect.void
+                    : attachRecordingToDraft(owners, api, uploads, key, environmentId, left),
+                ),
+                Effect.ignore,
+                Effect.forkDetach,
+              ),
+            ),
+          );
+          return file === null
+            ? ComposerMessage.FoundVoiceOff()
+            : ComposerMessage.SucceededRawVoice({ file });
         });
     }),
   );
@@ -9059,7 +9086,9 @@ const voiceQuestionOf = (
 
 const finishVoice = ($: ComposerStep) =>
   $.evolve({ voice: "transcribing", voicePress: null, voiceStopQueued: false }).run(
-    $.model.voiceRaw ? StopRawVoice.make({}) : StopVoice.make({ key: storageKeyOf($.props) }),
+    $.model.voiceRaw
+      ? StopRawVoice.make({ key: storageKeyOf($.props), environmentId: $.props.environmentId })
+      : StopVoice.make({ key: storageKeyOf($.props) }),
   );
 
 /**
