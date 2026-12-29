@@ -10510,6 +10510,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.steerFollowUpOfRunId === undefined
           ? undefined
           : projection.runs.findLast((candidate) => candidate.userMessageId === command.messageId);
+      // Send now leaves the hold mark on the run it cancels, so a late steer keeps that release.
+      // A failed turn holds the queue again.
+      const sentNowWhileHeld =
+        promotedRun?.queueHeld === true && steerFollowUpSource?.status !== "failed";
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -10530,6 +10534,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !skipsInheritedHold &&
+          !sentNowWhileHeld &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
