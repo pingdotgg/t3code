@@ -1,9 +1,26 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2LimitRecovery,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+export function explicitLimitResume(recovery: OrchestrationV2LimitRecovery): boolean {
+  if (recovery.explicitResume !== undefined) return recovery.explicitResume;
+  // Older servers persisted only the request ID. Automatic arms and their replacements
+  // use server IDs, while a user's Resume at reset carries the client's command ID.
+  const id = recovery.requestId;
+  return (
+    id !== undefined &&
+    !id.startsWith("limit-arm:") &&
+    !id.startsWith("limit-resume:") &&
+    !id.startsWith("command:fixture:usage-limit-recovery:") &&
+    !id.startsWith("command:runtime-reconcile:")
+  );
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

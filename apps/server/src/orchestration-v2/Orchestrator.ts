@@ -316,7 +316,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -573,7 +573,13 @@ export type QueuedRunEditCommand = Extract<
   readonly keepContextLinks?: true;
 };
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "queued-run.edit" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "queued-run.edit" | "thread.metadata.update" }
+    >
+  | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
+      readonly automaticLimitRecovery?: true;
+    })
   | RunInterruptCommand
   | QueuedRunEditCommand;
 
@@ -5861,7 +5867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      DispatchCommand,
       {
         readonly type:
           | "thread.archive"
@@ -6496,6 +6502,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let explicitResume = false;
     if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -6532,6 +6539,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The provider limit changed before recovery could be configured.",
         });
       }
+      const previous = thread.limitRecovery;
+      explicitResume =
+        command.limitRecovery.autoResume !== undefined && !command.automaticLimitRecovery
+          ? command.limitRecovery.autoResume
+          : previous?.autoResume === true &&
+            ((previous.runId === run.id && previous.resetAt === resetAt) ||
+              (previous.runId === run.usageLimitContinuationOfRunId &&
+                latestRootProviderFailure(run, projection.turnItems)?.resetAt !== resetAt)) &&
+            explicitLimitResume(previous);
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
     if (command.type === "thread.unsettle" && command.restoreUnsettledAt !== undefined) {
@@ -6809,6 +6825,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...command.limitRecovery,
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
+                    explicitResume,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
@@ -9433,11 +9450,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
                   DateTime.toEpochMillis(now)))
-              ? { limitRecovery: { ...recovery, requestId: command.commandId } }
+              ? {
+                  limitRecovery: {
+                    ...recovery,
+                    explicitResume: explicitLimitResume(recovery),
+                    requestId: command.commandId,
+                  },
+                }
               : {}),
           },
         });
         return;
+      }
+      const { lineage } = projection.thread;
+      if (
+        lineage.relationshipToParent === "subagent" &&
+        lineage.parentThreadId !== null &&
+        !explicitLimitResume(recovery)
+      ) {
+        // The parent can settle after the worker arms the retry or even after it selects it.
+        const parent = yield* findThread(lineage.parentThreadId);
+        if (
+          parent?.settledOverride === "settled" ||
+          parent?.archivedAt != null ||
+          parent?.deletedAt != null
+        ) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            occurredAt: now,
+            payload: {
+              ...projection.thread,
+              limitRecovery: { ...recovery, autoResume: false, snooze: false },
+              updatedAt: now,
+            },
+          });
+          return;
+        }
       }
     }
 
@@ -20658,6 +20710,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "thread.metadata.update",
           commandId: rotateCommandId,
           threadId: command.threadId,
+          automaticLimitRecovery: true,
           limitRecovery: {
             runId: recovery.runId,
             resetAt: recovery.resetAt,
@@ -22216,6 +22269,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let command = {
             type: "thread.metadata.update",
             ...input,
+            automaticLimitRecovery: true,
             limitRecovery: keepsSnooze
               ? { ...input.limitRecovery, snooze: false }
               : input.limitRecovery,
