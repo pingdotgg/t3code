@@ -25,7 +25,7 @@ import {
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import { findStepFromShortcut } from "~/keybindings";
+import { findBarStepFromKey } from "~/keybindings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
@@ -506,13 +506,7 @@ export function RenderedMarkdownFind(props: {
   const label = gt`Find in file`;
 
   const handleFindBarKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const direction =
-      event.key === "Enter" && event.target === inputRef.current
-        ? event.shiftKey
-          ? -1
-          : 1
-        : findStepFromShortcut(event.nativeEvent);
+    const direction = findBarStepFromKey(event.nativeEvent, inputRef.current);
     if (direction === null) return;
     event.preventDefault();
     event.stopPropagation();

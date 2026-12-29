@@ -16,7 +16,7 @@ import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import { findStepFromShortcut } from "~/keybindings";
+import { findBarStepFromKey } from "~/keybindings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -825,13 +825,7 @@ export default function PdfViewer(props: {
           <div
             className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]"
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              const direction =
-                event.key === "Enter" && event.target === find.current
-                  ? event.shiftKey
-                    ? -1
-                    : 1
-                  : findStepFromShortcut(event.nativeEvent);
+              const direction = findBarStepFromKey(event.nativeEvent, find.current);
               if (direction === null) return;
               event.preventDefault();
               event.stopPropagation();

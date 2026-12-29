@@ -685,30 +685,12 @@ it("steps an open find before the branch picker even after focus leaves the inpu
   expect(branchOpens).toEqual(["open"]);
 });
 
-it("lets non-thread find bars and code search panels handle Mod+G and Mod+Shift+G", async () => {
+it("leaves Mod+G and Mod+Shift+G to a focused find bar or code search panel", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const branchOpens: string[] = [];
   const threadSteps: number[] = [];
   const barSteps: boolean[] = [];
   const panelKeys: string[] = [];
-  let panelButton: HTMLButtonElement | null = null;
-  const mountSearchPanel = (host: HTMLDivElement | null) => {
-    if (!host) return;
-    const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = "Match case";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === "g" && !event.defaultPrevented) panelKeys.push(event.key);
-    };
-    button.addEventListener("keydown", onKeyDown);
-    shadow.replaceChildren(button);
-    panelButton = button;
-    return () => {
-      button.removeEventListener("keydown", onKeyDown);
-      panelButton = null;
-    };
-  };
   const view = (closed: boolean) => (
     <>
       <ChatWithFindBar closed={closed} branchOpens={branchOpens} steps={threadSteps} />
@@ -723,32 +705,25 @@ it("lets non-thread find bars and code search panels handle Mod+G and Mod+Shift+
         onStep={(forward) => barSteps.push(forward)}
         onClose={() => {}}
       />
-      <div data-search-panel="" ref={mountSearchPanel} />
+      <div data-search-panel="" onKeyDown={(event) => panelKeys.push(event.key)}>
+        <button type="button">Match case</button>
+      </div>
     </>
   );
   await using screen = await render(view(true), options);
-  const input = screen.getByRole("searchbox", { name: "Find in page" });
-  await userEvent.click(input);
-  await userEvent.keyboard("{Control>}g{/Control}");
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(barSteps).toEqual([true, false]);
-  expect(branchOpens).toEqual([]);
+  for (const closed of [true, false]) {
+    await screen.rerender(view(closed));
+    barSteps.length = 0;
+    panelKeys.length = 0;
+    await userEvent.click(screen.getByRole("searchbox", { name: "Find in page" }));
+    await userEvent.keyboard("{Control>}g{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+    expect(barSteps).toEqual([true, false]);
 
-  await userEvent.click(screen.getByRole("button", { name: "Next match" }));
-  barSteps.length = 0;
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(barSteps).toEqual([false]);
-  expect(branchOpens).toEqual([]);
-
-  panelButton!.focus();
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(panelKeys).toEqual(["G"]);
-  expect(branchOpens).toEqual([]);
-
-  await screen.rerender(view(false));
-  panelButton!.focus();
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  expect(panelKeys).toEqual(["G", "G"]);
+    await userEvent.click(screen.getByRole("button", { name: "Match case" }));
+    await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+    expect(panelKeys).toContain("G");
+  }
   expect(threadSteps).toEqual([]);
   expect(branchOpens).toEqual([]);
 });

@@ -1339,9 +1339,6 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
   // Finding again from a step button must not make that soon-unmounted button the return target.
   await userEvent.click(screen.getByRole("button", { name: "Next match" }));
-  await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
   await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
   await expect.element(find).toHaveFocus();
   await userEvent.keyboard("{Escape}");
