@@ -517,22 +517,24 @@ it.effect("discards only a directory git wrote to", () =>
 );
 
 it.effect.each([
-  ["clears what a failed checkout left", "Cloning into 't3code'...", []],
+  ["sets aside what a failed checkout left", "Cloning into 't3code'...", "t3code.failed-clone"],
   [
-    "keeps a folder git refused as not empty",
+    "leaves a folder git refused as not empty",
     "fatal: destination path 't3code' already exists and is not an empty directory.",
-    [".git", "work.txt"],
+    "t3code",
   ],
-] as const)("a failed clone %s", ([, stderrLine, remaining]) =>
+] as const)("a failed clone %s", ([, stderrLine, keptIn]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-leftover-" });
     const destinationPath = path.join(parent, "t3code");
 
-    yield* Effect.gen(function* () {
+    const error = yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-      yield* Effect.flip(service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath }));
+      return yield* Effect.flip(
+        service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath }),
+      );
     }).pipe(
       Effect.provide(
         layer({
@@ -542,10 +544,11 @@ it.effect.each([
                 yield* fs
                   .makeDirectory(path.join(destinationPath, ".git"), { recursive: true })
                   .pipe(Effect.orDie);
-                yield* fs
-                  .writeFileString(path.join(destinationPath, "work.txt"), "content")
-                  .pipe(Effect.orDie);
                 yield* input.progress?.onStderrLine?.(stderrLine) ?? Effect.void;
+                // Saved by the user while git was still running.
+                yield* fs
+                  .writeFileString(path.join(destinationPath, "notes.txt"), "mine")
+                  .pipe(Effect.orDie);
                 return yield* new GitCommandError({
                   operation: input.operation,
                   command: "git",
@@ -559,7 +562,13 @@ it.effect.each([
       ),
     );
 
-    assert.deepStrictEqual((yield* fs.readDirectory(destinationPath)).toSorted(), [...remaining]);
+    const kept = path.join(parent, keptIn);
+    assert.deepStrictEqual((yield* fs.readDirectory(kept)).toSorted(), [".git", "notes.txt"]);
+    assert.strictEqual(yield* fs.readFileString(path.join(kept, "notes.txt")), "mine");
+    if (kept !== destinationPath) {
+      assert.deepStrictEqual(yield* fs.readDirectory(destinationPath), []);
+      assert.include(error.detail, kept);
+    }
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

@@ -422,6 +422,27 @@ export const make = Effect.gen(function* () {
     });
   };
 
+  /**
+   * A failed checkout, hook or LFS download leaves the repository behind, and every retry would
+   * then find a folder that is not empty. Nothing proves all of it is git's, so it is renamed
+   * next to the destination instead of deleted. Returns the new path, or `null` if nothing moved.
+   */
+  const setLeftoverAside = Effect.fn("SourceControlRepositoryService.setLeftoverAside")(
+    function* (destinationPath: string) {
+      const entries = yield* fileSystem.readDirectory(destinationPath);
+      if (entries.length === 0) return null;
+      let keptAt = `${destinationPath}.failed-clone`;
+      for (let attempt = 2; yield* fileSystem.exists(keptAt); attempt++) {
+        keptAt = `${destinationPath}.failed-clone-${attempt}`;
+      }
+      yield* fileSystem.rename(destinationPath, keptAt);
+      yield* fileSystem.makeDirectory(destinationPath);
+      return keptAt;
+    },
+    // Left where it is, the next attempt is refused for a folder that is not empty.
+    Effect.orElseSucceed(() => null),
+  );
+
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (
     input: SourceControlCloneRepositoryInput,
     destinationPath: string,
@@ -434,10 +455,10 @@ export const make = Effect.gen(function* () {
     const stderrTail: Array<string> = [];
     let filterPercent: number | null = null;
     // Git prints this only after it accepted the folder as missing or empty, never for its own
-    // "not an empty directory" refusal, so from here on what the folder holds is this clone's.
-    let ownsDestination = false;
+    // "not an empty directory" refusal, so a leftover after that is where this clone stopped.
+    let gitAcceptedDestination = false;
     const onStderrLine = (line: string) => {
-      if (line.startsWith("Cloning into")) ownsDestination = true;
+      if (line.startsWith("Cloning into")) gitAcceptedDestination = true;
       const parsed = parseGitCloneProgressLine(line);
       if (parsed && isGitFilterProgressLine(line)) filterPercent = parsed.percent;
       if (parsed) return onProgress ? onProgress(parsed) : Effect.void;
@@ -468,22 +489,18 @@ export const make = Effect.gen(function* () {
         progress: { onStderrLine },
       })
       .pipe(
-        Effect.mapError(
-          (cause) =>
-            new SourceControlRepositoryError({
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            const keptAt = gitAcceptedDestination ? yield* setLeftoverAside(destinationPath) : null;
+            const detail =
+              stderrTail.length > 0 ? stderrTail.join(" ") : "The repository could not be cloned.";
+            return yield* new SourceControlRepositoryError({
               operation: "cloneRepository",
               provider,
-              detail:
-                stderrTail.length > 0
-                  ? stderrTail.join(" ")
-                  : "The repository could not be cloned.",
+              detail: keptAt === null ? detail : `${detail} The files git left are in ${keptAt}.`,
               cause,
-            }),
-        ),
-        // A failed checkout, hook or LFS download leaves the repository behind, which would make
-        // every retry find a folder that is not empty. Clear it while the clone still owns it.
-        Effect.tapError(() =>
-          ownsDestination ? discardClone(destinationPath).pipe(Effect.ignore) : Effect.void,
+            });
+          }),
         ),
       );
     const watchedClone = onProgress
