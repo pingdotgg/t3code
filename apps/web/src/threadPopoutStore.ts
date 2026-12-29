@@ -129,6 +129,12 @@ export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
   return popout !== undefined;
 }
 
+/** Brings the main window forward. A browser tab has only `window.focus()` for this. */
+export function revealMainWindow(): void {
+  window.focus();
+  void window.desktopBridge?.revealWindow().catch(() => undefined);
+}
+
 interface WindowControlsOverlay extends EventTarget {
   readonly visible: boolean;
 }

@@ -12,7 +12,7 @@ import {
   hasNotificationSound,
   playNotificationSound,
 } from "~/threadNotifications";
-import { focusedThreadPopout } from "~/threadPopoutStore";
+import { focusedThreadPopout, revealMainWindow } from "~/threadPopoutStore";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";
@@ -22,6 +22,7 @@ import type { MessageResolver } from "~/i18n/messages";
 const RUN_POLL_MS = 5_000;
 const UNSEEN_RUN_MS = 60_000;
 
+/** The document of the app window the user is in: the main one or a pop-out. */
 function focusedAppDocument(): Document | null {
   if (document.visibilityState === "visible" && document.hasFocus()) return document;
   return focusedThreadPopout()?.window.document ?? null;
@@ -30,11 +31,6 @@ function focusedAppDocument(): Document | null {
 // The detail panel marks the guide tab it has on screen.
 function isGuideShown(doc: Document, runKey: string): boolean {
   return doc.querySelector(`[data-guide-shown="${CSS.escape(runKey)}"]`) !== null;
-}
-
-function revealMainWindow(): void {
-  window.focus();
-  void window.desktopBridge?.revealWindow().catch(() => undefined);
 }
 
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */

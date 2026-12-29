@@ -52,6 +52,7 @@ import {
   focusedThreadPopout,
   isThreadPoppedOut,
   isThreadPopoutFocused,
+  revealMainWindow,
   revealThreadPopout,
 } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
@@ -325,17 +326,12 @@ export function startThreadNotifications(
         to: "/$environmentId/$threadId",
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
-    const revealMainWindow = () => {
-      window.focus();
-      void window.desktopBridge?.revealWindow().catch(() => undefined);
-    };
     const mainFocused = document.visibilityState === "visible" && document.hasFocus();
     const appFocused = mainFocused || focusedThreadPopout() !== undefined;
     if (
       inAppNotificationsEnabled &&
       appFocused &&
-      // The main window has only a placeholder for a popped-out thread, and is not the active
-      // window while a pop-out has focus.
+      // The main window has only a placeholder for a popped-out thread.
       (!mainFocused || !isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
