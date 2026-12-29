@@ -5100,7 +5100,6 @@
   "01c4c228140e4c4d": ["Déplacer ", ["name"]],
   "3ed9c97f8d57c3ee": "Détails du fil",
   "43c5fbd02c6f330a": "Afficher moins",
-  "28d123ab4d64cf98": ["Afficher ", { "i": 1, "v": "v" }, " de plus"],
   "35e3215e8ad8e268": ["Ticket ", ["key"], " : ", ["title"]],
   "0d98ad687ea383e8": [["count", "plural", { "one": [["count"], " commentaire"], "other": [["count"], " commentaires"] }]],
   "0d10fae8b000d03a": ["Assignés : ", ["names"]],

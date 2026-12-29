@@ -40,7 +40,7 @@ import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreLabel } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
 
@@ -348,9 +348,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
             <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
           )}
           {hiddenCount > 0 ? (
-            <T>
-              Show <Var>{Math.min(hiddenCount, SERVER_PAGE_COUNT)}</Var> more
-            </T>
+            <ThreadDetailsMoreLabel count={Math.min(hiddenCount, SERVER_PAGE_COUNT)} />
           ) : (
             <T>Show less</T>
           )}

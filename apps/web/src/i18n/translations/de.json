@@ -5239,7 +5239,6 @@
   "01c4c228140e4c4d": [["name"], " verschieben"],
   "3ed9c97f8d57c3ee": "Thread-Details",
   "43c5fbd02c6f330a": "Weniger anzeigen",
-  "28d123ab4d64cf98": [{ "i": 1, "v": "v" }, " weitere anzeigen"],
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [["count", "plural", { "one": [["count"], " Kommentar"], "other": [["count"], " Kommentare"] }]],
   "0d10fae8b000d03a": ["Zugewiesene Personen: ", ["names"]],

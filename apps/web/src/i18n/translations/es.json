@@ -5069,7 +5069,6 @@
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "3ed9c97f8d57c3ee": "Detalles del hilo",
   "43c5fbd02c6f330a": "Mostrar menos",
-  "28d123ab4d64cf98": ["Mostrar ", { "i": 1, "v": "v" }, " más"],
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [["count", "plural", { "one": [["count"], " comentario"], "other": [["count"], " comentarios"] }]],
   "0d10fae8b000d03a": ["Asignados: ", ["names"]],

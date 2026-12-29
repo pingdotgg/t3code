@@ -5616,7 +5616,6 @@
   "01c4c228140e4c4d": ["Przenieś: ", ["name"]],
   "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "43c5fbd02c6f330a": "Pokaż mniej",
-  "28d123ab4d64cf98": ["Pokaż ", { "i": 1, "v": "v" }, " więcej"],
   "35e3215e8ad8e268": ["Zgłoszenie ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [["count", "plural", { "few": [["count"], " komentarze"], "many": [["count"], " komentarzy"], "one": [["count"], " komentarz"], "other": [["count"], " komentarzy"] }]],
   "0d10fae8b000d03a": ["Przypisani: ", ["names"]],
