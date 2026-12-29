@@ -747,7 +747,7 @@ export function WorkflowInbox({
     ) {
       return;
     }
-    const escape = event.key === "Escape" && !event.shiftKey;
+    const escape = event.key === "Escape";
     // A configured shortcut on this key keeps it: only the typed character counts then.
     const bound =
       resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
@@ -862,7 +862,6 @@ export function WorkflowInbox({
         filterInput.current?.focus();
         return;
       case "Escape":
-        if (!escape) return;
         if (armed !== null) {
           event.preventDefault();
           if (!event.repeat) setArmed(null);
