@@ -6520,6 +6520,55 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
+  const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
+    Effect.gen(function* () {
+      const { threadId } = run;
+      const events = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make(`usage-limit:run:${run.id}`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make(`usage-limit:error:${run.id}`),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`usage-limit:error:${run.id}`),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Plan limit reached.",
+                code: "usageLimitExceeded",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+    });
+
   it.effect.each([
     "resume",
     "archive",
@@ -6573,48 +6622,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const run = projection.runs[0]!;
       const now = yield* DateTime.now;
       const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
-      yield* events.write({
-        commandId: CommandId.make(`recovery:failure:${scenario}`),
-        events: [
-          {
-            id: EventId.make(`recovery:run:${scenario}`),
-            type: "run.updated",
-            threadId,
-            occurredAt: now,
-            payload: { ...run, status: "failed", completedAt: now },
-          },
-          {
-            id: EventId.make(`recovery:error:${scenario}`),
-            type: "turn-item.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(`recovery:error:${scenario}`),
-              type: "error",
-              threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 2,
-              status: "failed",
-              title: "Usage limit reached",
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              failure: {
-                class: "usage_limit",
-                message: "Plan limit reached.",
-                code: "usageLimitExceeded",
-                retryable: null,
-                resetAt,
-              },
-            },
-          },
-        ],
-      });
+      yield* failRun(run, resetAt);
       const parentThreadId = ThreadId.make(`recovery:parent:${scenario}`);
       const checkAutoSettle = scenario === "auto-settle" || scenario === "auto-settle-disabled";
       const changeParent = scenario.startsWith("parent-");
@@ -6671,16 +6679,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
         if (scenario === "auto-settle-disabled") return;
       }
-      const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
-        (thread) => thread.id === threadId,
-      )!;
-      const arm = limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now), false);
-      assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
-      const automaticArm = {
-        commandId: arm.commandId,
-        threadId,
-        limitRecovery: arm.limitRecovery,
-      };
+      const nextRecovery = Effect.gen(function* () {
+        const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        return limitRecoveryCommand(shell, true, DateTime.toEpochMillis(yield* DateTime.now));
+      });
       if (scenario === "parent-settled-explicit-resume") {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -6688,9 +6692,25 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: true },
         });
-      } else {
-        yield* orchestrator.autoArmLimitRecovery(automaticArm);
+        // The provider gives the retry a new reset, so the next arm has a server request ID.
+        yield* TestClock.adjust("1 minute");
+        const resume = yield* nextRecovery;
+        assert(resume?.type === "message.dispatch");
+        yield* orchestrator.dispatch(resume);
+        const retry = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* failRun(
+          retry,
+          DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 })),
+        );
       }
+      const arm = yield* nextRecovery;
+      assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+      const automaticArm = {
+        commandId: arm.commandId,
+        threadId,
+        limitRecovery: arm.limitRecovery,
+      };
+      yield* orchestrator.autoArmLimitRecovery(automaticArm);
       if (changeParent) {
         if (scenario === "parent-archived") {
           yield* orchestrator.dispatch({
@@ -6840,7 +6860,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     Effect.gen(function* () {
       const scenario = row.key;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const events = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = ThreadId.make(`refused-resume:${scenario}`);
       const projectId = ProjectId.make(`refused-resume:project:${scenario}`);
@@ -6876,52 +6895,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
-      const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          yield* events.write({
-            events: [
-              {
-                id: EventId.make(`refused-resume:run:${run.id}`),
-                type: "run.updated",
-                threadId,
-                runId: run.id,
-                occurredAt: now,
-                payload: { ...run, status: "failed", startedAt: now, completedAt: now },
-              },
-              {
-                id: EventId.make(`refused-resume:error:${run.id}`),
-                type: "turn-item.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: TurnItemId.make(`refused-resume:error:${run.id}`),
-                  type: "error",
-                  threadId,
-                  runId: run.id,
-                  nodeId: run.rootNodeId,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 2,
-                  status: "failed",
-                  title: "Usage limit reached",
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                  failure: {
-                    class: "usage_limit",
-                    message: "Plan limit reached.",
-                    code: "usageLimitExceeded",
-                    retryable: null,
-                    resetAt,
-                  },
-                },
-              },
-            ],
-          });
-        });
       const candidate = (autoResume: boolean) =>
         Effect.gen(function* () {
           return (yield* projections.getLimitRecoveryCandidates({
@@ -7030,6 +7003,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* sweep();
           assert.isUndefined(yield* continuationOf(refused.id));
         } else {
+          const recovery = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+          assert.equal(recovery?.explicitResume, !row.autoResume);
           refused = yield* continuesAt(refused.id, retryAt);
         }
       }

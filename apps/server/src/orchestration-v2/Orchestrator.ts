@@ -6545,8 +6545,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? command.limitRecovery.autoResume
           : previous?.autoResume === true &&
             ((previous.runId === run.id && previous.resetAt === resetAt) ||
-              (previous.runId === run.usageLimitContinuationOfRunId &&
-                latestRootProviderFailure(run, projection.turnItems)?.resetAt !== resetAt)) &&
+              previous.runId === run.usageLimitContinuationOfRunId) &&
             explicitLimitResume(previous);
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
