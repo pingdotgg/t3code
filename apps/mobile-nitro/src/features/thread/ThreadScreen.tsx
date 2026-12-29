@@ -486,7 +486,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const contentSides = useThreadContentInsets();
   const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const routeParams = useRoute().params as DetailRoutes["Thread"];
+  const threadRoute = useRoute();
+  const routeParams = threadRoute.params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
   // Activity hides a preview without blurring its route.
   const screenVisibleRef = useRef(false);
@@ -555,7 +556,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
     }
-    if (!screenVisibleRef.current || !navigation.isFocused()) return;
+    // A sheet over this thread still shows the reason; another thread pushed on top does not.
+    const topThread = navigation.getState().routes.findLast(({ name }) => name === "Thread");
+    if (!screenVisibleRef.current || topThread?.key !== threadRoute.key) return;
     void showAlert(m(msg("Could not resume thread")), atomCommandFailureMessage(result, m));
   };
 

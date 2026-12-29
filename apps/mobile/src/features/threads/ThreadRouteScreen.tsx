@@ -908,12 +908,9 @@ function ThreadRouteContent(
   const routeThreadIdentity =
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
   const routeThreadIdentityRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the mounted thread so a delayed resume failure alert never appears over another thread
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a delayed resume failure see that this screen now shows another thread
   useLayoutEffect(() => {
     routeThreadIdentityRef.current = routeThreadIdentity;
-    return () => {
-      routeThreadIdentityRef.current = null;
-    };
   }, [routeThreadIdentity]);
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
@@ -1174,7 +1171,7 @@ function ThreadRouteContent(
       resumeQueue: resumeThreadQueue,
     });
     if (result._tag === "Failure") {
-      // This screen can switch threads in place, so focus alone does not show it is the same one.
+      // This screen can switch threads in place while the command runs.
       if (
         isAtomCommandInterrupted(result) ||
         routeThreadIdentityRef.current !== routeThreadIdentity
@@ -1185,9 +1182,7 @@ function ThreadRouteContent(
       if (isBackgroundWorkRefusal(error)) {
         setActivity({ thread: routeThreadIdentity, kind: "background" });
       }
-      if (navigation.isFocused()) {
-        Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
-      }
+      Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       return;
     }
     armAgentAwarenessLiveActivityForLocalWork({
