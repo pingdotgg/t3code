@@ -7,7 +7,7 @@
     "build:ghostty-wasm": "bash scripts/build-libghostty-wasm.sh",
     "dev": "vp dev",
     "dev:built": "vp build --watch",
-    "build": "vp build",
+    "build": "MIMALLOC_ALLOW_THP=0 vp build",
     "i18n:generate": "gt generate",
     "preview": "vp preview",
     "i18n:translate": "gt translate"
@@ -34,7 +34,7 @@
     "@noble/hashes": "catalog:",
     "@pierre/diffs": "catalog:",
     "@pierre/trees": "catalog:",
-    "@pierre/words": "file:deps/pierre-words-0.2.2-t3.9-95a24f16.tgz",
+    "@pierre/words": "file:deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
