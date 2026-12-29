@@ -32,8 +32,6 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 
 import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -42,6 +40,7 @@ import * as SurfaceMediaHub from "../../../surface/SurfaceMediaHub.ts";
 import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { withFakeFfmpeg } from "../../../../testkit/fakeFfmpeg.ts";
 import { liveThreadsLayer, threadRunLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
@@ -377,30 +376,6 @@ it.effect(
     }).pipe(withThreadRun({})),
 );
 
-/** Writes the concat list it was given as the "video", so a test can see which frames went in. */
-function installFakeFfmpeg() {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fake-ffmpeg-"));
-  const bin = NodePath.join(dir, "ffmpeg.mjs");
-  NodeFS.writeFileSync(
-    bin,
-    `#!${process.execPath}
-import fs from "node:fs";
-const args = process.argv;
-fs.writeFileSync(args.at(-1), fs.readFileSync(args[args.indexOf("-i") + 1]));
-`,
-    { mode: 0o755 },
-  );
-  const previous = process.env.SERVE_EMU_FFMPEG;
-  process.env.SERVE_EMU_FFMPEG = bin;
-  return { dir, previous };
-}
-
-function restoreFakeFfmpeg({ dir, previous }: ReturnType<typeof installFakeFfmpeg>) {
-  if (previous === undefined) delete process.env.SERVE_EMU_FFMPEG;
-  else process.env.SERVE_EMU_FFMPEG = previous;
-  NodeFS.rmSync(dir, { recursive: true, force: true });
-}
-
 const callRecordingTool = Effect.fn(function* (
   name: "preview_recording_start" | "preview_recording_checkpoint" | "preview_recording_stop",
   input: object,
@@ -415,72 +390,73 @@ const callRecordingTool = Effect.fn(function* (
 });
 
 it.effect("a tab in the user's browser is recorded here from its live view", () =>
-  Effect.acquireUseRelease(
-    Effect.sync(installFakeFfmpeg),
-    () =>
-      Effect.gen(function* () {
-        const hub = yield* SurfaceMediaHub.SurfaceMediaHub;
-        const firefox = yield* connectRecordingHost(
-          "firefox-mac",
-          externalBrowser("Firefox on Mac", "Firefox"),
-          Effect.void,
-          { "ext:firefox-mac": "thread-1" },
-          false,
-        );
-        yield* callTool("preview_open", {
-          url: "https://example.com",
-          browserHostId: "firefox-mac",
-        });
-        const streamId = externalBrowserStreamId("firefox-mac", "ext:firefox-mac");
-        // A picture the browser sent before the recording started, as the live view keeps one.
-        yield* hub.publishImageFrame(
-          streamId,
-          { version: 1, surface: "browser", streamId, codec: "jpeg", width: 640, height: 400 },
-          new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
-        );
-        const viewers: number[] = [];
-        const released = yield* Deferred.make<void>();
-        yield* hub.onSubscribers(streamId, (count) => {
-          viewers.push(count);
-          if (count === 0) Deferred.doneUnsafe(released, Exit.void);
-        });
+  withFakeFfmpeg(
+    Effect.gen(function* () {
+      const hub = yield* SurfaceMediaHub.SurfaceMediaHub;
+      const firefox = yield* connectRecordingHost(
+        "firefox-mac",
+        externalBrowser("Firefox on Mac", "Firefox"),
+        Effect.void,
+        { "ext:firefox-mac": "thread-1" },
+        false,
+      );
+      yield* callTool("preview_open", {
+        url: "https://example.com",
+        browserHostId: "firefox-mac",
+      });
+      const streamId = externalBrowserStreamId("firefox-mac", "ext:firefox-mac");
+      // A picture the browser sent before the recording started, as the live view keeps one.
+      yield* hub.publishImageFrame(
+        streamId,
+        { version: 1, surface: "browser", streamId, codec: "jpeg", width: 640, height: 400 },
+        new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      );
+      const viewers: number[] = [];
+      const released = yield* Deferred.make<void>();
+      yield* hub.onSubscribers(streamId, (count) => {
+        viewers.push(count);
+        if (count === 0) Deferred.doneUnsafe(released, Exit.void);
+      });
 
-        const started = yield* callRecordingTool("preview_recording_start", { title: "Checkout" });
-        expect(started).toMatchObject({ tabId: "ext:firefox-mac", recording: true });
-        expect(started).toHaveProperty("note");
-        yield* callRecordingTool("preview_recording_checkpoint", { title: "Cart shows one item" });
-        // The tab closes: the recording keeps what it has and stops watching.
-        yield* hub.endStream(streamId);
-        yield* Deferred.await(released);
-        expect(viewers).toEqual([1, 0]);
+      const started = yield* callRecordingTool("preview_recording_start", { title: "Checkout" });
+      expect(started).toMatchObject({ tabId: "ext:firefox-mac", recording: true });
+      expect(started).toHaveProperty("note");
+      yield* TestClock.adjust("2 seconds");
+      yield* callRecordingTool("preview_recording_checkpoint", { title: "Cart shows one item" });
+      yield* TestClock.adjust("1 second");
+      // The tab closes: the recording keeps what it has and stops watching.
+      yield* hub.endStream(streamId);
+      yield* Deferred.await(released);
+      expect(viewers).toEqual([1, 0]);
+      yield* TestClock.adjust("10 seconds");
 
-        const stopped = yield* callRecordingTool("preview_recording_stop", {});
-        expect(stopped).toMatchObject({
-          tabId: "ext:firefox-mac",
-          mimeType: "video/mp4",
-          recordingProof: {
-            surface: "browser",
-            title: "Checkout",
-            width: 640,
-            height: 400,
-            checkpoints: [{ title: "Cart shows one item", status: "passed" }],
-          },
-        });
-        const frames = NodeFS.readFileSync((stopped as { readonly path: string }).path, "utf8");
-        expect(frames).toContain("f_00000.jpg");
-        // The browser was only asked which tab is current; the video is made here.
-        expect(operations(firefox)).toEqual(["open", "status"]);
-      }).pipe(
-        Effect.provide(
-          SurfaceProofRecorder.layer.pipe(
-            Layer.provideMerge(SurfaceMediaHub.layer),
-            Layer.provideMerge(layerPlatform),
-          ),
+      const stopped = yield* callRecordingTool("preview_recording_stop", {});
+      expect(stopped).toMatchObject({
+        tabId: "ext:firefox-mac",
+        mimeType: "video/mp4",
+        recordingProof: {
+          surface: "browser",
+          title: "Checkout",
+          width: 640,
+          height: 400,
+          durationMs: 3000,
+          checkpoints: [{ title: "Cart shows one item", status: "passed", offsetMs: 2000 }],
+        },
+      });
+      const frames = NodeFS.readFileSync((stopped as { readonly path: string }).path, "utf8");
+      expect(frames).toContain("f_00000.jpg");
+      // The browser was only asked which tab is current; the video is made here.
+      expect(operations(firefox)).toEqual(["open", "status"]);
+    }).pipe(
+      Effect.provide(
+        SurfaceProofRecorder.layer.pipe(
+          Layer.provideMerge(SurfaceMediaHub.layer),
+          Layer.provideMerge(layerPlatform),
         ),
-        withThreadRun({}),
       ),
-    (fake) => Effect.sync(() => restoreFakeFfmpeg(fake)),
-  ),
+      withThreadRun({}),
+    ),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

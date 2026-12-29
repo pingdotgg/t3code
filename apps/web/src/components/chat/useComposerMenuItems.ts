@@ -72,7 +72,7 @@ const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const COMPOSER_APP_RESULT_LIMIT = 8;
 const COMPOSER_APP_BROWSE_LIMIT = 16;
 const COMPOSER_APP_IDLE_LIMIT = 4;
-const COMPOSER_APP_PREFIX_RE = /^apps?(?::|\s|$)(.*)$/i;
+const COMPOSER_APP_PREFIX_RE = /^apps?:(.*)$/i;
 const KNOWN_BROWSER_APP_RE =
   /\b(?:google\s*chrome|chromium|arc|brave|microsoft\s*edge|vivaldi|opera|dia|firefox|zen\s*browser|safari)\b/i;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
@@ -257,22 +257,26 @@ export function useComposerMenuItems({
       const appPrefixMatch = COMPOSER_APP_PREFIX_RE.exec(rawAppQuery);
       const isAppBrowseMode = appPrefixMatch !== null;
       const appQuery = (appPrefixMatch ? appPrefixMatch[1]! : rawAppQuery).trim().toLowerCase();
-      const allApps = [
-        ...(computerEnabled ? (computerSnapshot?.apps ?? []) : []).map((app) => ({
-          app,
-          environmentId,
-          machine: null,
-        })),
-        ...linkedComputerSnapshots.flatMap(([linkedId, snapshot]) =>
-          snapshot?.enabled === true
-            ? snapshot.apps.map((app) => ({
-                app,
-                environmentId: linkedId,
-                machine: linkedEnvironments.get(linkedId) ?? null,
-              }))
-            : [],
-        ),
-      ];
+      // An answer to an agent's question carries thread links, not apps or machines.
+      const answersQuestion = questionAttachmentTarget !== null;
+      const allApps = answersQuestion
+        ? []
+        : [
+            ...(computerEnabled ? (computerSnapshot?.apps ?? []) : []).map((app) => ({
+              app,
+              environmentId,
+              machine: null,
+            })),
+            ...linkedComputerSnapshots.flatMap(([linkedId, snapshot]) =>
+              snapshot?.enabled === true
+                ? snapshot.apps.map((app) => ({
+                    app,
+                    environmentId: linkedId,
+                    machine: linkedEnvironments.get(linkedId) ?? null,
+                  }))
+                : [],
+            ),
+          ];
       const rankedApps = allApps
         .filter(({ app }) => {
           if (appQuery.length === 0) return true;
@@ -331,8 +335,14 @@ export function useComposerMenuItems({
       if (isAppBrowseMode && matchedAppItems.length > 0) {
         return matchedAppItems;
       }
+      const isNamed = (name: string) => name.toLowerCase() === appQuery;
+      // `@apps` means the folder of that name, not an app that only contains the word.
+      const appsAfterFiles =
+        !rankedApps.some(({ app }) => isNamed(app.name)) &&
+        workspaceEntries.entries.some((entry) => isNamed(basenameOfPath(entry.path)));
       const hasStrongAppMatch =
         appQuery.length > 0 &&
+        !appsAfterFiles &&
         rankedApps.some(({ app }) => app.name.toLowerCase().startsWith(appQuery));
       return [
         ...(hasStrongAppMatch ? matchedAppItems : []),
@@ -348,8 +358,7 @@ export function useComposerMenuItems({
           },
           messages,
         ),
-        // An answer to an agent's question carries thread links, not machines.
-        ...(questionAttachmentTarget === null && offersMachines
+        ...(!answersQuestion && offersMachines
           ? matchComposerEnvironmentItems(
               {
                 environments: mentionableEnvironments,
@@ -360,7 +369,7 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
-        ...(!hasStrongAppMatch ? matchedAppItems : []),
+        ...(!hasStrongAppMatch && !appsAfterFiles ? matchedAppItems : []),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
@@ -386,6 +395,7 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
+        ...(appsAfterFiles ? matchedAppItems : []),
       ];
     }
     if (composerTrigger.kind === "slash-command") {

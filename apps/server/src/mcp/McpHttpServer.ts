@@ -51,6 +51,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -341,6 +342,7 @@ const withLinkLabel = (
 
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
+const LINKS_READ_TTL = Duration.seconds(5);
 const FORGE_LOOKUP_WAIT_NANOS = Duration.toNanosUnsafe(FORGE_LOOKUP_WAIT);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
@@ -367,6 +369,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       computerUse: false,
     })),
+  );
+  const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+  // Links change here and through the CLI's own process, so this rereads rather than being told.
+  const hasLinks = yield* Effect.cachedWithTTL(
+    Option.match(peerLinks, {
+      onNone: () => Effect.succeed(false),
+      onSome: (links) =>
+        links.names.pipe(
+          Effect.map((names) => names.length > 0),
+          // A failed read must not take a linked machine's tools away.
+          Effect.orElseSucceed(() => true),
+        ),
+    }),
+    LINKS_READ_TTL,
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
@@ -497,6 +513,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
+    // Only a thread without Computer Use here needs it: see `computerToolsEnabled`.
+    const hasLinkedEnvironments =
+      limited.thread !== undefined && !computerUse && linksDisabled === undefined
+        ? yield* hasLinks
+        : false;
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -505,6 +526,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
           : undefined,
       linkedEnvironments: linksDisabled === undefined,
+      hasLinkedEnvironments,
       agentFeedback,
       workflows,
       threadGroups,
@@ -1694,9 +1716,9 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
 ) =>
-  Layer.effectDiscard(withToolAnalytics(withToolResultCapture(withToolSpans(register)))).pipe(
-    Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
-  );
+  Layer.effectDiscard(
+    withToolAnalytics(withToolResultCapture(withToolSpans(withClientInput(register)))),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
 
 export const layerHtmlToolkit = Layer.mergeAll(
   servedToolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
@@ -1812,7 +1834,7 @@ const layerComputerImageRegistration = imageToolRegistration(
   ComputerHandlers.layerImage,
 );
 
-const layerComputerToolkit = Layer.mergeAll(
+export const layerComputerToolkit = Layer.mergeAll(
   layerComputerStandardToolkitRegistration,
   layerComputerImageRegistration,
 );
