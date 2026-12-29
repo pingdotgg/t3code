@@ -967,6 +967,21 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           ["neon", "medium"],
           ["carbon", "medium"],
         ]);
+
+        yield* remembering.provider.observeSessionStart(
+          Effect.succeed({
+            ...started,
+            sessionSetupResult: {
+              sessionId: "catalog-probe",
+              configOptions: [catalogModels, thinking("high")],
+            },
+          }),
+        );
+        expect(
+          (yield* remembering.provider.snapshot.getSnapshot).models.find(
+            (model) => model.slug === "neon",
+          )?.capabilities?.optionDescriptors?.[0],
+        ).toMatchObject({ id: "thought_level", currentValue: "high" });
       }),
   );
 
