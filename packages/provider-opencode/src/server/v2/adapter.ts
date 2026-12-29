@@ -2819,7 +2819,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A joined call only shares the run; the launching call owns the child's cleanup.
       const child = call.joined === undefined ? call.child : undefined;
       // A failed redirect shows its own error; the launcher's row keeps the run.
-      if (status === "failed") call.joined = undefined;
+      if (status === "failed" && call.joined !== undefined) {
+        // Clients show a child as its latest row, so this one must not point at it.
+        call.joined = undefined;
+        call.child = undefined;
+      }
       if (child !== undefined) {
         for (const nested of Array.from(child.calls.values())) {
           if (nested.background) continue;
@@ -4813,6 +4817,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (state.active !== turn) break;
             if (message === lastShown) answered = false;
             if (message.type === "user") {
+              const external = state.externalPrompts.get(message.id);
+              if (external !== undefined) {
+                state.externalPrompts.delete(message.id);
+                yield* emitExternalPrompt(state, turn, message.id, external.text);
+              }
               yield* settleSteer(state, turn, message.id, true, !answered);
               continue;
             }

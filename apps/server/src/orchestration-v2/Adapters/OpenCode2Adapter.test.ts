@@ -1832,6 +1832,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("shows a child steer whose delivery was lost while the connection was down", () =>
+    Effect.gen(function* () {
+      const inbox = (inboxID: string, text: string) =>
+        ev("session.inbox.enqueued", {
+          inboxID,
+          sessionID: CHILD,
+          item: { type: "user", payload: { text, files: [] }, delivery: "steer" },
+        });
+      const history = (sessionID: string, data: ReadonlyArray<unknown>) =>
+        req("message.list", { sessionID, order: "desc", limit: "50" }, { data, cursor: {} });
+      const { harness, thread } = yield* openResumed([
+        ...bgLaunch(CHILD),
+        returnedRunning(),
+        inbox("msg_child_prompt", "go"),
+        execStart(CHILD),
+        ...callAgain(),
+        inbox("msg_steer", "STEER_TEXT"),
+        { type: "runtime_exit", status: "success" },
+        out("event.subscribe"),
+        ...activeSeq({ [SESSION]: { type: "running" }, [CHILD]: { type: "running" } }),
+        ...history(CHILD, [
+          userMsg("msg_steer", "STEER_TEXT", 2),
+          userMsg("msg_child_prompt", "go"),
+        ]),
+        ...history(SESSION, [userMsg(PROMPT_ID, "hi")]),
+        ...openRequests(),
+        ...openRequests([], [], CHILD),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const steers = harness
+        .eventsOf("message.updated")
+        .filter((e) => e.message.text === "STEER_TEXT");
+      assert.lengthOf(steers, 1);
+      assert.notEqual(steers[0]!.message.threadId, threadId);
+    }),
+  );
+
   it.effect.each([
     { when: "before", steer: callAgain().slice(0, 2) },
     { when: "after", steer: callAgain().slice(0, -1) },
@@ -1860,6 +1899,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         Object.fromEntries(harness.subagents().map((s) => [s.title, [s.status, s.result]])),
         { Sleep: ["completed", "CHILD_OK"], Again: ["failed", "Unable"] },
       );
+      // The child stays the launcher's, or clients would show it as failed.
+      assert.isNull(harness.subagents().find((s) => s.title === "Again")?.childThreadId);
       assert.deepEqual(
         harness
           .eventsOf("provider_turn.updated")
