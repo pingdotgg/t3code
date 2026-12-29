@@ -38,6 +38,7 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 const layerEventPersistence = EventSink.layer.pipe(
   Layer.provideMerge(
@@ -53,6 +54,7 @@ const layerServices = Layer.mergeAll(
   ProjectStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
+  TaskFolderStore.layer,
   Layer.succeed(WorkspacePaths.WorkspacePaths, {
     normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
     resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
@@ -75,7 +77,7 @@ const layerServices = Layer.mergeAll(
     ),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(NodeCrypto.layerSecureRandom),
+  Layer.provideMerge(Layer.merge(NodeCrypto.layerSecureRandom, NodeCrypto.layerDigest)),
 );
 const layerDatabase = SqlitePersistence.layerMemory.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "project-deletion-test-" })),

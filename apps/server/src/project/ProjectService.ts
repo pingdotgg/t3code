@@ -46,6 +46,9 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer, makeRelinkMovedWorktrees } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
+import * as Digest from "effect/crypto/Digest";
 import {
   discoverFolders,
   mergeProjectFolders,
@@ -224,6 +227,8 @@ export const make = Effect.gen(function* () {
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
   );
+  const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+  const digest = yield* Digest.Digest;
   const relinkMovedWorktrees = yield* makeRelinkMovedWorktrees.pipe(
     Effect.provide(ProcessRunner.layer),
   );
@@ -732,25 +737,72 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const readThreadWorktrees = Effect.fn("ProjectService.readThreadWorktrees")(function* (
+  const readMovedCheckouts = Effect.fn("ProjectService.readMovedCheckouts")(function* (
     projectId: ProjectId,
+    previousRoot: string,
   ) {
     const { threads, archivedThreads } = yield* threadProjections.getShellSnapshot({ projectId });
-    return yield* Effect.forEach(
-      [...threads, ...archivedThreads].flatMap(({ id, worktreePath }) =>
-        worktreePath === null ? [] : [{ id, worktreePath }],
-      ),
-      Effect.fnUntraced(function* ({ id, worktreePath }) {
-        const { checkpoints } = yield* threadProjections.getCheckpointContext(id);
-        // One prefix per checkpoint scope: its refs differ only in their last segment.
-        const checkpointRefPrefixes = new Set(
-          checkpoints
-            .filter(({ ref }) => ref.startsWith("refs/"))
-            .map(({ ref }) => ref.slice(0, ref.lastIndexOf("/") + 1)),
-        );
-        return { worktreePath, checkpointRefPrefixes: [...checkpointRefPrefixes] };
-      }),
-    );
+    const folders = (yield* taskFolders.list).filter((folder) => folder.projectId === projectId);
+    // One entry per checkout: every thread recorded there has a say in whose it is.
+    const checkouts = new Map<
+      string,
+      { readonly repositoryPath: string; readonly worktreePath: string; threads: string[][] }
+    >();
+    for (const { id, worktreePath } of [...threads, ...archivedThreads]) {
+      if (worktreePath === null) continue;
+      const { checkpointScopes } = yield* threadProjections.getCheckpointContext(id);
+      // A repository's snapshots mostly have no checkpoint record, so its refs are found by scope.
+      const prefixes = yield* Effect.forEach(checkpointScopes, (scope) =>
+        checkpointRefForScopeOrdinal({ scopeId: scope.id, ordinalWithinScope: 0 }).pipe(
+          Effect.map((ref) => ref.slice(0, -1)),
+          Effect.provideService(Digest.Digest, digest),
+        ),
+      );
+      const folder = folders.find(({ root }) => isWithinRoot(path, worktreePath, root));
+      const own =
+        folder === undefined
+          ? [{ repositoryPath: previousRoot, worktreePath }]
+          : [
+              ...(folder.projectIsWorktree
+                ? [{ repositoryPath: folder.projectRoot, worktreePath: folder.projectPath }]
+                : []),
+              ...folder.repositories,
+            ];
+      for (const { repositoryPath, worktreePath } of own) {
+        const checkout = checkouts.get(worktreePath) ?? {
+          repositoryPath,
+          worktreePath,
+          threads: [],
+        };
+        checkout.threads.push(prefixes);
+        checkouts.set(worktreePath, checkout);
+      }
+    }
+    return [...checkouts.values()];
+  });
+
+  // A task folder is laid out from its project's folders and checks its worktrees against them.
+  const moveTaskFolderSources = Effect.fn("ProjectService.moveTaskFolderSources")(function* (
+    projectId: ProjectId,
+    previousRoot: string,
+    workspaceRoot: string,
+  ) {
+    const moved = (source: string) =>
+      isWithinRoot(path, source, previousRoot)
+        ? path.join(workspaceRoot, path.relative(previousRoot, source))
+        : source;
+    for (const folder of yield* taskFolders.list) {
+      if (folder.projectId !== projectId || folder.projectRoot !== previousRoot) continue;
+      yield* taskFolders.moveSources({
+        root: folder.root,
+        projectRoot: workspaceRoot,
+        anchor: moved(folder.anchor),
+        repositories: folder.repositories.map((repository) => ({
+          ...repository,
+          repositoryPath: moved(repository.repositoryPath),
+        })),
+      });
+    }
   });
 
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
@@ -871,8 +923,13 @@ export const make = Effect.gen(function* () {
           relinkMovedWorktrees(
             previousRoot,
             workspaceRoot,
-            readThreadWorktrees(input.projectId),
+            readMovedCheckouts(input.projectId, previousRoot),
           ).pipe(
+            Effect.flatMap((gone) =>
+              gone
+                ? moveTaskFolderSources(input.projectId, previousRoot, workspaceRoot)
+                : Effect.void,
+            ),
             Effect.ignoreCause({ log: true }),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
@@ -1168,5 +1225,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ProjectService, make).pipe(
-  Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(Layer.merge(ThreadCommandExecutor.layer, TaskFolderStore.layer)),
 );

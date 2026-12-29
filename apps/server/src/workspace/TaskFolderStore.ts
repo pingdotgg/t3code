@@ -17,7 +17,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
- * thread works do not depend on Git; `TaskFolders` owns every change.
+ * thread works do not depend on Git. `TaskFolders` owns every change but a project's move.
  */
 export class TaskFolderStore extends Context.Service<
   TaskFolderStore,
@@ -26,6 +26,10 @@ export class TaskFolderStore extends Context.Service<
     readonly findContaining: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly list: Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
+    /** Records where a moved project's folders are now. The task folder itself stays in place. */
+    readonly moveSources: (
+      taskFolder: Pick<TaskFolder, "root" | "projectRoot" | "anchor" | "repositories">,
+    ) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
   }
 >()("t3/workspace/TaskFolderStore") {}
@@ -182,8 +186,25 @@ const make = Effect.gen(function* () {
     writing,
   );
 
+  const moveSources: TaskFolderStore["Service"]["moveSources"] = Effect.fn(
+    "TaskFolderStore.moveSources",
+  )(
+    function* (taskFolder) {
+      const repositories = yield* encodeRepositories(taskFolder.repositories);
+      yield* sql`
+        UPDATE task_folders
+        SET project_root = ${taskFolder.projectRoot}, anchor = ${taskFolder.anchor},
+          repositories_json = ${repositories}
+        WHERE root = ${taskFolder.root}
+      `;
+    },
+    Effect.mapError(failed),
+    writing,
+  );
+
   return TaskFolderStore.of({
     findContaining,
+    moveSources,
     list: listRows(undefined).pipe(
       Effect.map((rows) => rows.map(toTaskFolder)),
       Effect.mapError(failed),

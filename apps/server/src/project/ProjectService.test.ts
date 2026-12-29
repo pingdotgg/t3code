@@ -7,8 +7,6 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  CheckpointId,
-  CheckpointRef,
   CheckpointScopeId,
   CommandId,
   EventId,
@@ -38,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
+import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -48,6 +47,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -230,6 +230,7 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   ProjectionStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
+  TaskFolderStore.layer,
 ).pipe(
   Layer.provideMerge(LegacyV1ThreadImporter.layer.pipe(Layer.provide(RuntimeLayer.layerEventSink))),
   Layer.provideMerge(ProjectEnrichmentService.layer),
@@ -1191,26 +1192,26 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
       yield* git(".", "init", "-q", "-b", "main", name);
       yield* git(name, "commit", "-q", "--allow-empty", "-m", name);
     });
-    // A project whose thread took a checkpoint in a worktree of its repository.
-    const addProject = Effect.fnUntraced(function* (name: string, worktree: string) {
-      const projectId = ProjectId.make(`project:${name}`);
+    // A thread working at `worktreePath` that took a checkpoint in `repository`.
+    const addThread = Effect.fnUntraced(function* (
+      name: string,
+      project: string,
+      repository: string,
+      worktreePath: string,
+    ) {
       const threadId = ThreadId.make(`thread:${name}`);
       const scopeId = CheckpointScopeId.make(`scope:${name}`);
-      const nodeId = NodeId.make(`node:${name}`);
-      const ref = CheckpointRef.make(`refs/t3/orchestration-v2/checkpoints/${name}/ordinal/0`);
-      yield* git(name, "worktree", "add", "-q", "-b", "feature", at(worktree));
-      yield* git(name, "update-ref", ref, "HEAD");
-      yield* service.create({
-        commandId: CommandId.make(`create:${name}`),
-        projectId,
-        title: name,
-        workspaceRoot: at(name),
-      });
+      const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 });
+      yield* git(repository, "update-ref", ref, "HEAD");
       yield* eventSink.write({
         events: [
           threadCreatedEvent(
             `created:${name}`,
-            makeThread(threadId, now, { projectId, worktreePath: at(worktree), branch: "feature" }),
+            makeThread(threadId, now, {
+              projectId: ProjectId.make(`project:${project}`),
+              worktreePath: at(worktreePath),
+              branch: "feature",
+            }),
           ),
           {
             id: EventId.make(`scope:${name}`),
@@ -1221,39 +1222,28 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
               id: scopeId,
               threadId,
               runId: null,
-              nodeId,
+              nodeId: NodeId.make(`node:${name}`),
               parentScopeId: null,
               providerThreadId: null,
               kind: "root_run",
               ordinalWithinParent: 0,
               advancesAppRunCount: true,
-              cwd: at(worktree),
+              cwd: at(worktreePath),
               createdAt: now,
-            },
-          },
-          {
-            id: EventId.make(`checkpoint:${name}`),
-            type: "checkpoint.captured",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: CheckpointId.make(`checkpoint:${name}`),
-              threadId,
-              scopeId,
-              runId: null,
-              nodeId,
-              parentCheckpointId: null,
-              ordinalWithinScope: 0,
-              appRunOrdinal: null,
-              ref,
-              status: "ready",
-              files: [],
-              capturedAt: now,
             },
           },
         ],
       });
     });
+    const addProject = (name: string) =>
+      service.create({
+        commandId: CommandId.make(`create:${name}`),
+        projectId: ProjectId.make(`project:${name}`),
+        title: name,
+        workspaceRoot: at(name),
+      });
+    const addWorktree = (repository: string, worktree: string) =>
+      git(repository, "worktree", "add", "-q", "-b", "feature", at(worktree));
     const changeFolder = Effect.fnUntraced(function* (name: string, folder: string) {
       yield* service.update({
         commandId: CommandId.make(`move:${name}:${folder}`),
@@ -1265,7 +1255,9 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     const link = (worktree: string) => fileSystem.readFileString(at(worktree, ".git"));
 
     yield* makeRepository("app");
-    yield* addProject("app", "one");
+    yield* addWorktree("app", "one");
+    yield* addProject("app");
+    yield* addThread("app", "app", "app", "one");
     const original = yield* link("one");
     yield* fileSystem.copy(at("app"), at("app-copy"));
     yield* changeFolder("app", "app-copy");
@@ -1283,12 +1275,46 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
       assert.equal(yield* git("one", "branch", "--show-current"), "feature");
     }
 
-    // Another repository still lists a worktree it once had at the same path, on the same branch.
+    // A project of several repositories: the thread's task folder holds a worktree of each, and
+    // records where each came from.
+    yield* fileSystem.makeDirectory(at("shop"));
+    yield* makeRepository(path.join("shop", "api"));
+    yield* addWorktree(path.join("shop", "api"), path.join("task", "api"));
+    yield* addProject("shop");
+    yield* addThread("shop", "shop", path.join("shop", "api"), "task");
+    const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+    yield* taskFolders.put({
+      root: at("task"),
+      projectId: ProjectId.make("project:shop"),
+      projectRoot: at("shop"),
+      anchor: at("shop"),
+      projectPath: at("task"),
+      projectIsWorktree: false,
+      repositories: [
+        { repositoryPath: at("shop", "api"), worktreePath: at("task", "api"), name: "api" },
+      ],
+    });
+    yield* fileSystem.rename(at("shop"), at("shop-moved"));
+    yield* changeFolder("shop", "shop-moved");
+    assert.equal(yield* git(path.join("task", "api"), "branch", "--show-current"), "feature");
+    assert.deepInclude(yield* taskFolders.findContaining(at("task")), {
+      projectRoot: at("shop-moved"),
+      anchor: at("shop-moved"),
+      repositories: [
+        { repositoryPath: at("shop-moved", "api"), worktreePath: at("task", "api"), name: "api" },
+      ],
+    });
+
+    // Another repository still lists a worktree it once had at the same path, on the same branch,
+    // and an earlier thread of the project took a checkpoint there.
     yield* makeRepository("stale");
-    yield* git("stale", "worktree", "add", "-q", "-b", "feature", at("reused"));
+    yield* addWorktree("stale", "reused");
     yield* fileSystem.rename(at("reused"), at("reused-aside"));
     yield* makeRepository("owner");
-    yield* addProject("owner", "reused");
+    yield* addWorktree("owner", "reused");
+    yield* addProject("owner");
+    yield* addThread("earlier", "owner", "stale", "reused");
+    yield* addThread("owner", "owner", "owner", "reused");
     const owned = yield* link("reused");
     yield* fileSystem.rename(at("owner"), at("owner-offline"));
     yield* changeFolder("owner", "stale");
