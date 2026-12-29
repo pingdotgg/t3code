@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..7166e56d55190135f234c27df8bcc6ec994b2122
+index 0000000000000000000000000000000000000000..0fb4651c1a3ce7a2d2239d5f7622f56464525391
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,541 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -1111,7 +1111,7 @@ index 0000000000000000000000000000000000000000..7166e56d55190135f234c27df8bcc6ec
 +    behavior.addBottomSheetCallback(
 +      object : BottomSheetBehavior.BottomSheetCallback() {
 +        private var dragging = false
-+        private var restingTop = 0
++        private var startTop = 0
 +        private var speed = 0f
 +        private var lastTop = 0
 +        private var lastTime = 0L
@@ -1119,15 +1119,14 @@ index 0000000000000000000000000000000000000000..7166e56d55190135f234c27df8bcc6ec
 +        override fun onStateChanged(bottomSheet: View, newState: Int) {
 +          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.peekHeight = bottomSheet.height
 +          if (newState == BottomSheetBehavior.STATE_DRAGGING) {
-+            restingTop = (bottomSheet.parent as View).height - minOf(behavior.peekHeight, bottomSheet.height)
-+            if (bottomSheet.top < restingTop) restingTop = bottomSheet.top
++            startTop = bottomSheet.top
 +            speed = 0f
 +            lastTop = bottomSheet.top
 +            lastTime = SystemClock.uptimeMillis()
 +          } else if (dragging && newState == BottomSheetBehavior.STATE_SETTLING) {
 +            // Material forgets how fast the finger was once the page has taken the touch.
 +            val pace = if (SystemClock.uptimeMillis() - lastTime < 60) speed else 0f
-+            val travelled = bottomSheet.top - restingTop + pace * 200
++            val travelled = bottomSheet.top - startTop + pace * 200
 +            if (travelled > minOf(slowDrag, bottomSheet.height / 2f)) {
 +              // Not now: Material is still starting its own settling.
 +              bottomSheet.post { behavior.state = BottomSheetBehavior.STATE_HIDDEN }
