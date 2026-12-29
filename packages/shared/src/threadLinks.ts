@@ -72,11 +72,12 @@ const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
 // A redirect target belongs to the surrounding URL. Do not shorten an unrecognized URL
 // to a thread ID just because its first characters match one.
 const bareLink = (href: string) =>
-  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?:${href})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`;
+  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?:${href})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$(-]|&(?![A-Za-z]+;)))`;
 // Custom IDs can contain colons and thread IDs can span path segments. Keep sentence punctuation out.
 const CUSTOM_SEGMENT = "[A-Za-z0-9_%-]+(?:[.:]+[A-Za-z0-9_%-]+)*";
 const CUSTOM_LINK = String.raw`(?<!\]\()${THREAD_LINK_PROTOCOL}://(?:v1/|v2/${CUSTOM_SEGMENT}/)${CUSTOM_SEGMENT}(?:/${CUSTOM_SEGMENT})*`;
 const BARE_CUSTOM_LINK = new RegExp(bareLink(CUSTOM_LINK), "g");
+const WHOLE_CUSTOM_LINK = new RegExp(`^${CUSTOM_LINK}$`);
 
 /** Plain text nodes only. Markdown source goes through replaceThreadLinks to skip code and links. */
 export function bareThreadLinkMatches(text: string) {
@@ -323,19 +324,21 @@ export function guessThreadLinkRef(
 // become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
 
-export function threadLinkHref(
-  { environmentId, threadId }: ThreadLink,
-  hostedAppUrl?: string,
-): string {
+function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
   if (environmentId === null) {
     return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
   }
   // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
-  return hostedAppUrl !== undefined ||
-    environmentId.includes("/") ||
-    UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId }, hostedAppUrl)
+  return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
+    ? hostedThreadLink({ environmentId, threadId })
     : `${V2_PREFIX}${environmentId}/${threadId}`;
+}
+
+/** A bare link has no Markdown delimiters to disambiguate punctuation in an ID. */
+export function bareThreadLinkHref(ref: ScopedThreadRef, hostedAppUrl?: string): string {
+  if (hostedAppUrl !== undefined) return hostedThreadLink(ref, hostedAppUrl);
+  const href = threadLinkHref(ref);
+  return href.startsWith(V2_PREFIX) && !WHOLE_CUSTOM_LINK.test(href) ? hostedThreadLink(ref) : href;
 }
 
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline

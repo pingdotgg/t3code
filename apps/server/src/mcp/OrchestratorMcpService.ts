@@ -108,7 +108,7 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
-import { formatThreadLink, threadLinkHref } from "@t3tools/shared/threadLinks";
+import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
 import {
@@ -1285,7 +1285,7 @@ function listItemFromShell(
     threadId: shell.id,
     projectId: shell.projectId,
     title: shell.title,
-    link: threadLinkHref(
+    link: bareThreadLinkHref(
       { environmentId: scope.environmentId, threadId: shell.id },
       scope.client?.hostedAppUrl,
     ),

@@ -8,6 +8,7 @@ import { unified } from "unified";
 import type { M } from "gt-i18n";
 
 import {
+  bareThreadLinkHref,
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
@@ -86,6 +87,10 @@ describe("thread links", () => {
   });
 
   it("recognizes bare thread URIs in prose without linking code or parts of other URLs", () => {
+    const thread = ref("env-1", "thread:mcp:ns:review(1):0");
+    expect(threadLinkRefs(bareThreadLinkHref(thread), local)).toEqual([thread]);
+    expect(threadLinkRefs(`t3-thread://v2/env-1/${thread.threadId}`, local)).toEqual([]);
+
     const uri = "t3-thread://v2/env-1/thread:a/b.2";
     expect(threadLinkRefs(`See (${uri}), then t3-thread://v1/task:1.`, local)).toEqual([
       ref("env-1", "thread:a/b.2"),

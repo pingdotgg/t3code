@@ -70,7 +70,7 @@ import {
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
-import { formatThreadLink, threadLinkHref } from "@t3tools/shared/threadLinks";
+import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
@@ -2204,7 +2204,7 @@ const withProductFields = (
     const ref = { environmentId: EVAL_ENVIRONMENT_ID, threadId: ThreadId.make(id) };
     const link =
       name === "t3_thread_list"
-        ? threadLinkHref(ref)
+        ? bareThreadLinkHref(ref)
         : formatThreadLink(ref, typeof thread.title === "string" ? thread.title : undefined);
     return { ...thread, link };
   };
