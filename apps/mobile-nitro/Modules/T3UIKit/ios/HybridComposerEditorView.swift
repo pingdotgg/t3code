@@ -27,7 +27,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var contentInsetVertical: Double = 0 {
     didSet { view.setContentInsetVertical(CGFloat(contentInsetVertical)) }
   }
-  var editable = true { didSet { view.textView.setAcceptsEdits(editable) } }
+  var editMode = "editable" { didSet { view.textView.setEditMode(editMode) } }
   var scrollEnabled = false { didSet { view.setScrollEnabled(scrollEnabled) } }
   var enterBehavior = "newline" {
     didSet { view.textView.submitsOnReturn = enterBehavior == "send" }
@@ -218,14 +218,13 @@ final class ComposerTextView: UITextView {
   private static let editingActions: Set = [
     "cut:", "delete:", "paste:", "redo:", "toggleBoldface:", "toggleItalics:", "toggleUnderline:", "undo:",
   ]
-  var submittedFromHardware = false
   private(set) var isReadOnly = false
   var acceptsEdits: Bool { isEditable && !isReadOnly }
 
   /// Clearing `isEditable` resigns focus, which a hardware keyboard send keeps while it waits.
-  func setAcceptsEdits(_ accepts: Bool) {
-    isReadOnly = !accepts && submittedFromHardware && isFirstResponder
-    isEditable = accepts || isReadOnly
+  func setEditMode(_ mode: String) {
+    isReadOnly = mode == "held" && isFirstResponder
+    isEditable = mode == "editable" || isReadOnly
   }
 
   override var keyCommands: [UIKeyCommand]? {
@@ -257,13 +256,11 @@ final class ComposerTextView: UITextView {
 
   @objc private func submitMessage(_ sender: UIKeyCommand) {
     guard acceptsEdits, markedTextRange == nil else { return }
-    submittedFromHardware = true
     onSubmit?(false)
   }
 
   @objc private func submitMessageAlternate(_ sender: UIKeyCommand) {
     guard acceptsEdits, markedTextRange == nil else { return }
-    submittedFromHardware = true
     onSubmit?(true)
   }
 
@@ -1075,7 +1072,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   }
 
   func textViewDidEndEditing(_ textView: UITextView) {
-    self.textView.submittedFromHardware = false
+    if self.textView.isReadOnly { self.textView.setEditMode("disabled") }
     onFocusChange?.callAndForget(false)
   }
 

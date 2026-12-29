@@ -137,13 +137,15 @@ private constructor(
       editor.setPadding(0, inset, 0, inset)
     }
 
-  override var editable: Boolean = true
+  private val editable: Boolean get() = editMode == "editable"
+
+  override var editMode: String = "editable"
     set(value) {
       if (field == value) return
       field = value
       // Disabling a focused view clears its focus, which a hardware keyboard send keeps while it waits.
-      editor.readOnly = !value && submittedFromHardware && editor.hasFocus()
-      editor.isEnabled = value || editor.readOnly
+      editor.readOnly = value == "held" && editor.hasFocus()
+      editor.isEnabled = editable || editor.readOnly
       editor.isCursorVisible = !editor.readOnly
     }
 
@@ -189,7 +191,6 @@ private constructor(
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
-  private var submittedFromHardware = false
   private var lastHeight = -1.0
   private var lastLineWidth = -1.0
   private var lastViewWidth = -1.0
@@ -211,7 +212,11 @@ private constructor(
       onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
-      if (!focused) submittedFromHardware = false
+      if (!focused && editor.readOnly) {
+        editor.readOnly = false
+        editor.isEnabled = false
+        editor.isCursorVisible = true
+      }
       onFocusChange?.callAndForget(focused)
       if (focused && editable) {
         editor.post {
@@ -263,7 +268,6 @@ private constructor(
   }
 
   private fun submit(alternate: Boolean, hardware: Boolean) {
-    submittedFromHardware = hardware
     onSubmit?.callAndForget(alternate, hardware)
   }
 

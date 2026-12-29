@@ -60,7 +60,8 @@ export declare class ComposerEditorView extends View {
   lineHeight: number;
   /** Space above and below the text, inside the scrolling area. */
   contentInsetVertical: number;
-  editable: boolean;
+  /** A held hardware send keeps existing focus without accepting edits or new focus. */
+  editMode: string;
   scrollEnabled: boolean;
   /** `send`: Return submits, Shift-Return breaks the line. `newline`: Cmd-Return submits. */
   enterBehavior: string;

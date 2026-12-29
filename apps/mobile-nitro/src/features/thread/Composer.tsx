@@ -700,6 +700,7 @@ export const Composer = memo(function Composer(props: {
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
+  const [hardwareSend, setHardwareSend] = useState(false);
   const sendInFlightRef = useRef(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
@@ -1519,6 +1520,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     sendInFlightRef.current = true;
+    setHardwareSend(keepFocus === true);
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
@@ -1547,6 +1549,7 @@ export const Composer = memo(function Composer(props: {
   } | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
+      setHardwareSend(keepFocus === true);
       queuedFollowUp.current = { draftKey, followUp, keepFocus };
     }
   };
@@ -2081,7 +2084,13 @@ export const Composer = memo(function Composer(props: {
                 font={uiFonts.regular}
                 lineHeight={LINE_HEIGHT}
                 contentInsetVertical={TEXT_INSET}
-                editable={editable}
+                editMode={
+                  editable
+                    ? "editable"
+                    : hardwareSend && (sendInFlight || dictation.sendQueued) && !savingPaste
+                      ? "held"
+                      : "disabled"
+                }
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
                 submitTitle={presentation.label}
