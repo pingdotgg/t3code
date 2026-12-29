@@ -1489,5 +1489,14 @@ describe("resolveLatestAccountUsageLimits", () => {
     expect(resolveLatestAccountUsageLimits(envA, unsupported, withHub)).toEqual(
       unsupported.usageLimits,
     );
+
+    const hubRouted = provider({
+      ...stale,
+      auth: { ...stale.auth, endpoint: "http://127.0.0.1:8317" },
+      usageLimits: { checkedAt: staleAt, windows: [], unavailable: { reason: "probeFailed" } },
+    });
+    expect(resolveLatestAccountUsageLimits(envA, hubRouted, withHub)).toEqual(
+      hubRouted.usageLimits,
+    );
   });
 });

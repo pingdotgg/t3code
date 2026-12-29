@@ -63,6 +63,7 @@ function claudeInstance(usageLimits: ServerProviderUsageLimits): ServerProvider 
 interface HubAccountInput {
   readonly id: string;
   readonly driver?: ProviderDriverKind;
+  readonly email?: string;
   readonly models?: readonly string[];
   readonly limits: ServerProviderUsageLimits;
 }
@@ -81,6 +82,7 @@ function hub(
     accounts: accounts.map((account) => ({
       id: account.id,
       driver: account.driver ?? claude,
+      ...(account.email ? { email: account.email } : {}),
       ...(account.models ? { models: account.models } : {}),
       usageLimits: account.limits,
     })),
@@ -185,5 +187,123 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "instance",
       limits: { checkedAt: freshAt, windows: [{ usedPercent: 80 }] },
     });
+  });
+
+  it("keeps hub-pool members distinct when two environments share an instance id", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const sharedCodexId = ProviderInstanceId.make("codex");
+    const hubCodexId = ProviderInstanceId.make("codex_hub");
+    const weeklyAt = (usedPercent: number): ServerProviderUsageLimits => ({
+      checkedAt,
+      windows: [
+        {
+          id: "secondary",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent,
+          windowDurationMins: 7 * 24 * 60,
+          resetsAt: "2026-11-06T12:00:00.000Z",
+        },
+      ],
+    });
+    const codexHub: ServerProvider = {
+      ...claudeInstance(unsupported),
+      instanceId: hubCodexId,
+      driver: codex,
+      auth: { status: "authenticated", endpoint: "http://127.0.0.1:8317" },
+    };
+    const nativeA: ServerProvider = {
+      ...claudeInstance(weeklyAt(10)),
+      instanceId: sharedCodexId,
+      driver: codex,
+      auth: { status: "authenticated", email: "a@x.com" },
+    };
+    const nativeB: ServerProvider = {
+      ...claudeInstance(weeklyAt(90)),
+      instanceId: sharedCodexId,
+      driver: codex,
+      auth: { status: "authenticated", email: "b@x.com" },
+    };
+    const sources = [
+      hub("Hub", [
+        { id: "a.json", driver: codex, email: "a@x.com", limits: weeklyAt(10) },
+        { id: "b.json", driver: codex, email: "b@x.com", limits: weeklyAt(90) },
+      ]),
+    ];
+    const presentations = new Map([
+      [
+        envA,
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: { providers: [codexHub, nativeA], usageLimitSources: sources },
+        },
+      ],
+      [
+        envB,
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: { providers: [nativeB], usageLimitSources: [] },
+        },
+      ],
+    ]);
+
+    const resolved = resolveThreadDetailsLimits(
+      hubCodexId,
+      null,
+      [codexHub, nativeA],
+      sources,
+      now,
+      { environmentId: envA, presentations },
+    );
+    expect(resolved?.kind).toBe("pool");
+    if (resolved?.kind !== "pool") return;
+    expect(resolved.windows).toHaveLength(1);
+    const weekly = resolved.windows[0]!;
+    expect(weekly.remainingPercent).toBe(50);
+    expect(
+      weekly.columns.map((column) => ({
+        key: column.account.key,
+        email: column.account.email,
+        usedPercent: column.window?.usedPercent,
+      })),
+    ).toEqual([
+      { key: "env-a:codex", email: "a@x.com", usedPercent: 10 },
+      { key: "env-b:codex", email: "b@x.com", usedPercent: 90 },
+    ]);
+  });
+
+  it("pools hub accounts when a hub-routed instance fails its own probe despite reporting an account email", () => {
+    const probeFailed: ServerProviderUsageLimits = {
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "probeFailed" },
+    };
+    const hubClaude: ServerProvider = {
+      ...claudeInstance(probeFailed),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        label: "Custom API endpoint",
+        endpoint: "http://127.0.0.1:8317",
+        email: "a@x.com",
+      },
+    };
+    const sources = [
+      hub("Hub", [
+        { id: "a.json", email: "a@x.com", limits: limitsAt(10) },
+        { id: "b.json", email: "b@x.com", limits: limitsAt(90) },
+      ]),
+    ];
+
+    const resolved = resolveThreadDetailsLimits(instanceId, null, [hubClaude], sources, now);
+    expect(resolved?.kind).toBe("pool");
+    if (resolved?.kind !== "pool") return;
+    expect(resolved.windows).toHaveLength(1);
+    expect(resolved.windows[0]).toMatchObject({
+      usedPercent: 50,
+      remainingPercent: 50,
+    });
+    expect(resolved.windows[0]?.members).toHaveLength(2);
   });
 });

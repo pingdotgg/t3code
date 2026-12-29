@@ -526,9 +526,10 @@ function collectLimitAccountMap(presentations: LimitPresentations) {
   const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const sourceLabel = labelEnvironment
-        ? `${presentation.entry.target.label} · ${source.label}`
-        : source.label;
+      const sourceLabel =
+        labelEnvironment && presentation.entry.target.label
+          ? `${presentation.entry.target.label} · ${source.label}`
+          : source.label;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
@@ -578,6 +579,8 @@ export function resolveLatestAccountUsageLimits(
     !provider.installed ||
     !isProviderAvailable(provider) ||
     provider.auth.status === "unauthenticated" ||
+    provider.auth.type === "customEndpoint" ||
+    provider.auth.endpoint !== undefined ||
     own.needsUsageAccess ||
     own.unavailable?.reason === "unsupported"
   ) {

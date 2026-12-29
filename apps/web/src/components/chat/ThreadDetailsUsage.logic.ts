@@ -60,11 +60,11 @@ export function resolveThreadDetailsLimits(
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  const allProviders = [...presentations.values()].flatMap(
-    (presentation) => presentation.serverConfig?.providers ?? [],
-  );
   return (
-    hubPool(provider.driver, model, allProviders, hubs, now) ?? { kind: "instance", limits: own }
+    hubPool(provider.driver, model, environmentId, presentations, hubs, now) ?? {
+      kind: "instance",
+      limits: own,
+    }
   );
 }
 
@@ -98,7 +98,8 @@ export function nextPoolReset(window: LimitPoolWindow, now: number) {
 function hubPool(
   driver: ServerProvider["driver"],
   model: string | null,
-  providers: readonly ServerProvider[],
+  environmentId: EnvironmentId,
+  presentations: LimitPresentations,
   sources: UsageLimitSourceSnapshots,
   now: number,
 ): ThreadDetailsLimits | null {
@@ -112,25 +113,32 @@ function hubPool(
     .filter((account) => limitsNotice(account.usageLimits) === null);
   if (readable.length === 0) return null;
   // A signed-in login joins the pool only as a fresher reading of an account the hub routes to.
-  const signedIn = providers.filter((provider) =>
+  const matchesReadable = (provider: ServerProvider) =>
     readable.some(
       (account) =>
         account.driver === provider.driver &&
         account.workspaceId === provider.auth.workspaceId &&
         account.email !== undefined &&
-        account.email.toLowerCase() === provider.auth.email?.toLowerCase(),
-    ),
+        account.email.trim().toLowerCase() === provider.auth.email?.trim().toLowerCase(),
+    );
+  // Keep each environment's id so identical instance ids across machines stay distinct pool members.
+  const poolPresentations = new Map(
+    [...presentations].flatMap(([envId, presentation]) => {
+      const signedIn = (presentation.serverConfig?.providers ?? []).filter(matchesReadable);
+      const usageLimitSources = envId === environmentId ? routed : [];
+      if (signedIn.length === 0 && usageLimitSources.length === 0) return [];
+      return [
+        [
+          envId,
+          {
+            entry: { target: { label: "" } },
+            serverConfig: { providers: signedIn, usageLimitSources },
+          },
+        ] as const,
+      ];
+    }),
   );
-  const presentations = new Map([
-    [
-      CARD_ENVIRONMENT,
-      {
-        entry: { target: { label: "" } },
-        serverConfig: { providers: signedIn, usageLimitSources: routed },
-      },
-    ],
-  ]);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const pools = collectLimitPools(collectLimitAccounts(poolPresentations), now);
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 
