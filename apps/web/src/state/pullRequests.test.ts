@@ -335,7 +335,14 @@ describe("pull request list answers across a reload", () => {
           ...row,
           checks: [
             { name: "build", status: "success", description: null, url: null, required: true },
-            { name: "lint", status: "pending", description: null, url: null, required: true },
+            {
+              name: "lint",
+              status: "pending",
+              description: null,
+              url: null,
+              required: true,
+              unreported: true,
+            },
           ],
         },
         registry,
@@ -371,6 +378,26 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("passing");
+
+      const running = { ...listEntry(45), observedAt: 10 };
+      yield* handlers.detail!(
+        { environmentId: local, input: running },
+        {
+          ...openMergeRequest,
+          ...running,
+          checks: [
+            { name: "build", status: "pending", description: null, url: null, required: true },
+          ],
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, running)?.checksState).toBe("pending");
+      yield* handlers.list!(
+        { environmentId: local, input },
+        answer([{ ...running, observedAt: 20, checksState: "passing" }]),
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, running)?.checksState).toBe("passing");
     }),
   );
 
