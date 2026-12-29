@@ -1699,6 +1699,53 @@ it.effect(
     }),
 );
 
+it.effect("names the CLI and its timeout instead of the generic CLI failure", () => {
+  const runTimedOut = (input: { readonly command: "fj" | "gt"; readonly timeoutMs: number }) =>
+    Effect.gen(function* () {
+      const cli = yield* ForgejoCli.make;
+      return yield* Effect.flip(
+        cli.execute({
+          command: input.command,
+          cwd: "/repo",
+          args: ["api", "repos/maria/project/pulls"],
+          timeoutMs: input.timeoutMs,
+        }),
+      );
+    }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("the CLI must not reach HTTP")),
+      ),
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({ exists: () => Effect.succeed(false) }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.fail(
+                new VcsProcessTimeoutError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  timeoutMs: input.timeoutMs ?? 30_000,
+                }),
+              ),
+          },
+        }),
+      ),
+    );
+
+  return Effect.gen(function* () {
+    const gt = yield* runTimedOut({ command: "gt", timeoutMs: 30_000 });
+    assert.strictEqual(gt.detail, "Gitea CLI (`gt`) timed out after 30 seconds.");
+    assert.isUndefined(gt.reason);
+    const fj = yield* runTimedOut({ command: "fj", timeoutMs: 5_000 });
+    assert.strictEqual(fj.detail, "Forgejo CLI (`fj`) timed out after 5 seconds.");
+  });
+});
+
 it.effect(
   "reports TLS certificate, transport error codes, and timeouts for fj API requests",
   () => {

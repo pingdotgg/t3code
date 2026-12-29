@@ -67,6 +67,13 @@ function describeFjRequestFailure(error: unknown): string {
 const encodeApiBody = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
+// A timeout leaves no exit status to classify, so name the CLI and the budget it was given:
+// neither the arguments nor the working directory belong in a user-facing detail.
+function describeProcessTimeout(command: "fj" | "gt", timeoutMs: number): string {
+  const cli = command === "fj" ? "Forgejo CLI (`fj`)" : "Gitea CLI (`gt`)";
+  return `${cli} timed out after ${Math.round(timeoutMs / 1000)} seconds.`;
+}
+
 export class ForgejoCliError extends Schema.TaggedError<ForgejoCliError>()("ForgejoCliError", {
   command: Schema.Literals(["fj", "gt"]),
   cwd: Schema.String,
@@ -355,7 +362,9 @@ export const make = Effect.gen(function* () {
                   ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
                   : cause._tag === "VcsProcessExitError" && cause.failureKind === "authentication"
                     ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
-                    : "Forgejo CLI command failed.",
+                    : cause._tag === "VcsProcessTimeoutError"
+                      ? describeProcessTimeout(input.command ?? "gt", cause.timeoutMs)
+                      : "Forgejo CLI command failed.",
             }),
         ),
       );
