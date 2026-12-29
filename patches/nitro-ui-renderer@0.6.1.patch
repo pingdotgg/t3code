@@ -3906,7 +3906,7 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d82a8d18bc3526b5b34948db468170549175ef47 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..eec87c561df59a4cc99a463d5096c1b4348487c5 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,24 +1,49 @@
@@ -4014,12 +4014,25 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d82a8d18bc3526b5b34948db46817054
    }
  
    val markedRange: TextRange?
-@@ -104,6 +177,14 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+@@ -104,6 +177,27 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
      }
    }
  
-+  // The keyboard's action button also arrives as Enter keys. Only the key up is safe: moving focus
-+  // on the key down would send the key up to the next field, which then passes focus on.
++  // Android turns every keyboard action into an Enter key, so Next and Previous move focus here,
++  // before they could count as Return.
++  override fun onEditorAction(actionCode: Int) {
++    val direction =
++      when (actionCode) {
++        EditorInfo.IME_ACTION_NEXT -> FOCUS_DOWN
++        EditorInfo.IME_ACTION_PREVIOUS -> FOCUS_UP
++        else -> null
++      }
++    if (onReturn == null || direction == null) super.onEditorAction(actionCode)
++    else focusSearch(direction)?.requestFocus(direction)
++  }
++
++  // Only the key up is safe: moving focus on the key down would send the key up to the next field,
++  // which then passes focus on.
 +  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
 +    val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 +    if (isReturn && event.hasNoModifiers()) onReturn?.invoke()
