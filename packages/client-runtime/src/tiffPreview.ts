@@ -17,25 +17,40 @@ export async function androidDrawableImageBytes(bytes: ArrayBuffer): Promise<Arr
 }
 
 /**
- * Returns the URL of a PNG made from the TIFF at `url`, converting each file once. `key` names
- * the file's bytes where its URL changes when it is signed again. A failed file is tried again
- * the next time it is asked for.
+ * Returns the URL to draw the picture at `url` from: a PNG made from it when its bytes are a
+ * TIFF, converting each file once, and `url` itself when the server sent another format under a
+ * TIFF name. `key` names the file's bytes where its URL changes when it is signed again. A failed
+ * file is tried again the next time it is asked for.
  */
 export function makeTiffPreviews(options: {
   readonly download: (url: string) => Promise<ArrayBuffer>;
   /** Keeps the PNG where the platform's image views can read it; `index` is unique per call. */
   readonly store: (png: Uint8Array<ArrayBuffer>, index: number) => Promise<string> | string;
+  /** Frees what `store` kept for a picture that left the cache. */
+  readonly discard?: (stored: string) => void;
 }) {
   const previews = new Map<string, Promise<string>>();
   let stored = 0;
+  const forget = (name: string) => {
+    const preview = previews.get(name);
+    previews.delete(name);
+    // A picture is named by its key and its URL; it goes with the last of them.
+    if (preview === undefined || [...previews.values()].includes(preview)) return;
+    preview.then(
+      (drawn) => {
+        if (drawn !== name) options.discard?.(drawn);
+      },
+      () => undefined,
+    );
+  };
   return (url: string, key = url): Promise<string> => {
     const known = previews.get(key) ?? previews.get(url);
     if (known) return known;
-    if (previews.size >= CAPACITY) previews.delete(previews.keys().next().value!);
-    const preview = options
-      .download(url)
-      .then((bytes) => tiffToPng(new Uint8Array(bytes)))
-      .then((png) => options.store(png, stored++));
+    while (previews.size + 2 > CAPACITY) forget(previews.keys().next().value!);
+    const preview = options.download(url).then(async (bytes) => {
+      const file = new Uint8Array(bytes);
+      return isTiff(file) ? options.store(await tiffToPng(file), stored++) : url;
+    });
     // Under its URL too, for a view that has only that, such as the full-screen one.
     for (const name of new Set([key, url])) previews.set(name, preview);
     preview.catch(() => {

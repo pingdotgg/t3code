@@ -27,6 +27,10 @@ export const tiffPreview = makeTiffPreviews({
     file.write(png);
     return file.uri;
   },
+  discard: (uri) => {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  },
 });
 
 /** The URI to draw from: the file's own, or a PNG of it where the platform cannot decode it. */

@@ -1,4 +1,4 @@
-import { unzlibSync, zlibSync } from "fflate";
+import { unzlibSync, Zlib } from "fflate";
 
 // A phone decodes this on its JS thread, so the bound is lower than the web worker's.
 const MAX_PIXELS = 16_000_000;
@@ -16,6 +16,20 @@ const CRC_TABLE = /* @__PURE__ */ (() => {
   }
   return table;
 })();
+
+/**
+ * For long work on a thread the interface shares: the returned function waits a turn when the
+ * work has held the thread for a frame's worth of time.
+ */
+export function workBreaks() {
+  let resumed = performance.now();
+  return async () => {
+    if (performance.now() - resumed <= 8) return;
+    // oxlint-disable-next-line effecttsgo/global-timers -- Mobile clients call this outside an Effect runtime.
+    await new Promise((resume) => setTimeout(resume, 0));
+    resumed = performance.now();
+  };
+}
 
 function check(condition: boolean): asserts condition {
   if (!condition) throw new Error("Unsupported or damaged TIFF.");
@@ -109,7 +123,8 @@ function pngChunk(type: string, body: Uint8Array) {
 /**
  * The first picture of a TIFF as a PNG, for a client whose platform cannot decode TIFF. Rejects a
  * file it cannot read. Every allocation is bounded by the picture's checked dimensions, never by
- * a size the file claims. It runs on the caller's thread, so it lets other work in between strips.
+ * a size the file claims. It runs on the caller's thread, so it lets other work in between strips
+ * and while it encodes.
  */
 export async function tiffToPng(file: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   check(isTiff(file));
@@ -161,13 +176,9 @@ export async function tiffToPng(file: Uint8Array): Promise<Uint8Array<ArrayBuffe
     ? Uint8Array.from({ length: 768 }, (_, i) => tag(320, 0, i) >> mapShift)
     : null;
 
-  let resumed = performance.now();
+  const takeBreak = workBreaks();
   for (let block = 0; block < across * down; block++) {
-    if (performance.now() - resumed > 8) {
-      // oxlint-disable-next-line effecttsgo/global-timers -- Mobile clients call this outside an Effect runtime.
-      await new Promise((resume) => setTimeout(resume, 0));
-      resumed = performance.now();
-    }
+    await takeBreak();
     const left = (block % across) * blockWidth;
     const top = Math.floor(block / across) * blockHeight;
     const rows = tiled ? blockHeight : Math.min(blockHeight, height - top);
@@ -240,10 +251,17 @@ export async function tiffToPng(file: Uint8Array): Promise<Uint8Array<ArrayBuffe
   headerView.setUint32(0, outputWidth);
   headerView.setUint32(4, outputHeight);
   header.set([8, alpha < 0 ? 2 : 6], 8);
+  // Compressed a piece at a time, so the breaks continue through the encoding.
+  const compressed: Uint8Array[] = [];
+  const deflate = new Zlib({ level: 1 }, (piece) => compressed.push(piece));
+  for (let from = 0; from < output.length; from += 1 << 18) {
+    deflate.push(output.subarray(from, from + (1 << 18)), from + (1 << 18) >= output.length);
+    await takeBreak();
+  }
   const chunks = [
     Uint8Array.from(PNG_SIGNATURE),
     pngChunk("IHDR", header),
-    pngChunk("IDAT", zlibSync(output, { level: 1 })),
+    ...compressed.map((piece) => pngChunk("IDAT", piece)),
     pngChunk("IEND", new Uint8Array(0)),
   ];
   const png = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
