@@ -51,6 +51,7 @@ const STEP_TEXT_CAP = 4_000;
 const TOOL_INPUT_CAP = 1_000;
 const MAX_MESSAGE_FILES = 8_192;
 const MAX_INBOX_DIRECTORY_FILES = 16_384;
+const MAX_REMEMBERED_INBOXES = 16;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
 
@@ -1343,32 +1344,47 @@ async function readManagedChildFile(
 
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
-/** Streams a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file. */
+async function listInbox(profileRoot: string, conversationId: string) {
+  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  if (inbox === undefined) return undefined;
+  // `read.json` is the runtime's read receipts, not a message.
+  const names = (await NodeFSP.readdir(inbox.path)).filter(
+    (name) => name.endsWith(".json") && name !== "read.json",
+  );
+  return { path: inbox.path, names };
+}
+
+/** Streams messages in bounded batches. Throws on an unreadable file. */
+async function forEachMessageFile(
+  inboxPath: string,
+  names: ReadonlyArray<string>,
+  onMessage: (message: ChildMessage, name: string) => void,
+): Promise<void> {
+  for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
+    const batch = await Promise.all(
+      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
+        const raw = await readManagedChildFile(inboxPath, name);
+        if (raw === undefined) throw new Error("Unreadable");
+        return { name, message: Option.getOrThrow(decodeChildMessage(raw)) };
+      }),
+    );
+    for (const { name, message } of batch) {
+      onMessage(message, name);
+    }
+  }
+}
+
+/** Streams a conversation's inbox. Throws past a bound or on an unreadable file. */
 async function forEachInboxMessage(
   profileRoot: string,
   conversationId: string,
   onMessage: (message: ChildMessage) => void,
 ): Promise<void> {
-  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  const inbox = await listInbox(profileRoot, conversationId);
   if (inbox === undefined) return;
-  // `read.json` is the runtime's read receipts, not a message.
-  const names = (await NodeFSP.readdir(inbox.path)).filter(
-    (name) => name.endsWith(".json") && name !== "read.json",
-  );
-  if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
-  for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
-    const batch = await Promise.all(
-      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
-        const raw = await readManagedChildFile(inbox.path, name);
-        if (raw === undefined) throw new Error("Unreadable");
-        return Option.getOrThrow(decodeChildMessage(raw));
-      }),
-    );
-    for (const message of batch) {
-      onMessage(message);
-    }
-  }
+  if (inbox.names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
+  await forEachMessageFile(inbox.path, inbox.names, onMessage);
 }
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
@@ -1430,14 +1446,50 @@ const isStopNotice = (message: ChildMessage) =>
   (message.content ?? "").startsWith("[Notice]") &&
   STOP_NOTICE_REASONS.some((reason) => message.content?.includes(reason));
 
+interface ParentInboxSummary {
+  readonly names: Set<string>;
+  readonly reported: Map<string | undefined, number>;
+  stoppedAt: number | undefined;
+}
+
+const longParentInboxes = new Map<string, ParentInboxSummary>();
+
+/**
+ * Polls reread the parent's inbox, so past `MAX_MESSAGE_FILES` only files not summarized yet are
+ * opened. agy writes a message file once and never edits it; a removed one starts the summary over.
+ */
+function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): ParentInboxSummary {
+  const fresh = (): ParentInboxSummary => ({
+    names: new Set(),
+    reported: new Map(),
+    stoppedAt: undefined,
+  });
+  if (names.length <= MAX_MESSAGE_FILES) return fresh();
+  const known = longParentInboxes.get(inboxPath);
+  const present = known === undefined ? 0 : names.filter((name) => known.names.has(name)).length;
+  const summary = known !== undefined && present === known.names.size ? known : fresh();
+  longParentInboxes.delete(inboxPath);
+  longParentInboxes.set(inboxPath, summary);
+  if (longParentInboxes.size > MAX_REMEMBERED_INBOXES) {
+    const [oldest] = longParentInboxes.keys();
+    if (oldest !== undefined) longParentInboxes.delete(oldest);
+  }
+  return summary;
+}
+
 /**
  * Latest report per child in the parent's inbox (an undated report counts as the latest), and
  * when agy last told the parent that it stopped all of its subagents.
  */
 async function readParentInbox(profileRoot: string, rootSessionId: string) {
-  const reported = new Map<string | undefined, number>();
-  let stoppedAt: number | undefined;
-  await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
+  const inbox = await listInbox(profileRoot, rootSessionId);
+  if (inbox === undefined) {
+    return { reported: new Map<string | undefined, number>(), stoppedAt: undefined };
+  }
+  const summary = parentInboxSummary(inbox.path, inbox.names);
+  const { reported } = summary;
+  const unread = inbox.names.filter((name) => !summary.names.has(name));
+  await forEachMessageFile(inbox.path, unread, (message, name) => {
     // A child that ends its turn without send_message is reported by the runtime's
     // "has gone idle" notice, which names the child only in its metadata.
     const childId =
@@ -1445,9 +1497,13 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
     const time = messageTime(message, Number.POSITIVE_INFINITY);
     reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
     const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
-    if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
+    if (!Number.isNaN(noticeAt)) {
+      summary.stoppedAt = Math.max(summary.stoppedAt ?? noticeAt, noticeAt);
+    }
+    summary.names.add(name);
   });
-  return { reported, stoppedAt };
+  // A copy, because an overlapping read of the same inbox may still add to the summary.
+  return { reported: new Map(reported), stoppedAt: summary.stoppedAt };
 }
 
 type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;

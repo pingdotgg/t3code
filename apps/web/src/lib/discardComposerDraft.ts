@@ -15,13 +15,25 @@ import {
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { cancelRawRecordingMatching } from "../speech/voiceInputSession";
+
+// A draft may have become a thread since the attachment started preparing.
+function cancelPendingAttachments(target: ComposerThreadTarget, key: string | null) {
+  const targetKey = composerTargetKey(target);
+  cancelPreparingComposerImages(targetKey);
+  if (key !== null && key !== targetKey) cancelPreparingComposerImages(key);
+  cancelRawRecordingMatching((owner) => {
+    if (owner === targetKey || owner === key) return true;
+    const promoted = useComposerDraftStore.getState().promotedDraftRedirects[owner];
+    return promoted !== undefined && composerTargetKey(promoted) === targetKey;
+  });
+}
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */
 export function discardComposerDraftContent(target: ComposerThreadTarget): void {
   const store = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(store, target);
-  cancelPreparingComposerImages(composerTargetKey(target));
-  if (key !== null) cancelPreparingComposerImages(key);
+  cancelPendingAttachments(target, key);
   const draft = store.getComposerDraft(target);
   if (draft) {
     releaseDraftAttachments([...draft.images, ...draft.files]);
@@ -46,8 +58,7 @@ export function discardComposerDraft(draftId: DraftId): void {
 
   const wasFollowUpDraft = isFollowUpDraft(draftId);
   const claim = ThreadUndo.begin("discard", key);
-  // A late compression would recreate the draft.
-  cancelPreparingComposerImages(key);
+  cancelPendingAttachments(draftId, key);
   store.clearDraftThread(draftId);
 
   const releaseDiscardedDraft = () => {
