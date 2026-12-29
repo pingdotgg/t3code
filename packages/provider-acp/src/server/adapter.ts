@@ -1890,65 +1890,97 @@ function isAcpPlanModeId(id: string): boolean {
 }
 
 const BYPASS_ID = /(?:^|[_-])bypass\b|bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)/i;
+const RESTORE_MODE_ID = /restore[_-]?(?:previous|prior)/i;
+const ACCEPT_EDITS_ID = /accept[\s_-]*(?:all[\s_-]*)?edits/i;
+const AUTO_MODE_ID = /(?:\b|_)auto(?:\b|_)/i;
 // Labels need spaces between the words, so a file name such as `bypass_approval.ts` is not a mode.
 const BYPASS_LABEL = /\bbypass\s+(?:all\s+)?(?:permissions?|approvals?)\b/i;
-const ACCEPT_EDITS = /accept[\s_-]*(?:all[\s_-]*)?edits/i;
-const AUTO_MODE_ID = /(?:\b|_)auto(?:\b|_)/i;
+const RESTORE_MODE_LABEL = /\brestore\s+(?:the\s+)?(?:previous|prior)\s+mode\b/i;
+const ACCEPT_EDITS_LABEL = /\baccept\s+(?:all\s+)?edits\b/i;
+const AUTO_MODE_LABEL = /\bauto\s+mode\b/i;
 
 /**
- * How much later work an allow option also approves. `kind` does not say: a plan exit can offer
- * "accept edits" and "bypass permissions" as the same kind, in any order. T3's own permission mode
- * answers later requests, so the narrowest option is always enough.
+ * The thread mode that covers the later work an allow option also approves. ACP has no field for
+ * this: `kind` is `allow_once` for "manually approve edits", "bypass permissions" and Qwen's
+ * "restore previous mode" alike, and session modes carry no permission level. Only the wording says.
  */
-function laterWorkApproved(option: EffectAcpSchema.PermissionOption): number {
+function optionRuntimeMode(
+  option: EffectAcpSchema.PermissionOption,
+  limit: RuntimeMode,
+): RuntimeMode {
   const id = option.optionId.trim();
-  if (BYPASS_ID.test(id) || BYPASS_LABEL.test(option.name)) {
-    return Infinity;
+  if (BYPASS_ID.test(id) || BYPASS_LABEL.test(option.name)) return "full-access";
+  if (RESTORE_MODE_ID.test(id) || RESTORE_MODE_LABEL.test(option.name)) {
+    // The mode it returns to may be unrestricted. Full access covers any of them, so there the
+    // agent goes back to the mode it had.
+    return limit === "full-access" ? "approval-required" : "full-access";
   }
-  if (ACCEPT_EDITS.test(id) || ACCEPT_EDITS.test(option.name)) return 1;
-  return AUTO_MODE_ID.test(id) || /\bauto\b/i.test(option.name) ? 2 : 0;
+  if (ACCEPT_EDITS_ID.test(id) || ACCEPT_EDITS_LABEL.test(option.name)) return "auto-accept-edits";
+  if (AUTO_MODE_ID.test(id) || AUTO_MODE_LABEL.test(option.name)) return "auto";
+  return "approval-required";
 }
 
-/** The narrowest option of `kind`, never one that turns the agent's permission checks off. */
+/** The narrowest option of `kind`, never one that approves more than `limit` covers. */
 function allowOptionId(
   request: EffectAcpSchema.RequestPermissionRequest,
   kind: "allow_once" | "allow_always",
+  limit: RuntimeMode,
 ): string | undefined {
-  let narrowest = Infinity;
-  let optionId: string | undefined;
+  let narrowest: { readonly mode: RuntimeMode; readonly optionId: string } | undefined;
   for (const option of request.options) {
     if (option.kind !== kind) continue;
-    const approved = laterWorkApproved(option);
-    if (approved >= narrowest) continue;
-    narrowest = approved;
-    optionId = option.optionId;
+    const mode = optionRuntimeMode(option, limit);
+    if (isRuntimeModeAbove(mode, limit)) continue;
+    if (narrowest !== undefined && !isRuntimeModeAbove(narrowest.mode, mode)) continue;
+    narrowest = { mode, optionId: option.optionId };
   }
-  return optionId;
+  return narrowest?.optionId;
+}
+
+/** The thread's permission mode, within any ceiling set on it. */
+function permittedRuntimeMode(policy: ProviderAdapter.ProviderAdapterRuntimePolicy): RuntimeMode {
+  const { runtimeMode, maxRuntimeMode } = policy;
+  return maxRuntimeMode !== undefined && isRuntimeModeAbove(runtimeMode, maxRuntimeMode)
+    ? maxRuntimeMode
+    : runtimeMode;
 }
 
 function selectPermissionOptionId(
   request: EffectAcpSchema.RequestPermissionRequest,
   decision: Exclude<ProviderApprovalDecision, "cancel">,
+  threadMode: RuntimeMode,
 ): string | undefined {
   if (decision === "decline") {
     return request.options.find((option) => option.kind === "reject_once")?.optionId;
   }
   if (decision === "acceptForSession") {
+    // The user asked for more than this one request, but not for the agent to stop checking.
+    const limit = isRuntimeModeAbove("auto", threadMode) ? "auto" : threadMode;
     // Agents may offer only allow_once, and answering "cancelled" would stop the turn the user approved.
-    return allowOptionId(request, "allow_always") ?? allowOptionId(request, "allow_once");
+    return (
+      allowOptionId(request, "allow_always", limit) ?? allowOptionId(request, "allow_once", limit)
+    );
   }
-  return allowOptionId(request, "allow_once");
+  return allowOptionId(request, "allow_once", threadMode);
 }
 
 // Prefer allow-once; allow-always can persist beyond the session.
 function selectAutoApprovedPermissionOption(
   request: EffectAcpSchema.RequestPermissionRequest,
+  threadMode: RuntimeMode,
 ): string | undefined {
   return (
-    selectPermissionOptionId(request, "accept") ??
-    selectPermissionOptionId(request, "acceptForSession")
+    allowOptionId(request, "allow_once", threadMode) ??
+    allowOptionId(request, "allow_always", threadMode)
   );
 }
+
+const NO_PERMITTED_APPROVAL_NOTICE = {
+  severity: "warning",
+  title: "Approval not sent",
+  description:
+    "The agent offered no approval that stays within this thread's permission mode, so the request was cancelled. To continue, choose a broader permission mode for this thread and ask again.",
+};
 
 const permissionOutcome = (
   optionId: string | undefined,
@@ -9684,8 +9716,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
+                  const policy = context?.input.runtimePolicy ?? latestRuntimePolicy;
                   const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
+                    policy,
                     policyRequest(
                       params.sessionId === (yield* Ref.get(activeSessionId))
                         ? context?.tools.get(params.toolCall.toolCallId)
@@ -9695,8 +9728,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (disposition !== "ask") {
                     const optionId =
                       disposition === "allow"
-                        ? selectAutoApprovedPermissionOption(params)
-                        : selectPermissionOptionId(params, "decline");
+                        ? selectAutoApprovedPermissionOption(params, permittedRuntimeMode(policy))
+                        : selectPermissionOptionId(params, "decline", permittedRuntimeMode(policy));
+                    if (disposition === "allow" && optionId === undefined && context !== null) {
+                      yield* emitNotice(context, NO_PERMITTED_APPROVAL_NOTICE);
+                    }
                     return { _tag: "Immediate" as const, response: permissionOutcome(optionId) };
                   }
                   const approvalContext = yield* activeContext;
@@ -9759,12 +9795,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? "accept"
                   : answered;
               const selectedOptionId =
-                decision === "cancel" ? undefined : selectPermissionOptionId(params, decision);
-              // An approval answered "cancelled" (only bypass options offered) grants no terminals.
-              if (
-                selectedOptionId !== undefined &&
-                (decision === "accept" || decision === "acceptForSession")
-              ) {
+                decision === "cancel"
+                  ? undefined
+                  : selectPermissionOptionId(
+                      params,
+                      decision,
+                      permittedRuntimeMode(context.input.runtimePolicy),
+                    );
+              const approved = decision === "accept" || decision === "acceptForSession";
+              // An approval answered "cancelled" (only broader options offered) grants no terminals.
+              if (approved && selectedOptionId !== undefined) {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
                   scope: decision === "acceptForSession" ? "session" : "turn",
@@ -9774,7 +9814,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const response = permissionOutcome(selectedOptionId);
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
-                Effect.succeed(response),
+                approved && selectedOptionId === undefined
+                  ? emitNotice(context, NO_PERMITTED_APPROVAL_NOTICE).pipe(Effect.as(response))
+                  : Effect.succeed(response),
               );
               if (Option.isNone(checked)) return yield* Effect.never;
               yield* acknowledgeNativeResponse(handlerGeneration);
