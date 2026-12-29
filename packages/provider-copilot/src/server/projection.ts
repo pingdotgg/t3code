@@ -597,6 +597,8 @@ export function makeCopilotProjection(options: {
       startedAt: task.startedAt,
       completedAt: task.completedAt,
     });
+    // Emit before child records so the resumed run can adopt the child thread.
+    yield* emit({ type: "subagent.updated", driver: COPILOT_PROVIDER, subagent: task });
     yield* emit({
       type: "node.updated",
       driver: COPILOT_PROVIDER,
@@ -618,7 +620,6 @@ export function makeCopilotProjection(options: {
         completedAt: task.completedAt,
       },
     });
-    yield* emit({ type: "subagent.updated", driver: COPILOT_PROVIDER, subagent: task });
     yield* emitItem({
       id: subagent.turnItemId,
       threadId: parent.threadId,
@@ -767,24 +768,32 @@ export function makeCopilotProjection(options: {
   /** Continues a finished agent in its own thread, for the work `prompt` gives it. */
   const reopenSubagent = Effect.fnUntraced(function* (
     finished: CopilotSubagent,
+    parent: CopilotLane,
     promptEventId: string,
     prompt: string,
   ) {
     const key = `${finished.lane.key}:${promptEventId}`;
+    const now = yield* DateTime.now;
     const subagent: CopilotSubagent = {
       ...finished,
+      parent,
       background: true,
       reopened: true,
       // The new work can number its tool calls from zero again, but follows the old in order.
       lane: { ...makeLane({ ...finished.lane, key }), ordinals: finished.lane.ordinals },
       task: {
         ...finished.task,
+        runId: parent.runId,
+        parentNodeId: parent.rootNodeId,
         status: "running",
         result: null,
+        startedAt: now,
         completedAt: null,
-        updatedAt: yield* DateTime.now,
+        updatedAt: now,
       },
     };
+    // Adopts the child into the new run, which drops the prompt if it arrives first.
+    yield* writeSubagent(subagent);
     const promptId = `${key}:prompt`;
     yield* emitPrompt(
       subagent.parent,
@@ -793,7 +802,6 @@ export function makeCopilotProjection(options: {
       prompt,
       laneOrdinal(subagent.lane, promptId),
     );
-    yield* writeSubagent(subagent);
     return subagent;
   });
 

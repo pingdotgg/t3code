@@ -268,7 +268,7 @@ describe("findPromptLinkProjects", () => {
 });
 
 describe("findPromptLinkPullRequestThread", () => {
-  it("takes the newest linked thread, never a side chat that inherited the link", () => {
+  it("takes the newest open linked thread, never a side chat that inherited the link", () => {
     const link: ThreadPullRequestLink = {
       host: "github.com",
       repository: "acme/web",
@@ -290,6 +290,10 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("old", "2026-01-01T00:00:00.000Z"),
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+        {
+          ...thread("archived", "2026-01-04T00:00:00.000Z"),
+          archivedAt: "2026-01-04T00:00:00.000Z",
+        },
       ],
       { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );
