@@ -348,6 +348,8 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
+export const ALL_TIME_SINCE_DAY = "1970-01-01";
+
 export function makeWindow(
   days: number | "all",
   now = new Date(),
@@ -388,7 +390,7 @@ export function makeWindow(
   }
   if (days === "all") {
     return {
-      sinceDay: UsageDay.make("1970-01-01"),
+      sinceDay: UsageDay.make(ALL_TIME_SINCE_DAY),
       untilDay: UsageDay.make(untilDay),
       timeZone,
       resolution,

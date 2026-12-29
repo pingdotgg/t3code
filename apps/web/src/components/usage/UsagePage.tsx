@@ -50,6 +50,7 @@ import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage
 import { useUsage } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  ALL_TIME_SINCE_DAY,
   enumerateDays,
   enumerateHourStarts,
   firstActiveUsageDay,
@@ -379,7 +380,7 @@ export function UsagePage() {
   }, [showingLimits, connectedLimitsEnvironments]);
 
   const chartSinceDay =
-    windowDays === "all"
+    shownWindow.sinceDay === ALL_TIME_SINCE_DAY
       ? firstActiveUsageDay(merged.daily, shownWindow.untilDay)
       : shownWindow.sinceDay;
   const days = enumerateDays(chartSinceDay, shownWindow.untilDay);
