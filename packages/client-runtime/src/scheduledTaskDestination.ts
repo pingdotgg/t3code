@@ -15,16 +15,18 @@ export function scheduledTaskDestinationRows(
     readonly untitledTitle: string;
   },
 ): ReadonlyArray<{ readonly id: ThreadId; readonly title: string }> {
+  const displayTitle = (thread: EnvironmentThreadShell) =>
+    thread.title.trim() || target.untitledTitle;
   const others = filterSearchableThreads(threads)
     .filter(
       (thread) =>
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.current?.id &&
-        threadTitleMatchesQuery(thread.title, target.query),
+        (!target.query || threadTitleMatchesQuery(displayTitle(thread), target.query)),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-    .map((thread) => ({ id: thread.id, title: thread.title.trim() || target.untitledTitle }));
+    .map((thread) => ({ id: thread.id, title: displayTitle(thread) }));
   return target.current !== null && threadTitleMatchesQuery(target.current.title, target.query)
     ? [target.current, ...others]
     : others;
