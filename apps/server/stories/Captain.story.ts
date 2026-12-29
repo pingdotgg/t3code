@@ -401,6 +401,26 @@ describe("Spec: Captains", () => {
       },
     );
 
+    it.effect("another agent's work in a moved thread does not wake the captain", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("10 seconds"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(
+          Thread.send(thread, "peer check", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: Thread.ref("peer"),
+          }),
+        ),
+        Story.turnStarts(thread, /peer check/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(captain, ["completed"]),
+      ),
+    );
+
     it.effect("a thread moved to a captain that is stopping goes on", () =>
       story(
         ...startCaptain,
