@@ -1137,6 +1137,12 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a hidden create after printing the signed-in user's website",
+      input: "gh api user --jq .blog && gh pr create --fill >/dev/null",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
       name: "a create alongside a gh api endpoint under user",
       input: "gh api user/repos && gh pr create --fill",
       output: "https://github.com/owner/repository/pull/124",
