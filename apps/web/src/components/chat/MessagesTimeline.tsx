@@ -1084,11 +1084,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // The hold stops end follow. Content that leaves the list at its end at its new height
     // follows again once it has that height, so a reply that arrives right after is not missed.
     // An anchored new turn is not following the end.
+    // Signed, unlike distanceFromEnd: room left below the rows is room for content to open into.
+    const { contentLength, scroll, scrollLength } = list.getState();
     const endsAtEnd =
       change !== undefined &&
       liveFollowEnabled &&
       !anchoredEndSpace &&
-      list.getState().distanceFromEnd + change <= 1;
+      contentLength - scroll - scrollLength + change <= 1;
     list.cancelScroll();
     list.anchorVisibleContent();
     return endsAtEnd ? followEnd : undefined;

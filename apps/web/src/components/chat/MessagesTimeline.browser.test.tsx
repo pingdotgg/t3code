@@ -574,6 +574,41 @@ describe("MessagesTimeline work rows", () => {
     );
   });
 
+  it("keeps following a streaming reply after a details block opens with room to spare", async () => {
+    const props = { ...baseProps(), isWorking: true };
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const reply = (text: string) =>
+      message(
+        `<details><summary>Build logs</summary>\n\nOne line\n\n</details>\n\n${text}`,
+        { role: "assistant", streaming: true },
+        "reply",
+      );
+    await using screen = await render(
+      <MessagesTimeline {...props} timelineEntries={[message("Question"), reply("Started")]} />,
+      { container },
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await expect.element(screen.getByText("Started")).toBeVisible();
+    expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight);
+
+    await screen.getByRole("button", { name: "Build logs" }).click();
+    await expect.element(screen.getByText("One line")).toBeVisible();
+    expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight);
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[message("Question"), reply("Streamed line\n\n".repeat(60))]}
+      />,
+    );
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+    });
+  });
+
   it("keeps a turn the reader expanded open when the next run starts", async () => {
     const readRunId = RunId.make("read-run");
     const nextRunId = RunId.make("next-run");
