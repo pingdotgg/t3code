@@ -471,6 +471,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* The defaults above for every text inside, not only cut-off text. It matches every element, so set
+   it only where it is needed: the left-to-right shell, in a right-to-left language. */
+@utility text-dir-auto {
+  & *:not([dir], code, pre, .font-mono, body :is([dir], code, pre, .font-mono) *) {
+    unicode-bidi: plaintext;
+  }
+}
+@layer base {
+  /* A field's hint follows its own first letter, like the text typed over it. */
+  ::placeholder {
+    unicode-bidi: plaintext;
+  }
+  /* Dialogs run right to left in a right-to-left language. Code in them keeps its order. */
+  html[dir="rtl"] :is(code, pre, .font-mono):not([dir]) {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,
