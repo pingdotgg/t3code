@@ -174,6 +174,12 @@ export const ProviderAdapterEvent = Schema.Union([
     pendingBackgroundWork: Schema.optional(Schema.Boolean),
     /** Persist idle background snapshots before a run subscriber exists. */
     sessionScoped: Schema.optional(Schema.Boolean),
+    /**
+     * With sessionScoped, stores only pendingBackgroundTasks, and only while this session owns the
+     * thread. Use it for work that can end after the thread detached or changed. Runs do not
+     * receive the event.
+     */
+    backgroundTasksOnly: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
   }),
   /** The agent changed its model or options itself: a refusal fallback, or leaving plan mode. */
@@ -930,6 +936,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
   /** Called with the original item after the event pump has persisted or forwarded its update. */
   readonly onTurnItemDelivered?: (item: OrchestrationV2TurnItem) => void;
+  /**
+   * Runs once a root run's last write is stored. That write replaces the provider thread, so what an
+   * adapter reports outside the run is safe from it only from here on.
+   */
+  readonly onRunStored?: Effect.Effect<void>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,

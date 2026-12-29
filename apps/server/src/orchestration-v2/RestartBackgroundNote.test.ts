@@ -20,6 +20,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
+  cancelledRosterTaskWork,
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
@@ -28,6 +29,7 @@ import {
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
+  restartCancelledBackgroundWorkNote,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
@@ -76,6 +78,21 @@ it("keeps the note for the provider thread that lost the work across a provider 
   assert.deepEqual(pending(backOnClaude, [root, onCodex, backOnClaude]), lost);
   const later = run(4, claudeThread);
   assert.deepEqual(pending(later, [root, onCodex, backOnClaude, later]), []);
+});
+
+it("does not call work cancelled when only its last sighting is known", () => {
+  const worker = cancelledRosterTaskWork({
+    kind: "command",
+    taskId: "windows-process:41",
+    description: "python.exe",
+    outcomeUnknown: true,
+  });
+  const [cancelled, unknown] = restartCancelledBackgroundWorkNote([worker, ...lost]).split("\n\n");
+  assert.include(cancelled, "cancelled before it finished");
+  assert.notInclude(cancelled, "python.exe");
+  assert.include(unknown, "may have finished");
+  assert.include(unknown, "- shell: python.exe (id windows-process:41)");
+  assert.notInclude(restartCancelledBackgroundWorkNote([worker]), "cancelled");
 });
 
 it("lists each native child once across unfinished restarts, including pre-upgrade runs", () => {

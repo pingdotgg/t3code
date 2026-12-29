@@ -927,6 +927,8 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** Last seen running before the loss, so it may have finished. */
+  outcomeUnknown: Schema.optional(Schema.Literal(true)),
   /** The run that started this work, which can be earlier than the run this note is recorded on. */
   runId: Schema.optional(RunId),
 });
@@ -1399,6 +1401,8 @@ const PendingBackgroundTaskFields = {
    * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
    */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** The provider only sees this work running and never reports how it ended. */
+  outcomeUnknown: Schema.optional(Schema.Literal(true)),
   /**
    * Awaited work that ends only after a person acts outside the thread, such as opening a
    * sign-in link. The thread asks for input instead of showing Working; the wake stays automatic.

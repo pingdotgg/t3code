@@ -1733,6 +1733,7 @@ export const layer: Layer.Layer<
             idleFlushClosed = true;
           }
           yield* Ref.set(rootRunFinalized, true);
+          yield* input.session.onRunStored ?? Effect.void;
         });
         // The stored rows of the work this run still tracks as open on the given threads.
         const loadTrackedWork = Effect.fn("RunExecutionService.loadTrackedWork")(function* (
@@ -2945,6 +2946,7 @@ export const layer: Layer.Layer<
                     Effect.forkIn(scope),
                     Effect.flatMap(Fiber.join),
                   );
+                  yield* input.session.onRunStored ?? Effect.void;
                 }),
             ),
             Effect.ensuring(endPreviewActivity),

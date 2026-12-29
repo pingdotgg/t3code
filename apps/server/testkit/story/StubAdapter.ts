@@ -42,6 +42,8 @@ export interface StoryProviderConfig {
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
+  /** Work the session reports by itself once a run is stored, as Codex reports detached workers. */
+  readonly tasksAfterRun?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
   readonly commands?: ReadonlyArray<string>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
@@ -131,6 +133,7 @@ export const make = (input: {
         providerThreadId: providerThread.id,
       });
       let freshThreads = 0;
+      let startedThread: OrchestrationV2ProviderThread | undefined;
       const newProviderThread = (
         threadId: ThreadId,
         at: DateTime.Utc,
@@ -208,6 +211,24 @@ export const make = (input: {
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
+        ...(input.config.tasksAfterRun === undefined
+          ? {}
+          : {
+              onRunStored: Effect.suspend(() =>
+                startedThread === undefined
+                  ? Effect.void
+                  : Queue.offer(events, {
+                      type: "provider_thread.updated",
+                      driver,
+                      providerThread: {
+                        ...startedThread,
+                        pendingBackgroundTasks: input.config.tasksAfterRun,
+                      },
+                      sessionScoped: true,
+                      backgroundTasksOnly: true,
+                    }),
+              ).pipe(Effect.asVoid),
+            }),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
           threadId,
@@ -281,6 +302,7 @@ export const make = (input: {
             raw: turn,
           });
           yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
+          startedThread = turn.providerThread;
           rememberTurn(turn, startedAt, command !== undefined);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {

@@ -1520,45 +1520,62 @@ export const layerWithOptions = (
       >[number];
 
       // Dead processes cannot report task endings; stale rosters keep threads Waiting.
-      const writeReleasedRosterEvents = Effect.fn(
-        "ProviderSessionManager.writeReleasedRosterEvents",
-      )(function* ({
+      const writeReleasedRosterEvents = (released: ReleasedProviderThread) =>
+        released.taskIds.size === 0
+          ? Effect.void
+          : updateStoredRoster({
+              ...released,
+              update: ({ pendingBackgroundTasks = [] }) =>
+                pendingBackgroundTasks.filter((task) => !released.taskIds.has(task.taskId)),
+            });
+
+      const updateStoredRoster = Effect.fn("ProviderSessionManager.updateStoredRoster")(function* ({
         threadId,
         providerSessionId,
         providerThreadId,
-        taskIds,
-      }: ReleasedProviderThread) {
-        if (taskIds.size === 0) return;
+        update,
+      }: Pick<ReleasedProviderThread, "threadId" | "providerSessionId" | "providerThreadId"> & {
+        readonly update: (
+          stored: OrchestrationV2ProviderThread,
+        ) => NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>;
+      }) {
         for (let attempt = 0; attempt < 3; attempt++) {
           const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]);
           const providerThread = projection.providerThreads.find(
             (candidate) => candidate.id === providerThreadId,
           );
-          const tasks = providerThread?.pendingBackgroundTasks ?? [];
-          const remaining = tasks.filter((task) => !taskIds.has(task.taskId));
-          if (providerThread === undefined || remaining.length === tasks.length) return;
+          if (providerThread === undefined) return;
+          const tasks = providerThread.pendingBackgroundTasks ?? [];
+          const updated = update(providerThread);
+          if (
+            updated.length === tasks.length &&
+            updated.every((task, index) => task.taskId === tasks[index]?.taskId)
+          )
+            return;
           const now = yield* DateTime.now;
-          const { committed } = yield* eventSink.writeIfProviderThreadUnchanged({
-            expected: providerThread,
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
-                type: "provider-thread.updated",
-                threadId,
-                driver: providerThread.driver,
-                providerInstanceId: providerThread.providerInstanceId,
-                occurredAt: now,
-                payload: {
-                  ...providerThread,
-                  pendingBackgroundTasks: remaining,
-                  updatedAt: now,
+          const { committed } = yield* eventSink
+            .writeIfProviderThreadUnchanged({
+              expected: providerThread,
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: providerThread.driver,
+                  providerInstanceId: providerThread.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...providerThread,
+                    pendingBackgroundTasks: updated,
+                    updatedAt: now,
+                  },
                 },
-              },
-            ],
-          });
+              ],
+            })
+            .pipe(ProviderEventIngestor.retryLockTimeout);
           if (committed) return;
         }
-        yield* Effect.logWarning("orchestration-v2.provider-session-release-roster-conflict", {
+        yield* Effect.logWarning("orchestration-v2.provider-session-roster-conflict", {
           providerSessionId,
           providerThreadId,
         });
@@ -3871,8 +3888,9 @@ export const layerWithOptions = (
                 : Effect.void;
             // Metadata can change while idle without extending the runtime's lifetime.
             const metadataOnly =
-              event.type === "provider_session.updated" &&
-              event.providerSession.status === lastSessionStatus;
+              (event.type === "provider_session.updated" &&
+                event.providerSession.status === lastSessionStatus) ||
+              (event.type === "provider_thread.updated" && event.backgroundTasksOnly === true);
             if (event.type === "provider_session.updated") {
               lastSessionStatus = event.providerSession.status;
               if (lastSessionStatus === "stopped") stoppedByProvider = true;
@@ -3911,12 +3929,40 @@ export const layerWithOptions = (
                       const current = (yield* Ref.get(sessions)).get(
                         sessionKey(entry.runtime.providerSessionId),
                       );
+                      if (current?.runtime !== entry.runtime) return;
                       if (
-                        current?.runtime !== entry.runtime ||
-                        ((event.type === "provider_thread.updated" ||
+                        event.type === "provider_thread.updated" &&
+                        event.backgroundTasksOnly === true
+                      ) {
+                        const { providerSessionId } = entry.runtime;
+                        const reported = event.providerThread.pendingBackgroundTasks ?? [];
+                        yield* updateStoredRoster({
+                          threadId,
+                          providerSessionId,
+                          providerThreadId: event.providerThread.id,
+                          update: ({ pendingBackgroundTasks: stored = [], ...providerThread }) =>
+                            providerThread.providerSessionId === providerSessionId
+                              ? reported.map(
+                                  (task) =>
+                                    stored.find(({ taskId }) => taskId === task.taskId) ?? task,
+                                )
+                              : stored,
+                        }).pipe(
+                          // Ending the stream here would close the process and kill the work it lists.
+                          Effect.catchCause((cause) =>
+                            Effect.logWarning(
+                              "orchestration-v2.provider-session-roster-write-failed",
+                              { providerSessionId, threadId, cause },
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      if (
+                        (event.type === "provider_thread.updated" ||
                           event.type === "subagent.updated" ||
                           (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
-                          !current.attachedThreadIds.has(threadId))
+                        !current.attachedThreadIds.has(threadId)
                       )
                         return;
                       yield* providerEventIngestor

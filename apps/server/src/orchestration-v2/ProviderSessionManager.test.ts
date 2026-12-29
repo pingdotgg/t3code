@@ -9,6 +9,7 @@ import {
   ProjectId,
   ThreadId,
   type ProviderSessionId,
+  ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -44,6 +45,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpServer from "effect/http/HttpServer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
@@ -230,7 +232,7 @@ const layerPausingReleaseStatusEventSink = (pause: {
   ).pipe(Layer.provide(layerTestEventSink));
 
 const layerBeforeUnchangedWriteEventSink = (
-  before: Ref.Ref<Effect.Effect<void>>,
+  before: Ref.Ref<Effect.Effect<void, EventSink.EventSinkWriteError>>,
   // One effect runs before each turn-item write, in order.
   beforeTurnItems: Ref.Ref<ReadonlyArray<Effect.Effect<void>>> | undefined,
 ) =>
@@ -715,7 +717,7 @@ function layerTest(input: {
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
-  readonly beforeUnchangedWrite?: Ref.Ref<Effect.Effect<void>>;
+  readonly beforeUnchangedWrite?: Ref.Ref<Effect.Effect<void, EventSink.EventSinkWriteError>>;
   readonly beforeTurnItemsWrite?: Ref.Ref<ReadonlyArray<Effect.Effect<void>>>;
   readonly pauseResolve?: {
     readonly armed: Ref.Ref<boolean>;
@@ -2820,6 +2822,9 @@ it.effect.each([
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const listening = yield* Ref.make(true);
+      const beforeRosterWrite = yield* Ref.make<Effect.Effect<void, EventSink.EventSinkWriteError>>(
+        Effect.void,
+      );
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3081,6 +3086,81 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).interruptCount, 1);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
 
+        // Work a detached thread left in the process still ends, and only its roster may change.
+        const worker = (taskId: string) => ({ kind: "command" as const, taskId });
+        const otherSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: ProviderInstanceId.make("replacement"),
+        });
+        const adapterEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+        for (const { owner, expected } of [
+          { owner: providerSessionId, expected: ["running"] },
+          { owner: otherSessionId, expected: ["ended", "running"] },
+        ]) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: firstThreadId }),
+                type: "provider-thread.updated",
+                threadId: firstThreadId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: {
+                  ...firstProviderThread,
+                  providerSessionId: owner,
+                  lastRunOrdinal: 2,
+                  pendingBackgroundTasks: [worker("ended"), worker("running")],
+                },
+              },
+            ],
+          });
+          if (owner === providerSessionId) {
+            // The adapter reports a change once, so a brief lock must not lose it.
+            const locked = new SqlError.SqlError({
+              reason: new SqlError.LockTimeoutError({ cause: null }),
+            });
+            yield* Ref.set(
+              beforeRosterWrite,
+              Effect.fail(new EventSink.EventSinkWriteError({ eventCount: 1, cause: locked })),
+            );
+          }
+          const subscription = yield* secondRuntime.subscribeEvents!();
+          const next = yield* subscription.events.pipe(Stream.runHead, Effect.forkScoped);
+          const update = {
+            type: "provider_thread.updated",
+            driver: CODEX_DRIVER,
+            providerThread: {
+              ...firstProviderThread,
+              lastRunOrdinal: 1,
+              pendingBackgroundTasks: [worker("running")],
+            },
+            sessionScoped: true,
+            backgroundTasksOnly: true,
+          } as const;
+          const unreadable = ThreadId.make("thread-provider-session-manager-missing");
+          yield* Queue.offerAll(adapterEvents, [
+            // A failed write must not end the shared session, which would kill the work it lists.
+            { ...update, providerThread: { ...update.providerThread, appThreadId: unreadable } },
+            update,
+            {
+              type: "background_work.updated",
+              driver: CODEX_DRIVER,
+              providerTurnId: ProviderTurnId.make("after-roster-updates"),
+              pending: false,
+            },
+          ]);
+          // Runs never see the list updates, whose thread snapshot can be older than theirs.
+          const first = Option.getOrThrow(yield* Fiber.join(next));
+          assert.equal(first.type, "background_work.updated");
+          const stored = (yield* projectionStore.getThreadRecords(firstThreadId, [
+            "providerThreads",
+          ])).providerThreads.find(({ id }) => id === firstProviderThread.id);
+          assert.equal(stored?.lastRunOrdinal, 2);
+          assert.deepEqual(
+            stored?.pendingBackgroundTasks?.map((task) => task.taskId),
+            expected,
+          );
+        }
+
         yield* manager.detach({ providerSessionId, threadId: secondThreadId });
         yield* TestClock.adjust("2 minutes");
         assert.equal((yield* Ref.get(state)).closeCount, 1);
@@ -3094,6 +3174,7 @@ it.effect.each([
               ...(normalizeThreadLoadModelSelection === undefined
                 ? {}
                 : { normalizeThreadLoadModelSelection }),
+              beforeUnchangedWrite: beforeRosterWrite,
               portDiscoveryLayer: PortScanner.layerTestWith({
                 hasAgentServerForThreads: () => Ref.get(listening),
               }),

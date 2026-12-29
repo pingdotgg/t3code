@@ -74,7 +74,11 @@ import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { t
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  type CodexWindowsShellProcess,
+} from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -705,7 +709,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
-    readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    readonly windowsShellProcesses?: Effect.Effect<ReadonlyArray<CodexWindowsShellProcess>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -736,9 +740,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     clientFactory: {
       open: () =>
         Effect.succeed(
-          options.windowsShellThreads === undefined
+          options.windowsShellProcesses === undefined
             ? fake.client
-            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+            : { ...fake.client, windowsShellProcesses: options.windowsShellProcesses },
         ),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
@@ -799,19 +803,59 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
-  it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
+  it.effect("tracks the workers a thread's shells leave in the shared Windows job", () =>
     Effect.gen(function* () {
-      const workers = yield* Ref.make<ReadonlyArray<string>>([]);
-      const { thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness({
-        windowsShellThreads: Ref.get(workers),
-      });
+      const processes = yield* Ref.make<ReadonlyArray<CodexWindowsShellProcess>>([]);
+      let readFails = false;
+      const { harness, thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness(
+        {
+          windowsShellProcesses: Effect.suspend(() =>
+            readFails ? Effect.die("native read failed") : Ref.get(processes),
+          ),
+        },
+      );
+      const rosters = () =>
+        harness
+          .eventsOf("provider_thread.updated")
+          .map(({ providerThread }) => providerThread.pendingBackgroundTasks ?? []);
+      const listed = {
+        kind: "command",
+        taskId: "windows-process:41",
+        description: "python.exe",
+        outcomeUnknown: true,
+      } as const;
+      const worker = {
+        threadId: nativeThreadId(),
+        pid: 41,
+        detached: true,
+        name: "python.exe",
+      };
+      yield* thread.turn("no worker");
+      yield* Ref.set(processes, [{ ...worker, threadId: "another-runtime" }]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.deepEqual(rosters(), []);
+
+      yield* Ref.set(processes, [worker, { ...worker, pid: 42, detached: false }]);
       yield* thread.turn("start a worker");
-      yield* Ref.set(workers, ["another-runtime"]);
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      yield* Ref.set(workers, [nativeThreadId()]);
+      assert.deepEqual(rosters(), [], "the run's last write would drop an earlier report");
+      yield* harness.session.onRunStored!;
+      yield* harness.awaitEventOf("provider_thread.updated", () => true);
+      assert.deepEqual(rosters(), [[listed]]);
+
+      // A failed read says nothing about the worker, so it stays listed.
+      readFails = true;
       assert.isTrue(yield* hasPendingBackgroundWork);
-      yield* Ref.set(workers, []);
+      assert.lengthOf(rosters(), 1);
+      readFails = false;
+
+      yield* Ref.set(processes, []);
+      assert.isTrue(yield* hasPendingBackgroundWork, "the queued update must outlive the release");
       assert.isFalse(yield* hasPendingBackgroundWork);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        ({ providerThread }) => providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.deepEqual(rosters(), [[listed], []]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -6603,11 +6647,13 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     () =>
       Effect.gen(function* () {
         const finishChild = yield* Deferred.make<void>();
-        const workers = yield* Ref.make<ReadonlyArray<string>>([childThreadId]);
+        const workers = yield* Ref.make<ReadonlyArray<CodexWindowsShellProcess>>([
+          { threadId: childThreadId, pid: 41, detached: true, name: "worker.exe" },
+        ]);
         const { harness, thread, continuationRequests, continuationSignal } =
           yield* openCodexHarness({
             scenario: "codex-late-child-wake",
-            windowsShellThreads: Ref.get(workers),
+            windowsShellProcesses: Ref.get(workers),
             client: {
               onTurnStart: ({ threadId, turnId, controller }) =>
                 Effect.gen(function* () {
@@ -6648,7 +6694,19 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal(continuationRequests[0]?.delivery, "message_text");
         const pending = harness.session.hasPendingBackgroundWork!;
         assert.isTrue(yield* pending);
+        // Recovery reads only root threads, so the child's worker is listed there.
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => event.backgroundTasksOnly === true,
+        );
+        const root = harness
+          .eventsOf("provider_thread.updated")
+          .findLast(
+            ({ providerThread }) => (providerThread.pendingBackgroundTasks ?? []).length > 0,
+          )?.providerThread;
+        assert.equal(root?.id, thread.currentProviderThread().id);
         yield* Ref.set(workers, []);
+        assert.isTrue(yield* pending, "the queued update must outlive the release");
         assert.isFalse(yield* pending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

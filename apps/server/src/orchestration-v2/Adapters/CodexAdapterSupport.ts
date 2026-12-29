@@ -24,6 +24,7 @@ import type * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 
+import type { WindowsProcessEnvironment } from "../../process/windowsProcessEnvironment.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
 import type { ServerConfig } from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -142,10 +143,58 @@ export interface CodexAppServerClientOpenInput {
   readonly environment: NodeJS.ProcessEnv;
 }
 
+export interface CodexWindowsShellProcess {
+  /** The native thread whose shell started it. */
+  readonly threadId: string;
+  readonly pid: number;
+  /** The shell that started it has exited, so no command item reports it. */
+  readonly detached: boolean;
+  /** Its arguments stay out: the shell already expanded any secret in them. */
+  readonly name: string;
+}
+
+const executableName = (commandLine: string): string => {
+  const [, quoted, bare] = /^\s*(?:"([^"]+)"|(\S+))/.exec(commandLine) ?? [];
+  return (quoted ?? bare ?? "").split(/[\\/]/).at(-1) ?? "";
+};
+
+/**
+ * Lists the shell processes in a Windows job, or null when they cannot be read. Reading one blocks
+ * the event loop, so each is read once: its thread, parent and program do not change while it runs.
+ */
+export const makeWindowsShellProcessReader = (jobPids: () => ReadonlyArray<number>) => {
+  const known = new Map<
+    number,
+    { readonly threadId: string | null; readonly parentPid: number; readonly name: string }
+  >();
+  return (
+    readProcesses: (
+      pids: ReadonlyArray<number>,
+    ) => ReadonlyMap<number, WindowsProcessEnvironment> | null,
+  ): ReadonlyArray<CodexWindowsShellProcess> | null => {
+    const pids = new Set(jobPids());
+    // The app-server is in its own job, so an empty list is a failed query or an ended job.
+    if (pids.size === 0) return null;
+    for (const pid of known.keys()) if (!pids.has(pid)) known.delete(pid);
+    const unread = [...pids].filter((pid) => !known.has(pid));
+    if (unread.length > 0) {
+      const read = readProcesses(unread);
+      if (read === null) return null;
+      for (const [pid, { value, parentPid, commandLine }] of read) {
+        known.set(pid, { threadId: value, parentPid, name: executableName(commandLine) });
+      }
+    }
+    return [...known].flatMap(([pid, { threadId, parentPid, name }]) =>
+      threadId ? [{ threadId, pid, detached: !pids.has(parentPid), name }] : [],
+    );
+  };
+};
+
 export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
-      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+      /** Null when the processes cannot be read, which does not mean they ended. */
+      readonly windowsShellProcesses?: Effect.Effect<ReadonlyArray<CodexWindowsShellProcess> | null>;
       /** Remembers the running program's file. The inner effect tells whether it is gone since. */
       readonly watchProgram?: Effect.Effect<Effect.Effect<boolean>>;
     },
