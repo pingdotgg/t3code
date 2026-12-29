@@ -37,6 +37,23 @@ import { I18n } from "../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
+/** apps/web's Last run summary: each count agrees with its own number. */
+const lastRunSummary = (
+  m: Messages,
+  {
+    removed,
+    kept,
+    failed,
+  }: { readonly removed: number; readonly kept: number; readonly failed: number },
+) =>
+  failed > 0
+    ? m(
+        msg`${plural({ removed }, { one: part`${{ removed }} removed`, other: part`${{ removed }} removed` })}, ${plural({ kept }, { one: part`${{ kept }} kept`, other: part`${{ kept }} kept` })}, ${plural({ failed }, { one: part`${{ failed }} failed`, other: part`${{ failed }} failed` })}`,
+      )
+    : m(
+        msg`${plural({ removed }, { one: part`${{ removed }} removed`, other: part`${{ removed }} removed` })}, ${plural({ kept }, { one: part`${{ kept }} kept`, other: part`${{ kept }} kept` })}`,
+      );
+
 const RetentionKey = Schema.Literals(["browserArtifactsAfterDays", "logsAfterDays"]);
 type RetentionKey = typeof RetentionKey.Type;
 
@@ -514,14 +531,7 @@ export const DataStorageCleanup = Html.component({
               FoldedCard(h, {
                 id: "storage-cleanup-last-run",
                 title: m(msg("Last run")),
-                summary:
-                  report.counts.failed > 0
-                    ? m(
-                        msg`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept, ${{ failed: report.counts.failed }} failed`,
-                      )
-                    : m(
-                        msg`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept`,
-                      ),
+                summary: lastRunSummary(m, report.counts),
                 open: model.lastRunOpen,
                 onToggle: DataStorageCleanupMessage.ToggledLastRun(),
                 children: cleanupResults(h, m, report, h.props.environmentLabel, threadHref),
