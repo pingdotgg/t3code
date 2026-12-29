@@ -2124,6 +2124,62 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("loads a changed MCP command's new route before the next turn", () =>
+    Effect.gen(function* () {
+      const scenario = "changed-mcp-command";
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const tools = (profile: string) => ({
+        servers: [
+          {
+            name: "notes",
+            transport: {
+              type: "http" as const,
+              url: `http://127.0.0.1:43123/mcp/up/~${profile}`,
+              headers: [],
+            },
+          },
+        ],
+        disabledSkills: [],
+        disabledAgentMcpServers: [],
+        fingerprint: profile,
+      });
+      let profile = "reader";
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        tools: tools(profile),
+        refreshGatewayTools: (thread) =>
+          Effect.gen(function* () {
+            const session = yield* sessions.read(thread.id);
+            if (!session) return undefined;
+            const updated = { ...session, tools: tools(profile) };
+            yield* sessions.set(updated);
+            return updated;
+          }),
+      });
+      const { thread, controller } = yield* openCodexHarness({ scenario });
+      yield* thread.turn("Read.");
+      profile = "sender";
+      yield* thread.turn("Write.");
+      const requests = controller.requests();
+      const secondTurn = requests.findLastIndex(({ method }) => method === "turn/start");
+      const loadedRoute = requests
+        .slice(0, secondTurn)
+        .flatMap(({ params }) => {
+          const { config } = (params ?? {}) as { readonly config?: Record<string, unknown> };
+          const server = config?.["mcp_servers.notes"] as { readonly url: string } | undefined;
+          return server === undefined ? [] : [server.url];
+        })
+        .at(-1);
+      assert.equal(loadedRoute, "http://127.0.0.1:43123/mcp/up/~sender");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("asks Codex to refresh MCP tools when a server says its list changed", () =>
     Effect.gen(function* () {
       const { controller } = yield* openCodexHarness({ scenario: "mcp-tool-list-changed" });
