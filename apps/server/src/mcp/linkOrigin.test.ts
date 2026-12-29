@@ -580,6 +580,45 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           group,
         });
 
+      const localThreads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = ThreadId.make("thread:local-failure");
+      const failLaunch = (commit: boolean) =>
+        SpawnGroup.withSpawnGroup(
+          agent(true),
+          localThreads,
+          parent,
+          { threadId },
+          (group) =>
+            Effect.gen(function* () {
+              if (!group) return yield* Effect.die("Expected a group");
+              if (commit) {
+                yield* localThreads.dispatch({
+                  type: "thread.create",
+                  threadId,
+                  commandId: CommandId.make("create:local-failure"),
+                  projectId,
+                  title: "Committed worker",
+                  modelSelection: { instanceId, model: "gpt-5" },
+                  runtimeMode: "auto",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath: null,
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  group,
+                });
+              }
+              return yield* Effect.fail("launch failed");
+            }),
+          () => false,
+        ).pipe(Effect.flip);
+      assert.equal(yield* failLaunch(false), "launch failed");
+      assert.isNull(yield* groupOf(parent));
+      assert.equal(yield* failLaunch(true), "launch failed");
+      assert.isNotNull(yield* groupOf(threadId));
+      assert.deepEqual(yield* groupOf(parent), yield* groupOf(threadId));
+      yield* setGroup(parent, null);
+
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
       const retry = { clientRequestId: "first-worker" };

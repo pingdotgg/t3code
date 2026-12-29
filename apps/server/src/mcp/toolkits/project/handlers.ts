@@ -633,6 +633,7 @@ const launchesThread = McpToolAccess.startsThreads(
         scope,
         context.threads,
         replaying ? undefined : caller?.id,
+        { threadId },
         (group) =>
           ThreadMessageIntake.launchThread(group ? { ...launchInput, group } : launchInput),
         (result, group) => result.projection.thread.group?.id === group.id,

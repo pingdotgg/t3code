@@ -4118,6 +4118,7 @@ const make = Effect.gen(function* () {
                 scope,
                 threadManagement,
                 isRetryOfAcceptedCreation ? undefined : scope.thread.threadId,
+                { threadId },
                 (group) =>
                   threadManagement.dispatch({
                     ...(group === undefined ? {} : { group }),

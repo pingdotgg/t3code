@@ -84,22 +84,39 @@ export const withSpawnGroup = Effect.fn("SpawnGroup.withSpawnGroup")(function* <
   scope: McpInvocationScope,
   threads: Threads,
   parentId: ThreadId | undefined,
+  target: { readonly threadId: ThreadId } | { readonly once: string | undefined },
   launch: (group: ThreadGroup | undefined) => Effect.Effect<A, E, R>,
   joined: (result: A, group: ThreadGroup) => boolean,
-  once?: string,
 ) {
   if (scope.threadGroups !== true || parentId === undefined) return yield* launch(undefined);
   return yield* Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) =>
       Effect.gen(function* () {
-        const group = yield* claimGroup(batch, threads, parentId, once);
+        const group = yield* claimGroup(
+          batch,
+          threads,
+          parentId,
+          "once" in target ? target.once : undefined,
+        );
         if (group === undefined) return yield* launch(undefined);
         return yield* launch(group).pipe(
           Effect.onExit((exit) =>
-            Effect.sync(() => {
-              if (Exit.isSuccess(exit) ? joined(exit.value, group) : Exit.hasInterrupts(exit))
-                batch.joined.add(group.id);
+            Effect.gen(function* () {
+              if (Exit.isSuccess(exit)) {
+                if (joined(exit.value, group)) batch.joined.add(group.id);
+                return;
+              }
+              // A launch can commit the worker and then fail reading its reply. Only undo
+              // the parent when we can establish the worker didn't join.
+              const keep =
+                "threadId" in target
+                  ? yield* threads.getThreadShell(target.threadId).pipe(
+                      Effect.map((worker) => worker?.group?.id === group.id),
+                      Effect.orElseSucceed(() => true),
+                    )
+                  : Exit.hasInterrupts(exit);
+              if (keep) batch.joined.add(group.id);
             }),
           ),
         );
@@ -120,9 +137,9 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
     scope,
     threads,
     parentId,
+    { once },
     (group) => (group === undefined ? Effect.void : joinChild(group)),
     () => true,
-    once,
   ).pipe(Effect.ignore);
 });
 
