@@ -25,6 +25,7 @@ import {
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { findBarStepFromKey } from "~/keybindings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
@@ -504,11 +505,23 @@ export function RenderedMarkdownFind(props: {
   const cannotStep = counting || total === 0;
   const label = gt`Find in file`;
 
+  const handleFindBarKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const direction = findBarStepFromKey(event.nativeEvent, inputRef.current);
+    if (direction === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!cannotStep) step(direction);
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
       {open ? (
         // In the layout, not over it: a narrow panel's bar would cover matches in the first lines.
-        <div ref={findBarRef} className="flex shrink-0 justify-end px-3 pt-2">
+        <div
+          ref={findBarRef}
+          className="flex shrink-0 justify-end px-3 pt-2"
+          onKeyDown={handleFindBarKeyDown}
+        >
           <InputGroup
             variant="popover"
             size="lg"
@@ -532,18 +545,6 @@ export function RenderedMarkdownFind(props: {
                 pendingReveal.current = next.trim().length > 0;
                 setFind((current) => ({ ...current, query: next }));
                 setSearch(EMPTY_FIND_SEARCH);
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key !== "Enter" ||
-                  event.nativeEvent.isComposing ||
-                  event.keyCode === 229
-                ) {
-                  return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                if (!cannotStep) step(event.shiftKey ? -1 : 1);
               }}
             />
             <InputGroupAddon align="inline-end" inset="pill">
