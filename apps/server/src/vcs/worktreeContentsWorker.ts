@@ -196,10 +196,8 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       fs.writeFileSync(mark, asides[0]!, { flush: true });
       moveTree(worktreePath, asides[0]!);
     } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
       // A full disk has no room for new folders, but renaming what is left as one piece needs none.
-      // Nor does that need the worktree's own folder to be writable.
-      if ((cause as NodeJS.ErrnoException).code !== "ENOSPC" && !isReadOnly(fs, worktreePath))
-        throw cause;
       const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
       moveWhole(worktreePath, rest);
       asides.push(rest);
