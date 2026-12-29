@@ -8008,7 +8008,7 @@
   "89db2c7440f09a28": "Opravit nálezy v tomto vlákně",
   "de362c885cc0eb94": "Opravit nálezy ve vlákně",
   "1e4cf3ff5b623253": [["pending"], " z ", ["total"], " běží"],
-  "d9d94f6262580527": ["Čekají na akci: ", ["actionRequired"], " z ", ["total"]],
+  "d9d94f6262580527": [["actionRequired", "plural", { "few": "Čekají", "other": "Čeká" }], " na akci: ", ["actionRequired"], " z ", ["total"]],
   "e9b143ff56fcc911": ["Neúspěšné kontroly: ", ["failed"]],
   "65188586054eb059": ["Neúspěšné kontroly: ", ["failed"], " z ", ["total"]],
   "6ec90227c1607200": "Všechny kontroly prošly",
