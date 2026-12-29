@@ -100,6 +100,7 @@ import {
   ThreadLinkedPullRequest,
 } from "@t3tools/contracts/threadPullRequest";
 import {
+  isRefusedContinuationRetry,
   latestExecutedRun,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
@@ -6554,15 +6555,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const previous = thread.limitRecovery;
-      explicitResume =
-        command.limitRecovery.autoResume !== undefined && !command.automaticLimitRecovery
-          ? command.limitRecovery.autoResume
-          : previous?.autoResume === true &&
-            ((previous.runId === run.id && previous.resetAt === resetAt) ||
-              // A refused retry keeps the choice; a limit with a later reset is a new one.
-              (previous.runId === run.usageLimitContinuationOfRunId &&
-                latestRootProviderFailure(run, projection.turnItems)?.resetAt !== resetAt)) &&
-            explicitLimitResume(previous);
+      if (command.limitRecovery.autoResume !== undefined && !command.automaticLimitRecovery) {
+        explicitResume = command.limitRecovery.autoResume;
+      } else if (previous?.autoResume === true) {
+        // A refused retry keeps the choice; a limit with a later reset is a new one.
+        const previousRun =
+          previous.runId === run.id && previous.resetAt === resetAt
+            ? run
+            : previous.runId === run.usageLimitContinuationOfRunId &&
+                isRefusedContinuationRetry(run, resetAt)
+              ? projection.runs.find((candidate) => candidate.id === previous.runId)
+              : undefined;
+        explicitResume = previousRun !== undefined && explicitLimitResume(previous, previousRun);
+      }
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
     if (command.type === "thread.unsettle" && command.restoreUnsettledAt !== undefined) {
@@ -9465,13 +9470,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
                   DateTime.toEpochMillis(now)))
-              ? {
-                  limitRecovery: {
-                    ...recovery,
-                    explicitResume: explicitLimitResume(recovery),
-                    requestId: command.commandId,
-                  },
-                }
+              ? { limitRecovery: { ...recovery, requestId: command.commandId } }
               : {}),
           },
         });
@@ -9481,7 +9480,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         lineage.relationshipToParent === "subagent" &&
         lineage.parentThreadId !== null &&
-        !explicitLimitResume(recovery)
+        !explicitLimitResume(recovery, run)
       ) {
         // The parent can settle after the worker arms the retry or even after it selects it.
         const parent = yield* findThread(lineage.parentThreadId);

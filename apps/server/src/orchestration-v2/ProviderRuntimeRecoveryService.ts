@@ -44,7 +44,6 @@ import {
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import { explicitLimitResume } from "./usageLimitRecovery.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -773,11 +772,7 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery: {
-              ...limitRecovery,
-              explicitResume: explicitLimitResume(limitRecovery),
-              requestId: commandId,
-            },
+            limitRecovery: { ...limitRecovery, requestId: commandId },
             updatedAt: now,
           },
         });

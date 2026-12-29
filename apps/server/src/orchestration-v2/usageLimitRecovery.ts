@@ -2,25 +2,25 @@ import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
   OrchestrationV2LimitRecovery,
+  OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { isRefusedContinuationRetry } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
-// Older servers persisted only the request ID. Resume at reset uses a client ID.
-const automaticLimitRequestPrefixes = [
-  "limit-arm:",
-  "limit-resume:",
-  "command:fixture:usage-limit-recovery:",
-  "command:runtime-reconcile:",
-];
-
-export function explicitLimitResume(recovery: OrchestrationV2LimitRecovery): boolean {
-  const id = recovery.requestId;
+/** Whether the user chose to resume `run`, the run `recovery` retries, at its reset. */
+export function explicitLimitResume(
+  recovery: OrchestrationV2LimitRecovery,
+  run: OrchestrationV2Run,
+): boolean {
+  // Older servers kept only the last writer's ID, and re-armed a refused explicit resume under
+  // `limit-arm:` too. Only a first arm is known to be automatic; anything else still runs.
   return (
     recovery.explicitResume ??
-    (id !== undefined && !automaticLimitRequestPrefixes.some((prefix) => id.startsWith(prefix)))
+    (recovery.requestId?.startsWith("limit-arm:") !== true ||
+      isRefusedContinuationRetry(run, recovery.resetAt))
   );
 }
 

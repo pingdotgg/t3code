@@ -159,6 +159,17 @@ export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: numb
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
 }
 
+/** Whether `resetAt` is a backoff after the provider refused `run`, not a reset it reported. */
+export function isRefusedContinuationRetry(run: OrchestrationV2Run, resetAt: string): boolean {
+  return (
+    run.usageLimitContinuationOfRunId !== undefined &&
+    REFUSED_CONTINUATION_BACKOFF_MINUTES.some(
+      (_, index) =>
+        refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, index + 1) === resetAt,
+    )
+  );
+}
+
 /**
  * `run` and the runs its continuation chain retries, as far as the backoff can count, so a
  * long or cyclic chain costs at most one more step than the backoff has.

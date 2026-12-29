@@ -53,6 +53,7 @@ import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
@@ -6520,6 +6521,30 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
+  // Older servers stored a recovery without `explicitResume`.
+  const writeLegacyRecovery = (
+    threadId: ThreadId,
+    lineage?: OrchestrationV2ThreadProjection["thread"]["lineage"],
+  ) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      const { explicitResume: _, ...limitRecovery } = thread.limitRecovery!;
+      assert.match(limitRecovery.requestId!, /^limit-arm:/);
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make(`usage-limit:legacy:${threadId}`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...thread, limitRecovery, ...(lineage && { lineage }) },
+          },
+        ],
+      });
+    });
+
   const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
     Effect.gen(function* () {
       const { threadId } = run;
@@ -6692,6 +6717,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       };
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
       if (changeParent) {
+        if (scenario === "parent-settled") yield* writeLegacyRecovery(threadId);
         if (explicitResume) {
           yield* orchestrator.dispatch({
             type: "thread.metadata.update",
@@ -7014,7 +7040,43 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         } else {
           const recovery = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
           assert.equal(recovery?.explicitResume, !row.autoResume);
+          const legacy = !row.autoResume && minutes === 2;
+          const parentThreadId = ThreadId.make(`refused-resume:parent:${scenario}`);
+          if (legacy) {
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`refused-resume:create-parent:${scenario}`),
+              threadId: parentThreadId,
+              projectId,
+              title: "Delegating parent",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* writeLegacyRecovery(threadId, {
+              parentThreadId,
+              rootThreadId: parentThreadId,
+              relationshipToParent: "subagent",
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make(`refused-resume:settle-parent:${scenario}`),
+              threadId: parentThreadId,
+            });
+          }
           refused = yield* continuesAt(refused.id, retryAt);
+          if (legacy) {
+            yield* orchestrator.dispatch({
+              type: "thread.unsettle",
+              commandId: CommandId.make(`refused-resume:reopen-parent:${scenario}`),
+              threadId: parentThreadId,
+              reason: "user",
+            });
+          }
         }
       }
     }),
