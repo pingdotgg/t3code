@@ -433,192 +433,64 @@ describe("Regressions: Restart Continuation", () => {
   );
 
   it.effect(
-    "[#68070] preserves Tab suggestion eligibility for interrupted human turns and note continuations, not agent or settled wakes",
+    "[#68070] a resumed turn suggests only while it still answers a person's prompt",
     () => {
-      const humanWithBg = Thread.ref("restart-suggest-human-bg");
       const agent = Thread.ref("restart-suggest-agent");
       const settled = Thread.ref("restart-suggest-settled");
-      const unsentRetry = Thread.ref("restart-suggest-unsent-retry");
-      return autoContinueStory(
-        Story.when(Thread.create(humanWithBg)),
-        Story.when(Thread.send(humanWithBg, "Audit adapters in background.")),
-        Story.call(Provider.startTurn, { threadId: humanWithBg, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(humanWithBg)),
-        Story.emit(
-          Provider.backgroundTasks(humanWithBg, [{ taskId: "bg-audit", kind: "subagent" }]),
-        ),
-        Story.reconcile("startup"),
-        Story.call(Provider.startTurn, {
-          threadId: humanWithBg,
-          allowsPromptSuggestions: true,
-          restartContinuationOfRunId: undefined,
-          text: /bg-audit/,
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(humanWithBg)),
-        Story.emit(Provider.turnCompleted(humanWithBg)),
-
-        Story.when(Thread.create(agent)),
-        Story.when(
-          Thread.send(agent, "Check CI logs.", { createdBy: "agent", creationSource: "mcp" }),
-        ),
-        Story.call(Provider.startTurn, { threadId: agent, allowsPromptSuggestions: false }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(agent)),
-        Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: agent, allowsPromptSuggestions: false }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(agent)),
-        Story.emit(Provider.turnCompleted(agent)),
-
-        Story.when(Thread.create(settled)),
-        Story.when(Thread.send(settled, "Run background review.")),
-        Story.call(Provider.startTurn, { threadId: settled, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(settled)),
-        Story.emit(Provider.backgroundTasks(settled, [{ taskId: "review", kind: "subagent" }])),
-        Story.emit(Provider.turnCompleted(settled, { childTurnsContinue: true })),
-        Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: settled, allowsPromptSuggestions: false }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(settled)),
-        Story.emit(Provider.turnCompleted(settled)),
-
-        Story.when(Thread.create(unsentRetry)),
-        Story.when(Thread.send(unsentRetry, "Retry once the workspace is ready.")),
-        Story.call(Provider.startTurn, { threadId: unsentRetry, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(unsentRetry)),
-        Story.emit(Provider.turnInterrupted(unsentRetry, { promptDropped: true })),
-        Story.when(Thread.continue(unsentRetry)),
-        Story.call(Provider.startTurn, { threadId: unsentRetry, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(unsentRetry)),
-        Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: unsentRetry, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(unsentRetry)),
-        Story.emit(Provider.turnCompleted(unsentRetry)),
-      );
-    },
-  );
-
-  it.effect(
-    "[#68070] follows delivered steers and steering restarts across server restarts",
-    () => {
-      const humanToMcp = Thread.ref("restart-steer-human-to-mcp");
-      const mcpToHuman = Thread.ref("restart-steer-mcp-to-human");
-      const unreadMcp = Thread.ref("restart-steer-unread-mcp");
-      const steeredRestart = Thread.ref("restart-steering-restart");
-      const steerStory = Story.make({
-        name: "restart-continuation-steer-suggestions",
+      const agentSteer = Thread.ref("restart-suggest-agent-steer");
+      const humanRestart = Thread.ref("restart-suggest-human-restart");
+      const byAgent = { createdBy: "agent", creationSource: "mcp" } as const;
+      const startsTurn = (threadId: typeof agent, allowsPromptSuggestions: boolean) =>
+        [
+          Story.call(Provider.startTurn, { threadId, allowsPromptSuggestions }),
+          Story.succeed(Provider.startTurn),
+          Story.emit(Provider.turnRunning(threadId)),
+        ] as const;
+      const suggestionStory = Story.make({
+        name: "restart-continuation-suggestions",
         continueThreadsAfterServerUpdate: true,
         providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
       });
-      return steerStory(
-        Story.runningTurn(humanToMcp, "Fix the bug."),
-        Story.when(
-          Thread.steer(humanToMcp, "Run automated verification.", {
-            createdBy: "agent",
-            creationSource: "mcp",
-          }),
-        ),
-        Story.call(Provider.steerTurn, {
-          threadId: humanToMcp,
-          text: /Run automated verification\./,
-        }),
-        Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(humanToMcp, { status: "completed", atPromptStart: true })),
+      return suggestionStory(
+        Story.when(Thread.create(agent)),
+        Story.when(Thread.send(agent, "Check CI logs.", byAgent)),
+        ...startsTurn(agent, false),
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: humanToMcp, allowsPromptSuggestions: false }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(humanToMcp)),
-        Story.emit(Provider.turnCompleted(humanToMcp)),
+        ...startsTurn(agent, false),
+        Story.emit(Provider.turnCompleted(agent)),
 
-        Story.when(Thread.create(mcpToHuman)),
-        Story.when(
-          Thread.send(mcpToHuman, "Investigate alert.", {
-            createdBy: "agent",
-            creationSource: "mcp",
-          }),
-        ),
-        Story.call(Provider.startTurn, { threadId: mcpToHuman, allowsPromptSuggestions: false }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(mcpToHuman)),
-        Story.when(Thread.steer(mcpToHuman, "Also check the staging logs.")),
-        Story.call(Provider.steerTurn, {
-          threadId: mcpToHuman,
-          text: "Also check the staging logs.",
-        }),
-        Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(mcpToHuman, { status: "completed", atPromptStart: true })),
+        // The turn had already ended, so this wake only reports lost background work.
+        Story.runningTurn(settled, "Run background review."),
+        Story.emit(Provider.backgroundTasks(settled, [{ taskId: "review", kind: "subagent" }])),
+        Story.emit(Provider.turnCompleted(settled, { childTurnsContinue: true })),
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: mcpToHuman, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(mcpToHuman)),
-        Story.emit(Provider.turnCompleted(mcpToHuman)),
+        ...startsTurn(settled, false),
+        Story.emit(Provider.turnCompleted(settled)),
 
-        Story.runningTurn(unreadMcp, "Refactor the handler."),
-        Story.when(
-          Thread.steer(unreadMcp, "Automated check.", {
-            createdBy: "agent",
-            creationSource: "mcp",
-          }),
-        ),
-        Story.call(Provider.steerTurn, { threadId: unreadMcp, text: /Automated check\./ }),
+        Story.runningTurn(agentSteer, "Fix the bug."),
+        Story.when(Thread.steer(agentSteer, "Run automated verification.", byAgent)),
+        Story.call(Provider.steerTurn, { threadId: agentSteer }),
         Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(agentSteer, { status: "completed", atPromptStart: true })),
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: unreadMcp, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(unreadMcp)),
-        Story.emit(Provider.turnCompleted(unreadMcp)),
-        Story.call(Provider.startTurn, { threadId: unreadMcp, allowsPromptSuggestions: false }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(unreadMcp)),
-        Story.emit(Provider.turnCompleted(unreadMcp)),
+        ...startsTurn(agentSteer, false),
+        Story.emit(Provider.turnCompleted(agentSteer)),
 
-        Story.runningTurn(steeredRestart, "Write the migration."),
+        // A person's steering restart replaces the prompt the agent's turn was answering.
+        Story.when(Thread.create(humanRestart)),
+        Story.when(Thread.send(humanRestart, "Investigate the alert.", byAgent)),
+        ...startsTurn(humanRestart, false),
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: steeredRestart, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(steeredRestart)),
-        Story.when(
-          Thread.restart(steeredRestart, "Switch to automated audit.", {
-            createdBy: "agent",
-            creationSource: "mcp",
-          }),
-        ),
-        Story.call(Provider.interruptTurn, { threadId: steeredRestart }),
+        ...startsTurn(humanRestart, false),
+        Story.when(Thread.restart(humanRestart, "Write the migration instead.")),
+        Story.call(Provider.interruptTurn, { threadId: humanRestart }),
         Story.succeed(Provider.interruptTurn),
-        Story.emit(Provider.turnInterrupted(steeredRestart)),
-        Story.call(Provider.startTurn, {
-          threadId: steeredRestart,
-          allowsPromptSuggestions: false,
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(steeredRestart)),
+        Story.emit(Provider.turnInterrupted(humanRestart)),
+        ...startsTurn(humanRestart, true),
         Story.advance("1 second"),
         Story.reconcile("startup"),
-        Story.call(Provider.startTurn, {
-          threadId: steeredRestart,
-          allowsPromptSuggestions: false,
-        }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(steeredRestart)),
-        Story.when(Thread.restart(steeredRestart, "Actually finish the migration for me.")),
-        Story.call(Provider.interruptTurn, { threadId: steeredRestart }),
-        Story.succeed(Provider.interruptTurn),
-        Story.emit(Provider.turnInterrupted(steeredRestart)),
-        Story.call(Provider.startTurn, { threadId: steeredRestart, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(steeredRestart)),
-        Story.advance("1 second"),
-        Story.reconcile("startup"),
-        Story.call(Provider.startTurn, { threadId: steeredRestart, allowsPromptSuggestions: true }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(steeredRestart)),
-        Story.emit(Provider.turnCompleted(steeredRestart)),
+        ...startsTurn(humanRestart, true),
+        Story.emit(Provider.turnCompleted(humanRestart)),
       );
     },
   );

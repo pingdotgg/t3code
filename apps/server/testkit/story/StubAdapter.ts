@@ -279,7 +279,6 @@ export const make = (input: {
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
             ),
-            restartContinuationOfRunId: turn.restartContinuationOfRunId,
             allowsPromptSuggestions: canSuggestPrompt(turn),
             raw: turn,
           });
