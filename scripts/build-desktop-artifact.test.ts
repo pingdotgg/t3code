@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher and module resolution to inspect electron-builder.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -14,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
@@ -438,10 +438,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "starts Electron outside the launcher's session only for a direct GIO AppImage launch",
+    "isolates a direct GIO AppImage launch only when setsid is executable",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const dir = yield* fs.makeTempDirectoryScoped();
         const desktop = NodeModule.createRequire(
           NodePath.join(import.meta.dirname, "../apps/desktop/package.json"),
@@ -460,26 +461,41 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           ].join("\n"),
           { mode: 0o755 },
         );
+        const hasSetsid =
+          (yield* spawner.exitCode(
+            ChildProcess.make("bash", ["-c", "test -x /usr/bin/setsid"]),
+          )) === 0;
         for (const gio of [true, false]) {
-          const result = NodeChildProcess.spawnSync(
-            "bash",
-            [
-              "-c",
-              `export GIO_LAUNCHED_DESKTOP_FILE_PID=${gio ? "$$" : "$PPID"}\n${appRun}`,
-              "AppRun",
-              "path with spaces",
-            ],
-            {
-              encoding: "utf8",
-              env: { APPDIR: dir, APPIMAGE: "/tmp/T3.AppImage", PATH: "/usr/bin:/bin" },
-            },
+          const child = yield* spawner.spawn(
+            ChildProcess.make(
+              "bash",
+              [
+                "-c",
+                `export GIO_LAUNCHED_DESKTOP_FILE_PID=${gio ? "$$" : "$PPID"}\n${appRun}`,
+                "AppRun",
+                "path with spaces",
+              ],
+              {
+                // AppRun must inherit our session so only the launcher can isolate it.
+                detached: false,
+                stdin: "ignore",
+                env: { APPDIR: dir, APPIMAGE: "/tmp/T3.AppImage", PATH: "/usr/bin:/bin" },
+              },
+            ),
           );
-          assert.ifError(result.error);
-          assert.equal(result.status, 0, result.stderr);
-          const [pid, pgid, sid, ...args] = result.stdout.trim().split(" ");
-          assert.equal(pid, String(result.pid));
-          assert.equal(pgid === pid, gio);
-          assert.equal(sid === pid, gio);
+          const [stdout, stderr, exitCode] = yield* Effect.all(
+            [
+              Stream.mkString(Stream.decodeText(child.stdout)),
+              Stream.mkString(Stream.decodeText(child.stderr)),
+              child.exitCode,
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.equal(Number(exitCode), 0, stderr);
+          const [pid, pgid, sid, ...args] = stdout.trim().split(" ");
+          assert.equal(pid, String(child.pid));
+          assert.equal(pgid === pid, gio && hasSetsid);
+          assert.equal(sid === pid, gio && hasSetsid);
           assert.equal(args.join(" "), "path with spaces");
         }
       }),
