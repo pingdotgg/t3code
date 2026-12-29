@@ -298,7 +298,7 @@ const NUMBER_TERM = /^#?\d+$/u;
  * Scores how plainly a row shows what a search asked for, parsing the search once for all rows.
  * Host search also matches bodies and commits absent from visible row fields; those score 10.
  */
-export function pullRequestMatchScorer(query: string): (entry: PullRequestListEntry) => number {
+function pullRequestMatchScorer(query: string): (entry: PullRequestListEntry) => number {
   const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return () => 0;
   const loneNumber = needle.replace(/^#/u, "");
