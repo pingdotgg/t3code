@@ -2164,7 +2164,9 @@ describe("pullCurrentBranch", () => {
         const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
         yield* git(cwd, ["fetch", "origin"]);
         const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["branch", "separate-work"]);
+        // Git allows a trailing nonbreaking space, so trimming it would name the wrong branch.
+        const otherBranch = `${initialBranch}\u00a0`;
+        yield* git(cwd, ["branch", otherBranch]);
         const moveStarted = yield* Deferred.make<void>();
         const releaseMove = yield* Deferred.make<void>();
         const spawner = ChildProcessSpawner.make((command) =>
@@ -2187,7 +2189,7 @@ describe("pullCurrentBranch", () => {
         const switchToSeparateWork = external.execute({
           operation: "GitVcsDriver.test.switch",
           cwd,
-          args: ["switch", "separate-work"],
+          args: ["switch", otherBranch],
           allowNonZeroExit: true,
           timeoutMs: 10_000,
         });
@@ -2203,7 +2205,7 @@ describe("pullCurrentBranch", () => {
         yield* Deferred.succeed(releaseMove, undefined);
         const refreshed = yield* Fiber.join(moving);
 
-        assert.equal(yield* git(cwd, ["rev-parse", "separate-work"]), originalHead);
+        assert.equal(yield* git(cwd, ["rev-parse", otherBranch]), originalHead);
         assert.equal(refreshed.moved, when === "during");
         assert.equal(
           yield* git(cwd, ["rev-parse", initialBranch]),
@@ -2599,6 +2601,14 @@ it.effect.each([
   {
     name: "stalled HTTPS transfer",
     stderr: "error: RPC failed; curl 28 Operation too slow",
+    expected: "git fetch origin failed",
+    attempts: 2,
+    retryable: true,
+  },
+  {
+    name: "dropped HTTPS connection",
+    stderr:
+      "fatal: unable to access 'https://example.com/private/': Recv failure: Connection reset by peer",
     expected: "git fetch origin failed",
     attempts: 2,
     retryable: true,
