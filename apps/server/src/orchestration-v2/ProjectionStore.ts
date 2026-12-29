@@ -2802,6 +2802,7 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
+    closesAfterRunId: projection.thread.closesAfterRunId ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -3091,6 +3092,7 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
+    closesAfterRunId: input.state.thread.closesAfterRunId ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),

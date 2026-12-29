@@ -1,5 +1,8 @@
 import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  closesAfterLatestRun,
+  type OrchestrationV2RunStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -26,6 +29,8 @@ export interface BackgroundThreadSnapshot {
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
   readonly snoozed: boolean;
+  /** Settling ends the thread's work, so a completion that arrives with it is noted, not spoken. */
+  readonly settled: boolean;
 }
 
 /** The request and its id come from the same source, so a subagent's request never takes the parent's id. */
@@ -45,13 +50,18 @@ export function resolveBackgroundThreadRequest(
   return { request: null, requestId: null };
 }
 
-/** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
+/**
+ * Suppresses Done announcements for stopped or quiet runs, awaited background work, monitor
+ * wakes, and a run the thread's own agent closes the thread after.
+ */
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
+    | "closesAfterRunId"
     | "latestRunBackgroundWake"
+    | "latestRunId"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
@@ -62,6 +72,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
+      closesAfterLatestRun(thread.source) ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {
@@ -115,7 +126,13 @@ export function nextBackgroundThreadAnnouncement(
     // cancelled before it started) isn't the thread finishing. The shell then
     // only reports the latest run, so the working run's own ending stays quiet.
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
-    if (outcome !== null && thread.runId !== before.settledRunId && !anotherRunWorking) {
+    const closedWithRun = thread.settled && thread.runStatus === "completed";
+    if (
+      outcome !== null &&
+      thread.runId !== before.settledRunId &&
+      !anotherRunWorking &&
+      !closedWithRun
+    ) {
       announcements.push(resolve(msg`${{ status: outcome }}: ${{ title: thread.title }}`));
     }
   }

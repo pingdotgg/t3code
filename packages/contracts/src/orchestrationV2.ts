@@ -675,6 +675,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The run after which the thread's own agent asked to settle or archive it. Stays set once that run is no longer the latest. */
+  closesAfterRunId: Schema.optional(Schema.NullOr(RunId)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2926,6 +2928,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The run after which the thread's own agent asked to settle or archive it. Stays set once that run is no longer the latest. */
+  closesAfterRunId: Schema.optional(Schema.NullOr(RunId)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2950,6 +2954,14 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
+
+/**
+ * The latest run is the one the thread's own agent asked to settle or archive it after, so its
+ * completion is not a result to announce unless the server withdraws the request.
+ */
+export const closesAfterLatestRun = (
+  shell: Pick<OrchestrationV2ThreadShell, "closesAfterRunId" | "latestRunId">,
+) => shell.closesAfterRunId != null && shell.closesAfterRunId === shell.latestRunId;
 
 /** The completion that mark-unread rewinds the visit to just before. */
 export const latestResultCompletedAt = (
@@ -3031,6 +3043,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
+  closesAfterRunId: OrchestrationV2ThreadShell.fields.closesAfterRunId,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
@@ -4282,6 +4295,14 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // Records, or with `pending: false` withdraws, the thread's own agent asking to close it after this run.
+  Schema.Struct({
+    type: Schema.Literal("thread.close-after-run.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    pending: Schema.Boolean,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

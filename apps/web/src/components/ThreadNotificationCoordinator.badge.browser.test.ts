@@ -146,6 +146,8 @@ const thread = {
   id: "thread",
   title: "Test thread",
   archivedAt: null as string | null,
+  settledOverride: null as "settled" | null,
+  closesAfterRunId: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
@@ -204,7 +206,8 @@ function toV2ThreadShell(input: typeof thread) {
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
-    settledOverride: null,
+    settledOverride: input.settledOverride,
+    closesAfterRunId: input.closesAfterRunId,
     settledAt: null,
     lastVisitedAt: null,
     deletedAt: null,
@@ -460,6 +463,26 @@ it("closes a completion notification once the thread is read on another client",
   state.shells.set("one", completed("2026-09-13T07:06:00.000Z"));
   expect(notification.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("[#68384] stays quiet when a thread's own agent settles it as its turn ends", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  const done = { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" };
+  const other = { id: "other", title: "Other thread" };
+  state.shells.set("one", shell({ closesAfterRunId: "turn" }, other));
+  app.start();
+  // The run ends first; the settle is a later update. A thread finishing after both shows
+  // that neither raised an alert.
+  state.shells.set("one", shell({ closesAfterRunId: "turn", latestTurn: done }, other));
+  state.shells.set("one", shell({ settledOverride: "settled", latestTurn: done }, other));
+  state.shells.set(
+    "one",
+    shell({ settledOverride: "settled", latestTurn: done }, { ...other, latestTurn: done }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent.map((sent) => sent.options.body)).toEqual(["Other thread"]);
+  expect(state.sound).toHaveBeenCalledTimes(1);
 });
 
 it("stays quiet for finished turns but still alerts approvals when only notifying on need", async () => {

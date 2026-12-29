@@ -26,7 +26,7 @@ const woke = (at: number): ThreadNotificationObservation => ({
   ...completed(at),
   backgroundWake: true,
 });
-const visible = { archived: false, quiet: false, snoozed: false };
+const visible = { archived: false, quiet: false, snoozed: false, closing: false };
 const snoozed = { ...visible, snoozed: true };
 
 function fakeTimers(): Disposable {
@@ -65,6 +65,29 @@ describe("createThreadNotificationGate", () => {
     observe(working);
     observe(completed(1));
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("[#68384] holds the completion of a run the thread closes after, until the close is withdrawn", () => {
+    const closing = { ...visible, closing: true };
+    const { notify, observe } = harness();
+    observe(working, closing);
+    observe(completed(1), closing);
+    // Settled by its own agent: the held completion never notifies, also once reopened.
+    observe(completed(1), { ...visible, quiet: true });
+    observe(completed(1));
+    expect(notify).not.toHaveBeenCalled();
+
+    observe(working, closing);
+    observe({ ...working, attention: "run-2:failed" }, closing);
+    observe(working, closing);
+    observe(completed(2), closing);
+    expect(notify.mock.calls).toEqual([["thread", "input"]]);
+    // A steer voided the request, so the thread stays open with a result to read.
+    observe(completed(2));
+    expect(notify.mock.calls).toEqual([
+      ["thread", "input"],
+      ["thread", "completion"],
+    ]);
   });
 
   it("notifies each newer completion immediately", () => {

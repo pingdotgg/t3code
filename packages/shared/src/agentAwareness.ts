@@ -1,5 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  closesAfterLatestRun,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -127,10 +128,12 @@ export interface ProjectThreadAwarenessV2Input {
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
+    | "closesAfterRunId"
     | "delegatedFrom"
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunId"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
@@ -158,10 +161,13 @@ export function projectThreadAwarenessV2(
   }
   // A side chat only announces its result; its waits reach the user through its parent.
   if (sideChat && phase !== "completed" && phase !== "failed") return null;
-  // A stopped run, or a scheduled check that said nothing, has no result to announce.
+  // A stopped run, a scheduled check that said nothing, or a run the thread's own agent closes
+  // the thread after has no result to announce.
   if (
     phase === "completed" &&
-    (thread.latestRunStopRequested === true || thread.latestRunQuiet === true)
+    (thread.latestRunStopRequested === true ||
+      thread.latestRunQuiet === true ||
+      closesAfterLatestRun(thread))
   ) {
     return null;
   }

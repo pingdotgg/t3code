@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   type EnvironmentId,
   type ThreadId,
+  RunId,
   RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
@@ -25,7 +26,9 @@ describe("projectThreadAwarenessV2", () => {
       Pick<
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
+        | "closesAfterRunId"
         | "latestRunBackgroundWake"
+        | "latestRunId"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -44,10 +47,34 @@ describe("projectThreadAwarenessV2", () => {
     title: "Integrate orchestration",
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     status: "running" as const,
+    latestRunId: null,
     pendingRuntimeRequest: null,
     settledOverride: null,
     updatedAt,
     ...overrides,
+  });
+
+  it.each([
+    [
+      "holds the result of the run its own agent closes the thread after",
+      "completed",
+      "run-1",
+      null,
+    ],
+    ["publishes that run's failure", "failed", "run-1", "failed"],
+    ["publishes the result once a later run is the latest", "completed", "run-2", "completed"],
+  ] as const)("%s", (_, status, latestRunId, phase) => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status,
+          latestRunId: RunId.make(latestRunId),
+          closesAfterRunId: RunId.make("run-1"),
+        }),
+      })?.phase ?? null,
+    ).toBe(phase);
   });
 
   it.each([

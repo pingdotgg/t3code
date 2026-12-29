@@ -51,10 +51,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2RuntimeRequest,
+import {
+  closesAfterLatestRun,
+  type OrchestrationV2Run,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -3984,6 +3985,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const during = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.isNull(during.settledOverride);
         assert.isNull(during.archivedAt);
+        // Stored with the request, so the run's completed row cannot arrive without it.
+        assert.equal(during.closesAfterRunId, run.id);
         const now = yield* DateTime.now;
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-${action}-after-run-completed`),
@@ -4002,6 +4005,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "completed");
+        assert.isNull(projection.thread.closesAfterRunId);
         const sideChat = (yield* orchestrator.getThreadProjection(sideChatId)).thread;
         if (action === "archive") {
           assert.isNotNull(projection.thread.archivedAt);
@@ -4044,6 +4048,109 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.equal(settled.settledOverride, "settled");
+      }),
+  );
+
+  it.effect(
+    "[#68384] the thread row names the run an agent's own settle waits for, past a cancelled queued message",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const threadId = ThreadId.make("runtime-layer-settle-names-run");
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const finish = yield* thread.runFor("finish");
+        yield* threadManagement.closeThread({
+          action: "settle",
+          threadId,
+          commandId: CommandId.make(`${threadId}:settle`),
+          byOwnAgent: true,
+        });
+        yield* thread.send("dropped", "user", false);
+        const queued = yield* orchestrator.getThreadShell(threadId);
+        assert.isFalse(queued === null || closesAfterLatestRun(queued));
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${threadId}:cancel`),
+          threadId,
+          runId: (yield* thread.runFor("dropped")).id,
+        });
+        // No check of the cancellation stands between this row and the run's completion.
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        assert.equal(shell?.latestRunId, finish.id);
+        assert.isTrue(shell !== null && closesAfterLatestRun(shell));
+
+        const settled = yield* orchestrator
+          .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.settled" })
+          .pipe(Stream.runHead, Effect.forkChild);
+        yield* thread.end("finish", "completed");
+        yield* Fiber.join(settled);
+        const after = yield* orchestrator.getThreadShell(threadId);
+        assert.equal(after?.settledOverride, "settled");
+        assert.isNull(after?.closesAfterRunId);
+      }),
+  );
+
+  it.effect(
+    "[#68384] a steer after an agent's own settle request stops the row naming the run",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const threadId = ThreadId.make("runtime-layer-settle-withdrawn");
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const run = yield* thread.runFor("finish");
+        yield* threadManagement.closeThread({
+          action: "settle",
+          threadId,
+          commandId: CommandId.make(`${threadId}:settle`),
+          byOwnAgent: true,
+        });
+        const withdrawn = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "thread.metadata-updated" &&
+                stored.event.payload.closesAfterRunId == null,
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        const now = DateTime.add(yield* DateTime.now, { seconds: 1 });
+        yield* eventSink.write({
+          events: [
+            turnItemUpdatedEvent(
+              `${threadId}:steer`,
+              makeTurnItem(threadId, TurnItemId.make(`${threadId}:steer`), now, {
+                type: "user_message",
+                runId: run.id,
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make(`${threadId}:steer`),
+                inputIntent: "steer",
+                text: "One more thing.",
+                attachments: [],
+                status: "completed",
+                completedAt: now,
+              }),
+            ),
+          ],
+        });
+        yield* thread.end("finish", "completed");
+        yield* Fiber.join(withdrawn);
+
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        assert.isNull(shell?.settledOverride);
+        assert.equal(shell?.latestRunId, run.id);
+        assert.isFalse(shell === null || closesAfterLatestRun(shell));
       }),
   );
 

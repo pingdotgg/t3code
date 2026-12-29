@@ -926,6 +926,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.close-after-run.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -5885,6 +5886,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.close-after-run.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -6640,6 +6642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            closesAfterRunId: null,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
@@ -6655,6 +6658,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            closesAfterRunId: null,
             lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -6682,6 +6686,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "active",
             settledAt: null,
+            // Keeping the thread open withdraws its agent's request to close it.
+            closesAfterRunId: null,
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -6718,6 +6724,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: unchanged ? thread.updatedAt : now,
           };
         }
+        case "thread.close-after-run.set":
+          // A withdrawal names its run, so it leaves a newer request alone.
+          return command.pending
+            ? { ...thread, closesAfterRunId: command.runId }
+            : thread.closesAfterRunId === command.runId
+              ? { ...thread, closesAfterRunId: null }
+              : thread;
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
           const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
@@ -7315,6 +7328,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.tool-overrides-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
+        // Older clients decode this event.
+        case "thread.close-after-run.set":
         case "thread.workspace.move":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
@@ -20249,6 +20264,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.close-after-run.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":

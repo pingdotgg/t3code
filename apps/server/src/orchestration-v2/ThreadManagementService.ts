@@ -793,6 +793,12 @@ const make = Effect.gen(function* () {
     );
   const layerScope = yield* Effect.scope;
   const pendingCloses = yield* FiberMap.make<string>();
+  const closeRequestKey = (input: {
+    readonly action: "settle" | "archive";
+    readonly threadId: ThreadId;
+  }) => `${input.action}:${input.threadId}`;
+  /** The run each pending self-close has the thread row name, so two requests can share one. */
+  const namedCloseRuns = new Map<string, { readonly request: object; runId: RunId }>();
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2005,8 +2011,33 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
+    // Clients hold the completion alert of the run the thread row names, so the row has to stop
+    // naming it once the request is void. A request for the other action may still stand on it.
+    const named = { request: input, runId: input.runId };
+    namedCloseRuns.set(closeRequestKey(input), named);
+    const nameRun = (pending: boolean) =>
+      orchestrator
+        .dispatch({
+          type: "thread.close-after-run.set",
+          commandId: CommandId.make(
+            `server:${input.action}-after-run:${input.runId}:${pending ? "name" : "withdraw"}:${named.runId}:${requestedSequence}`,
+          ),
+          threadId: input.threadId,
+          runId: named.runId,
+          pending,
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
+    // A void request must stop the thread row naming its run, or that run's alert never fires.
+    // A request for the other action that names the same run keeps it named.
+    const withdraw = Effect.suspend(() => {
+      namedCloseRuns.delete(closeRequestKey(input));
+      const other = namedCloseRuns.get(
+        closeRequestKey({ ...input, action: input.action === "settle" ? "archive" : "settle" }),
+      );
+      return other?.runId === named.runId ? Effect.void : nameRun(false);
+    });
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
-    if (run?.status !== "completed") return;
+    if (run?.status !== "completed") return yield* withdraw;
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
     if (yield* orchestrator.restartContinuationPending(run))
       yield* orchestrator.awaitRestartContinuation(run);
@@ -2024,7 +2055,7 @@ const make = Effect.gen(function* () {
           !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt),
       )
     )
-      return;
+      return yield* withdraw;
     const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const tryAction = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
@@ -2046,7 +2077,7 @@ const make = Effect.gen(function* () {
           ),
           Stream.runHead,
         );
-      if (Option.isSome(unsettled)) return true;
+      if (Option.isSome(unsettled)) return "void" as const;
       // Both actions end every watch; one the agent started after asking must outlive it.
       if (
         threadPullRequestsOf(records.thread).some(
@@ -2055,7 +2086,7 @@ const make = Effect.gen(function* () {
             !DateTime.isLessThan(DateTime.makeUnsafe(link.watch.startedAt), requestedAt),
         )
       )
-        return true;
+        return "void" as const;
       // A message removed from the queue, or moved into this turn by Send now, leaves a run that
       // never started. It did nothing, so it does not supersede the request.
       const following = records.runs.filter(
@@ -2079,14 +2110,21 @@ const make = Effect.gen(function* () {
           messages.some((message) => !automaticMessageIds.has(message.id)) ||
           following.some((candidate) => !automaticMessageIds.has(candidate.userMessageId))
         ) {
-          return true;
+          return "void" as const;
+        }
+        // The thread still closes after these automatic runs, so the last one's completion is
+        // no more a result to announce than the requested run's was.
+        const last = following.reduce((a, b) => (b.ordinal > a.ordinal ? b : a));
+        if (last.id !== named.runId) {
+          named.runId = last.id;
+          yield* nameRun(true);
         }
         if (
           following.some(
             (candidate) => candidate.status !== "queued" && !isTerminalRunStatus(candidate.status),
           )
         )
-          return false;
+          return "waiting" as const;
         // A wake cancelled before it started (its result was already read in-turn) did nothing.
         if (
           following.some(
@@ -2096,10 +2134,10 @@ const make = Effect.gen(function* () {
               !cancelledBeforeStart(candidate),
           )
         )
-          return true;
+          return "void" as const;
       }
       const latest = latestRun(records);
-      if (latest === undefined) return true;
+      if (latest === undefined) return "void" as const;
       return yield* orchestrator
         .closeThreadIfUnchanged({
           action: input.action,
@@ -2110,18 +2148,20 @@ const make = Effect.gen(function* () {
           requestedSequence,
         })
         .pipe(
-          Effect.as(true),
+          Effect.map((outcome) =>
+            outcome === "applied" ? ("closed" as const) : ("void" as const),
+          ),
           // A notification can start between the projection read and the guarded dispatch.
           Effect.catchTags({
-            OrchestratorDispatchError: () => Effect.succeed(false),
-            OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
+            OrchestratorDispatchError: () => Effect.succeed("waiting" as const),
+            OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed("waiting" as const),
           }),
         );
     });
     // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
     // Stop drops those, so only after it does an ended item leave nothing to wait for.
     let stopRequested = false;
-    yield* Stream.fromEffect(tryAction).pipe(
+    const outcome = yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
         Stream.mergeAll(
           // Background work can end without another run, and nothing else archives the thread later.
@@ -2145,10 +2185,12 @@ const make = Effect.gen(function* () {
           Stream.mapEffect(() => tryAction),
         ),
       ),
-      Stream.filter((done) => done),
+      Stream.filter((outcome) => outcome !== "waiting"),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),
     );
+    // A wait that ran out leaves the run named: its completion is too old to announce now.
+    if (Option.contains(Option.flatten(outcome), "void" as const)) yield* withdraw;
   });
 
   const closeThread: ThreadManagementServiceShape["closeThread"] = Effect.fn(
@@ -2156,15 +2198,30 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
     if (shell != null && shell.activeRunId !== null) {
-      // Whatever cancels this request also cancels an older one, so only the newest waits.
-      yield* closeAfterRun({
+      // Stored before the run can end, so its completed row already says the thread closes.
+      yield* dispatch({
+        type: "thread.close-after-run.set",
+        commandId: CommandId.make(`${input.commandId}:close-after-run`),
+        threadId: shell.id,
+        runId: shell.activeRunId,
+        pending: true,
+      });
+      const request = {
         action: input.action,
         projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
-      }).pipe(
+      };
+      const key = closeRequestKey(request);
+      // Whatever cancels this request also cancels an older one, so only the newest waits.
+      yield* closeAfterRun(request).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (namedCloseRuns.get(key)?.request === request) namedCloseRuns.delete(key);
+          }),
+        ),
         Effect.ignoreCause({ log: true }),
-        FiberMap.run(pendingCloses, `${input.action}:${shell.id}`),
+        FiberMap.run(pendingCloses, key),
       );
       return input.action === "archive"
         ? ({ archivesWhenTurnEnds: true } as const)

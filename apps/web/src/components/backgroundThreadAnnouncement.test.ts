@@ -24,6 +24,7 @@ function thread(
     runStatus: "running",
     activeRunId: null,
     snoozed: false,
+    settled: false,
     ...state,
   };
 }
@@ -81,6 +82,20 @@ describe("nextBackgroundThreadAnnouncement", () => {
         { threads: [login({ runId: RunId.make("run-3"), runStatus: "rolled_back" })] },
       ]),
     ).toEqual(["Done: Fix login redirect", "Done: Fix login redirect"]);
+  });
+
+  it("[#68384] does not speak a completion that arrives with the thread's settlement", () => {
+    expect(
+      speak([
+        { threads: [login()] },
+        // The run the thread closes after reads as no ending until the close lands.
+        { threads: [login({ runStatus: null })] },
+        { threads: [login({ runStatus: "completed", settled: true })] },
+        // Reopening the thread later does not bring the old ending back.
+        { threads: [login({ runStatus: "completed" })] },
+        { threads: [login({ runId: secondRun, runStatus: "failed", settled: true })] },
+      ]),
+    ).toEqual(["Failed: Fix login redirect"]);
   });
 
   it("stays quiet for threads it sees for the first time, like on launch or reconnect", () => {

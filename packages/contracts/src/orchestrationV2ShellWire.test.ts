@@ -126,6 +126,7 @@ function makeFullThreadShell(
     limitRecovery: null,
     pinnedAt: null,
     autoSettleDisabledAt: null,
+    closesAfterRunId: null,
     pinOrderKey: null,
     lastResultAt: null,
     lastVisitedAt: null,
