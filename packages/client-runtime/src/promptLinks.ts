@@ -146,6 +146,16 @@ const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<stri
 const repositoryKey = (key: string) =>
   sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
+// Repository grouping keys omit ports. An SSH transport port is not a web port.
+function webPort(remote: string | undefined): string {
+  if (!remote || !/^https?:\/\//iu.test(remote)) return "";
+  try {
+    return new URL(remote).port;
+  } catch {
+    return "";
+  }
+}
+
 /**
  * The repository's projects in the order given. Callers pass projects most recently active
  * first and open the first, so the user lands where they last worked.
@@ -158,12 +168,18 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  return projects.filter(
-    (project) =>
-      project.archivedAt == null &&
-      project.repositoryIdentity != null &&
-      keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
-  );
+  const port = webPort(repository.url);
+  return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
+    if (
+      archivedAt != null ||
+      !identity ||
+      !keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))
+    ) {
+      return false;
+    }
+    const remote = identity.origin ? identity.origin.remoteUrl : identity.locator.remoteUrl;
+    return webPort(remote) === port;
+  });
 }
 
 export function findPromptLinkPullRequestThread<

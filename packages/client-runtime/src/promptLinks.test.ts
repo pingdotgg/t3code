@@ -251,6 +251,31 @@ describe("findPromptLinkProjects", () => {
     ).toEqual([]);
   });
 
+  it("matches only the requested web port when project keys omit it", () => {
+    const host = "forgejo.example.com";
+    const path = "team/app";
+    const key = `${host}/${path}`;
+    const projects = ["", ":3001", ":3000"].map((port) => ({
+      port,
+      repositoryIdentity: {
+        ...identity(key),
+        locator: { ...identity(key).locator, remoteUrl: `https://${host}${port}/${path}.git` },
+      },
+    }));
+    const matches = (port: string) =>
+      findPromptLinkProjects(projects, { host, path, url: `https://${host}${port}/${path}` });
+    expect(matches(":3000")).toEqual([projects[2]]);
+    expect(matches(":443")).toEqual([projects[0]]);
+    expect(matches(":3002")).toEqual([]);
+
+    const fork = {
+      ...identity(`${host}/upstream/app`),
+      origin: { canonicalKey: key, remoteUrl: `https://${host}:3000/${path}.git` },
+    };
+    const link = { host, path, url: `https://${host}:3000/${path}` };
+    expect(findPromptLinkProjects([{ repositoryIdentity: fork }], link)).toHaveLength(1);
+  });
+
   it("matches a Bitbucket checkout cloned over its SSH host", () => {
     const projects = [
       { id: "ssh", repositoryIdentity: identity("altssh.bitbucket.org/acme/web") },
