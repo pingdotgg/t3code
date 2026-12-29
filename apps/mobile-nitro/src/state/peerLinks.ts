@@ -1,4 +1,9 @@
+import { machineSwitchDraftBlocker } from "@t3tools/client-runtime/secret-request";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { readComposerDraft } from "./composerDrafts.ts";
 import { useAtomValue } from "@effect/atom-react";
+import { waitingMoveBlocker } from "@t3tools/client-runtime/connection";
 import {
   linkableMachines,
   type LinkableMachine,
@@ -19,6 +24,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
+import type { M } from "gt-i18n";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -30,7 +36,11 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentServerConfigsAtom } from "./threadList.ts";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentOperateScopesAtom,
+  environmentServerConfigsAtom,
+} from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
@@ -39,6 +49,32 @@ const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 
 const NO_LINKS = Atom.make(AsyncResult.initial<{ readonly links: ReadonlyArray<never> }>());
 const NO_PERMISSION = Atom.make(false);
+
+/** The connected machines this app may send messages on. */
+export const writableEnvironmentIdsAtom = Atom.make((get) => {
+  const scopes = get(environmentOperateScopesAtom);
+  return get(connectedEnvironmentIdsAtom).filter(
+    (environmentId) => scopes.get(environmentId)?.canOperate === true,
+  );
+}).pipe(Atom.withLabel("nitro:thread-handoff:writable-environments"));
+
+/** Why a move that waits for the next message cannot go to `target` right now, or null. */
+export function readWaitingMoveBlocker(
+  source: ScopedThreadRef,
+  target: EnvironmentId,
+  m: M,
+): string | null {
+  const draft = readComposerDraft(scopedThreadKey(source));
+  return (
+    machineSwitchDraftBlocker(draft.text, m) ??
+    waitingMoveBlocker(
+      target,
+      appAtomRegistry.get(connectedEnvironmentIdsAtom),
+      appAtomRegistry.get(writableEnvironmentIdsAtom),
+      m,
+    )
+  );
+}
 
 /** Whether `environmentId` offers links and this app may move its threads over one. */
 export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean {

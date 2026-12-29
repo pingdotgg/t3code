@@ -111,6 +111,7 @@ export class ThreadHandoff extends Context.Service<
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
+      readonly waitForPrompt?: boolean | undefined;
       readonly turnItemId?: TurnItemId | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
@@ -568,12 +569,11 @@ const make = Effect.gen(function* () {
   /** Picks the messages a move carries. Without context, its room goes to older messages. */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     shownMessages(threadId).pipe(
-      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
-        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-          role: "assistant",
-          text,
-          createdAt: DateTime.formatIso(now),
-        }));
+      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean, notice = "") => {
+        const chunks: Array<OrchestratorMcpImportedMessage> = [
+          ...reports,
+          ...(notice === "" ? [] : [notice]),
+        ].map((text) => ({ role: "assistant", text, createdAt: DateTime.formatIso(now) }));
         const sizeOf = (message: OrchestratorMcpImportedMessage) =>
           Buffer.byteLength(JSON.stringify(message)) + 1;
         let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
@@ -884,9 +884,18 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
-      const promptWith = (notice: string) =>
-        continuation.slice(0, 120_000 - notice.length) + notice;
       const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
+      // No prompt starts a turn for a waiting move, so its notice travels with the conversation.
+      const contentWith = (
+        withContext: boolean,
+        notice: string,
+      ): Pick<OrchestratorMcpThreadImportInput, "messages" | "continuationPrompt"> =>
+        handoff.waitForPrompt
+          ? { messages: messagesToMove(withContext, notice.trim()) }
+          : {
+              messages: messagesToMove(withContext),
+              continuationPrompt: continuation.slice(0, 120_000 - notice.length) + notice,
+            };
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -898,8 +907,7 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: messagesToMove(true),
-        continuationPrompt: promptWith(lfsNotice),
+        ...contentWith(true, lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
@@ -933,10 +941,7 @@ const make = Effect.gen(function* () {
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
               ...(refusesArgument(error, "messageContext")
-                ? {
-                    messages: messagesToMove(false),
-                    continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE),
-                  }
+                ? contentWith(false, lfsNotice + CONTEXT_LEFT_NOTICE)
                 : messageContext
                   ? { messageContext }
                   : {}),
@@ -1090,6 +1095,7 @@ const make = Effect.gen(function* () {
           handoffId: handoff.handoffId,
           environmentId: handoff.environmentId,
           label: handoff.label,
+          ...(handoff.waitForPrompt ? { waitForPrompt: true } : {}),
           lastError: result.failure.message,
         },
         messageForAgent(result.failure),
@@ -1473,7 +1479,11 @@ const make = Effect.gen(function* () {
             message: SUBAGENTS_STILL_WORK,
           });
         }
-        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
+        const moving: OrchestrationV2ThreadHandoff = {
+          state: "departing",
+          ...base,
+          ...(request === undefined && input.waitForPrompt ? { waitForPrompt: true } : {}),
+        };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));

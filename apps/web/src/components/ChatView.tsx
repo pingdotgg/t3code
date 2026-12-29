@@ -132,7 +132,10 @@ import {
   selectThreadStartCheckpointInPagedHistory,
 } from "./chat/threadSelections";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanStartHandoff,
+  threadOffersMachineSwitch,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -265,6 +268,7 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
+import { canMoveThreadsAtom, openThreadHandoffDialog } from "~/state/threadHandoff";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
@@ -1385,6 +1389,7 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const canMoveThreads = useAtomValue(canMoveThreadsAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
@@ -1519,9 +1524,26 @@ export default function ChatView(props: ChatViewProps) {
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
     ) ?? null;
+  const onMoveThreadStable = useStableCallback(() => {
+    if (activeThreadShell) {
+      openThreadHandoffDialog(
+        scopeThreadRef(activeThreadShell.environmentId, activeThreadShell.id),
+        {
+          waitForPrompt: true,
+        },
+      );
+    }
+  });
+  const onMoveThread =
+    canMoveThreads &&
+    isServerThread &&
+    activeThreadShell !== null &&
+    threadOffersMachineSwitch(activeThreadShell, activeEnvironment?.serverConfig)
+      ? onMoveThreadStable
+      : undefined;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment: hasMultipleEnvironments || onMoveThread !== undefined,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
@@ -1605,7 +1627,7 @@ export default function ChatView(props: ChatViewProps) {
       hasRuntime: activeRuntime !== null,
       activeProviderThreadId: serverThread?.activeProviderThreadId ?? null,
     });
-  const machineLocked = workspaceLocked || hasSecuredKeys;
+  const machineLocked = isServerThread || workspaceLocked || hasSecuredKeys;
   // onEnvironmentChange only retargets an unsent draft. machineLocked alone does not
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
@@ -3456,11 +3478,12 @@ export default function ChatView(props: ChatViewProps) {
         if (!canChangeEnvironment) return false;
         if (event.repeat) return;
         const currentId = readPendingEnvironmentChange()?.environmentId ?? environmentId;
-        const index = logicalProjectEnvironments.findIndex(
-          (env) => env.environmentId === currentId,
+        const pickable = logicalProjectEnvironments.filter(
+          (env) => env.unreachable !== true || env.environmentId === currentId,
         );
-        const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
-        if (next) onEnvironmentChangeStable(next.environmentId);
+        const index = pickable.findIndex((env) => env.environmentId === currentId);
+        const next = pickable[(index + 1) % pickable.length];
+        if (next && next.environmentId !== currentId) onEnvironmentChangeStable(next.environmentId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
@@ -4781,6 +4804,7 @@ export default function ChatView(props: ChatViewProps) {
                                       ? onAutoEnvironmentStable
                                       : undefined
                                   }
+                                  onMoveThread={onMoveThread}
                                   availableEnvironments={logicalProjectEnvironments}
                                   {...(isServerThread
                                     ? {}
@@ -4878,6 +4902,7 @@ export default function ChatView(props: ChatViewProps) {
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={workspaceLocked}
                   machineLocked={machineLocked}
+                  onMoveThread={onMoveThread}
                   availableEnvironments={logicalProjectEnvironments}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={

@@ -230,6 +230,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
+    waitForPrompt: Schema.optionalKey(Schema.Literal(true)),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -246,6 +247,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,
+    waitForPrompt: Schema.optionalKey(Schema.Literal(true)),
     lastError: Schema.String,
   }),
 ]);

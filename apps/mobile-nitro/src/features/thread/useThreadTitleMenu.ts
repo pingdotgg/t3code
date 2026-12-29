@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadOffersMachineSwitch } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -9,6 +10,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
+import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
@@ -19,16 +21,26 @@ import * as Actions from "../home/threadListActions.ts";
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
+  onRunOnAnotherMachine: () => void,
 ) {
   const m = useMessages();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canMoveThreads = useCanMoveThreads(environmentId);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
   if (!thread || denied || !config) return undefined;
+  const title = m(msg("Run on another machine"));
+  const runElsewhere =
+    canMoveThreads && threadOffersMachineSwitch(thread, config)
+      ? [{ id: "runOnAnotherMachine", title, group: "thread", on: false }]
+      : [];
   const menu = threadTitleActions(thread, now);
-  if (!menu) return undefined;
+  if (!menu) {
+    if (runElsewhere.length === 0) return undefined;
+    return { items: runElsewhere, onSelect: async () => onRunOnAnotherMachine() };
+  }
   const pin = {
     id: menu.pin,
     title:
@@ -55,6 +67,7 @@ export function useThreadTitleMenu(
     ...(menu.snooze ? [snooze] : []),
     primary,
     ...(menu.settleSnoozed ? [settle] : []),
+    ...runElsewhere,
   ];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
@@ -62,6 +75,7 @@ export function useThreadTitleMenu(
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id === settle.id) return void Actions.settleThread(thread);
+      if (id === runElsewhere[0]?.id) return onRunOnAnotherMachine();
       if (id !== snooze.id || !menu.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [

@@ -82,6 +82,7 @@ import {
   type AttachmentAddition,
   insertInAddedOrder,
 } from "@t3tools/client-runtime/state/attachments";
+import { withoutPastedSecretFiles } from "@t3tools/client-runtime/secret-request";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -5060,6 +5061,7 @@ export function subscribeMovedComposerDrafts(
         return;
       }
       store.moveComposerContent(from, to);
+      store.setPrompt(to, withoutPastedSecretFiles(store.getComposerDraft(to)?.prompt ?? ""));
       // A finished image joining the draft can trigger this move while its placeholder is still
       // listed; the intake drops that one in the same tick, and only the unfinished ones follow.
       queueMicrotask(() => movePreparingComposerImagesToThread(composerTargetKey(from), to));

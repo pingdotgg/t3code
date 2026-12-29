@@ -3,6 +3,7 @@ import {
   beginAttachmentAddition,
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -1554,7 +1555,8 @@ it("takes an unsent draft along when its thread moves to another machine", async
     }),
   );
   const store = useComposerDraftStore.getState();
-  store.setPrompt(here, "Half-written message");
+  const secret = pastedSecretReference("API_KEY", `/home/me/secrets/files/${"0".repeat(32)}`);
+  store.setPrompt(here, `Deploy with ${secret}`);
   const preparing = {
     id: "preparing",
     name: "shot.png",
@@ -1562,13 +1564,14 @@ it("takes an unsent draft along when its thread moves to another machine", async
     hidden: false,
   };
   addPreparingComposerImages(composerTargetKey(here), [preparing]);
-  expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
+  expect(store.getComposerDraft(here)?.prompt).toBe(`Deploy with ${secret}`);
 
   registry.set(shellAtom, {
     handoff: { ...move, state: "departed", threadId: there.threadId },
   });
 
-  expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
+  // The key's file stays on the first machine, so only its name follows.
+  expect(store.getComposerDraft(there)?.prompt).toBe("Deploy with API_KEY");
   expect(store.getComposerDraft(here)).toBeNull();
   // The placeholder follows in a microtask, after any finished image has joined.
   await Promise.resolve();

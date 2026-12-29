@@ -15,7 +15,9 @@ import {
 import {
   connectionStatusText,
   connectionStatusTitle,
+  connectionSummary,
   environmentMcpUrl,
+  handoffDestinations,
   presentConnectionState,
 } from "./presentation.ts";
 
@@ -92,6 +94,71 @@ describe("connection presentation", () => {
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
+  });
+
+  it("tells a machine that stopped answering from one that is only reconnecting", () => {
+    const summary = (overrides: Partial<SupervisorConnectionState>, headline?: string) =>
+      connectionSummary(presentConnectionState(supervisorState(overrides)), headline);
+    const lastFailure = new ConnectionTransientError({ reason: "timeout", detail: "Timed out." });
+
+    expect(summary({ phase: "backoff" }).signal).toBe("attention");
+    expect(summary({ phase: "backoff", lastFailure }, "Studio did not answer")).toEqual({
+      signal: "disconnected",
+      text: "Studio did not answer",
+    });
+    // A retry in progress does not make a dead machine look close to connecting.
+    expect(summary({ phase: "connecting", attempt: 4, lastFailure }).signal).toBe("disconnected");
+    expect(
+      summary({
+        phase: "backoff",
+        lastFailure: new ConnectionTransientError({ reason: "approval-pending", detail: "Code." }),
+      }).signal,
+    ).toBe("attention");
+  });
+
+  it("keeps a draft on the source when the destination is only reachable through a peer", () => {
+    const environmentId = TARGET.environmentId;
+    const target = { environmentId, label: "Studio", projectId: null, reason: null };
+    expect(handoffDestinations([target], [], "Laptop", true, [environmentId])[0]).toMatchObject({
+      movable: false,
+      status: { signal: "disconnected" },
+    });
+    const needsProject = { ...target, projectSelectionRequired: true, reason: "Pick a checkout" };
+    for (const option of handoffDestinations(
+      [target, needsProject],
+      [environmentId],
+      "Laptop",
+      true,
+      [],
+    )) {
+      expect(option).toMatchObject({
+        movable: false,
+        projectSelectionRequired: false,
+        status: { signal: "attention", text: "Read-only" },
+      });
+    }
+    expect(
+      handoffDestinations([needsProject], [environmentId], "Laptop", true, [environmentId])[0],
+    ).toMatchObject({
+      movable: true,
+      projectSelectionRequired: true,
+      status: { signal: "attention", text: "Pick a checkout" },
+    });
+    for (const option of handoffDestinations([target, needsProject], [], null, false, [])) {
+      expect(option).toMatchObject({ movable: true, status: { signal: "attention" } });
+    }
+    expect(
+      handoffDestinations(
+        [{ ...target, reason: "Link expired" }],
+        [environmentId],
+        "Laptop",
+        true,
+        [environmentId],
+      )[0],
+    ).toMatchObject({
+      movable: false,
+      status: { signal: "attention", text: "Link expired" },
+    });
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

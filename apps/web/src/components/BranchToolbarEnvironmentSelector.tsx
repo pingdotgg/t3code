@@ -1,11 +1,11 @@
-import { ComposerSelectControl } from "./chat/ComposerControl";
+import { ComposerControl, ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PlusIcon, ScaleIcon } from "lucide-react";
-import { Fragment, memo, useState } from "react";
+import { Fragment, memo, useId, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import {
@@ -15,6 +15,7 @@ import {
 } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
+import { EnvironmentConnectionStatus } from "./EnvironmentConnectionStatus";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useComposerMenuProps } from "./chat/composerEventScope";
@@ -38,6 +39,8 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
+  /** Set for a thread that may continue on another machine: the locked label opens it. */
+  onMoveThread?: (() => void) | undefined;
 }
 
 // Action values cannot collide with server-minted environment IDs.
@@ -53,8 +56,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   availableEnvironments,
   onEnvironmentChange,
   onAddToMachine,
+  onMoveThread,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
+  const statusId = useId();
   const [open, setOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -82,25 +87,50 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
 
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
-  if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
-    const lockedRow = (
-      <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
-        data-composer-context-control
+  if (
+    onMoveThread ||
+    envLocked ||
+    (onEnvironmentChange === undefined && onAddToMachine === undefined)
+  ) {
+    const label = activeEnvironment?.label ?? gt`Run on`;
+    const move = gt`Run on another machine`;
+    return (
+      <SharedTooltipTrigger
+        render={
+          onMoveThread ? (
+            <ComposerControl
+              size="xs"
+              className="min-w-0 max-w-full"
+              aria-label={`${label} · ${move}`}
+              onClick={onMoveThread}
+              data-composer-shortcut="composer.host"
+              data-composer-context-control
+            />
+          ) : (
+            <span
+              className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
+              data-composer-context-control
+            />
+          )
+        }
+        label={
+          <>
+            {onMoveThread ? `${label} · ${move}` : label}
+            <EnvironmentConnectionStatus environmentId={environmentId} />
+          </>
+        }
       >
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
         />
+        <EnvironmentConnectionStatus environmentId={environmentId} dotOnly />
         <ComposerContextLabel>
           <span dir={activeEnvironment ? textDirection(activeEnvironment.label) : undefined}>
-            {activeEnvironment?.label ?? gt`Run on`}
+            {label}
           </span>
         </ComposerContextLabel>
-      </span>
-    );
-    return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt`Run on`} />
+      </SharedTooltipTrigger>
     );
   }
 
@@ -136,16 +166,22 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           <>
             {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
+            {autoEnvironmentLabel ? null : (
+              <EnvironmentConnectionStatus environmentId={environmentId} />
+            )}
           </>
         }
       >
         {autoEnvironmentLabel ? (
           <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            className="size-3 shrink-0"
-          />
+          <>
+            <EnvironmentMachineIcon
+              kind={activeEnvironment?.machine ?? "server"}
+              className="size-3 shrink-0"
+            />
+            <EnvironmentConnectionStatus environmentId={environmentId} dotOnly />
+          </>
         )}
         <ComposerContextLabel>
           <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
@@ -195,14 +231,23 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 <SelectItem
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
+                  aria-label={env.label}
+                  aria-describedby={`${statusId}-${env.environmentId}`}
                   disabled={
-                    onEnvironmentChange === undefined && env.environmentId !== environmentId
+                    (onEnvironmentChange === undefined || env.unreachable === true) &&
+                    env.environmentId !== environmentId
                   }
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                      {env.label}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate" dir={textDirection(env.label)}>
+                        {env.label}
+                      </span>
+                      <EnvironmentConnectionStatus
+                        id={`${statusId}-${env.environmentId}`}
+                        environmentId={env.environmentId}
+                      />
                     </span>
                     <ProjectPinButton
                       name={env.label}

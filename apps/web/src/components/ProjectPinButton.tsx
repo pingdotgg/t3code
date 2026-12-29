@@ -39,7 +39,8 @@ export function ProjectPinButton(props: {
   return (
     <span
       className={cn(
-        "group/pin ml-auto flex",
+        // A row that cannot be picked can still be pinned.
+        "group/pin ml-auto flex in-data-disabled:pointer-events-auto in-data-disabled:hover:opacity-100",
         !(props.pinned || props.active) && "opacity-0 pointer-coarse:opacity-100",
         !props.pinned && props.active === undefined && "in-data-highlighted:opacity-100",
         // Hovering the row the primitive already highlights doesn't move the list's active row.

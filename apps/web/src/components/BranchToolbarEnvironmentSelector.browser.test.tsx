@@ -41,6 +41,12 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   }) as never,
 }));
 
+// The row's live status reads the connection runtime this test replaces.
+vi.mock(
+  import("./EnvironmentConnectionStatus"),
+  () => ({ EnvironmentConnectionStatus: () => null }) as never,
+);
+
 import "~/index.css";
 import { render } from "../../test/render";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
@@ -76,6 +82,7 @@ function SelectorHarness({
       environmentId: STUDIO,
       projectId: ProjectId.make("project-studio"),
       label: "Studio",
+      unreachable: pinnedIds.has(STUDIO),
       machine: "desktop",
       isPrimary: false,
     },
@@ -134,6 +141,9 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
 
   // Pinning must not select the row, close the popup, or jump rows while the menu stays open.
   expect(onEnvironmentChange).not.toHaveBeenCalled();
+  // The fixture marks Studio unreachable when pinned, while the picker stays open.
+  await expect.element(page.getByRole("option", { name: "Studio" })).toBeDisabled();
+  await expect.element(page.getByRole("option", { name: "VPS" })).toBeEnabled();
   expect(optionLabels()).toEqual(["VPS", "This machine", "Studio"]);
 
   await userEvent.keyboard("{Escape}");

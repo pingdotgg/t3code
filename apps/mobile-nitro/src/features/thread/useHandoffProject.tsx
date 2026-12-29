@@ -84,6 +84,7 @@ export function useHandoffProject(
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
+  waitForPrompt?: true,
 ) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -132,6 +133,7 @@ export function useHandoffProject(
                 environmentId: threadRef.environmentId,
                 threadId: threadRef.threadId,
                 ...(turnItemId === undefined ? {} : { turnItemId }),
+                ...(waitForPrompt ? { waitForPrompt } : {}),
               },
             })
         : undefined,
