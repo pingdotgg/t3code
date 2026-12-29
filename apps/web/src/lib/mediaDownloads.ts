@@ -1,9 +1,29 @@
-// Chromium opens at most six HTTP/1.1 connections to a server, and a player that has played keeps
-// one for about 15 seconds after it pauses. Four leaves room for the rest of the app.
-const MAX_OPEN_DOWNLOADS = 4;
+// Chromium opens at most six HTTP/1.1 connections to a server, and a player keeps one for 15 to 20
+// seconds after it pauses. Three paused ones leave room for the starting player and the app.
+const MAX_PAUSED_DOWNLOADS = 3;
+const PAUSED_DOWNLOAD_MS = 20_000;
 
-// Least recently played first.
-const playedMedia = new Set<HTMLMediaElement>();
+// When each player paused, oldest first. Older pauses hold no connection, so they are dropped.
+const recentlyPaused = new Map<HTMLMediaElement, number>();
+
+function dropClosedDownloads() {
+  for (const [media, pausedAt] of recentlyPaused) {
+    if (performance.now() - pausedAt < PAUSED_DOWNLOAD_MS) return;
+    recentlyPaused.delete(media);
+  }
+}
+
+// Reloading or unmounting a player closes its download.
+function onEmptied(event: Event) {
+  recentlyPaused.delete(event.currentTarget as HTMLMediaElement);
+}
+
+function onPause(event: Event) {
+  const media = event.currentTarget as HTMLMediaElement;
+  dropClosedDownloads();
+  recentlyPaused.set(media, performance.now());
+  media.addEventListener("emptied", onEmptied, { once: true });
+}
 
 function isDownloaded(media: HTMLMediaElement) {
   const { buffered, currentTime, duration } = media;
@@ -16,24 +36,27 @@ function isDownloaded(media: HTMLMediaElement) {
 /** Only a reload closes a paused download. The player keeps its position and speed. */
 function reloadPaused(media: HTMLMediaElement) {
   const { currentTime, playbackRate } = media;
+  const restore = () => {
+    if (media.currentTime !== currentTime) media.currentTime = currentTime;
+    media.playbackRate = playbackRate;
+  };
   media.autoplay = false;
   media.load();
-  media.currentTime = currentTime;
-  media.playbackRate = playbackRate;
+  restore();
+  // An expired URL fails this load, and the renewed one starts at 0 again.
+  media.addEventListener("loadedmetadata", restore, { once: true });
 }
 
-/** Call on `play`, so players paused earlier cannot hold every connection this one needs. */
+/** Call on `play`, so players paused just before cannot hold every connection this one needs. */
 export function limitOpenMediaDownloads(playing: HTMLMediaElement) {
   if (playing.currentSrc.startsWith("blob:")) return;
-  if (!playedMedia.delete(playing)) {
-    // Reloading or unmounting a player empties it, which closes its download.
-    playing.addEventListener("emptied", () => playedMedia.delete(playing), { once: true });
-  }
-  playedMedia.add(playing);
-  const open = [...playedMedia].filter((media) => media === playing || !isDownloaded(media));
-  const paused = open.filter((media) => media !== playing && media.paused);
-  for (const media of paused.slice(0, Math.max(0, open.length - MAX_OPEN_DOWNLOADS))) {
-    playedMedia.delete(media);
+  playing.addEventListener("pause", onPause, { once: true });
+  recentlyPaused.delete(playing);
+  dropClosedDownloads();
+  if (recentlyPaused.size <= MAX_PAUSED_DOWNLOADS) return;
+  const open = [...recentlyPaused.keys()].filter((media) => !isDownloaded(media));
+  for (const media of open.slice(0, -MAX_PAUSED_DOWNLOADS)) {
+    recentlyPaused.delete(media);
     reloadPaused(media);
   }
 }
