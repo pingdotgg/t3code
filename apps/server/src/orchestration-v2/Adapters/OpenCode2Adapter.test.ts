@@ -6185,39 +6185,69 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("[#67886] keeps a retired wake until the shell its execution started exits", () =>
-    Effect.gen(function* () {
-      const shellID = "sh_wake";
-      const gate = makeProviderReplayGate(["reply", "exit"]);
-      const offered =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const { harness, thread, session } = yield* openResumed(
-        [
-          ...bgLaunch(CHILD),
-          execOk(),
-          ...bgWake("msg_report", "CHILD_OK"),
-          ev("shell.created", { info: shellInfo(shellID) }, "reply"),
-          execOk(),
-          modelSel(SESSION, "ended"),
-          ev("shell.exited", { id: shellID, exit: 0, status: "exited" }, "exit"),
-          modelSel(SESSION, "exited"),
-        ],
-        { replayGate: gate },
-      ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
-      const awaitModel = (model: string) =>
-        harness.awaitEventOf(
-          "provider_thread.updated",
-          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
-        );
-      yield* thread.turn("hi");
-      yield* (yield* Deferred.await(offered)).clearIfCurrent!();
-      gate.release("reply");
-      yield* awaitModel("ended");
-      assert.isTrue(yield* session.hasPendingBackgroundWork!);
-      gate.release("exit");
-      yield* awaitModel("exited");
-      assert.isFalse(yield* session.hasPendingBackgroundWork!);
-    }),
+  it.effect.each(["exit", "report"] as const)(
+    "[#67886] keeps a retired wake until the %s of the shell its execution started",
+    (end) =>
+      Effect.gen(function* () {
+        const shellID = "sh_wake";
+        const gate = makeProviderReplayGate(["reply", "exit"]);
+        const offered =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...bgLaunch(CHILD),
+            execOk(),
+            ...bgWake("msg_report", "CHILD_OK"),
+            ev("shell.created", { info: shellInfo(shellID) }, "reply"),
+            execOk(),
+            modelSel(SESSION, "ended"),
+            end === "exit"
+              ? ev("shell.exited", { id: shellID, exit: 0, status: "exited" }, "exit")
+              : ev(
+                  "session.inbox.enqueued",
+                  {
+                    inboxID: "msg_shell_report",
+                    sessionID: SESSION,
+                    item: {
+                      type: "synthetic",
+                      payload: {
+                        text: "done",
+                        metadata: { source: "shell", shellID, state: "completed" },
+                      },
+                      delivery: "queue",
+                    },
+                  },
+                  "exit",
+                ),
+            modelSel(SESSION, "exited"),
+            ...(end === "exit"
+              ? []
+              : [
+                  ...req("session.switchModel", "<any>"),
+                  ...promptSeq(),
+                  execStart(),
+                  delivered("msg_shell_report"),
+                  textEnded("msg_reply", "Seen"),
+                  execOk(),
+                ]),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+        const awaitModel = (model: string) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+          );
+        yield* thread.turn("hi");
+        yield* (yield* Deferred.await(offered)).clearIfCurrent!();
+        gate.release("reply");
+        yield* awaitModel("ended");
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        gate.release("exit");
+        yield* awaitModel("exited");
+        if (end === "report") yield* thread.turn("next");
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }),
   );
 
   it.effect("shows external prompts sent while a continuation was pending", () =>

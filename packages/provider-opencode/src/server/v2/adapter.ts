@@ -3993,8 +3993,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         shellDirectories: new Map(),
         ended: new Map(),
       };
-      // A shell's report can arrive without its exit.
-      yield* discardEndedWakes(state);
       state.wakes.push(wake);
       yield* Effect.logInfo("OpenCode started a turn on its own; asking for a continuation.", {
         providerThreadId: state.providerThread.id,
@@ -4159,6 +4157,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           shells.delete(id);
           shellInfo.delete(id);
+          yield* discardWakesOfShell(id);
         }
         return;
       }
@@ -4488,10 +4487,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status: event.type === "shell.deleted" ? "killed" : event.data.status,
             exit: "exit" in event.data ? event.data.exit : undefined,
           });
-        for (const state of threads.values()) {
-          if (state.wakes.some((wake) => wake.shellDirectories.has(event.data.id)))
-            yield* discardEndedWakes(state);
-        }
+        yield* discardWakesOfShell(event.data.id);
         const shell = shells.get(event.data.id);
         if (shell === undefined || !shell.running || shell.stopping === true) return;
         if (event.type === "shell.exited")
@@ -6291,12 +6287,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(state);
     });
 
-    const discardEndedWakes = (state: ThreadState) =>
-      Effect.forEach(
-        state.wakes.filter((wake) => wake.dropped),
-        (wake) => discardWake(state, wake),
-        { discard: true },
-      );
+    const discardWakesOfShell = Effect.fnUntraced(function* (shellId: string) {
+      for (const state of threads.values()) {
+        const retired = state.wakes.filter(
+          (wake) => wake.dropped && wake.shellDirectories.has(shellId),
+        );
+        for (const wake of retired) yield* discardWake(state, wake);
+      }
+    });
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
@@ -6321,9 +6319,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
           if (index < 0) return yield* finishTurn(state, { status: "completed" });
           // Continuations cannot reorder; earlier wakes stranded by cancel or failed dispatch would pin the session.
-          discardWakes(state, state.wakes.splice(0, index));
+          const [wake] = state.wakes.splice(index, 1) as [Wake];
+          for (const earlier of state.wakes.slice(0, index)) yield* discardWake(state, earlier);
           yield* Effect.forkIn(stopStrays(state), sessionScope);
-          const wake = state.wakes.shift()!;
           const turn = state.active;
           if (turn !== undefined && wake.after !== undefined) turn.before = wake.after;
           // Fork and rollback cut where its history begins.
