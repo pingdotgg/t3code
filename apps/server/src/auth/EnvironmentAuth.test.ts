@@ -751,6 +751,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("a browser host that pairs again keeps its session until it is revoked", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pair = (scope: "browser-host:serve" | "orchestration:read", proofKey: string) =>
+          serverAuth.issuePairingCredential({ scopes: [scope] }).pipe(
+            Effect.flatMap(({ credential }) =>
+              serverAuth.exchangeBootstrapCredentialForAccessToken(
+                credential,
+                undefined,
+                requestMetadata,
+                { proofKeyThumbprint: proofKey },
+              ),
+            ),
+            Effect.flatMap(({ access_token }) => sessions.verify(access_token)),
+            Effect.map(({ sessionId }) => sessionId),
+          );
+
+        const first = yield* pair("browser-host:serve", "browser-key");
+        expect(yield* pair("browser-host:serve", "browser-key")).toBe(first);
+        // Another browser, or another use of the same key, is a session of its own.
+        const others = [
+          yield* pair("browser-host:serve", "other-key"),
+          yield* pair("orchestration:read", "browser-key"),
+        ];
+        expect(new Set([first, ...others]).size).toBe(3);
+        expect(yield* sessions.listActive()).toHaveLength(3);
+
+        yield* sessions.revoke(first);
+        expect(yield* pair("browser-host:serve", "browser-key")).not.toBe(first);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("issues startup pairing URLs that bootstrap administrative sessions", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

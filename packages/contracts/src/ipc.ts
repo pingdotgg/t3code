@@ -8,6 +8,7 @@ import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
   BrowserImportSource,
+  InstalledBrowser,
   BrowserImportSourceId,
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
@@ -1426,6 +1427,8 @@ export interface DesktopPreviewBridge {
     readonly sourceProfileDirectory: string;
     readonly targetProfileId: string;
   }) => Promise<BrowserImportResult>;
+  /** Looks only for the browsers' apps, never at their profiles or cookies. */
+  listInstalledBrowsers: () => Promise<ReadonlyArray<InstalledBrowser>>;
   /** Opens an http(s) page in that installed browser; false when it cannot, for a fallback. */
   openUrlInBrowser: (sourceId: BrowserImportSourceId, url: string) => Promise<boolean>;
   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;

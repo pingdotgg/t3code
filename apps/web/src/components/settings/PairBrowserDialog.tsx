@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
+import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import type {
   ExternalBrowserHostSummary,
   ExternalBrowserOfflineHost,
@@ -55,7 +55,7 @@ function useSafariReconnecting(hosts: ReadonlyArray<PairedHost>): boolean {
   const until = Math.max(
     -Infinity,
     ...hosts.flatMap((host) =>
-      isConnectedHost(host) || !isSafariBrowser(host.browserName)
+      isConnectedHost(host) || !isSafariBrowser(productOf(host))
         ? []
         : [Date.parse(host.lastSeenAt) + SAFARI_RECONNECT_WINDOW_MS],
     ),
@@ -85,7 +85,7 @@ export interface BrowserEntry {
   /** Tells apart browsers on other machines, such as the name the user gave it there. */
   readonly detail: string | null;
   /** Set for a browser installed on this computer, which T3 Code can open a page in. */
-  readonly source: BrowserImportSource | null;
+  readonly source: InstalledBrowser | null;
   readonly connections: ReadonlyArray<BrowserConnection>;
 }
 
@@ -98,75 +98,62 @@ export interface BrowserEnvironmentHosts {
   readonly offline?: ReadonlyArray<ExternalBrowserOfflineHost>;
 }
 
-const hostIdentity = (host: PairedHost) => `${host.label}\n${host.browserName}\n${host.os}`;
+/** What the host is, whatever its user named it. */
+const productOf = (host: PairedHost) => host.productName ?? host.browserName;
+
+const chosenNameOf = (host: PairedHost) =>
+  host.productName === undefined || host.productName === host.browserName ? null : host.browserName;
 
 /**
- * Merges this computer's installed browsers with the browsers each environment reports. On this
- * computer's environment a browser matches by name over loopback; elsewhere it matches the
- * identity (label, browser, system) the local one reports, or its name when it is paired nowhere
- * here. Every other host is a browser on another machine, one entry per identity.
+ * Merges this computer's installed browsers with the browsers each environment reports. Names only
+ * match an installed app to a browser on this computer's own environment. Everything else goes by
+ * the id a browser gives itself, so one browser is one entry in every environment, and two that
+ * look alike stay apart; a host without an id is an entry of its own.
  */
 export function groupBrowsers(
-  sources: ReadonlyArray<BrowserImportSource>,
+  sources: ReadonlyArray<InstalledBrowser>,
   environments: ReadonlyArray<BrowserEnvironmentHosts>,
 ): ReadonlyArray<BrowserEntry> {
-  const claimed = new Set<string>();
-  const claim = (environmentId: EnvironmentId, host: PairedHost) =>
-    claimed.add(`${environmentId}\n${host.clientId}`);
-  const isClaimed = (environmentId: EnvironmentId, host: PairedHost) =>
-    claimed.has(`${environmentId}\n${host.clientId}`);
-  const paired = environments.map(({ environmentId, local, hosts, offline = [] }) => ({
-    environmentId,
-    local,
-    hosts: [...hosts, ...offline] as ReadonlyArray<PairedHost>,
-  }));
-
-  const installed = sources.map((source): BrowserEntry => {
-    const identities = new Set(
-      paired.flatMap(({ local, hosts }) =>
-        local
-          ? hosts
-              .filter((host) => host.loopbackShared && isSameBrowser(source.name, host.browserName))
-              .map(hostIdentity)
-          : [],
-      ),
-    );
-    const connections = paired.flatMap(({ environmentId, local, hosts }) =>
-      hosts
-        .filter(
-          (host) =>
-            !isClaimed(environmentId, host) &&
-            (local
-              ? host.loopbackShared && isSameBrowser(source.name, host.browserName)
-              : !host.loopbackShared &&
-                (identities.size > 0
-                  ? identities.has(hostIdentity(host))
-                  : isSameBrowser(source.name, host.browserName))),
-        )
-        .map((host) => {
-          claim(environmentId, host);
-          return { environmentId, host };
-        }),
-    );
-    return { key: `source:${source.id}`, name: source.name, detail: null, source, connections };
-  });
-
-  const others = new Map<string, BrowserEntry>();
-  for (const { environmentId, hosts } of paired) {
-    for (const host of hosts) {
-      if (isClaimed(environmentId, host)) continue;
-      const key = `host:${hostIdentity(host)}`;
-      const entry = others.get(key);
-      others.set(key, {
-        key,
-        name: host.browserName,
-        detail: host.label === host.browserName ? host.os : host.label,
-        source: null,
-        connections: [...(entry?.connections ?? []), { environmentId, host }],
-      });
+  const browsers = new Map<string, { hosts: Array<BrowserConnection>; here: string | null }>();
+  for (const { environmentId, local, hosts, offline = [] } of environments) {
+    for (const host of [...hosts, ...offline]) {
+      const id = host.instanceId ?? `${environmentId}\n${host.clientId}`;
+      const browser = browsers.get(id) ?? { hosts: [], here: null };
+      browser.hosts.push({ environmentId, host });
+      if (local && host.loopbackShared) browser.here = productOf(host);
+      browsers.set(id, browser);
     }
   }
-  return [...installed, ...others.values()];
+
+  const installed = sources.flatMap((source): ReadonlyArray<BrowserEntry> => {
+    const name = source.name;
+    const key = `source:${source.id}`;
+    const found = [...browsers].filter(
+      ([, { here }]) => here !== null && isSameBrowser(name, here),
+    );
+    for (const [id] of found) browsers.delete(id);
+    if (found.length === 0) return [{ key, name, detail: null, source, connections: [] }];
+    return found.map(([id, { hosts }]) => ({
+      key: found.length === 1 ? key : `${key}:${id}`,
+      name,
+      detail: hosts.map(({ host }) => chosenNameOf(host)).find((chosen) => chosen !== null) ?? null,
+      // T3 Code cannot pick which of several profiles a page opens in.
+      source: found.length === 1 ? source : null,
+      connections: hosts,
+    }));
+  });
+
+  const others = [...browsers].map(([id, { hosts }]): BrowserEntry => {
+    const { host } = hosts[0]!;
+    return {
+      key: `host:${id}`,
+      name: host.browserName,
+      detail: host.label === host.browserName ? host.os : host.label,
+      source: null,
+      connections: hosts,
+    };
+  });
+  return [...installed, ...others];
 }
 
 export interface PairingEnvironment {
@@ -187,7 +174,7 @@ export function usePairInstalledBrowser(localEnvironmentId: EnvironmentId | null
   const gt = useGT();
   const openInSystemBrowser = useOpenInSystemBrowser(localEnvironmentId);
   return async (
-    source: BrowserImportSource,
+    source: InstalledBrowser,
     extra: ReadonlyArray<PairingEnvironment>,
   ): Promise<boolean> => {
     if (localEnvironmentId === null) return false;
@@ -261,7 +248,7 @@ export function BrowserEnvironmentsDialog({
   readonly launchable: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onPair: (
-    source: BrowserImportSource,
+    source: InstalledBrowser,
     extra: ReadonlyArray<PairingEnvironment>,
   ) => Promise<boolean>;
   readonly onDisconnect: (connection: BrowserConnection) => Promise<void>;
@@ -311,7 +298,7 @@ function BrowserEnvironmentsPopup({
   readonly setBusy: (busy: boolean) => void;
   readonly onDone: () => void;
   readonly onPair: (
-    source: BrowserImportSource,
+    source: InstalledBrowser,
     extra: ReadonlyArray<PairingEnvironment>,
   ) => Promise<boolean>;
   readonly onDisconnect: (connection: BrowserConnection) => Promise<void>;
@@ -386,7 +373,7 @@ function BrowserEnvironmentsPopup({
         <DialogDescription>
           {launchable
             ? gt`Agents on the checked environments can open tabs in ${{ browser: browser.name }}. On supervised threads, you approve each new site.`
-            : gt`This browser runs on another machine. Copy a pairing link and paste it in the extension's popup there.`}
+            : gt`Copy a pairing link for an environment and paste it in the extension's popup in that browser.`}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>

@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
+import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import type {
   ExternalBrowserHostSummary,
   ExternalBrowserOfflineHost,
@@ -84,11 +84,7 @@ const local = EnvironmentId.make("env-local");
 const nucbox = EnvironmentId.make("env-nucbox");
 const cups = EnvironmentId.make("env-cups");
 
-const source = (id: BrowserImportSource["id"], name: string): BrowserImportSource => ({
-  id,
-  name,
-  profiles: [],
-});
+const source = (id: InstalledBrowser["id"], name: string): InstalledBrowser => ({ id, name });
 
 const host = (
   clientId: string,
@@ -118,20 +114,28 @@ const environments: ReadonlyArray<PairingEnvironment> = [
   { environmentId: cups, label: "cups", local: false, blocked: null, canRevoke: true },
 ];
 
+const laptop = {
+  label: "Work laptop",
+  browserName: "Chrome",
+  os: "Windows",
+  instanceId: "chrome-laptop",
+};
+
 const browsers = groupBrowsers(
   [source("helium", "Helium"), source("safari", "Safari")],
   [
-    { environmentId: local, local: true, hosts: [host("a", { loopbackShared: true })] },
+    {
+      environmentId: local,
+      local: true,
+      hosts: [host("a", { loopbackShared: true, instanceId: "helium-here" })],
+    },
     {
       environmentId: nucbox,
       local: false,
-      hosts: [host("b"), host("c", { label: "Work laptop", browserName: "Chrome", os: "Windows" })],
+      // Away from its own computer, Helium can only say it is Chrome.
+      hosts: [host("b", { browserName: "Chrome", instanceId: "helium-here" }), host("c", laptop)],
     },
-    {
-      environmentId: cups,
-      local: false,
-      hosts: [host("d", { label: "Work laptop", browserName: "Chrome", os: "Windows" })],
-    },
+    { environmentId: cups, local: false, hosts: [host("d", laptop)] },
   ],
 );
 
@@ -199,7 +203,10 @@ describe("YourBrowsersView", () => {
     await expect.element(rows.nth(2).getByRole("checkbox")).not.toBeChecked();
 
     await userEvent.click(rows.nth(1).getByRole("button", { name: "Disconnect" }));
-    expect(onDisconnect).toHaveBeenCalledWith({ environmentId: nucbox, host: host("b") });
+    expect(onDisconnect).toHaveBeenCalledExactlyOnceWith({
+      environmentId: nucbox,
+      host: expect.objectContaining({ clientId: "b" }),
+    });
   });
 
   it("keeps a paired browser that is not running paired, and says when Safari will be back", async () => {
@@ -250,11 +257,48 @@ describe("YourBrowsersView", () => {
   });
 });
 
+it("tells browsers apart by their own id, and an installed one by its product", () => {
+  const named = { browserName: "Work", label: "Work on macOS" };
+  const rows = groupBrowsers(
+    [source("chrome", "Chrome"), source("firefox", "Firefox")],
+    [
+      {
+        environmentId: local,
+        local: true,
+        hosts: [
+          host("work", {
+            ...named,
+            loopbackShared: true,
+            productName: "Google Chrome",
+            instanceId: "1",
+          }),
+        ],
+      },
+      {
+        environmentId: nucbox,
+        local: false,
+        hosts: [
+          host("work-there", { ...named, productName: "Chrome", instanceId: "1" }),
+          // Other computers' browsers, which only look like the ones here.
+          host("twin", { ...named, productName: "Chrome", instanceId: "2" }),
+          host("firefox", { browserName: "Firefox", productName: "Firefox", instanceId: "3" }),
+        ],
+      },
+    ],
+  );
+  expect(
+    rows.map((row) => [row.name, row.source?.id, row.connections.map(({ host }) => host.clientId)]),
+  ).toEqual([
+    ["Chrome", "chrome", ["work", "work-there"]],
+    ["Firefox", "firefox", []],
+    ["Work", undefined, ["twin"]],
+    ["Firefox", undefined, ["firefox"]],
+  ]);
+});
+
 describe("OtherWaysToPair", () => {
   it("offers the manual ways for one picked environment", async () => {
-    await using screen = await render(
-      <OtherWaysToPair environments={environments} launchable={false} defaultOpen />,
-    );
+    await using screen = await render(<OtherWaysToPair environments={environments} defaultOpen />);
 
     await expect
       .element(screen.getByRole("combobox", { name: "Environment to pair with" }))
@@ -262,5 +306,17 @@ describe("OtherWaysToPair", () => {
     await expect.element(screen.getByRole("button", { name: "Install extension" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Pair a browser" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Copy pairing link" })).toBeVisible();
+  });
+
+  it("says why an environment cannot be paired, and still installs the extension", async () => {
+    const blocked = "Not available over T3 Connect yet.";
+    await using screen = await render(
+      <OtherWaysToPair environments={[{ ...environments[1]!, blocked }]} defaultOpen />,
+    );
+
+    await expect.element(screen.getByText(blocked)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Install extension" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Pair a browser" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy pairing link" }).query()).toBeNull();
   });
 });

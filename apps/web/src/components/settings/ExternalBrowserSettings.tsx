@@ -3,7 +3,7 @@ import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { BrowserImportSource, BrowserImportSourceId } from "@t3tools/contracts/browserImport";
+import type { BrowserImportSourceId, InstalledBrowser } from "@t3tools/contracts/browserImport";
 import {
   type ExternalBrowserTarget,
   externalBrowserExtensionArchivePath,
@@ -16,6 +16,7 @@ import { type ComponentProps, type ReactNode, useEffect, useState } from "react"
 
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { isElectron } from "~/env";
+import { isLoopbackHostname } from "~/environments/primary/target";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { authEnvironment } from "~/state/auth";
 import { isClientHostEnvironment, useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
@@ -380,6 +381,9 @@ function PairBrowserButton({ environmentId }: { readonly environmentId: Environm
   const gt = useGT();
   const canPair = useCanPairExternalBrowser(environmentId);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
+  // The extension asks first about a T3 Code that is not on its own computer.
+  const pairsAlone = httpBaseUrl !== null && isLoopbackHostname(new URL(httpBaseUrl).hostname);
   const [creating, setCreating] = useState(false);
 
   const open = async () => {
@@ -415,42 +419,39 @@ function PairBrowserButton({ environmentId }: { readonly environmentId: Environm
         </Button>
       }
       label={
-        <T>
-          Opens a one-time link in your default browser. The T3 Code extension there pairs on its
-          own.
-        </T>
+        pairsAlone ? (
+          <T>
+            Opens a one-time link in your default browser. The T3 Code extension there pairs on its
+            own.
+          </T>
+        ) : (
+          <T>
+            Opens a one-time link in your default browser. Confirm it in the T3 Code extension's
+            popup there.
+          </T>
+        )
       }
     />
   );
 }
 
 /** The browsers installed on this computer, read from the desktop app. */
-function useInstalledBrowsers(): ReadonlyArray<BrowserImportSource> | null {
-  const [sources, setSources] = useState<ReadonlyArray<BrowserImportSource> | null>(null);
+function useInstalledBrowsers(): ReadonlyArray<InstalledBrowser> | null {
+  const [browsers, setBrowsers] = useState<ReadonlyArray<InstalledBrowser> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the desktop app which browsers this computer has
   useEffect(() => {
     const preview = window.desktopBridge?.preview;
     if (!preview) return;
     let current = true;
-    void preview.listBrowserImportSources().then(
-      (all) => {
-        if (!current) return;
-        setSources(
-          all.filter(
-            (source) =>
-              source.unavailable !== "notInstalled" && source.unavailable !== "unsupportedPlatform",
-          ),
-        );
-      },
-      () => {
-        if (current) setSources([]);
-      },
-    );
+    const show = (found: ReadonlyArray<InstalledBrowser>) => {
+      if (current) setBrowsers(found);
+    };
+    void preview.listInstalledBrowsers().then(show, () => show([]));
     return () => {
       current = false;
     };
   }, []);
-  return sources;
+  return browsers;
 }
 
 /** Reads the environment rows of the page once: their hosts, and whether a browser can pair there. */
@@ -486,7 +487,9 @@ function useBrowserEnvironments() {
       label: settingsScopeEnvironmentLabel(environment, environments),
       local,
       blocked: !isReachableByExternalBrowser(prepared[index]!)
-        ? gt`Not available over T3 Connect yet.`
+        ? environment.entry.target._tag === "SshConnectionTarget"
+          ? gt`Not available over SSH yet.`
+          : gt`Not available over T3 Connect yet.`
         : !(canShare.has(id) && canOperate.has(id))
           ? gt`You need access to share and to operate previews here. Ask its owner for a pairing link, then paste it in the extension's popup.`
           : null,
@@ -539,11 +542,7 @@ function YourBrowsers() {
       }}
       renderPairingLink={(environmentId) => <PairingLinkButton environmentId={environmentId} />}
       renderOtherWays={(defaultOpen) => (
-        <OtherWaysToPair
-          environments={pairing}
-          launchable={localEnvironmentId !== null}
-          defaultOpen={defaultOpen}
-        />
+        <OtherWaysToPair environments={pairing} defaultOpen={defaultOpen} />
       )}
     />
   );
@@ -730,12 +729,9 @@ function BrowserRow({
 /** Every manual way to pair, for one environment at a time, so the page does not repeat them per environment. */
 export function OtherWaysToPair({
   environments,
-  launchable,
   defaultOpen = false,
 }: {
   readonly environments: ReadonlyArray<PairingEnvironment>;
-  /** Each installed browser has its own Set up, so the default-browser link is left out. */
-  readonly launchable: boolean;
   readonly defaultOpen?: boolean;
 }) {
   const gt = useGT();
@@ -788,11 +784,17 @@ export function OtherWaysToPair({
                 key={`install:${picked.environmentId}`}
                 environmentId={picked.environmentId}
               />
-              {launchable ? null : <PairBrowserButton environmentId={picked.environmentId} />}
-              <PairingLinkButton
-                key={`link:${picked.environmentId}`}
-                environmentId={picked.environmentId}
-              />
+              {picked.blocked === null ? (
+                <>
+                  <PairBrowserButton environmentId={picked.environmentId} />
+                  <PairingLinkButton
+                    key={`link:${picked.environmentId}`}
+                    environmentId={picked.environmentId}
+                  />
+                </>
+              ) : (
+                <p className="min-w-0 basis-full text-xs text-muted-foreground">{picked.blocked}</p>
+              )}
             </div>
           )}
         </div>

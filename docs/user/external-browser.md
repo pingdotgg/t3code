@@ -26,11 +26,11 @@ On the same computer as the environment, the extension updates itself after T3 C
 
 Otherwise, open **Other ways to pair**, pick the environment, and pair it in any of these ways:
 
-- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. In the web app, **Pair a browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
+- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. In the web app, **Pair a browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, click the T3 Code icon in the browser's toolbar and choose **Pair** to confirm.
 - Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
 - Choose **Copy pairing link**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
 
-A paired browser appears under **Your browsers**; a browser on another machine shows with the name you gave it. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
+A paired browser appears under **Your browsers**; a browser on another machine shows with the name you gave it. Two profiles of one browser that each have the extension are listed separately. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
 
 Agents tell your browsers apart by name, so you can ask for one ("use Helium"). T3 Code names a browser on the same computer after its app. If the name is wrong, or the browser runs on another machine, set it under **Name this browser** in the popup.
 
@@ -90,9 +90,10 @@ Safari has neither protection, so it serves an environment only while the switch
 - In Safari a snapshot has no picture: Safari can capture only whatever tab is in front, which may be one of yours. The agent still gets the page's text and structure.
 - In Firefox and Safari, an agent tab shows no `alert`, `confirm` or `prompt` dialog: the page gets the agent's answer, or a dismissal, at once, and the agent sees what was asked. While the agent has handed you the tab, dialogs appear as usual.
 - In Chromium browsers, a page size or color scheme the agent sets keeps the "started debugging" bar on the tab until the agent resets it. Your window keeps its size.
+- An environment you connect to over SSH or T3 Connect cannot be paired yet. Connect to it at an address the browser can reach, such as its Tailscale address.
 - Pairing an environment again from a different address is refused while the old pairing exists. Remove the environment in the popup first.
 
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
