@@ -863,7 +863,7 @@ const Attachments = Schema.optional(
   Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
 ).annotate({
   description:
-    "GitHub Cloud with write access. Image or video paths in this thread's workspace or its attachments. Use ![alt](path) in body or append automatically.",
+    "GitHub Cloud with write access. Image or video paths in this thread's workspace or its attachments. Use ![image](path) or [video](path) in body. Unreferenced files are appended.",
 });
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {

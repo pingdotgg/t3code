@@ -2285,9 +2285,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             thread: { ...branchThread, worktreePath },
             pullRequests: { update: (input) => Effect.sync(() => void updates.push(input)) },
           });
-          yield* harness.call("pull_request_update", { attachments: ["view.png"] });
+          const mov = new TextEncoder().encode("\0\0\0\x09mdatX\0\0\0\x10moov\0\0\0\x08mvhd");
+          yield* fs.writeFile(`${worktreePath}/demo.mov`, mov);
+          yield* harness.call("pull_request_update", { attachments: ["view.png", "demo.mov"] });
           expect(updates).toMatchObject([
-            { number: 42, attachments: [{ name: "view.png", mimeType: "image/png", bytes: png }] },
+            {
+              number: 42,
+              attachments: [
+                { name: "view.png", mimeType: "image/png", bytes: png },
+                { name: "demo.mov", mimeType: "video/quicktime", bytes: mov },
+              ],
+            },
           ]);
           const escaped = yield* harness
             .call("pull_request_create", {
@@ -2302,6 +2310,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               attachments: ["view.png", "invalid.png"],
             })
             .pipe(Effect.flip);
+          expect(invalid.message).toContain("invalid.png");
           expect(invalid.message).toContain("format");
           expect(updates).toHaveLength(1);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

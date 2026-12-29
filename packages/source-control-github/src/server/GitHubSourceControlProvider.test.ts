@@ -654,7 +654,11 @@ describe("GitHubSourceControlProvider writes", () => {
         body: "Body",
         maintainer_can_modify: true,
       });
-      yield* fs.writeFileString(bodyFile, "![View](./view.png)");
+      const example = "`![Example](view.png)`\n\n~~~md\n![Example](view.png)\n~~~";
+      yield* fs.writeFileString(
+        bodyFile,
+        example + '\n\n![View](view.png "Before")\n\n![Demo](demo.mov)',
+      );
       const opened = yield* gh.createChangeRequest({
         cwd: "/repo",
         baseRefName: "main",
@@ -669,17 +673,25 @@ describe("GitHubSourceControlProvider writes", () => {
             mimeType: "image/png",
             bytes: new Uint8Array([1]),
           },
+          {
+            path: "demo.mov",
+            name: "demo.mov",
+            mimeType: "video/quicktime",
+            bytes: new Uint8Array([2]),
+          },
         ],
       });
       assert.strictEqual(requests[1]!.path, "repos/acme/web");
       assert.include(requests[2]!.path, "repository_id=42");
-      assert.deepStrictEqual(requests[3]!.body, {
+      assert.deepStrictEqual(requests[4]!.body, {
         base: "main",
         head: "me:feature",
         title: "Title",
         draft: true,
         maintainer_can_modify: true,
-        body: "![View](https://github.com/user-attachments/assets/view)",
+        body:
+          example +
+          '\n\n![View](https://github.com/user-attachments/assets/view "Before")\n\n[Demo](https://github.com/user-attachments/assets/view)',
       });
       assert.include(opened, {
         number: 9,
@@ -1061,6 +1073,7 @@ it.live.each(["git@code.example.test:team/project.git"])(
           remoteUrl,
         },
       };
+      assert.isFalse(yield* provider.supportsChangeRequestAttachments!(input));
       for (const state of ["open", "closed"] as const) {
         const prs = yield* provider.listChangeRequests({
           ...input,

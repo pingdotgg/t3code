@@ -1191,7 +1191,14 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    hrefStart: number,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1250,9 +1257,25 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, destination.hrefStart);
     }
   }
+}
+
+/** Inline destinations in source order, excluding code and HTML comments. */
+export function markdownLinkDestinations(text: string) {
+  const links: Array<{ href: string; hrefStart: number; start: number; image: boolean }> = [];
+  if (!text.includes("](")) return links;
+  const markdown = normalizeLoneCarriageReturns(text);
+  visitLinkTails(
+    markdown,
+    (href, _from, _to, start, image, hrefStart) => {
+      links.push({ href, hrefStart, start, image });
+    },
+    undefined,
+    linkScanSource(markdown, true),
+  );
+  return links;
 }
 
 /** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */

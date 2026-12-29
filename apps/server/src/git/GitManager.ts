@@ -3813,15 +3813,19 @@ export const make = Effect.gen(function* () {
       request.headBranch === undefined
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
-    if (
-      input.attachments &&
-      (input.private || (yield* sourceControlProvider(input.cwd)).kind !== "github")
-    ) {
-      return yield* new GitManagerError({
-        operation: "createPullRequest",
-        cwd: input.cwd,
-        detail: "Attachments require a GitHub Cloud pull request.",
-      });
+    if (input.attachments) {
+      const provider = yield* sourceControlProvider(input.cwd);
+      if (
+        input.private ||
+        !provider.supportsChangeRequestAttachments ||
+        !(yield* provider.supportsChangeRequestAttachments({ cwd: input.cwd }))
+      ) {
+        return yield* new GitManagerError({
+          operation: "createPullRequest",
+          cwd: input.cwd,
+          detail: "Attachments require a GitHub Cloud pull request. Nothing was pushed.",
+        });
+      }
     }
     const opening =
       input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);

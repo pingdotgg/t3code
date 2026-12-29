@@ -1261,6 +1261,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    supportsChangeRequestAttachments: Effect.fn(
+      "GitHubSourceControlProvider.supportsChangeRequestAttachments",
+    )(function* (input) {
+      const { host } = yield* resolveRepository(input).pipe(
+        Effect.mapError(providerError("supportsChangeRequestAttachments", input.cwd)),
+      );
+      return GitHubCredentials.isGitHubDotCom(host);
+    }),
     createsDraftChangeRequests: true,
     refusesDuplicateChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
