@@ -14,6 +14,7 @@ import {
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -202,6 +203,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
   );
   const ownDiff = usePullRequestDiff(params);
   const diff = inspector?.diff ?? ownDiff;
+  const pull = usePullRefresh(diff.refresh);
   const viewed = usePullRequestFilesViewed(params, detail);
   const [ownHideTests, setOwnHideTests] = useState(false);
   const hideTests = inspector?.hideTests ?? ownHideTests;
@@ -345,7 +347,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
             right: insets.right,
             bottom: 16,
           }}
-          refreshControl={{ refreshing: false, onRefresh: diff.refresh }}
+          refreshControl={pull}
           layout={{ flex: 1 }}
         />
       </View>

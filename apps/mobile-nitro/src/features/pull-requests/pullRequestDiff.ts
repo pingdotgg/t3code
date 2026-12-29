@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -79,11 +79,16 @@ export function usePullRequestDiff(params: PullRequestParams) {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
     setState({ key, cursor: nextCursor, pages });
   }, [cursor, error, key, nextCursor, pages, pending]);
-  const refresh = useCallback(() => {
+  /** Resolves once the first page was read again, also when that failed. */
+  const refresh = useCallback(async () => {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
     // The viewed marks shown beside these files may predate the change being reloaded.
     appAtomRegistry.refresh(pullRequests.filesViewed(target));
+    await executeAtomQuery(appAtomRegistry, pullRequests.diff(target), {
+      reportFailure: false,
+      reportDefect: false,
+    });
   }, [key, target]);
   return useMemo(
     () => ({

@@ -18,6 +18,7 @@ import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -109,26 +110,27 @@ export function PullRequestDiffScreen() {
   const canCommentOnDiff =
     permissions.canInlineComment && !staleDiff && !diff.pending && diff.error === null;
 
-  const reload = () => {
+  const reload = async () => {
     if (resetOnReload) navigation.setParams(resetOnReload);
     // The host keeps each file's revision for a while and would answer a changed file as viewed.
-    void runAtomCommand(
+    await runAtomCommand(
       appAtomRegistry,
       pullRequests.invalidate,
       { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
       { reportFailure: false },
-    ).finally(() => {
-      diff.refresh();
-      appAtomRegistry.refresh(pullRequests.activity(pullRequest));
-      // Set with the diff refresh, not before it: until then the old rows are still on screen and
-      // must stay marked stale so a tap cannot anchor a comment to them under the new head.
-      const head = AsyncResult.getOrElse(
-        appAtomRegistry.get(pullRequests.detail(pullRequest)),
-        () => null,
-      )?.headSha;
-      setDiffHead({ scopeKey, sha: head ?? null });
-    });
+    );
+    const refreshed = diff.refresh();
+    appAtomRegistry.refresh(pullRequests.activity(pullRequest));
+    // Set with the diff refresh, not before it: until then the old rows are still on screen and
+    // must stay marked stale so a tap cannot anchor a comment to them under the new head.
+    const head = AsyncResult.getOrElse(
+      appAtomRegistry.get(pullRequests.detail(pullRequest)),
+      () => null,
+    )?.headSha;
+    setDiffHead({ scopeKey, sha: head ?? null });
+    await refreshed;
   };
+  const pull = usePullRefresh(reload);
   const commentOnLine = (rowId: string) => {
     const row = data.rows.find((entry) => entry.id === rowId);
     const file = data.files.find((entry) => entry.id === row?.fileId);
@@ -318,7 +320,7 @@ export function PullRequestDiffScreen() {
               : []),
             { id: "files", title: m(msg("Jump to file")), systemImage: "list.bullet" },
           ],
-          onSelect: (id) => (id === "reload" ? reload() : jumpToFile()),
+          onSelect: (id) => (id === "reload" ? void reload() : jumpToFile()),
         }}
         filters={{
           items: [
@@ -383,7 +385,8 @@ export function PullRequestDiffScreen() {
             : {})}
           onPressLine={commentOnLine}
           onToggleComment={openComment}
-          onPullToRefresh={reload}
+          refreshing={pull.refreshing}
+          onPullToRefresh={pull.onRefresh}
         />
       )}
     </View>

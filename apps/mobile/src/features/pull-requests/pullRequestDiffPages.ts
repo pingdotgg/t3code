@@ -1,6 +1,7 @@
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
+import { withheldDiffFile } from "@t3tools/client-runtime/withheld-diff-file";
 import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 import { mSource, msg, select } from "gt-react-native";
 
@@ -166,11 +167,11 @@ const withheldFileParses = new WeakMap<
   {
     readonly locale: string;
     readonly ignoreWhitespace: boolean;
-    readonly file: ReviewRenderableFile | null;
+    readonly files: ReadonlyArray<ReviewRenderableFile>;
   }
 >();
 
-function parseWithheldFile(
+function parseWithheldFiles(
   result: PullRequestDiffResult,
   scope: string,
   resolve: MessageResolver,
@@ -178,12 +179,12 @@ function parseWithheldFile(
   ignoreWhitespace: boolean,
 ) {
   const cached = withheldFileParses.get(result);
-  if (cached?.locale === locale && cached.ignoreWhitespace === ignoreWhitespace) return cached.file;
+  if (cached?.locale === locale && cached.ignoreWhitespace === ignoreWhitespace)
+    return cached.files;
   const parsed = buildReviewParsedDiff(result.patch, scope, resolve, ignoreWhitespace);
-  const file =
-    parsed.kind === "files" ? (parsed.files.find((entry) => entry.rows.length > 0) ?? null) : null;
-  withheldFileParses.set(result, { locale, ignoreWhitespace, file });
-  return file;
+  const files = parsed.kind === "files" ? parsed.files : [];
+  withheldFileParses.set(result, { locale, ignoreWhitespace, files });
+  return files;
 }
 
 function withheldFileNotice(
@@ -220,15 +221,19 @@ export function withWithheldFiles(
     const load = loads.get(file.path);
     const loaded =
       load?.status === "loaded"
-        ? parseWithheldFile(
-            load.result,
-            `${scope}:withheld:${file.path}`,
-            resolve,
-            locale,
-            ignoreWhitespace,
+        ? withheldDiffFile(
+            parseWithheldFiles(
+              load.result,
+              `${scope}:withheld:${file.path}`,
+              resolve,
+              locale,
+              ignoreWhitespace,
+            ),
+            file.changeType,
+            (entry) => entry.changeType,
           )
-        : null;
-    if (loaded !== null) return { ...loaded, id: file.id };
+        : undefined;
+    if (loaded !== undefined && loaded.rows.length > 0) return { ...loaded, id: file.id };
     return {
       ...file,
       notice: withheldFileNotice(load, canLoad, resolve),
