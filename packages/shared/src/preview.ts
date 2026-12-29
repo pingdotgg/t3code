@@ -87,6 +87,11 @@ const ADDRESS_HOST_PATTERN = new RegExp(
 // user@domain and nothing else: no password, port, path or backslash, and a last label that starts
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
+// URL parsing accepts parentheses in a host, so "Promise.all()" would open as a site. Only a
+// dotted name, "(", and a ")" at the very end is a call, with no path, query or backslash unless
+// the call is still open there ("console.log(a/b)"); "foo(bar).example.com/reset" stays an address.
+const METHOD_CALL_PATTERN =
+  /^[\p{L}_$][\p{L}\d_$]*(?:\.[\p{L}_$][\p{L}\d_$]*)+\((?:[^/?#\\]*|[^)/?#\\]*[/?#\\].*)\)$/u;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -203,27 +208,13 @@ export function resolveAddressBarInput(
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+    if (!protocolRelative && !authority.includes("@") && METHOD_CALL_PATTERN.test(address)) {
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+    }
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
-        const url = normalizePreviewUrl(trimmed);
-        // URL parsing accepts parentheses in a host, so a method call ("Promise.all()") parses as
-        // one. Only call-shaped input is searched: nothing after the host, or a call still open
-        // at the first slash ("console.log(a/b)"). Anything else keeps its path and query out of
-        // the search engine. The parsed hostname decides loopback, so "localhost%2e" counts.
-        const { hostname } = new URL(url);
-        const callShaped =
-          address === authority || authority.split("(").length !== authority.split(")").length;
-        if (
-          protocolRelative ||
-          hasPort ||
-          authority.includes("@") ||
-          !callShaped ||
-          !/[()]/.test(hostname) ||
-          isLoopbackHostname(hostname)
-        ) {
-          return url;
-        }
+        return normalizePreviewUrl(trimmed);
       } catch {}
     }
   }

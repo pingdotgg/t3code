@@ -118,6 +118,18 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("foo(bar).example.com/reset?token=EXAMPLE")).toBe(
       "https://foo(bar).example.com/reset?token=EXAMPLE",
     );
+    expect(resolveAddressBarInput("foo).example.com/reset?token=EXAMPLE")).toBe(
+      "https://foo).example.com/reset?token=EXAMPLE",
+    );
+    expect(resolveAddressBarInput("foo(bar%29.example.com/reset?token=EXAMPLE")).toBe(
+      "https://foo(bar).example.com/reset?token=EXAMPLE",
+    );
+    expect(resolveAddressBarInput("foo(bar).example.com\\private")).toBe(
+      "https://foo(bar).example.com/private",
+    );
+    expect(resolveAddressBarInput("a.b(c).example.com/docs(v2)")).toBe(
+      "https://a.b(c).example.com/docs(v2)",
+    );
     expect(resolveAddressBarInput("foo(bar).example.com:8080/reset?token=EXAMPLE")).toBe(
       "https://foo(bar).example.com:8080/reset?token=EXAMPLE",
     );
