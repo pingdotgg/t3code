@@ -200,27 +200,10 @@ function resolveBrowserAddressEdit(edit: {
   if (!/[\r\n]/.test(edit.proposedText)) {
     return { nextText: edit.proposedText, submit: null };
   }
-  let start = 0;
-  while (
-    start < edit.text.length &&
-    start < edit.proposedText.length &&
-    edit.text[start] === edit.proposedText[start]
-  ) {
-    start += 1;
-  }
-  let end = 0;
-  while (
-    end < edit.text.length - start &&
-    end < edit.proposedText.length - start &&
-    edit.text[edit.text.length - 1 - end] === edit.proposedText[edit.proposedText.length - 1 - end]
-  ) {
-    end += 1;
-  }
-  const inserted = edit.proposedText.slice(start, edit.proposedText.length - end);
-  if (/^[\r\n]+$/.test(inserted)) {
-    return { nextText: edit.text, submit: edit.text };
-  }
-  return { nextText: edit.proposedText.replace(/[\r\n]+/g, ""), submit: null };
+  const next = edit.proposedText.replace(/[\r\n]+/g, "");
+  return next === edit.text || next === ""
+    ? { nextText: edit.text, submit: edit.text }
+    : { nextText: next, submit: null };
 }
 
 function hostOf(value: string): string {
