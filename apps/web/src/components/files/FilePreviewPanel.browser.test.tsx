@@ -1674,8 +1674,14 @@ describe("source file highlight quoting", () => {
     await typeOnLine(1, "x", "// new b");
 
     expect(reviewComment()?.diff).toBe(quoted);
-    expect(reviewComment()?.startIndex).toBe(1);
-    expect(annotation()).toBeNull();
+    if (submittedHere) {
+      expect(reviewComment()?.startIndex).toBe(1);
+      expect(annotation()).toBeNull();
+    } else {
+      expect(reviewComment()?.startIndex).toBe(3);
+      expect(reviewComment()?.rangeLabel).toBe("L4");
+      expect(annotation()?.textContent).toContain("Rename this");
+    }
   });
 
   it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {

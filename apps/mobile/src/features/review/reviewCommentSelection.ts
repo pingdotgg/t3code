@@ -22,7 +22,7 @@ import {
   type ReviewCommentTarget as SharedReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 
-import type { ReviewRenderableLineRow } from "./reviewModel";
+import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
 import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -373,10 +373,7 @@ export function relocateDraftReviewComments(
   text: string,
   context: OrchestrationMessageContext | undefined,
   sectionId: string,
-  files: ReadonlyArray<{
-    readonly path: string;
-    readonly rows: Parameters<typeof relocateReviewComment>[1];
-  }>,
+  files: ReadonlyArray<Pick<ReviewRenderableFile, "path" | "rows">>,
 ): { text: string; context: OrchestrationMessageContext } | null {
   if (!context) return null;
   const moved = new Map<string, ReviewCommentContextRecord>();

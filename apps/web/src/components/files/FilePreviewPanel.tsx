@@ -100,7 +100,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   buildFileReviewComment,
-  fileLineRange,
+  relocateFileReviewComments,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
@@ -135,6 +135,7 @@ import {
   nextFileCommentId,
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
+  relocateFileCommentAnnotationsOnReload,
   promptFileCommentEntries,
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
@@ -1215,31 +1216,18 @@ function EditableFileSurface({
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
   if (contents !== (editedContents ?? externalFile.contents)) {
+    const previousContents = editedContents ?? externalFile.contents;
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
-    // A reload from disk can remove the line a comment draft sits on; the draft would stay
-    // hidden yet keep line selection and the comment button off for the whole file.
-    const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
-    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
-    const linesAfter = fileLineRange(contents, 1, lastLine);
-    // The next edit requotes a comment from its lines, so one whose lines the reload changed is
-    // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
-    const isStale = (entry: FileCommentAnnotationEntry) => {
-      if (entry.endLine > linesAfter.length) return true;
-      if (entry.kind === "draft") return false;
-      const start = entry.startLine - 1;
-      return linesBefore
-        .slice(start, entry.endLine)
-        .some((line, index) => line !== linesAfter[start + index]);
-    };
-    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
-      setLineAnnotations(
-        lineAnnotations.flatMap((annotation) => {
-          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
-          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-        }),
-      );
-    }
+    // A reload from disk can move or remove a comment's lines; drafts whose line vanished drop,
+    // and comments follow their quoted lines or drop if the quoted code changed.
+    const nextAnnotations = relocateFileCommentAnnotationsOnReload(
+      lineAnnotations,
+      previousContents,
+      contents,
+      relativePath,
+    );
+    if (nextAnnotations !== null) setLineAnnotations(nextAnnotations);
   }
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
@@ -1731,6 +1719,10 @@ function FilePreviewPanelContent({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+  const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+  );
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
     addReviewComment(
       composerDraftTarget,
@@ -1816,6 +1808,22 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const relocatableFileContents =
+    previewPath !== null && file.data !== null && !file.data.truncated ? file.data.contents : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed file moves the lines they quote, so their chip, range and excerpt follow
+  useEffect(() => {
+    if (previewPath === null || relocatableFileContents === null || reviewComments.length === 0) {
+      return;
+    }
+    const next = relocateFileReviewComments(reviewComments, previewPath, relocatableFileContents);
+    if (next) setReviewComments(composerDraftTarget, next);
+  }, [
+    composerDraftTarget,
+    previewPath,
+    relocatableFileContents,
+    reviewComments,
+    setReviewComments,
+  ]);
   const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
   const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);

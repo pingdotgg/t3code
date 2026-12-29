@@ -902,7 +902,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     relativePath !== null &&
     fileContents !== null &&
     !selectingText;
-  const sourceCommentData = useMemo(() => {
+  const sourceCommentData = useMemo<ReturnType<typeof buildNativeSourceCommentData>>(() => {
     if (!canQuoteLines || relativePath === null || fileContents === null) {
       return {
         commentTargetsByRowId: new Map(),
@@ -930,7 +930,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const draft = useComposerDraft(threadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed file moves the lines they quote, so their chip, range and excerpt follow
   useEffect(() => {
-    if (!threadKey || relativePath === null) return;
+    if (!threadKey || relativePath === null || fileTruncated) return;
     const sourceCommentLines = sourceCommentData.commentTargetsByRowId.values().next().value?.lines;
     if (!sourceCommentLines) return;
     const moved = relocateDraftReviewComments(
@@ -942,7 +942,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     if (!moved) return;
     setComposerDraftContext(threadKey, moved.context);
     setComposerDraftText(threadKey, moved.text);
-  }, [draft.context, draft.text, relativePath, sourceCommentData, threadKey]);
+  }, [draft.context, draft.text, fileTruncated, relativePath, sourceCommentData, threadKey]);
   const [quotedToastCount, setQuotedToastCount] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
   useEffect(() => {

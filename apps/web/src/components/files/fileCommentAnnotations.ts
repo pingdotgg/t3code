@@ -1,8 +1,14 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import type { EditorChange } from "@pierre/diffs/edit";
+import { relocateReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { fileReviewCommentMatches, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewRows,
+  fileLineRange,
+  fileReviewCommentMatches,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -182,8 +188,8 @@ function mapRangeThroughEdits(
 
 /**
  * The composer draft's comments on this file. Quotes have no text and are never shown inline.
- * A comment whose code moved or changed is left out: once annotated, the next edit would replace
- * the code it quotes with whatever is on its lines now.
+ * Comments whose lines moved follow their quoted code; those whose code changed or vanished
+ * are left out so the next edit cannot overwrite their quote with whatever is on those lines now.
  */
 export function restoreFileCommentAnnotations(
   reviewComments: ReadonlyArray<ReviewCommentContext>,
@@ -191,21 +197,104 @@ export function restoreFileCommentAnnotations(
   contents: string,
 ): FileCommentLineAnnotation[] {
   const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
+  let rows: ReturnType<typeof buildFileReviewRows> | undefined;
   for (const comment of reviewComments) {
     if (comment.sectionId !== `file:${relativePath}` || comment.text.length === 0) continue;
-    if (!fileReviewCommentMatches(comment, contents)) continue;
-    const endLine = comment.endIndex + 1;
+    let resolved = comment;
+    if (!fileReviewCommentMatches(comment, contents)) {
+      rows ??= buildFileReviewRows(contents);
+      const relocated = relocateReviewComment(comment, rows);
+      if (!relocated) continue;
+      resolved = relocated;
+    }
+    const endLine = resolved.endIndex + 1;
     const entry: FileCommentAnnotationEntry = {
-      id: comment.id,
+      id: resolved.id,
       kind: "comment",
-      startLine: comment.startIndex + 1,
+      startLine: resolved.startIndex + 1,
       endLine,
-      text: comment.text,
+      text: resolved.text,
     };
     const entries = entriesByLine.get(endLine);
     if (entries) entries.push(entry);
     else entriesByLine.set(endLine, [entry]);
   }
+  return Array.from(entriesByLine, ([lineNumber, entries]) => ({
+    lineNumber,
+    metadata: { entries },
+  }));
+}
+
+/**
+ * Reconciles inline annotations after a disk reload. Drafts drop if their line vanished;
+ * comments whose lines shifted move onto the lines they still quote, and ones whose quoted
+ * code changed or vanished drop so the next edit cannot requote the wrong lines.
+ */
+export function relocateFileCommentAnnotationsOnReload(
+  lineAnnotations: ReadonlyArray<FileCommentLineAnnotation>,
+  previousContents: string,
+  nextContents: string,
+  relativePath: string,
+): FileCommentLineAnnotation[] | null {
+  if (lineAnnotations.length === 0) return null;
+  const lastLine = Math.max(
+    0,
+    ...lineAnnotations.flatMap((annotation) => [
+      annotation.lineNumber,
+      ...annotation.metadata.entries.map((entry) => entry.endLine),
+    ]),
+  );
+  const linesBefore = fileLineRange(previousContents, 1, lastLine);
+  const linesAfter = fileLineRange(nextContents, 1, lastLine);
+  let rows: ReturnType<typeof buildFileReviewRows> | undefined;
+  let changed = false;
+  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
+  const addEntry = (lineNumber: number, entry: FileCommentAnnotationEntry) => {
+    const existing = entriesByLine.get(lineNumber);
+    if (existing) existing.push(entry);
+    else entriesByLine.set(lineNumber, [entry]);
+  };
+
+  for (const annotation of lineAnnotations) {
+    for (const entry of annotation.metadata.entries) {
+      if (entry.kind === "draft") {
+        if (entry.endLine > linesAfter.length) {
+          changed = true;
+          continue;
+        }
+        addEntry(annotation.lineNumber, entry);
+        continue;
+      }
+      const start = entry.startLine - 1;
+      const quotedLines = linesBefore.slice(start, entry.endLine);
+      const matchesInPlace =
+        entry.endLine <= linesAfter.length &&
+        quotedLines.length === entry.endLine - start &&
+        quotedLines.every((line, index) => line === linesAfter[start + index]);
+      if (matchesInPlace) {
+        addEntry(annotation.lineNumber, entry);
+        continue;
+      }
+      changed = true;
+      if (quotedLines.length !== entry.endLine - start) continue;
+      rows ??= buildFileReviewRows(nextContents);
+      const relocated = relocateReviewComment(
+        {
+          sectionId: `file:${relativePath}`,
+          startIndex: start,
+          endIndex: entry.endLine - 1,
+          rangeLabel: formatFileCommentRange(entry.startLine, entry.endLine),
+          diff: quotedLines.join("\n"),
+        },
+        rows,
+      );
+      if (!relocated) continue;
+      const startLine = relocated.startIndex + 1;
+      const endLine = relocated.endIndex + 1;
+      addEntry(endLine, { ...entry, startLine, endLine });
+    }
+  }
+  if (!changed) return null;
   return Array.from(entriesByLine, ([lineNumber, entries]) => ({
     lineNumber,
     metadata: { entries },

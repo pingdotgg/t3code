@@ -13,7 +13,9 @@ import {
   FILE_COMMENT_SECTION_TITLE,
   inferReviewCommentFenceLanguage,
   isFileReviewSectionId,
+  relocateReviewComment,
   resolveReviewCommentSectionTitle,
+  type ReviewCommentLine,
 } from "@t3tools/shared/reviewCommentFormat";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
@@ -78,6 +80,41 @@ export function fileReviewCommentMatches(comment: ReviewCommentContext, contents
   return (
     lines.length === comment.endIndex - comment.startIndex + 1 && lines.join("\n") === comment.diff
   );
+}
+
+export function buildFileReviewRows(
+  contents: string,
+): ReadonlyArray<ReviewCommentLine & { readonly kind: "line" }> {
+  return contents.split(/\r\n|\r|\n/).map((content, index) => ({
+    kind: "line" as const,
+    change: "context" as const,
+    oldLineNumber: index + 1,
+    newLineNumber: index + 1,
+    oldPosition: index + 1,
+    newPosition: index + 1,
+    content,
+  }));
+}
+
+/** Returns updated comments when any queued comment on `relativePath` moved in `contents`, or null. */
+export function relocateFileReviewComments(
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  relativePath: string,
+  contents: string,
+): ReviewCommentContext[] | null {
+  const sectionId = `file:${relativePath}`;
+  let rows: ReadonlyArray<ReviewCommentLine & { readonly kind: "line" }> | undefined;
+  let moved = false;
+  const next = reviewComments.map((comment) => {
+    if (comment.sectionId !== sectionId || comment.filePath !== relativePath) return comment;
+    if (fileReviewCommentMatches(comment, contents)) return comment;
+    rows ??= buildFileReviewRows(contents);
+    const relocated = relocateReviewComment(comment, rows);
+    if (!relocated) return comment;
+    moved = true;
+    return relocated;
+  });
+  return moved ? next : null;
 }
 
 export function buildFileReviewComment(input: {

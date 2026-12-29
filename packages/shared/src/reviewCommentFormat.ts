@@ -164,7 +164,7 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
  */
 export function relocateReviewComment<
   Comment extends {
-    readonly sectionId?: string;
+    readonly sectionId: string;
     readonly startIndex: number;
     readonly endIndex: number;
     readonly rangeLabel: string;
@@ -175,7 +175,7 @@ export function relocateReviewComment<
   comment: Comment,
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
 ): Comment | null {
-  const isFile = comment.sectionId !== undefined && isFileReviewSectionId(comment.sectionId);
+  const isFile = isFileReviewSectionId(comment.sectionId);
   const { lines, found } = findDiffExcerptInRows(
     rows,
     comment.diff,
@@ -185,7 +185,7 @@ export function relocateReviewComment<
   );
   if (!found) return null;
   const target = {
-    sectionId: comment.sectionId ?? "",
+    sectionId: comment.sectionId,
     sectionTitle: "",
     filePath: "",
     lines,

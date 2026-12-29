@@ -346,18 +346,14 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   );
   const fileSectionId = clampReviewCommentSectionId(`file:${path}`);
   const pendingReviewComments = useAtomValue(pendingReviewCommentsAtom(threadRef));
+  const fileTruncated = file?.truncated === true;
   // Pending comments live in an app atom; a refreshed file moves the lines they quote.
   useEffect(() => {
-    if (
-      sourceCommentLines.length === 0 ||
-      !pendingReviewComments.some((comment) => comment.record.sectionId === fileSectionId)
-    ) {
-      return;
-    }
+    if (fileTruncated || pendingReviewComments.length === 0) return;
     relocateReviewComments(threadRef, fileSectionId, [
       { path: clampReviewCommentShortString(path), rows: sourceCommentLines },
     ]);
-  }, [fileSectionId, path, pendingReviewComments, sourceCommentLines, threadRef]);
+  }, [fileSectionId, fileTruncated, path, pendingReviewComments, sourceCommentLines, threadRef]);
   const selectionScope =
     file !== null && showsSource
       ? {
