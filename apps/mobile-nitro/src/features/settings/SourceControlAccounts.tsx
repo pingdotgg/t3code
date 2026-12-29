@@ -36,7 +36,7 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ActionRow, ToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
-import { queueSettingsSave } from "./saveSettingsWrites.ts";
+import { queueSettingsSave } from "./settingsWrites.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
 /** Logins can't contain spaces, so this never names one. */

@@ -1,13 +1,12 @@
 import { type SettingAccess, settingAvailability } from "@t3tools/client-runtime/setting-switch";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import { msg } from "gt-i18n";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentsWithScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { saveSettingsWrites } from "./saveSettingsWrites.ts";
+import { saveSettingsWrites } from "./settingsWrites.ts";
 import {
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
@@ -43,7 +42,7 @@ export function useScopedSettingsTargets() {
       const failure = await saveSettingsWrites(to, (current) =>
         planMobileScopedSettingsPatch(current, projectSelected, patch),
       );
-      if (failure !== null) void showAlert(mNow(msg("Could not save settings")), failure);
+      if (failure !== null) void showAlert(failure.title, failure.message);
       return failure === null;
     },
   };

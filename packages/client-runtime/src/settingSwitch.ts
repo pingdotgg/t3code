@@ -1,6 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
@@ -9,7 +8,6 @@ import {
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentServerConfig } from "./connection/presentation.ts";
-import type { MatrixEnvironment } from "./environmentMatrix.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 
 /** An environment, or a project's checkout on one, that a settings page reads and writes. */
@@ -114,18 +112,12 @@ export const settingSwitchTargets = (
   key: keyof ServerSettings,
   isOn: (settings: ServerSettings) => boolean,
   access: SettingAccess,
-): ReadonlyArray<SwitchTarget<MatrixEnvironment>> =>
+): ReadonlyArray<SwitchTarget<{ readonly label: string }>> =>
   targets.map((target) => {
-    const { environment, settings } = target;
     const blocked = blockedReason(target, [key], access);
     return {
-      environment: {
-        environmentId: environment.environmentId,
-        label: targetLabel(target, targets, access.checkouts),
-        machine: resolveEnvironmentMachineKind(environment.serverConfig),
-        online: true,
-      },
-      on: isOn(settings),
+      environment: { label: targetLabel(target, targets, access.checkouts) },
+      on: isOn(target.settings),
       blocked: { on: blocked, off: blocked },
     };
   });

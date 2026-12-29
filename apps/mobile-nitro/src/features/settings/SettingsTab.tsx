@@ -1,3 +1,4 @@
+import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
@@ -77,6 +78,7 @@ import {
   SourceControlProviderScreen,
 } from "./SourceControlScreens.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
+import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -386,6 +388,11 @@ export function SettingsTab() {
         name="WritingInstructions"
         component={WritingInstructionsScreen}
         options={{ title: m(msg("Instructions")) }}
+      />
+      <SettingsStack.Screen
+        name="TextSetting"
+        component={TextSettingScreen}
+        options={({ route }) => ({ title: m(TEXT_SETTINGS[route.params.setting].title) })}
       />
       <SettingsStack.Screen
         name="SourceControlHost"
