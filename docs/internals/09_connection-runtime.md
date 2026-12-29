@@ -108,8 +108,8 @@ active connections stay manageable without extending the credential's lifetime.
   load waits for the save instead. The page also replaces an older resume snapshot, which otherwise
   seeds the next open with the unfinished turn, but not when the user loaded earlier turns that the
   page would drop. The store replaces only an absent or older copy, or one with another
-  `eventLogId`, checked at the write, because another tab can save in between. The resume snapshot
-  moves up even then: the other tab updated only the store.
+  `eventLogId`, checked at the write, because another tab can save in between. The resume
+  snapshot then moves up to that tab's copy, never to the refused page, which the store may lack.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.
