@@ -119,7 +119,7 @@ export function PullRequestEditScreen() {
       }
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
     });
   };
   const loadError =

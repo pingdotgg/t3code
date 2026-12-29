@@ -119,6 +119,7 @@ function presentCitationSheet(
     sheet,
     title,
     "",
+    true,
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
