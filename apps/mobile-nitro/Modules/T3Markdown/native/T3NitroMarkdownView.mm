@@ -31,6 +31,7 @@
 #import "SegmentViewRegistry.h"
 #import "StreamingMarkdownFilter.h"
 #import "StyleConfig.h"
+#import "ENRMTableIOSGridView.h"
 #import "TableContainerView.h"
 #import "TaskListTapUtils.h"
 #if ENRICHED_MARKDOWN_MATH
@@ -492,7 +493,8 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 
 @end
 
-@interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource>
+@interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource,
+                                    ENRMTableSelectionHost>
 @end
 
 @implementation T3NitroMarkdownView {
@@ -681,6 +683,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _flags.preserveWindowsPaths = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
+    _dynamicBlockProps.tableSelectionHost = self;
     _linkMenus = [[ENRMLinkContextMenus alloc] init];
     __weak T3NitroMarkdownView *weakSelf = self;
     _linkMenus.onPress = ^(NSString *url, NSString *pattern, NSString *itemText) {
@@ -873,6 +876,10 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
 
 - (void)detachSegmentView:(UIView *)view
 {
+  ENRMTableIOSGridView *selectedGrid = _dynamicBlockProps.activeSelectionGrid;
+  if ([selectedGrid isDescendantOfView:view]) {
+    [selectedGrid clearSelectionView];
+  }
   [view removeFromSuperview];
   if ([view isKindOfClass:[EnrichedMarkdownInternalText class]]) {
     EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)view;
@@ -1379,6 +1386,32 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   return _linkMenus;
 }
 
+- (BOOL)tableSelectionEnabled
+{
+  return YES;
+}
+
+- (void)configureTableSelectionView:(ENRMTableCellTextView *)textView
+{
+  textView.delegate = self;
+}
+
+// Where a cell's selection is in its table's text. The drawn cell can hold characters that text lacks,
+// such as an image's, so the selected text is looked for backwards from where it would be without them.
+static NSRange T3TableCitationRange(TableContainerView *table, UITextView *cell, NSString *tableText)
+{
+  NSRange range = cell.selectedRange;
+  NSString *cellText = ENRMAttributedStringByExpandingLinkPills(cell.attributedText, &range).string;
+  NSUInteger start = [table renderedOffsetOfSelectedCell];
+  NSUInteger end = MIN(start + NSMaxRange(range), tableText.length);
+  NSString *cited = [[cellText substringWithRange:range] stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""];
+  if (cited.length == 0 || start >= end) {
+    return NSMakeRange(0, 0);
+  }
+  NSRange found = [tableText rangeOfString:cited options:NSBackwardsSearch range:NSMakeRange(start, end - start)];
+  return found.location == NSNotFound ? NSMakeRange(0, 0) : found;
+}
+
 static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSRange *selection)
 {
   for (UIView *view in views) {
@@ -1394,6 +1427,10 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       part = ENRMAttributedStringByExpandingLinkPills(leaf.attributedText, leaf == selected ? selection : NULL).string;
     } else if ([view conformsToProtocol:@protocol(ENRMRenderedTextProviding)]) {
       part = ((id<ENRMRenderedTextProviding>)view).renderedText;
+      if ([selected isKindOfClass:ENRMTableCellTextView.class] && ((ENRMTableCellTextView *)selected).table == view) {
+        leaf = selected;
+        *selection = T3TableCitationRange((TableContainerView *)view, selected, part);
+      }
     }
     if (!part.length) continue;
     if (text.length) [text appendString:@"\n"];
@@ -1430,6 +1467,10 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       .copyImageUrlPluralTemplates = nil,
   };
   NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
+  if ([textView isKindOfClass:ENRMTableCellTextView.class]) {
+    suggestedActions = [suggestedActions
+        arrayByAddingObjectsFromArray:[((ENRMTableCellTextView *)textView).table tableCopyActions]];
+  }
   UIMenu *menu = buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
                                             menuConfig, nil);
   if (_onCite && range.length > 0) {
@@ -1643,6 +1684,9 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   _style = style;
   _dynamicBlockProps.copyLabel = [_style label:@"copy" fallback:@"Copy"];
   _dynamicBlockProps.copyAsMarkdownLabel = [_style label:@"copyAsMarkdown" fallback:@"Copy as Markdown"];
+  _dynamicBlockProps.copyTableLabel = [_style label:@"copyTable" fallback:@"Copy table"];
+  _dynamicBlockProps.copyTableAsMarkdownLabel =
+      [_style label:@"copyTableAsMarkdown" fallback:@"Copy table as Markdown"];
   [self updateLinkMenus];
   [self updateConfig];
 }
