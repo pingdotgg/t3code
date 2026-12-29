@@ -110,6 +110,33 @@ it.each(["resume", "draft", "question"] as const)(
   },
 );
 
+it("keeps the second click of a double-click on Send from reaching Stop", async () => {
+  const props = setup();
+  const view = (hasSendableContent: boolean) => (
+    <form
+      style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
+      onSubmit={(event) => event.preventDefault()}
+    >
+      <ComposerPrimaryActions
+        {...props}
+        followUpBehavior="queue"
+        hasSendableContent={hasSendableContent}
+      />
+    </form>
+  );
+  await using screen = await render(view(true));
+  using _timers = fakeTimers();
+  const send = screen.getByRole("button", { name: "Queue message" }).element() as HTMLButtonElement;
+  const { x, y, width, height } = send.getBoundingClientRect();
+  const target = () => document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
+  await act(() => send.click());
+  expect(props.onSubmitMessage).toHaveBeenCalledTimes(1);
+  await screen.rerender(view(false));
+  await act(() => vi.advanceTimersByTime(150));
+  await act(() => target()?.click());
+  expect(props.onInterrupt).not.toHaveBeenCalled();
+});
+
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
   const props = setup();
   const stopRef = createRef<ComposerStopHandle>();
