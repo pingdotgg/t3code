@@ -117,6 +117,14 @@ describe("parseNewThreadLink", () => {
         ] as const
       ).map((page) => [page, forgejoMounted] as const),
       [
+        "https://forgejo.example.com/owner/repo/raw/branch/main/README.md",
+        {
+          host: "forgejo.example.com",
+          path: "owner/repo",
+          url: "https://forgejo.example.com/owner/repo",
+        },
+      ],
+      [
         "https://gitlab.com/group/sub/project",
         {
           host: "gitlab.com",

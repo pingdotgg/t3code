@@ -27,7 +27,12 @@ const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
+const SOURCE_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
+// Below an unknown mount every page path is also a possible clone path, so only routes no real
+// mount resembles count: a view of a ref, a full commit hash, and a number under `pulls` or
+// `issues`, which no owner can be named.
+const MOUNTED_PAGE_PATH =
+  /^\/([^/]+(?:\/[^/]+)+?)\/(?:(?:src|raw|blame|commits)\/(?:branch|tag|commit)\/[^/]|commit\/(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\/?$|(?:pulls|issues)\/\d+\/?$)/u;
 // These public servers have no mount path, so a repository is exactly two segments here.
 const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
 // An owner's own boards are at `/owner/-/projects`, which names no repository.
@@ -121,7 +126,9 @@ export const definition = defineSourceControl({
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
     const route = ROOT_MOUNTED_HOSTS.has(url.hostname)
       ? ROOT_MOUNTED_PAGE_PATH
-      : REPOSITORY_PAGE_PATH;
+      : known
+        ? MOUNTED_PAGE_PATH
+        : SOURCE_PAGE_PATH;
     const repositoryUrl =
       repositoryUrlFromPagePath(url, route) ??
       (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null);

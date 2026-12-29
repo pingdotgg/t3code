@@ -46,6 +46,10 @@ describe("add project shared logic", () => {
       "https://scm.example.test/acme/tools/src/branch/worker",
       "https://scm.example.test/team/repo/src/branch/main/-/README.md",
       "https://forgejo.example.test/a/b/src/branch/mount/team/repo.git",
+      "https://forgejo.example.test/a/b/raw/branch/mount/team/repo.git",
+      // Not a host known to be Forgejo, where these are GitLab groups or another host's routes.
+      "https://scm.example.test/owner/repo/raw/branch/main/README.md",
+      "https://scm.example.test/owner/repo/pulls/12",
     ]) {
       expect(normalizePastedCloneUrl(gitlabProject)).toBe(gitlabProject);
     }
@@ -153,6 +157,25 @@ describe("add project shared logic", () => {
         "https://forgejo.example.test/git/owner/wiki",
         "https://forgejo.example.test/git/owner/wiki",
       ],
+      ...[
+        "pulls/12",
+        "issues/12/",
+        "commit/0123456789abcdef0123456789abcdef01234567",
+        "raw/branch/main/README.md",
+        "blame/tag/v1/src/a.ts",
+        "commits/branch/main",
+      ].flatMap((page) =>
+        [
+          "https://forgejo.example.test/git/owner/repo",
+          "https://gitea.example.test/owner/repo",
+        ].map((repository) => [`${repository}/${page}`, repository] as const),
+      ),
+      // No route of its own follows these, so each may be a repository below a longer mount path.
+      ...[
+        "https://forgejo.example.test/a/b/commit/deadbeef",
+        "https://forgejo.example.test/a/b/pulls/12/files/docs",
+        "https://forgejo.example.test/a/b/raw/main",
+      ].map((cloneUrl) => [cloneUrl, cloneUrl] as const),
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }
