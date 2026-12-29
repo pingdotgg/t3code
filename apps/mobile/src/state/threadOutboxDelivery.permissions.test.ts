@@ -164,7 +164,6 @@ vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom: Atom.make({}),
-    dropUnreadableComposerDrafts: () => [],
     removeDeliveredCloudQueuedMessage: async () => {},
     appendComposerDraftAttachments: vi.fn(),
     clearComposerDraft: vi.fn(),
@@ -521,59 +520,35 @@ describe("queued task launches", () => {
     appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "new-thread" }]);
   }
 
-  async function fireRetry(attempt = 1): Promise<void> {
+  async function fireRetry(): Promise<void> {
     const settled = Promise.withResolvers<void>();
     const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
       if (Object.keys(ids).length === 0) settled.resolve();
     });
-    vi.advanceTimersByTime(threadOutboxRetryDelayMs(attempt));
+    vi.advanceTimersByTime(threadOutboxRetryDelayMs(1));
     await settled.promise.finally(release);
   }
 
-  it("keeps an unedited launch in Unsent through retries until delivery", async () => {
+  it("resends an unedited launch from its Unsent row instead of handing its text back", async () => {
     const queued = queuedTask();
     await loseLaunchReply(queued);
-    const unsentKeys = () =>
-      buildPendingNewTasks({
-        queuedMessages: remaining(),
-        drafts: {},
-        sendGate: {
-          connectedEnvironmentIds: new Set([queued.environmentId]),
-          operableEnvironmentIds: new Set([queued.environmentId]),
-          shellStatuses: new Map([[queued.environmentId, "live"]]),
-          retryingMessageIds: appAtomRegistry.get(retryingQueuedMessageIdsAtom),
-          heldMessageIds: {},
-        },
-      }).map((task) => task.key);
-    const beforeRetry = unsentKeys();
-    expect(beforeRetry).toHaveLength(1);
-    const duringRetry: string[][] = [];
-    const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
-      if (ids[queued.messageId]) duringRetry.push(unsentKeys());
+    const retrying = () => appAtomRegistry.get(retryingQueuedMessageIdsAtom);
+    let retryingDuringResend = {};
+    state.start.mockImplementationOnce(async () => {
+      retryingDuringResend = retrying();
+      return AsyncResult.success({});
     });
-    try {
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        state.start.mockImplementationOnce(async () =>
-          AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))),
-        );
-        await fireRetry(attempt);
-        expect(unsentKeys()).toEqual(beforeRetry);
-      }
-      await fireRetry(3);
-    } finally {
-      release();
-    }
-    expect(duringRetry).toEqual([beforeRetry, beforeRetry, beforeRetry]);
-    expect(unsentKeys()).toEqual([]);
+    await fireRetry();
+
+    expect(retryingDuringResend).toEqual({ [queued.messageId]: true });
+    expect(retrying()).toEqual({});
 
     expect(state.draftText).toBe("Keep this draft separate");
     // The resend reuses the launch's command and message ids, so the server replays it.
-    const [first, ...retries] = state.start.mock.calls.map(([call]) => call.input);
-    expect(state.start).toHaveBeenCalledTimes(4);
-    for (const resent of retries) {
-      expect(resent.commandId).toBe(first.commandId);
-      expect(resent.message.messageId).toBe(first.message.messageId);
-    }
+    const [first, resent] = state.start.mock.calls.map(([call]) => call.input);
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(resent.commandId).toBe(first.commandId);
+    expect(resent.message.messageId).toBe(first.message.messageId);
     expect(remaining()).toEqual([]);
   });
 

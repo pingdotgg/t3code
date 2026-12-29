@@ -150,8 +150,10 @@ const sendableChatsAtom = Atom.make((get) => {
   );
 });
 
+/** Failed sends per chat. Not reactive: write it before the atom change that shows it. */
 const attempts = new Map<MessageId, number>();
 
+/** The chats the outbox may send now, first sends and retries alike. */
 const dispatchableChatsAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
   return get(sendableChatsAtom).filter(
@@ -159,14 +161,17 @@ const dispatchableChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:dispatchable"));
 
-/** Keep the same Unsent row throughout automatic retries, including in-flight attempts. */
+/**
+ * The chats on their first send; the list shows them as launching threads. A retry stays in its
+ * Unsent row, so the rows below do not move on every attempt.
+ */
 export const launchingChatsAtom = Atom.make((get) =>
   get(dispatchableChatsAtom).filter((chat) => !attempts.has(chat.messageId)),
 ).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
-/** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
+/** apps/mobile's "Unsent" rows: queued chats waiting or being retried, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
   return get(threadOutboxAtom)

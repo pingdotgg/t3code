@@ -93,7 +93,7 @@ export interface ThreadOutboxSendGate {
   readonly heldMessageIds: Readonly<Partial<Record<MessageId, true>>>;
 }
 
-/** Show the initial launch as working. Automatic retries keep their existing Unsent row. */
+/** Whether a creation is on its first send, which lists it as working; a retry stays in its Unsent row. */
 export function isQueuedCreationSending(
   message: QueuedThreadMessage,
   gate: ThreadOutboxSendGate,
