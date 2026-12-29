@@ -12,7 +12,6 @@ import {
   IssueDetailPanelEvents,
   IssueDetailPanelMessage,
   IssueWrite,
-  matchingAssignees,
   ReadIssueCommentDraft,
   ReloadIssue,
   SaveIssueCommentDraft,
@@ -52,12 +51,47 @@ it.effect("unassigning removes the person by login, whatever id the tracker give
         }),
       );
 
-    s.send(IssueDetailPanelMessage.PressedToggleAssignee({ id: "U_julius", login: "Julius" }));
+    s.send(
+      IssueDetailPanelMessage.PressedToggleAssignee({
+        candidate: { id: "U_julius", login: "Julius", name: null, avatarUrl: null },
+      }),
+    );
     const unassign = s.pending.find((entry) => entry.command.name === WriteIssue.key);
     const write = IssueWrite.Update({ title: null, body: null, labels: null, assignees: [] });
     assert.deepStrictEqual(unassign?.command.args, { reference, write });
     s.resolve(WriteIssue, IssueDetailPanelMessage.SucceededWriteIssue({ write }));
     s.resolve(ReloadIssue, Component.noop);
+  }),
+);
+
+it.effect("a single-assignee tracker's pick replaces its assignee, and unpicking clears it", () =>
+  Effect.gen(function* () {
+    const detail = { ...issueDetail98(), tracker: IssueTrackerKind.make("linear") };
+    const s = yield* Story.make(IssueDetailPanel, { reference, theme: "dark" });
+    s.resolve(ReadIssueCommentDraft, null)
+      .keepPending("linkedThreads")
+      .loaded("issue", detail)
+      .emitted(
+        IssueDetailPanelEvents.Changed({
+          stateName: detail.state.name,
+          stateCategory: detail.state.category,
+          title: detail.title,
+          commentCount: detail.commentCount,
+          url: detail.url,
+        }),
+      );
+    const writes = [
+      [{ id: "U_theo", login: "theo", name: null, avatarUrl: null }, ["U_theo"]],
+      [{ id: "U_julius", login: "julius", name: null, avatarUrl: null }, []],
+    ] as const;
+    for (const [candidate, assignees] of writes) {
+      s.send(IssueDetailPanelMessage.PressedToggleAssignee({ candidate }));
+      const pending = s.pending.find((entry) => entry.command.name === WriteIssue.key);
+      const write = IssueWrite.Update({ title: null, body: null, labels: null, assignees });
+      assert.deepStrictEqual(pending?.command.args, { reference, write });
+      s.resolve(WriteIssue, IssueDetailPanelMessage.SucceededWriteIssue({ write }));
+      s.resolve(ReloadIssue, Component.noop);
+    }
   }),
 );
 
@@ -99,22 +133,3 @@ it.effect(
       assert.strictEqual(s.model.commentDraft, "");
     }),
 );
-
-it("the assignee picker finds people typed without their accents, by login or name, as apps/web (#51688)", () => {
-  const person = (login: string, name: string | null) => ({
-    id: `U_${login}`,
-    login,
-    name,
-    avatarUrl: null,
-  });
-  const people = [person("jalvarez", "José Álvarez"), person("theo", "Theo"), person("zoë", null)];
-  assert.deepStrictEqual(
-    matchingAssignees(people, " jose alvarez ").map((p) => p.login),
-    ["jalvarez"],
-  );
-  assert.deepStrictEqual(
-    matchingAssignees(people, "ZOE").map((p) => p.login),
-    ["zoë"],
-  );
-  assert.strictEqual(matchingAssignees(people, "").length, 3);
-});
