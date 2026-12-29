@@ -100,6 +100,40 @@ describe("parseElicitationForm", () => {
     });
   });
 
+  it("asks each titled field its own question when a form has several fields", () => {
+    const message =
+      "Audit of web-1: SSH accepts passwords and root login. Two updates are pending.";
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          changes: {
+            type: "array",
+            title: "Which changes should I make?",
+            items: { anyOf: [{ const: "updates", title: "Install updates" }] },
+          },
+          console: {
+            type: "string",
+            title: "Can you reach the provider console?",
+            oneOf: [
+              { const: "yes", title: "Yes" },
+              { const: "no", title: "No" },
+            ],
+          },
+          details: { type: "string", title: "Maintenance window" },
+        },
+      },
+      message,
+    );
+    assert(form !== undefined);
+    // The first question may also carry the message as context.
+    assert.include(form.questions[0]?.question, "Which changes should I make?");
+    assert.deepStrictEqual(
+      form.questions.slice(1).map((question) => question.question),
+      ["Can you reach the provider console?", "Maintenance window"],
+    );
+  });
+
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
     const items = { type: "string", enum: ["web", "mobile"] };
     const form = parseElicitationForm(
