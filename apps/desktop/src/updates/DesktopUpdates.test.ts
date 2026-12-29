@@ -925,7 +925,6 @@ describe("DesktopUpdates", () => {
           starts.push(id);
           desiredRunning = true;
         }),
-        restartIfRunning: () => Effect.void,
         stop: () =>
           Effect.sync(() => {
             stops.push(id);

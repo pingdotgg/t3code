@@ -27,7 +27,6 @@ function makeStubInstance(input: {
     id: input.id,
     label: Effect.succeed(input.label),
     start: input.start ?? Effect.void,
-    restartIfRunning: () => Effect.void,
     stop: () => Effect.void,
     currentConfig: Effect.succeed(Option.none<DesktopBackendStartConfig>()),
     snapshot: Effect.succeed(input.snapshot),
@@ -90,8 +89,6 @@ describe("DesktopWslBackend", () => {
   it.effect("clears the stored preflight error when a registered WSL backend becomes ready", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;
     let registeredWsl: DesktopBackendPool.DesktopBackendInstance | undefined;
-    let onRegister: Effect.Effect<void> = Effect.void;
-    let onRecheck: Effect.Effect<void> = Effect.void;
     let startCount = 0;
     let wslInstalled = true;
     const primary = makeStubInstance({
@@ -101,17 +98,15 @@ describe("DesktopWslBackend", () => {
     });
     const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
       get: (id) =>
-        Effect.sync(() =>
+        Effect.succeed(
           id === DesktopBackendPool.PRIMARY_INSTANCE_ID
             ? Option.some(primary)
-            : registeredWsl?.id === id
-              ? Option.some(registeredWsl)
-              : Option.none<DesktopBackendPool.DesktopBackendInstance>(),
+            : Option.none<DesktopBackendPool.DesktopBackendInstance>(),
         ),
       list: Effect.sync(() => (registeredWsl === undefined ? [primary] : [primary, registeredWsl])),
       primary: Effect.succeed(primary),
       register: (spec) =>
-        Effect.gen(function* () {
+        Effect.sync(() => {
           registeredSpec = spec;
           registeredWsl = makeStubInstance({
             id: spec.id,
@@ -121,14 +116,12 @@ describe("DesktopWslBackend", () => {
               startCount += 1;
             }),
           });
-          yield* onRegister;
           return registeredWsl;
         }),
       unregister: () =>
         Effect.sync(() => {
           registeredWsl = undefined;
         }),
-      awaitClosing: Effect.void,
     } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
 
     return Effect.gen(function* () {
@@ -196,30 +189,6 @@ describe("DesktopWslBackend", () => {
       wslInstalled = true;
       yield* backend.reconcile;
       assert.equal(startCount, 4);
-
-      yield* settings.setLocalEnvironmentEnabled(false);
-      yield* backend.reconcile;
-      assert.isUndefined(registeredWsl);
-      assert.equal(startCount, 4);
-
-      // Disabling during pool.register unregisters immediately without starting.
-      yield* settings.setLocalEnvironmentEnabled(true);
-      onRegister = settings.setLocalEnvironmentEnabled(false).pipe(Effect.orDie, Effect.asVoid);
-      yield* backend.reconcile;
-      onRegister = Effect.void;
-      assert.isUndefined(registeredWsl);
-      assert.equal(startCount, 4);
-
-      // Disabling during async recheckAvailability tears down an idle instance without restarting it.
-      yield* settings.setLocalEnvironmentEnabled(true);
-      yield* backend.reconcile;
-      assert.isDefined(registeredWsl);
-      assert.equal(startCount, 5);
-      onRecheck = settings.setLocalEnvironmentEnabled(false).pipe(Effect.orDie, Effect.asVoid);
-      yield* backend.reconcile;
-      onRecheck = Effect.void;
-      assert.isUndefined(registeredWsl);
-      assert.equal(startCount, 5);
     }).pipe(
       Effect.provide(
         DesktopWslBackend.layer.pipe(
@@ -237,25 +206,10 @@ describe("DesktopWslBackend", () => {
           ),
           // Launched without WSL: only the recheck can see an install, or a removal, made since.
           Layer.provideMerge(
-            Layer.effect(
-              DesktopWslEnvironment.DesktopWslEnvironment,
-              Effect.gen(function* () {
-                const base = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-                return {
-                  ...base,
-                  recheckAvailability: Effect.suspend(() => onRecheck).pipe(
-                    Effect.andThen(base.recheckAvailability),
-                  ),
-                };
-              }),
-            ).pipe(
-              Layer.provide(
-                DesktopWslEnvironment.layerTest({
-                  isAvailable: false,
-                  recheckAvailability: () => wslInstalled,
-                }),
-              ),
-            ),
+            DesktopWslEnvironment.layerTest({
+              isAvailable: false,
+              recheckAvailability: () => wslInstalled,
+            }),
           ),
         ),
       ),

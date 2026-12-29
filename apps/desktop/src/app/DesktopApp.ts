@@ -174,7 +174,7 @@ const stopAllPoolInstances = Effect.fn("desktop.app.stopAllPoolInstances")(
       instances,
       (instance) => instance.stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT }),
       { concurrency: "unbounded" },
-    ).pipe(Effect.ensuring(pool.awaitClosing));
+    );
   },
 );
 
@@ -187,7 +187,6 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
   backend: DesktopBackendManager.DesktopBackendInstance,
 ) {
   const state = yield* DesktopState.DesktopState;
-  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   let startedWith = (yield* HostProcess.Environment).T3CODE_FEATURE_FLAGS;
   // A fallback can change flags before the login shell settles the telemetry preference.
@@ -197,14 +196,11 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
         if (flags === startedWith || (yield* Ref.get(state.quitting))) return;
         startedWith = flags;
-        const shouldRestart = Effect.gen(function* () {
-          if (yield* Ref.get(state.quitting)) return false;
-          return (yield* desktopSettings.get).localEnvironmentEnabled;
-        });
-        if ((yield* shouldRestart) && (yield* backend.snapshot).desiredRunning) {
-          yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
-        }
-        yield* backend.restartIfRunning({ shouldRestart });
+        // A backend that refused an owned home stays stopped while the user answers the prompt.
+        if (!(yield* backend.snapshot).desiredRunning) return;
+        yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
+        yield* backend.stop();
+        yield* backend.start;
       }),
     ),
   );

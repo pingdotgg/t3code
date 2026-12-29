@@ -273,10 +273,6 @@ export interface DesktopBackendInstance {
   readonly id: BackendInstanceId;
   readonly label: Effect.Effect<string>;
   readonly start: Effect.Effect<void>;
-  /** Restarts only while desired-running and `shouldRestart` holds; preserves stop/refusal state. */
-  readonly restartIfRunning: (options?: {
-    readonly shouldRestart?: Effect.Effect<boolean>;
-  }) => Effect.Effect<void>;
   /** Timeout controls the warning; stop still waits for process teardown and exit. */
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly currentConfig: Effect.Effect<Option.Option<DesktopBackendStartConfig>>;
@@ -897,21 +893,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
-  const startWith = (
-    fromRestart: boolean,
-    shouldStart?: Effect.Effect<boolean>,
-  ): Effect.Effect<void> =>
+  const startWith = (fromRestart: boolean): Effect.Effect<void> =>
     Effect.suspend(() =>
       mutex.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
           // A stop that ran while this restart waited for the lock wins.
           if (fromRestart && !current.desiredRunning) return;
-          if (shouldStart !== undefined && !(yield* shouldStart)) {
-            // Keep desiredRunning intact (e.g. failed-update recovery), but clear any scheduled retry.
-            yield* cancelRestart;
-            return;
-          }
           if (Option.isSome(current.active)) {
             if (!current.desiredRunning) {
               yield* SubscriptionRef.update(state, (latest) => ({
@@ -1041,7 +1029,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ) {
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
-            const notifyStateDirOwned = yield* mutex.withPermits(1)(
+            const refusedOwnedHome = yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
                   yield* SubscriptionRef.modify(
@@ -1111,15 +1099,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   }
                 }
 
-                if (isCurrentRun && nextState.desiredRunning && !stopRequested) {
-                  if (stateDirOwned || incompatibleDatabase) {
+                if (isCurrentRun && nextState.desiredRunning) {
+                  if ((stateDirOwned || incompatibleDatabase) && !stopRequested) {
                     yield* SubscriptionRef.update(state, (latest) => ({
                       ...latest,
                       desiredRunning: false,
                     }));
-                    if (stateDirOwned) {
-                      return true;
-                    }
+                    if (stateDirOwned) return true;
                     yield* logInstanceError("backend refused incompatible database", { reason });
                     yield* reportStartupFailure(
                       m(
@@ -1136,8 +1122,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 return false;
               }),
             );
-            // Run outside the mutex so modal dialogs or quit-triggered stops cannot deadlock it.
-            if (notifyStateDirOwned) {
+            // Outside the lock: this waits for the user's answer, and quitting needs the lock to stop.
+            if (refusedOwnedHome) {
               yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(Effect.ignore);
             }
           });
@@ -1353,50 +1339,34 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
-  const teardownRun = Effect.fn("desktop.backendInstance.teardownRun")(function* (input: {
-    readonly clearDesiredRunning: boolean;
-    readonly shouldProceed?: Effect.Effect<boolean>;
+  const stop = Effect.fn("desktop.backendInstance.stop")(function* (options?: {
     readonly timeout?: Duration.Duration;
   }) {
-    const target = yield* mutex.withPermits(1)(
+    const { active, restartFiber, notifyShutdown } = yield* mutex.withPermits(1)(
       Effect.gen(function* () {
-        if (input.shouldProceed !== undefined) {
-          const current = yield* SubscriptionRef.get(state);
-          if (!current.desiredRunning || !(yield* input.shouldProceed)) {
-            return Option.none<{
-              readonly active: Option.Option<ActiveBackendRun>;
-              readonly restartFiber: Option.Option<Fiber.Fiber<void, never>>;
-              readonly notifyShutdown: boolean;
-            }>();
-          }
-        }
-        return yield* SubscriptionRef.modify(state, (latest) => {
+        const result = yield* SubscriptionRef.modify(state, (latest) => {
           const active = Option.map(latest.active, (run) =>
             run.exitObserved ? run : { ...run, stopRequested: true },
           );
           return [
-            Option.some({
+            {
               active,
               restartFiber: latest.restartFiber,
               notifyShutdown: latest.ready,
-            }),
+            },
             {
               ...latest,
-              ...(input.clearDesiredRunning ? { desiredRunning: false } : {}),
+              desiredRunning: false,
               ready: false,
               active,
               restartFiber: Option.none<Fiber.Fiber<void, never>>(),
             },
           ] as const;
         });
+        return result;
       }),
     );
 
-    if (Option.isNone(target)) {
-      return { proceeded: false, shouldStartAfterStop: false } as const;
-    }
-
-    const { active, restartFiber, notifyShutdown } = target.value;
     if (notifyShutdown) {
       yield* (spec.onShutdown?.() ?? Effect.void).pipe(Effect.ignore);
     }
@@ -1404,84 +1374,58 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
       onNone: () => Effect.void,
       onSome: (fiber) => Fiber.interrupt(fiber).pipe(Effect.asVoid),
     });
-
-    let shouldStartAfterStop = false;
-    if (Option.isSome(active)) {
-      const run = active.value;
-      yield* closeRun(
-        run,
-        parentScope,
-        input.timeout === undefined ? undefined : { timeout: input.timeout },
-      );
-      const cleanup = yield* mutex.withPermits(1)(
-        SubscriptionRef.modify(
-          state,
-          (
-            latest,
-          ): readonly [
-            { readonly needsCleanup: boolean; readonly shouldStart: boolean },
-            BackendManagerState,
-          ] => {
-            const current = Option.getOrUndefined(latest.active);
-            if (current?.id !== run.id) {
+    yield* Option.match(active, {
+      onNone: () => Effect.void,
+      // The enclosing operation owns the span for this inline handler.
+      onSome: Effect.fnUntraced(function* (run) {
+        yield* closeRun(run, parentScope, options);
+        const cleanup = yield* mutex.withPermits(1)(
+          SubscriptionRef.modify(
+            state,
+            (
+              latest,
+            ): readonly [
+              {
+                readonly needsCleanup: boolean;
+                readonly shouldStart: boolean;
+              },
+              BackendManagerState,
+            ] => {
+              const current = Option.getOrUndefined(latest.active);
+              if (current?.id !== run.id) {
+                return [
+                  {
+                    needsCleanup: false,
+                    shouldStart:
+                      latest.desiredRunning &&
+                      Option.isNone(latest.active) &&
+                      Option.isNone(latest.restartFiber),
+                  },
+                  latest,
+                ];
+              }
               return [
                 {
-                  needsCleanup: false,
-                  shouldStart:
-                    latest.desiredRunning &&
-                    Option.isNone(latest.active) &&
-                    Option.isNone(latest.restartFiber),
+                  needsCleanup: true,
+                  shouldStart: latest.desiredRunning,
                 },
-                latest,
+                {
+                  ...latest,
+                  active: Option.none<ActiveBackendRun>(),
+                },
               ];
-            }
-            return [
-              {
-                needsCleanup: true,
-                shouldStart: latest.desiredRunning,
-              },
-              {
-                ...latest,
-                active: Option.none<ActiveBackendRun>(),
-              },
-            ];
-          },
-        ),
-      );
-      if (cleanup.needsCleanup) {
-        yield* desktopTelemetryPublisher.removeControlSource(spec.id);
-        yield* backendOutputLog.discardSession;
-      }
-      shouldStartAfterStop = cleanup.shouldStart;
-    }
-
-    return { proceeded: true, shouldStartAfterStop } as const;
-  });
-
-  const restartIfRunning: DesktopBackendInstance["restartIfRunning"] = Effect.fn(
-    "desktop.backendInstance.restartIfRunning",
-  )(function* (options) {
-    const checkShouldRestart = options?.shouldRestart ?? Effect.succeed(true);
-    const { proceeded } = yield* teardownRun({
-      clearDesiredRunning: false,
-      shouldProceed: checkShouldRestart,
+            },
+          ),
+        );
+        if (cleanup.needsCleanup) {
+          yield* desktopTelemetryPublisher.removeControlSource(spec.id);
+          yield* backendOutputLog.discardSession;
+        }
+        if (cleanup.shouldStart) {
+          yield* start;
+        }
+      }),
     });
-    if (!proceeded) {
-      return;
-    }
-    yield* startWith(true, checkShouldRestart);
-  });
-
-  const stop = Effect.fn("desktop.backendInstance.stop")(function* (options?: {
-    readonly timeout?: Duration.Duration;
-  }) {
-    const { shouldStartAfterStop } = yield* teardownRun({
-      clearDesiredRunning: true,
-      ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
-    });
-    if (shouldStartAfterStop) {
-      yield* start;
-    }
   });
 
   const waitForReady = Effect.fn("DesktopBackendManager.waitForReady")(
@@ -1503,7 +1447,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     id: spec.id,
     label: spec.label,
     start,
-    restartIfRunning,
     stop,
     currentConfig,
     snapshot,

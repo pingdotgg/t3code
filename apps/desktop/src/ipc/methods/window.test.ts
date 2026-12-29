@@ -70,7 +70,6 @@ const defaultWslInstance: DesktopBackendManager.DesktopBackendInstance = {
   id: DesktopBackendManager.BackendInstanceId("wsl:default"),
   label: Effect.succeed("WSL (default distro)"),
   start: Effect.void,
-  restartIfRunning: () => Effect.void,
   stop: () => Effect.void,
   currentConfig: Effect.succeedSome(readyWslConfig),
   snapshot: Effect.succeed({

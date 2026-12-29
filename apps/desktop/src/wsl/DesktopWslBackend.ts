@@ -106,10 +106,6 @@ export const layer = Layer.effect(
       }
       const allocatedPort = port.value;
 
-      if (!(yield* appSettings.get).localEnvironmentEnabled) {
-        return;
-      }
-
       const targetId = resolveTargetInstanceId(input.distro);
       yield* logWslBackendInfo("registering WSL backend with pool", {
         id: targetId,
@@ -149,29 +145,24 @@ export const layer = Layer.effect(
           ),
         );
 
-      if (Option.isNone(instance)) {
-        return;
-      }
-      if (!(yield* appSettings.get).localEnvironmentEnabled) {
-        yield* stopExisting(targetId);
-        return;
-      }
-      yield* instance.value.start;
+      yield* Option.match(instance, {
+        onNone: () => Effect.void,
+        onSome: (registered) => registered.start,
+      });
     });
 
     const reconcileBody = Effect.gen(function* () {
       const settings = yield* appSettings.get;
+      if (!settings.localEnvironmentEnabled) return;
       const existing = yield* findExistingWslInstance;
       const existingId = Option.map(existing, (instance) => instance.id);
 
       // In wsl-only mode WSL is already primary; do not start a second backend on the same distro.
       // Rechecked, not the startup value: WSL installed since launch must start, removed must not.
       const shouldRun =
-        settings.localEnvironmentEnabled &&
         settings.wslBackendEnabled &&
         !settings.wslOnly &&
-        (yield* wslEnvironment.recheckAvailability) &&
-        (yield* appSettings.get).localEnvironmentEnabled;
+        (yield* wslEnvironment.recheckAvailability);
       const targetId = shouldRun
         ? Option.some(resolveTargetInstanceId(settings.wslDistro))
         : Option.none<DesktopBackendPool.BackendInstanceId>();
@@ -184,11 +175,7 @@ export const layer = Layer.effect(
         Option.isSome(existing) &&
         targetId.value === existing.value.id
       ) {
-        const active = yield* pool.get(targetId.value);
-        if (Option.isNone(active)) {
-          return;
-        }
-        const existingInstance = active.value;
+        const existingInstance = existing.value;
         const snapshot = yield* existingInstance.snapshot;
         const isIdle =
           !snapshot.ready && Option.isNone(snapshot.activePid) && !snapshot.restartScheduled;

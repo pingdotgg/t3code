@@ -29,6 +29,7 @@ import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -109,7 +110,6 @@ export class DesktopBackendPool extends Context.Service<
     readonly unregister: (
       id: BackendInstanceId,
     ) => Effect.Effect<void, DesktopBackendPoolCannotUnregisterPrimaryError>;
-    readonly awaitClosing: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/backend/DesktopBackendPool") {}
 
@@ -155,6 +155,7 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
@@ -164,6 +165,8 @@ export const layer = Layer.effect(
     const homeOwnerContext = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
     >();
+    const lifecycleContext =
+      yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
 
     const updateMarkerPath = environment.path.join(
       environment.baseDir,
@@ -252,96 +255,57 @@ export const layer = Layer.effect(
       },
     );
 
+    const offerTurnOffLocalEnvironment = Effect.fn("desktop.backendPool.offerTurnOff")(
+      function* () {
+        const mainWindow = Option.getOrUndefined(yield* electronWindow.main);
+        if (mainWindow !== undefined) yield* electronWindow.reveal(mainWindow);
+        const { response } = yield* electronDialog.showMessageBox(
+          DesktopHomeOwner.serviceOwnedHomePrompt(),
+          mainWindow,
+        );
+        if (response !== DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+          yield* electronApp.quit;
+          return;
+        }
+        yield* appSettings.setLocalEnvironmentEnabled(false);
+        yield* lifecycle
+          .relaunch("localEnvironmentEnabled=false")
+          .pipe(Effect.provideContext(lifecycleContext));
+      },
+    );
+
     const handlePrimaryStateDirOwned = Effect.fn("desktop.backendPool.primaryStateDirOwned")(
       function* (
         run: Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
       ) {
-        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
-        const owner =
-          run.runningDistro === undefined
-            ? yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
-                Effect.provideContext(homeOwnerContext),
-              )
-            : Option.none<DesktopHomeOwner.HomeOwner>();
-        // Pre-0.1.0 services write serviceManaged without holding server-owner.sqlite; they need `t3 service uninstall`.
-        const canOfferTurnOff =
-          Option.isSome(owner) &&
-          owner.value.serviceManaged === true &&
-          (yield* DesktopHomeOwner.isHomeOwnershipLocked().pipe(
-            Effect.provideContext(homeOwnerContext),
-          ));
-        if (canOfferTurnOff) {
-          const mainWindow = yield* electronWindow.main;
-          const promptOwner = Option.isSome(mainWindow)
-            ? yield* electronWindow.reveal(mainWindow.value).pipe(
-                Effect.as(mainWindow.value),
-                Effect.catchDefect((defect) =>
-                  logBackendPoolWarning(
-                    "failed to reveal main window before service-owned home prompt",
-                    { error: defect instanceof Error ? defect.message : String(defect) },
-                  ).pipe(Effect.as(undefined)),
-                ),
-              )
-            : undefined;
-          const prompt = yield* electronDialog
-            .showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt(), promptOwner)
-            .pipe(
-              Effect.catch((error) =>
-                logBackendPoolWarning("failed to show service-owned home prompt", {
-                  error: error.message,
-                }).pipe(Effect.as(null)),
-              ),
-            );
-          if (prompt !== null) {
-            if (prompt.response !== DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
-              yield* electronApp.quit;
-              return;
-            }
-            const disabled = yield* appSettings.setLocalEnvironmentEnabled(false).pipe(
+        let message: string;
+        if (run.runningDistro === undefined) {
+          const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
+          // Services older than 0.1.0 do not hold the lock, and only uninstalling them helps.
+          if (
+            Option.isSome(owner) &&
+            owner.value.serviceManaged === true &&
+            (yield* DesktopHomeOwner.isHomeOwnershipLocked())
+          ) {
+            const answered = yield* offerTurnOffLocalEnvironment().pipe(
               Effect.as(true),
               Effect.catch((error) =>
-                logBackendPoolWarning("failed to disable local environment", {
+                logBackendPoolWarning("failed to turn off local environment for running service", {
                   error: error.message,
                 }).pipe(Effect.as(false)),
               ),
             );
-            if (disabled) {
-              yield* detachSecondaryInstances();
-              const reloaded = yield* desktopWindow.runMainContentsCommand("reload").pipe(
-                Effect.as(true),
-                Effect.catchDefect((defect) =>
-                  logBackendPoolWarning(
-                    "failed to reload main window after disabling local environment",
-                    { error: defect instanceof Error ? defect.message : String(defect) },
-                  ).pipe(Effect.as(false)),
-                ),
-              );
-              if (reloaded) {
-                const opened = yield* desktopWindow.createMainIfBackendReady.pipe(
-                  Effect.as(true),
-                  Effect.orDie,
-                  Effect.catchDefect((defect) =>
-                    logBackendPoolWarning(
-                      "failed to open main window after disabling local environment",
-                      { error: defect instanceof Error ? defect.message : String(defect) },
-                    ).pipe(Effect.as(false)),
-                  ),
-                );
-                if (opened || Option.isSome(yield* electronWindow.main)) {
-                  yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
-                  return;
-                }
-              }
-            }
+            if (answered) return;
           }
+          message = DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir);
+        } else {
+          // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+          message = DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null);
         }
-        const message =
-          run.runningDistro === undefined
-            ? DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir)
-            : DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null);
         yield* electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message);
         yield* electronApp.quit;
       },
+      Effect.provideContext(homeOwnerContext),
     );
 
     const primary = yield* DesktopBackendManager.makeBackendInstance({
@@ -393,30 +357,6 @@ export const layer = Layer.effect(
         ],
       ]),
     );
-
-    const closeRegisteredInstance = (
-      id: BackendInstanceId,
-      entry: ActiveRegisteredInstance,
-      done: Deferred.Deferred<void>,
-    ) => {
-      const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
-        const closing = current.get(id);
-        if (closing?._tag !== "Closing" || closing.done !== done) {
-          return Effect.succeed([undefined, current] as const);
-        }
-        const next = new Map(current);
-        next.delete(id);
-        return Effect.succeed([
-          undefined,
-          next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
-        ] as const);
-      }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid);
-
-      return Option.match(entry.scope, {
-        onNone: () => Effect.void,
-        onSome: (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
-      }).pipe(Effect.ensuring(finish));
-    };
 
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
@@ -474,102 +414,53 @@ export const layer = Layer.effect(
       if (id === DesktopBackendManager.PRIMARY_INSTANCE_ID) {
         return yield* new DesktopBackendPoolCannotUnregisterPrimaryError();
       }
-      yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const done = yield* Deferred.make<void>();
-          const action = yield* SynchronizedRef.modifyEffect(
-            instancesRef,
-            (
-              current,
-            ): Effect.Effect<
-              readonly [UnregisterAction, ReadonlyMap<BackendInstanceId, RegisteredInstance>]
-            > => {
-              const entry = current.get(id);
-              if (entry === undefined) {
-                return Effect.succeed([{ _tag: "Absent" } as const, current] as const);
-              }
-              if (entry._tag === "Closing") {
-                return Effect.succeed([
-                  { _tag: "Wait", done: entry.done } as const,
-                  current,
-                ] as const);
-              }
-              const next = new Map(current);
-              next.set(id, { _tag: "Closing", done });
-              return Effect.succeed([
-                { _tag: "Close", entry } as const,
-                next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
-              ] as const);
-            },
-          );
-
-          if (action._tag === "Absent") return;
-          if (action._tag === "Wait") {
-            yield* restore(Deferred.await(action.done));
-            return;
+      const done = yield* Deferred.make<void>();
+      const action = yield* SynchronizedRef.modifyEffect(
+        instancesRef,
+        (
+          current,
+        ): Effect.Effect<
+          readonly [UnregisterAction, ReadonlyMap<BackendInstanceId, RegisteredInstance>]
+        > => {
+          const entry = current.get(id);
+          if (entry === undefined) {
+            return Effect.succeed([{ _tag: "Absent" } as const, current] as const);
           }
-
-          yield* closeRegisteredInstance(id, action.entry, done);
-        }),
+          if (entry._tag === "Closing") {
+            return Effect.succeed([{ _tag: "Wait", done: entry.done } as const, current] as const);
+          }
+          const next = new Map(current);
+          next.set(id, { _tag: "Closing", done });
+          return Effect.succeed([
+            { _tag: "Close", entry } as const,
+            next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+          ] as const);
+        },
       );
-    });
 
-    const detachSecondaryInstances: () => Effect.Effect<void> = Effect.fn(
-      "desktop.backendPool.detachSecondaryInstances",
-    )(function* () {
-      yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          const closing = yield* SynchronizedRef.modifyEffect(instancesRef, (current) =>
-            Effect.gen(function* () {
-              const detached: Array<{
-                readonly id: BackendInstanceId;
-                readonly entry: ActiveRegisteredInstance;
-                readonly done: Deferred.Deferred<void>;
-              }> = [];
-              let next: Map<BackendInstanceId, RegisteredInstance> | undefined;
-              for (const [id, entry] of current) {
-                if (id === DesktopBackendManager.PRIMARY_INSTANCE_ID || entry._tag !== "Active") {
-                  continue;
-                }
-                const done = yield* Deferred.make<void>();
-                next ??= new Map(current);
-                next.set(id, { _tag: "Closing", done });
-                detached.push({ id, entry, done });
-              }
-              return [
-                detached,
-                (next ?? current) as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
-              ] as const;
-            }),
-          );
-          yield* Effect.forEach(
-            closing,
-            ({ id, entry, done }) =>
-              Effect.forkIn(closeRegisteredInstance(id, entry, done), layerScope, {
-                startImmediately: true,
-              }),
-            { discard: true },
-          );
-        }),
-      );
-    });
-
-    const awaitClosing: DesktopBackendPool["Service"]["awaitClosing"] = Effect.gen(function* () {
-      while (true) {
-        const pending = yield* SynchronizedRef.get(instancesRef).pipe(
-          Effect.map((instances) =>
-            Array.from(instances.values()).flatMap((entry) =>
-              entry._tag === "Closing" ? [entry.done] : [],
-            ),
-          ),
-        );
-        if (pending.length === 0) return;
-        yield* Effect.forEach(pending, Deferred.await, {
-          concurrency: "unbounded",
-          discard: true,
-        });
+      if (action._tag === "Absent") return;
+      if (action._tag === "Wait") {
+        yield* Deferred.await(action.done);
+        return;
       }
-    }).pipe(Effect.withSpan("DesktopBackendPool.awaitClosing"));
+
+      const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
+        const closing = current.get(id);
+        if (closing?._tag !== "Closing" || closing.done !== done) {
+          return Effect.succeed([undefined, current] as const);
+        }
+        const next = new Map(current);
+        next.delete(id);
+        return Effect.succeed([
+          undefined,
+          next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+        ] as const);
+      }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid);
+      yield* Option.match(action.entry.scope, {
+        onNone: () => Effect.void,
+        onSome: (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
+      }).pipe(Effect.ensuring(finish));
+    });
 
     return DesktopBackendPool.of({
       get: Effect.fn("DesktopBackendPool.get")(function (id) {
@@ -590,7 +481,6 @@ export const layer = Layer.effect(
       primary: Effect.succeed(primary),
       register,
       unregister,
-      awaitClosing,
     });
   }),
 );
@@ -620,7 +510,6 @@ export const layerTest = (
         unregister: Effect.fn("DesktopBackendPool.unregister")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support unregister");
         }),
-        awaitClosing: Effect.void,
       });
     }),
   );
