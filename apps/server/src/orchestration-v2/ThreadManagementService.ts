@@ -2011,17 +2011,20 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
-    // Clients hold the completion alert of the run the thread row names, so the row has to stop
-    // naming it once the request is void. A request for the other action may still stand on it.
-    namedCloseRuns.set(closeRequestKey(input), input);
-    // A void request must stop the thread row naming its run, or that run's alert never fires.
-    // A request for the other action that names the same run keeps it named.
+    const key = closeRequestKey(input);
+    const otherKey = closeRequestKey({
+      ...input,
+      action: input.action === "settle" ? "archive" : "settle",
+    });
+    namedCloseRuns.set(key, input);
+    // Clients hold the completion alert of the run the thread row names, so a request that is
+    // void, or held back by work still running, must stop the row naming it or that alert never
+    // fires. A request for the other action that names the same run keeps it named, and once
+    // either has closed the thread the name stays for good: reopening must not announce old work.
     const withdraw = Effect.suspend(() => {
-      namedCloseRuns.delete(closeRequestKey(input));
-      const other = namedCloseRuns.get(
-        closeRequestKey({ ...input, action: input.action === "settle" ? "archive" : "settle" }),
-      );
-      return other?.runId === input.runId
+      if (namedCloseRuns.get(key) !== input) return Effect.void;
+      namedCloseRuns.delete(key);
+      return namedCloseRuns.get(otherKey)?.runId === input.runId
         ? Effect.void
         : orchestrator
             .dispatch({
@@ -2036,7 +2039,11 @@ const make = Effect.gen(function* () {
             .pipe(Effect.ignoreCause({ log: true }));
     });
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
-    if (run?.status !== "completed") return yield* withdraw;
+    // Only a completed run's alert is held, so one that ended otherwise needs no withdrawal.
+    if (run?.status !== "completed") {
+      if (run == null || !isTerminalRunStatus(run.status)) yield* withdraw;
+      return;
+    }
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
     if (yield* orchestrator.restartContinuationPending(run))
       yield* orchestrator.awaitRestartContinuation(run);
@@ -2105,11 +2112,12 @@ const make = Effect.gen(function* () {
             )
             .map((message) => message.id),
         );
+        // With a later run on the row the name no longer applies, so these need no withdrawal.
         if (
           messages.some((message) => !automaticMessageIds.has(message.id)) ||
           following.some((candidate) => !automaticMessageIds.has(candidate.userMessageId))
         ) {
-          return "void" as const;
+          return "moot" as const;
         }
         if (
           following.some(
@@ -2126,7 +2134,7 @@ const make = Effect.gen(function* () {
               !cancelledBeforeStart(candidate),
           )
         )
-          return "void" as const;
+          return "moot" as const;
       }
       const latest = latestRun(records);
       if (latest === undefined) return "void" as const;
@@ -2143,10 +2151,13 @@ const make = Effect.gen(function* () {
           Effect.map((outcome) =>
             outcome === "applied" ? ("closed" as const) : ("void" as const),
           ),
-          // A notification can start between the projection read and the guarded dispatch.
+          // A notification can start between the projection read and the guarded dispatch, or
+          // background work still holds the close. That work can end without another run and
+          // leave the thread open, so its result is announced like any other from here on.
           Effect.catchTags({
-            OrchestratorDispatchError: () => Effect.succeed("waiting" as const),
-            OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed("waiting" as const),
+            OrchestratorDispatchError: () => Effect.as(withdraw, "waiting" as const),
+            OrchestratorCommandPreviouslyRejectedError: () =>
+              Effect.as(withdraw, "waiting" as const),
           }),
         );
     });
@@ -2181,8 +2192,10 @@ const make = Effect.gen(function* () {
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),
     );
-    // A wait that ran out leaves the run named: its completion is too old to announce now.
-    if (Option.contains(Option.flatten(outcome), "void" as const)) yield* withdraw;
+    const ended = Option.getOrUndefined(Option.flatten(outcome));
+    if (ended === "void") yield* withdraw;
+    else if (ended === "closed" && namedCloseRuns.get(otherKey)?.runId === input.runId)
+      namedCloseRuns.delete(otherKey);
   });
 
   const closeThread: ThreadManagementServiceShape["closeThread"] = Effect.fn(

@@ -4017,6 +4017,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           const reopened = (yield* orchestrator.getThreadProjection(threadId)).thread;
           assert.equal(reopened.settledOverride, "active");
           assert.equal(reopened.closesAfterRunId, run.id);
+          // An automation that makes sure the thread is active unsettles it again.
+          yield* orchestrator.dispatch({
+            type: "thread.unsettle",
+            commandId: CommandId.make("runtime-layer-settle-after-run-reopen-again"),
+            threadId,
+            reason: "user",
+          });
+          const again = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          assert.equal(again.closesAfterRunId, run.id);
         }
         const sideChat = (yield* orchestrator.getThreadProjection(sideChatId)).thread;
         if (action === "archive") {
@@ -4162,6 +4171,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const shell = yield* orchestrator.getThreadShell(threadId);
         assert.isNull(shell?.settledOverride);
         assert.equal(shell?.latestRunId, run.id);
+        assert.isFalse(shell === null || closesAfterLatestRun(shell));
+      }),
+  );
+
+  it.effect.each(["settle", "archive"] as const)(
+    "[#68384] an agent's own %s held back by a running subagent stops the row naming the run",
+    (action) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const now = yield* DateTime.now;
+        const key = `${action}-held-by-subagent`;
+        const threadId = ThreadId.make(key);
+        const run = makeRun(threadId, RunId.make(key), now, { status: "running" });
+        yield* eventSink.write({
+          events: [
+            threadCreatedEvent(`${key}-thread`, makeThread(threadId, now)),
+            runEvent(`${key}-run`, "run.created", run),
+            turnItemUpdatedEvent(
+              `${key}-subagent`,
+              makeTurnItem(threadId, TurnItemId.make(key), now, {
+                type: "subagent",
+                runId: run.id,
+                status: "running",
+                subagentId: NodeId.make(key),
+                origin: "provider_native",
+                driver,
+                providerInstanceId: run.providerInstanceId,
+                childThreadId: null,
+                prompt: "Review the change.",
+                result: null,
+              }),
+            ),
+          ],
+        });
+        yield* threadManagement.closeThread({
+          action,
+          threadId,
+          commandId: CommandId.make(key),
+          byOwnAgent: true,
+        });
+        const named = yield* orchestrator.getThreadShell(threadId);
+        assert.isTrue(named !== null && closesAfterLatestRun(named));
+        yield* eventSink.write({
+          events: [
+            runEvent(`${key}-completed`, "run.updated", {
+              ...run,
+              status: "completed",
+              completedAt: now,
+            }),
+          ],
+        });
+        // The subagent can end without another run, which would leave the thread open and its
+        // result unannounced for as long as the row named the run.
+        yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "thread.metadata-updated" &&
+                stored.event.payload.closesAfterRunId == null,
+            ),
+            Stream.runHead,
+          );
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        assert.isNull(shell?.settledOverride);
+        assert.isNull(shell?.archivedAt);
         assert.isFalse(shell === null || closesAfterLatestRun(shell));
       }),
   );

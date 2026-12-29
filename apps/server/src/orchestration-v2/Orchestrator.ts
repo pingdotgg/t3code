@@ -6684,9 +6684,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "active",
             settledAt: null,
-            // Keeping the thread open withdraws its agent's request to close it. Once that close
-            // has landed the run stays named, or reopening would announce its old completion.
-            ...(thread.settledOverride === "settled" ? {} : { closesAfterRunId: null }),
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -6724,15 +6721,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.close-after-run.set":
-          // A withdrawal names its run, so it leaves a newer request alone, and it comes too late
-          // once the thread has closed: the name is then what keeps that run's completion quiet.
-          return command.pending
-            ? { ...thread, closesAfterRunId: command.runId }
-            : thread.closesAfterRunId === command.runId &&
-                thread.settledOverride !== "settled" &&
-                thread.archivedAt === null
-              ? { ...thread, closesAfterRunId: null }
-              : thread;
+          // A withdrawal names its run, so it leaves a newer request alone.
+          return (thread.closesAfterRunId === command.runId) === command.pending
+            ? thread
+            : { ...thread, closesAfterRunId: command.pending ? command.runId : null };
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
           const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
@@ -7257,6 +7249,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
+    if (command.type === "thread.close-after-run.set" && updatedThread === thread) return;
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(
