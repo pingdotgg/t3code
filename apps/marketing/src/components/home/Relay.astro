@@ -172,6 +172,8 @@ const wires = [
 
   /* The wires run between the middles of the cards. The nine columns set where those are. */
   .wires { position: relative; grid-area: 1 / 2 / 4 / 11; }
+  /* The cards follow the page direction; the wires are placed from the left, so mirror them. */
+  :global([dir="rtl"]) .wires { transform: scaleX(-1); }
   .wires i { position: absolute; width: 1.5px; background: #5a5a60; transform-origin: 0 0; scale: 1 var(--p); }
   .wires .a { left: calc(100% * 1.5 / 9); top: calc(var(--phone) / 2); height: calc((var(--phone) + var(--computer)) / 2); }
   .wires .d { left: calc(100% * 6.5 / 9); top: calc(var(--phone) + var(--computer) / 2); height: var(--computer); }
@@ -283,7 +285,7 @@ const wires = [
       display: block;
       width: 2px;
       height: 46px;
-      margin-left: 41px;
+      margin-inline-start: 41px;
       background: #6a6a70;
       transform-origin: 0 0;
       scale: 1 var(--p);
@@ -316,7 +318,7 @@ const wires = [
       content: "";
       position: absolute;
       bottom: calc(100% + 2px);
-      left: 21px;
+      inset-inline-start: 21px;
       width: 2px;
       height: 22px;
       background: #6a6a70;

@@ -270,9 +270,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     scroll-behavior: smooth;
   }
 
-  /* Commands read left-to-right on RTL pages too; otherwise a leading "$" lands at the end. */
+  /* Commands, English quotes and the brand read left-to-right on RTL pages too; otherwise a leading
+     "$" or a closing period lands on the wrong side. */
   code,
-  pre {
+  pre,
+  :is(q, blockquote)[lang="en"],
+  .nav-brand {
     direction: ltr;
     unicode-bidi: isolate;
   }

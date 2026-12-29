@@ -588,6 +588,11 @@ const imageProps = {
     font-size: 0.95rem;
   }
 
+  /* A left-to-right mark keeps the period in front of "dmg" on RTL pages. */
+  .card-format::before {
+    content: "\200E";
+  }
+
   .card-format {
     font-size: 0.8rem;
     color: var(--fg-dim);

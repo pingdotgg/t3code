@@ -87,6 +87,12 @@ const t = messagesFor(locale).home;
 
   h1 span { display: block; width: max-content; }
 
+  /* The picture is placed from the left in every language, so right-to-left copy stays on the left
+     of it, in a box no wider than its lines. */
+  .hero-stage { direction: ltr; }
+  :global([dir="rtl"]) .hero-copy { margin-right: auto; }
+  :global([dir="rtl"]) h1 { width: auto; }
+
   .hero-copy p {
     width: max(calc(var(--u) * 430), 316px);
     margin: 30px 0 28px;
@@ -184,7 +190,7 @@ const t = messagesFor(locale).home;
     .hero { --v: calc(100vw / 670); padding: 26px 24px 0; }
     .hero-copy { width: calc(var(--v) * 418); }
     h1 { font-size: calc(var(--v) * 61 * var(--fit)); }
-    .hero-copy p { max-width: 440px; margin-right: calc(var(--v) * 26); font-size: 17px; }
+    .hero-copy p { max-width: 440px; margin-inline-end: calc(var(--v) * 26); font-size: 17px; }
     .hero-phone { top: calc(var(--v) * 132); left: calc(var(--v) * 466); width: calc(var(--v) * 256); }
 
     .hero-desktop {
