@@ -9929,7 +9929,7 @@
   "09c559484f1464e3": ["Reporter (", ["count"], ")"],
   "8df5e79b235d946a": ["Régénération… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Régénérer les titres (", ["count"], ")"],
-  "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Marquer comme non lu", "other": "Marquer comme non lus" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
   "6a8b89b94e69fc3b": "Copier",
   "67f48ea219837606": [["term", "select", { "mr": "MR", "cr": "demande de modification", "other": "PR" }], " #", ["number"], " - Ouverte"],

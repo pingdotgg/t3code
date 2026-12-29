@@ -9894,7 +9894,7 @@
   "09c559484f1464e3": ["Posponer (", ["count"], ")"],
   "8df5e79b235d946a": ["Regenerando… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
-  "0dd9c50df357f591": ["Marcar como no leídos (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Marcar como no leído", "other": "Marcar como no leídos" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
   "6a8b89b94e69fc3b": "Copiar",
   "67f48ea219837606": [["term", "select", { "mr": "MR", "cr": "solicitud de cambios", "other": "PR" }], " #", ["number"], " - Abierta"],

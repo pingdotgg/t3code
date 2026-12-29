@@ -9861,7 +9861,7 @@
   "09c559484f1464e3": ["Adiar (", ["count"], ")"],
   "8df5e79b235d946a": ["Gerando novamente… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Gerar títulos novamente (", ["count"], ")"],
-  "0dd9c50df357f591": ["Marcar como não lida (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Marcar como não lida", "other": "Marcar como não lidas" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Excluir (", ["count"], ")"],
   "6a8b89b94e69fc3b": "Copiar",
   "67f48ea219837606": [["term", "select", { "mr": "MR", "cr": "Solicitação de alteração", "other": "PR" }], " #", ["number"], " - ", ["term", "select", { "mr": "Aberto", "cr": "Aberta", "other": "Aberto" }]],
