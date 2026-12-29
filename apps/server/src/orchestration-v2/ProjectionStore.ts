@@ -1012,6 +1012,13 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
+  /** Whether a thread other than this one and its subagents ran in the project folder since then. */
+  readonly hasOtherProjectFolderRun: (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly workspaceRoot: string;
+    readonly since: DateTime.Utc;
+  }) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getAgentAwarenessSnapshot: (
     threadId?: ThreadId,
     options?: {
@@ -14643,6 +14650,74 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
     }, Effect.mapError(shellSnapshotReadError));
 
+    // A run counts by the folder it started in, as its thread may have moved since. A deleted
+    // thread's unfinished run counts only until the deletion.
+    const hasOtherProjectFolderRun: ProjectionStoreV2Shape["hasOtherProjectFolderRun"] = (
+      input,
+    ) => {
+      const since = DateTime.formatIso(input.since);
+      return sql<{ readonly found: number }>`
+        WITH RECURSIVE started(thread_id) AS (
+          SELECT ${input.threadId}
+          UNION
+          SELECT t.thread_id FROM orchestration_v2_projection_threads t
+          WHERE EXISTS (
+            SELECT 1 FROM (
+              SELECT run_id FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+              WHERE thread_id = t.thread_id AND (completed_at IS NULL) = 0
+                AND completed_at >= ${since}
+                AND status <> 'queued'
+                AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+              UNION ALL
+              SELECT run_id FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+              WHERE thread_id = t.thread_id AND (completed_at IS NULL) = 1
+                AND (t.deleted_at IS NULL OR t.deleted_at >= ${since})
+                AND status <> 'queued'
+                AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+            ) recent
+            CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = recent.run_id
+            WHERE json_extract(r.payload_json, '$.startedAt') IS NOT NULL
+              AND (
+                (
+                  t.project_id = ${input.projectId}
+                  AND json_extract(t.payload_json, '$.worktreePath') IS NULL
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes scope
+                  WHERE scope.thread_id = r.thread_id
+                    AND scope.run_id = r.run_id
+                    AND json_extract(scope.payload_json, '$.cwd') = ${input.workspaceRoot}
+                )
+              )
+          )
+        ),
+        -- Climbs from each subagent to the thread it works for; a fork works for itself.
+        climb(started_id, thread_id, parent_id) AS (
+          SELECT started.thread_id, t.thread_id,
+            CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END
+          FROM started JOIN orchestration_v2_projection_threads t ON t.thread_id = started.thread_id
+          UNION
+          SELECT climb.started_id, t.thread_id,
+            CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END
+          FROM climb JOIN orchestration_v2_projection_threads t ON t.thread_id = climb.parent_id
+        )
+        SELECT EXISTS (
+          SELECT 1 FROM climb
+          WHERE parent_id IS NULL
+            AND thread_id <> (
+              SELECT thread_id FROM climb WHERE started_id = ${input.threadId} AND parent_id IS NULL
+            )
+        ) AS found
+      `.pipe(
+        Effect.map((rows) => rows[0]?.found === 1),
+        Effect.mapError(shellSnapshotReadError),
+      );
+    };
+
     // The planner otherwise scans the whole (thread_id, type, status) index for this list.
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
@@ -15426,6 +15501,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getShellSnapshot: readOnReader(getShellSnapshot),
       getLiveSessionCwds: readOnReader(getLiveSessionCwds),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
+      hasOtherProjectFolderRun: readOnReader(hasOtherProjectFolderRun),
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
