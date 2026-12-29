@@ -136,8 +136,10 @@ export function PullRequestLinkPreview({
     <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
       <Tooltip
         open={showUrlTooltip}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !showCard) previewActionsRef.current?.close();
+        onOpenChange={(nextOpen, eventDetails) => {
+          if (!nextOpen && (!showCard || eventDetails.reason === "imperative-action")) {
+            previewActionsRef.current?.close();
+          }
         }}
       >
         <PreviewCardTrigger

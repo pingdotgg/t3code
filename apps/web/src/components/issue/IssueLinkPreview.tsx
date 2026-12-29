@@ -38,8 +38,10 @@ export function IssueLinkPreview({
     <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
       <Tooltip
         open={showUrlTooltip}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && detail === null) previewActionsRef.current?.close();
+        onOpenChange={(nextOpen, eventDetails) => {
+          if (!nextOpen && (detail === null || eventDetails.reason === "imperative-action")) {
+            previewActionsRef.current?.close();
+          }
         }}
       >
         <PreviewCardTrigger
