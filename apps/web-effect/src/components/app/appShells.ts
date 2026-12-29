@@ -1,6 +1,8 @@
 import { hasWrappedYear } from "@t3tools/client-runtime/state/wrapped-notice";
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
@@ -391,7 +393,18 @@ const computeGrouped = (
   settings: ProjectGroupingSettings,
   primaryId: EnvironmentId | null,
 ) => {
-  const groups = groupProjects(shells.projects, shells.threads, settings, primaryId);
+  // apps/web's filterVisibleThreadListThreads: a moved thread is listed once, as its continuation.
+  const copies = movedThreadCopyKeys(
+    shells.threads.map((thread) => ({ ...thread, handoff: thread.handoff ?? null })),
+  );
+  const threads =
+    copies.size === 0
+      ? shells.threads
+      : shells.threads.filter(
+          (thread) =>
+            !copies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
+        );
+  const groups = groupProjects(shells.projects, threads, settings, primaryId);
   return {
     groups,
     rows: {

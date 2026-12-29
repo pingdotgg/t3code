@@ -187,6 +187,68 @@ it.effect(
     }).pipe(Effect.provide(machinesApp)),
 );
 
+it.effect(
+  "a moved thread is listed once while its old machine still lists the copy it left, as apps/web (#67617)",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* settings.updateClientSettings({ boringSidebarEnabled: true });
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(row("Fix the login flow")).toHaveCount(1);
+      yield* play.expect(row("Local thread")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/",
+            primary: {
+              shell: {
+                projects: [project({ id: "proj-local", title: "T3" })],
+                threads: [
+                  thread({
+                    id: "local-thread",
+                    projectId: "proj-local",
+                    title: "Local thread",
+                    updatedAt: at("2026-01-01T03:00:00.000Z"),
+                  }),
+                  // The copy the move left: this machine had not yet recorded the move.
+                  thread({
+                    id: "moved-thread",
+                    projectId: "proj-local",
+                    title: "Fix the login flow",
+                    updatedAt: at("2026-01-01T01:00:00.000Z"),
+                  }),
+                ],
+              },
+            },
+            saved: [
+              {
+                environmentId: buildBox,
+                label: "Build box",
+                shell: {
+                  projects: [project({ id: "proj-box", title: "t3code-box" })],
+                  threads: [
+                    thread({
+                      id: "continued-thread",
+                      projectId: "proj-box",
+                      title: "Fix the login flow",
+                      updatedAt: at("2026-01-01T02:00:00.000Z"),
+                      movedFrom: {
+                        environmentId: PRIMARY_ENVIRONMENT_ID,
+                        threadId: "moved-thread",
+                      },
+                    }),
+                  ],
+                },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
 const demoRepository = {
   canonicalKey: "github.com/example-org/demo-repo",
   locator: {
