@@ -14,7 +14,7 @@ function makeTempHomeDir() {
 }
 
 describe("ssh config", () => {
-  it.effect("discovers ssh config hosts across included files", () =>
+  it.effect("discovers SSH hosts from included configs and both known_hosts files", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -64,13 +64,31 @@ describe("ssh config", () => {
         ].join("\n"),
       );
 
-      const hosts = yield* discoverSshHosts({ homeDir });
+      const systemKnownHostsPath = path.join(homeDir, "ssh_known_hosts");
+      yield* fs.writeFileString(
+        systemKnownHostsPath,
+        [
+          "[bastion.example.com]:2222 ssh-rsa BBBB",
+          "[bastion.example.com]:2223 ssh-ed25519 AAAA",
+          "staging.example.com ssh-ed25519 AAAA",
+          "",
+        ].join("\n"),
+      );
+
+      const hosts = yield* discoverSshHosts({ homeDir, systemKnownHostsPath });
       assert.deepEqual(hosts, [
         {
           alias: "bastion.example.com",
           hostname: "bastion.example.com",
           username: null,
           port: 2222,
+          source: "known-hosts",
+        },
+        {
+          alias: "bastion.example.com",
+          hostname: "bastion.example.com",
+          username: null,
+          port: 2223,
           source: "known-hosts",
         },
         {
@@ -137,7 +155,7 @@ describe("ssh config", () => {
         path.join(sshDir, "config"),
         "Include restricted.d/*.conf\nInclude locked/sub/*.conf\nHost ok\n  HostName ok.example.com\n",
       );
-      assert.deepEqual(yield* discoverSshHosts({ homeDir }), [
+      assert.deepEqual(yield* discoverSshHosts({ homeDir, systemKnownHostsPath: lockedDir }), [
         {
           alias: "ok",
           hostname: "ok.example.com",

@@ -377,7 +377,7 @@ const readKnownHosts = Effect.fnUntraced(function* (filePath: string) {
 });
 
 export const discoverSshHosts = Effect.fnUntraced(
-  function* (input: { readonly homeDir?: string }) {
+  function* (input: { readonly homeDir?: string; readonly systemKnownHostsPath?: string }) {
     const path = yield* Path.Path;
     const env = yield* Config.all({
       home: Config.String("HOME").pipe(Config.option),
@@ -404,6 +404,12 @@ export const discoverSshHosts = Effect.fnUntraced(
       [],
     );
     const knownHosts = yield* readKnownHosts(path.join(sshDirectory, "known_hosts"));
+    const systemKnownHostsPath =
+      input?.systemKnownHostsPath ?? (path.sep === "/" ? "/etc/ssh/ssh_known_hosts" : undefined);
+    const systemKnownHosts =
+      systemKnownHostsPath === undefined
+        ? []
+        : yield* readKnownHosts(systemKnownHostsPath).pipe(Effect.orElseSucceed(() => []));
     const discovered = new Map<string, DesktopDiscoveredSshHost>();
 
     const configuredNames = new Set<string>();
@@ -424,7 +430,7 @@ export const discoverSshHosts = Effect.fnUntraced(
       });
     }
 
-    for (const { hostname, port } of knownHosts) {
+    for (const { hostname, port } of [...knownHosts, ...systemKnownHosts]) {
       const name = hostname.toLowerCase();
       // A port-less entry connects as `ssh <host>`, so a matching alias's Port applies to it.
       if (
