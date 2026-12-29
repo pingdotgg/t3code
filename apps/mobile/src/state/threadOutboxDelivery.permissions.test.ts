@@ -187,7 +187,11 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  editingQueuedMessageIdsAtom,
+  retryingQueuedMessageIdsAtom,
+} from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
@@ -536,6 +540,46 @@ describe("queued task launches", () => {
     expect(resent.commandId).toBe(first.commandId);
     expect(resent.message.messageId).toBe(first.message.messageId);
     expect(remaining()).toEqual([]);
+  });
+
+  it("keeps a task listed as unsent while its automatic retry is in flight", async () => {
+    setOperateGrant("secondary", true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    state.cleanups.push(() => vi.useRealTimers());
+    const queued = queuedTask();
+    const unsentKeys = () =>
+      buildPendingNewTasks({
+        queuedMessages: remaining(),
+        drafts: {},
+        sendGate: {
+          connectedEnvironmentIds: new Set([queued.environmentId]),
+          operableEnvironmentIds: new Set([queued.environmentId]),
+          shellStatuses: new Map([[queued.environmentId, "live"]]),
+          retryingMessageIds: appAtomRegistry.get(retryingQueuedMessageIdsAtom),
+          heldMessageIds: {},
+        },
+      }).map((task) => task.key);
+    await state.manager.enqueue(queued);
+    state.start.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))),
+    );
+    await runDrain();
+    expect(unsentKeys()).toEqual(["pending-task:message"]);
+
+    const retryStarted = Promise.withResolvers<void>();
+    const finishRetry = Promise.withResolvers<AsyncResult.AsyncResult<object, never>>();
+    state.start.mockImplementationOnce(async () => {
+      retryStarted.resolve();
+      return finishRetry.promise;
+    });
+    const retried = fireRetry();
+    await retryStarted.promise;
+    const duringRetry = unsentKeys();
+    finishRetry.resolve(AsyncResult.success({}));
+    await retried;
+
+    expect(duringRetry).toEqual(["pending-task:message"]);
+    expect(unsentKeys()).toEqual([]);
   });
 
   it("hands back a task edited while its launch was in flight", async () => {
