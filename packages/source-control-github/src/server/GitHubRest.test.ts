@@ -596,6 +596,45 @@ describe("GitHubRest", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("a secondary limit with quota left does not pause reads until the quota resets", () => {
+    let call = 0;
+    const { layer, requests } = harness(() =>
+      ++call === 1
+        ? json(
+            { message: "You have exceeded a secondary rate limit." },
+            {
+              status: 403,
+              headers: {
+                "x-ratelimit-resource": "core",
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-remaining": "4900",
+                "x-ratelimit-reset": String(NOW / 1000 + 40 * 60),
+              },
+            },
+          )
+        : json({ ok: true }),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const api = yield* GitHubRest.GitHubRest;
+      const read = { host: "github.com", operation: "sweep", path: "repos/acme/web/pulls/7" };
+      const refused = yield* api
+        .rest({
+          host: "github.com",
+          operation: "createPullRequest",
+          method: "POST",
+          path: "repos/acme/web/pulls",
+        })
+        .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true), Effect.flip);
+      expect(refused._tag).toBe("GitHubApiRateLimitError");
+      yield* TestClock.adjust("59 seconds");
+      expect((yield* Effect.flip(api.rest(read)))._tag).toBe("SourceControlRateLimitPausedError");
+      yield* TestClock.adjust("61 seconds");
+      expect((yield* api.rest(read)).status).toBe(200);
+      expect(requests).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("maps REST 403 with an exhausted quota to a rate limit, and 304 to an answer", () => {
     let call = 0;
     const { layer } = harness(() =>
