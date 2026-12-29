@@ -2,10 +2,8 @@
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
@@ -212,10 +210,20 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
               }),
           }),
         );
-        const child = path.join(nonGitDir, "child");
-        yield* fileSystem.makeDirectory(child);
+        const bareProbes = () =>
+          runs.filter((args) => args.some((arg) => arg.startsWith("--git-dir=")));
+
         expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
         expect(runs).toEqual([]);
+
+        const child = path.join(nonGitDir, "child");
+        yield* fileSystem.makeDirectory(child);
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(bareProbes()).toEqual([]);
+
+        // Git already found nothing here, so an expired miss does not start it again.
+        runs.length = 0;
+        yield* TestClock.adjust("2 minutes");
         expect(yield* resolver.resolve(child)).toBeNull();
         expect(runs).toEqual([]);
 
@@ -226,30 +234,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         expect(yield* resolver.resolve(gitDir)).toBeNull();
       }).pipe(Effect.provide(ProcessRunner.layer)),
-  );
-
-  it.effect("falls back to Git when filesystem discovery stalls", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped();
-      const child = path.join(root, "child");
-      yield* fs.makeDirectory(child);
-      yield* git(root, ["init"]);
-      yield* git(root, ["remote", "add", "origin", "https://github.com/me/parent.git"]);
-
-      const started = yield* Deferred.make<void>();
-      const resolver = yield* RepositoryIdentityResolver.make().pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          exists: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-        }),
-      );
-      const lookup = yield* resolver.resolve(child).pipe(Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("2 seconds");
-      expect((yield* Fiber.join(lookup))?.canonicalKey).toBe("github.com/me/parent");
-    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("keeps a no-remote miss across sweeps until a config file behind it changes", () =>

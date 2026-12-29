@@ -38,8 +38,6 @@ const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 const GIT_PROCESS_CONCURRENCY = 4;
 // `rev-parse`, two bare-repository probes, `remote` and `config`.
 const GIT_CHECKS_PER_FOLDER = 5;
-// Filesystem discovery is optional. Give the entire walk one deadline, then let Git decide.
-const GIT_DISCOVERY_TIMEOUT = Duration.seconds(1);
 
 // A repository without a usable remote. With a stamp of the config files that said so, the miss
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
@@ -341,49 +339,58 @@ const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
   );
 
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
-  function* (cwd: string) {
+  function* (cwd: string, hadNoRepository: boolean) {
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const env = gitEnv(yield* HostProcess.Platform);
 
-    // An empty -C means the server's own directory to Git.
-    if (cwd.length === 0) return null;
-    const discovery = yield* Effect.gen(function* () {
-      // A local .git entry also proves cwd is a directory.
-      const localGit = yield* fileSystem
-        .exists(path.join(cwd, ".git"))
-        .pipe(Effect.orElseSucceed(() => false));
-      if (localGit) return "worktree";
-      // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
-      const isFolder = yield* fileSystem.stat(cwd).pipe(
-        Effect.map((info) => info.type === "Directory"),
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-      );
-      if (!isFolder) return "missing";
-      return (yield* hasNoGitEntry(fileSystem, path, cwd)) ? "bare-only" : "worktree";
-    }).pipe(
-      Effect.timeout(GIT_DISCOVERY_TIMEOUT),
-      Effect.orElseSucceed(() => "unknown"),
+    // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
+    const isFolder = yield* fileSystem.stat(cwd).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+      Effect.orElseSucceed(() => true),
     );
-    if (discovery === "missing") return null;
+    if (!isFolder) return null;
 
-    // Opening a plain folder in Git can take seconds on macOS. A bare repository
-    // with only a HEAD still needs the explicit probes below.
-    if (discovery !== "bare-only") {
-      // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
-      const topLevelResult = yield* runGitProbe(processRunner, cwd, {
-        command: "git",
-        args: ["-C", cwd, "rev-parse", "--show-toplevel"],
-        env,
-      });
-      if (topLevelResult.code === 0) {
-        // Git appends LF on every platform; a preceding CR belongs to the path.
-        const rootPath = topLevelResult.stdout.replace(/\n$/, "");
-        return rootPath.length > 0
-          ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
-          : null;
-      }
+    // A symlink counts even when its target is missing, as git reads a symlinked HEAD's target text.
+    const hasEntry = (entry: string) => {
+      const target = path.join(cwd, entry);
+      return fileSystem.exists(target).pipe(
+        Effect.flatMap((exists) =>
+          exists
+            ? Effect.succeed(true)
+            : fileSystem.readLink(target).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              ),
+        ),
+        Effect.orElseSucceed(() => true),
+      );
+    };
+
+    // Starting Git in a plain folder can take seconds on macOS. Only a folder Git already found
+    // nothing in pays for this walk; without a HEAD it is not a Git directory itself either.
+    if (
+      hadNoRepository &&
+      !(yield* hasEntry("HEAD")) &&
+      (yield* hasNoGitEntry(fileSystem, path, cwd))
+    ) {
+      return null;
+    }
+
+    // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
+    const topLevelResult = yield* runGitProbe(processRunner, cwd, {
+      command: "git",
+      args: ["-C", cwd, "rev-parse", "--show-toplevel"],
+      env,
+    });
+    if (topLevelResult.code === 0) {
+      // Git appends LF on every platform; a preceding CR belongs to the path.
+      const rootPath = topLevelResult.stdout.replace(/\n$/, "");
+      return rootPath.length > 0
+        ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
+        : null;
     }
 
     // Explicit Git directories preserve safe.bareRepository=explicit for both layouts.
@@ -391,25 +398,8 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       [".", "HEAD"],
       [".git", ".git"],
     ] as const) {
-      // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
-      // when its target is missing, as git reads a symlinked HEAD's target text.
-      const target = path.join(cwd, entry);
-      // Don't retry a stalled filesystem lookup after the worktree probe failed.
-      const hasEntry =
-        discovery === "unknown" ||
-        (yield* fileSystem.exists(target).pipe(
-          Effect.flatMap((exists) =>
-            exists
-              ? Effect.succeed(true)
-              : fileSystem.readLink(target).pipe(
-                  Effect.as(true),
-                  Effect.orElseSucceed(() => false),
-                ),
-          ),
-          Effect.timeout(GIT_DISCOVERY_TIMEOUT),
-          Effect.orElseSucceed(() => true),
-        ));
-      if (!hasEntry) continue;
+      // An explicit --git-dir fails unless the folder has this entry.
+      if (!(yield* hasEntry(entry))) continue;
       const bareResult = yield* runGitProbe(processRunner, cwd, {
         command: "git",
         args: [
@@ -532,13 +522,26 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
       onFailure: () => Duration.zero,
     });
 
+  // Outlives the short TTL of a miss, so the next lookup knows Git found nothing here.
+  const foldersWithoutRepository = yield* Cache.make({
+    capacity: cacheCapacity,
+    lookup: (_cwd: string) => Effect.succeed(true),
+  });
   const repositoryRootCache = yield* Cache.makeWith<
     string,
     RepositoryIdentityCacheKey | null,
     RepositoryIdentityUnavailableError
   >(
     (cwd) =>
-      resolveRepositoryIdentityCacheKey(cwd).pipe(
+      Cache.has(foldersWithoutRepository, cwd).pipe(
+        Effect.flatMap((hadNoRepository) =>
+          resolveRepositoryIdentityCacheKey(cwd, hadNoRepository),
+        ),
+        Effect.tap((cacheKey) =>
+          cacheKey === null
+            ? Cache.set(foldersWithoutRepository, cwd, true)
+            : Cache.invalidate(foldersWithoutRepository, cwd),
+        ),
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
