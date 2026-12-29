@@ -750,6 +750,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             message(drafts, "drafts", "assistant", "saved two drafts and shifts"),
             message(threadId, "camel", "assistant", "Configure enableFTS today"),
             message(threadId, "russian", "user", "Проверь отчёт за месяц, её ждут"),
+            message(threadId, "all-yo", "user", "Ещё идёт тёплый отчёт: ещё-тёплый-отчёт.md"),
             message(threadId, "accented", "user", "Review Résumé indexing"),
             thread(addresses, project),
             message(addresses, "addresses", "user", "This addresses Résumé indexing"),
@@ -767,7 +768,14 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
         // Russian text writes ё as either letter; the index keeps the two apart.
-        for (const query of ["отчет", "отчёт", '"проверь отчет за месяц"', "ее отчет"]) {
+        for (const query of [
+          "отчет",
+          "отчёт",
+          '"проверь отчет за месяц"',
+          "ее отчет",
+          "еще-теплый-отчет.md",
+          '"еще идет теплый отчет"',
+        ]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
         // Newer messages holding each pair of a phrase's words, but not the phrase, do not

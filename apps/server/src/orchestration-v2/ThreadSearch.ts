@@ -215,20 +215,24 @@ function accentInsensitiveGlob(token: string): string {
 
 /**
  * The other ways to write `token` with Russian е and ё, which the index keeps apart and the
- * matcher does not. A word holds one ё, or two when it is a compound ("трёхколёсный"), so only
- * those are listed: every combination would double with each letter.
+ * matcher does not, those with the most ё last. Combinations double with each letter, so a
+ * token with many lists at most one ё.
  */
 function yoSpellings(token: string): ReadonlyArray<string> {
-  const plain = token.replaceAll("ё", "е");
-  const withYo = (text: string, from: number) =>
-    Array.from(text.matchAll(/е/g), ({ index }) => index)
-      .filter((index) => index >= from)
-      .map((index) => ({ text: `${text.slice(0, index)}ё${text.slice(index + 1)}`, index }));
-  const one = withYo(plain, 0);
-  const two = one.length > 6 ? [] : one.flatMap(({ text, index }) => withYo(text, index));
-  const spellings = new Set([plain, ...[...one, ...two].map(({ text }) => text)]);
-  spellings.delete(token);
-  return [...spellings];
+  const parts = token.split(/[её]/);
+  const spellings =
+    parts.length <= 7
+      ? parts.reduce<ReadonlyArray<string>>(
+          (prefixes, part, index) =>
+            index === 0
+              ? [part]
+              : ["е", "ё"].flatMap((letter) => prefixes.map((prefix) => prefix + letter + part)),
+          [],
+        )
+      : parts.map((_, yo) =>
+          parts.reduce((text, part, index) => text + (index === yo ? "ё" : "е") + part),
+        );
+  return spellings.filter((spelling) => spelling !== token);
 }
 
 const quotedTokens = (tokens: ReadonlyArray<string>) =>
@@ -274,18 +278,21 @@ function buildMessageSearch(
         .map((forms) => `(${forms.map((form) => quotedTokens([form])).join(" OR ")})`)
         .join(" AND ");
     }
-    // NEAR takes no OR, so each spelling of the whole phrase is its own NEAR. Past the
-    // limit, the remaining words are read only as typed.
-    const variants = spellings.reduce<ReadonlyArray<ReadonlyArray<string>>>(
-      (prefixes, forms) =>
-        prefixes.flatMap((prefix) =>
-          (prefixes.length * forms.length > PHRASE_SPELLING_LIMIT ? forms.slice(0, 1) : forms).map(
-            (form) => [...prefix, form],
-          ),
-        ),
-      [[]],
-    );
-    return variants.map((variant) => `NEAR(${quotedTokens(variant)}, ${near})`).join(" OR ");
+    // NEAR takes no OR, so each spelling of the whole phrase is its own NEAR. Most text writes
+    // ё throughout or never, so those come before the mixed ones the limit can cut.
+    const variants = [
+      long,
+      spellings.map((forms) => forms.find((form) => !form.includes("ё")) ?? forms[0]!),
+      spellings.map((forms) => forms.findLast((form) => form.includes("ё")) ?? forms[0]!),
+      ...spellings.reduce<ReadonlyArray<ReadonlyArray<string>>>(
+        (prefixes, forms) =>
+          prefixes
+            .flatMap((prefix) => forms.map((form) => [...prefix, form]))
+            .slice(0, PHRASE_SPELLING_LIMIT),
+        [[]],
+      ),
+    ].map((variant) => `NEAR(${quotedTokens(variant)}, ${near})`);
+    return [...new Set(variants)].slice(0, PHRASE_SPELLING_LIMIT).join(" OR ");
   };
   return {
     match: indexed ? indexedMatch() : null,
@@ -1056,7 +1063,7 @@ export const make = Effect.gen(function* () {
         // Most е/ё spellings are in no message. Finding those first keeps them out of the
         // search, which reads the index twice and lists each spelling of a phrase in full.
         const spellings = hasIndex
-          ? messageSearchTokens(input.query).long.flatMap((token) => yoSpellings(token))
+          ? [...new Set(messageSearchTokens(input.query).long)].flatMap(yoSpellings)
           : [];
         const held =
           spellings.length === 0
