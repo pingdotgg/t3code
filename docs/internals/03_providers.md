@@ -67,6 +67,13 @@ and permission claims match what the protocol can enforce.
 - **Health checks must stay passive.** Background status and model probes must never open a session
   that starts MCP servers, runs hooks, or launches a login flow. Reserve heavier probes for explicit
   refresh or setup.
+- **A shared agent process carries nothing of one thread.** Threads of one Antigravity instance use
+  one `agy` through [`SharedAcpProcess`](../../packages/provider-acp/src/server/SharedAcpProcess.ts),
+  which gives each thread's runtime a connection that looks like a private child. Anything only one
+  thread may see, such as its MCP credential, stays out of the process environment and reaches the
+  commands of that thread's session instead. Share only an agent proven to keep the sessions of one
+  process apart: MCP headers, working directory, cancel, and `session/close` ending the session's
+  background work.
 - **Updates run only through a provably owning installer.** Prove ownership from the resolved
   executable path (or use a self-updater that checks its own install); leave ambiguous, pinned, or
   read-only installs (such as Nix) manual-only.

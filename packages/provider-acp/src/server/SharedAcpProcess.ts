@@ -1,0 +1,514 @@
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import type { AcpAgentProcess } from "./AcpSessionRuntime.ts";
+
+const SESSION_CLOSE_TIMEOUT = "5 seconds";
+// A closing thread first asks for its session's end itself, and gives that 10 seconds.
+const SESSION_RELEASE_TIMEOUT = "20 seconds";
+const INVALID_PARAMS = -32602;
+const AUTH_REQUIRED = -32000;
+const RESOURCE_NOT_FOUND = -32002;
+
+type JsonRpcId = string | number;
+
+interface Connection {
+  readonly stdout: Queue.Queue<Uint8Array, Cause.Done>;
+  readonly stderr: Queue.Queue<Uint8Array, Cause.Done>;
+  readonly ended: Deferred.Deferred<void>;
+  readonly onSession: (sessionId: string) => Effect.Effect<void>;
+}
+
+/** One `initialize` or `authenticate`, which act on the whole process, so the agent sees it once. */
+interface Handshake {
+  readonly method: string;
+  result?: { readonly value: unknown };
+  waiting: Array<{ readonly connection: Connection; readonly id: JsonRpcId }>;
+}
+
+type PendingRequest =
+  | { readonly _tag: "Handshake"; readonly key: string; readonly handshake: Handshake }
+  | { readonly _tag: "Close"; readonly confirmed: Deferred.Deferred<boolean> }
+  | {
+      readonly _tag: "Forwarded";
+      readonly connection: Connection;
+      readonly id: JsonRpcId;
+      readonly method: string;
+      readonly sessionId: string | undefined;
+      /** This request made the connection the session's owner. */
+      readonly claimed: boolean;
+    };
+
+interface Ownership {
+  readonly connection: Connection;
+  readonly released: Deferred.Deferred<void>;
+}
+
+const encoder = new TextEncoder();
+
+const sessionIdOf = (value: unknown): string | undefined =>
+  Predicate.isObject(value) && typeof value.sessionId === "string" ? value.sessionId : undefined;
+
+const errorCodeOf = (message: Record<string, unknown>): unknown =>
+  Predicate.isObject(message.error) ? message.error.code : undefined;
+
+const parseMessage = (line: string): Record<string, unknown> | undefined => {
+  try {
+    const message: unknown = JSON.parse(line);
+    return Predicate.isObject(message) ? (message as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const handshakeKey = (method: string, params: unknown) => JSON.stringify([method, params]);
+
+/** Keeps the pieces of an unfinished line apart, so a multi-megabyte line is joined only once. */
+const makeLineSplitter = () => {
+  const decoder = new TextDecoder();
+  let pending: Array<string> = [];
+  return (chunk: Uint8Array): ReadonlyArray<string> => {
+    const parts = decoder.decode(chunk, { stream: true }).split("\n");
+    if (parts.length === 1) {
+      pending.push(parts[0]!);
+      return [];
+    }
+    const lines = [pending.join("") + parts[0]!, ...parts.slice(1, -1)];
+    pending = [parts.at(-1)!];
+    return lines.filter((line) => line.trim() !== "");
+  };
+};
+
+/**
+ * Serves several `AcpSessionRuntime`s from one agent process. Each connection looks like a private
+ * child: request IDs are rewritten on the way out, and what the agent sends goes to the connection
+ * that owns its session. Only for agents that keep the sessions of one process apart.
+ */
+const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope: Scope.Closeable) {
+  const { child } = agent;
+  const outgoing = yield* Queue.unbounded<Uint8Array>();
+  const connections = new Set<Connection>();
+  const owners = new Map<string, Ownership>();
+  const handshakes = new Map<string, Handshake>();
+  const pending = new Map<JsonRpcId, PendingRequest>();
+  /** Messages for a session whose `session/new` or `session/fork` has yet to return its ID. */
+  let unclaimed: Array<{ sessionId: string; id: unknown; line: string }> = [];
+  let nextId = 1;
+  let closed = false;
+
+  const stop = Effect.suspend(() => {
+    closed = true;
+    agent.beginTeardown();
+    return Scope.close(processScope, Exit.void);
+  });
+  const write = (line: string) => Queue.offer(outgoing, encoder.encode(`${line}\n`));
+  const send = (message: object) => write(JSON.stringify({ jsonrpc: "2.0", ...message }));
+  const deliver = (connection: Connection, line: string) =>
+    Queue.offer(connection.stdout, encoder.encode(`${line}\n`));
+  const reply = (connection: Connection, message: object) =>
+    deliver(connection, JSON.stringify({ jsonrpc: "2.0", ...message }));
+  const broadcast = (line: string) =>
+    Effect.forEach([...connections], (connection) => deliver(connection, line), { discard: true });
+
+  const sendRequest = (message: object, request: PendingRequest) =>
+    Effect.suspend(() => {
+      const id = nextId++;
+      pending.set(id, request);
+      return send({ ...message, id });
+    });
+  const closeSession = Effect.fnUntraced(function* (sessionId: string) {
+    const confirmed = yield* Deferred.make<boolean>();
+    yield* sendRequest(
+      { method: "session/close", params: { sessionId } },
+      { _tag: "Close", confirmed },
+    );
+    return yield* Deferred.await(confirmed);
+  });
+  /** Stopped work must not go on, so an agent that refuses or ignores this loses its process. */
+  const closeSessions = Effect.fnUntraced(function* (sessionIds: ReadonlyArray<string>) {
+    const confirmed = yield* Effect.forEach(sessionIds, closeSession, {
+      concurrency: "unbounded",
+    }).pipe(
+      Effect.map((sessions) => sessions.every(Boolean)),
+      Effect.raceFirst(Effect.exit(child.exitCode).pipe(Effect.as(true))),
+      Effect.timeoutOption(SESSION_CLOSE_TIMEOUT),
+    );
+    if (Option.getOrElse(confirmed, () => false)) return;
+    yield* Effect.logWarning("ACP agent did not close a session; ending its shared process");
+    yield* stop;
+  });
+
+  const own = Effect.fnUntraced(function* (connection: Connection, sessionId: string) {
+    owners.set(sessionId, { connection, released: yield* Deferred.make<void>() });
+    yield* connection.onSession(sessionId);
+  });
+  const release = (sessionId: string) =>
+    Effect.suspend(() => {
+      const ownership = owners.get(sessionId);
+      owners.delete(sessionId);
+      return ownership === undefined
+        ? Effect.void
+        : Deferred.succeed(ownership.released, undefined);
+    });
+  /** A thread can reopen its session while its last connection still closes it, so wait for that. */
+  const awaitReleased = (connection: Connection, sessionId: string): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const ownership = owners.get(sessionId);
+      return ownership === undefined || ownership.connection === connection
+        ? Effect.void
+        : Deferred.await(ownership.released).pipe(
+            Effect.andThen(awaitReleased(connection, sessionId)),
+          );
+    });
+
+  const opensSession = (request: PendingRequest) =>
+    request._tag === "Forwarded" &&
+    (request.method === "session/new" || request.method === "session/fork");
+  const settleUnclaimed = Effect.fnUntraced(function* () {
+    const waiting = [...pending.values()].some(opensSession);
+    const messages = unclaimed;
+    unclaimed = [];
+    for (const message of messages) {
+      const owner = owners.get(message.sessionId);
+      if (owner !== undefined) yield* deliver(owner.connection, message.line);
+      else if (waiting) unclaimed.push(message);
+      else if (message.id !== undefined) yield* rejectUnowned(message.id);
+    }
+  });
+  const rejectUnowned = (id: unknown) =>
+    send({ id, error: { code: INVALID_PARAMS, message: "No client has this session open" } });
+
+  const fromConnection = Effect.fnUntraced(function* (connection: Connection, line: string) {
+    const message = parseMessage(line);
+    const id = message?.id;
+    const method = message?.method;
+    if (typeof method !== "string" || (typeof id !== "string" && typeof id !== "number")) {
+      return yield* write(line);
+    }
+    if (method === "initialize" || method === "authenticate") {
+      const key = handshakeKey(method, message?.params);
+      const known = handshakes.get(key);
+      if (known?.result !== undefined) {
+        return yield* reply(connection, { id, result: known.result.value });
+      }
+      if (known !== undefined) {
+        known.waiting.push({ connection, id });
+        return;
+      }
+      const handshake: Handshake = { method, waiting: [{ connection, id }] };
+      handshakes.set(key, handshake);
+      return yield* sendRequest({ ...message }, { _tag: "Handshake", key, handshake });
+    }
+    const sessionId = sessionIdOf(message?.params);
+    let claimed = false;
+    if (sessionId !== undefined && (method === "session/load" || method === "session/resume")) {
+      const released = yield* awaitReleased(connection, sessionId).pipe(
+        Effect.timeoutOption(SESSION_RELEASE_TIMEOUT),
+      );
+      if (Option.isNone(released)) {
+        return yield* reply(connection, {
+          id,
+          error: { code: INVALID_PARAMS, message: "Another client has this session open" },
+        });
+      }
+      claimed = !owners.has(sessionId);
+      if (claimed) yield* own(connection, sessionId);
+    }
+    yield* sendRequest(
+      { ...message },
+      { _tag: "Forwarded", connection, id, method, sessionId, claimed },
+    );
+  });
+
+  const settleRequest = Effect.fnUntraced(function* (
+    request: PendingRequest,
+    message: Record<string, unknown>,
+  ) {
+    const { error, result } = message;
+    if (errorCodeOf(message) === AUTH_REQUIRED) {
+      for (const [key, handshake] of handshakes) {
+        if (handshake.method === "authenticate" && handshake.result !== undefined) {
+          handshakes.delete(key);
+        }
+      }
+    }
+    if (request._tag === "Close") {
+      yield* Deferred.succeed(
+        request.confirmed,
+        error === undefined || errorCodeOf(message) === RESOURCE_NOT_FOUND,
+      );
+      return;
+    }
+    if (request._tag === "Handshake") {
+      const { handshake } = request;
+      if (error === undefined) handshake.result = { value: result };
+      else handshakes.delete(request.key);
+      const waiting = handshake.waiting;
+      handshake.waiting = [];
+      yield* Effect.forEach(
+        waiting,
+        ({ connection, id }) => reply(connection, { ...message, id }),
+        { discard: true },
+      );
+      return;
+    }
+    const { connection, id, method, sessionId } = request;
+    if (error !== undefined) {
+      if (request.claimed && sessionId !== undefined) yield* release(sessionId);
+    } else if (method === "session/close") {
+      if (sessionId !== undefined) yield* release(sessionId);
+    } else {
+      const opened = opensSession(request) ? sessionIdOf(result) : undefined;
+      if (connections.has(connection)) {
+        if (opened !== undefined) yield* own(connection, opened);
+      } else {
+        // The client left before the agent answered, so nothing else would close this session.
+        const abandoned = opened ?? (request.claimed ? sessionId : undefined);
+        if (abandoned !== undefined && !owners.has(abandoned)) {
+          yield* Effect.forkDetach(closeSessions([abandoned]));
+        }
+      }
+    }
+    if (unclaimed.length > 0) yield* settleUnclaimed();
+    yield* reply(connection, { ...message, id });
+  });
+
+  const fromAgent = Effect.fnUntraced(function* (line: string) {
+    const message = parseMessage(line);
+    // Not a message any one client can be blamed for, so all of them judge it.
+    if (message === undefined) return yield* broadcast(line);
+    if (typeof message.method !== "string") {
+      const id = message.id as JsonRpcId;
+      const request = pending.get(id);
+      if (request === undefined) return;
+      pending.delete(id);
+      return yield* settleRequest(request, message);
+    }
+    const sessionId = sessionIdOf(message.params);
+    if (sessionId === undefined) {
+      return yield* message.id === undefined ? broadcast(line) : rejectUnowned(message.id);
+    }
+    const owner = owners.get(sessionId);
+    if (owner !== undefined) return yield* deliver(owner.connection, line);
+    if ([...pending.values()].some(opensSession)) {
+      unclaimed.push({ sessionId, id: message.id, line });
+    } else if (message.id !== undefined) {
+      yield* rejectUnowned(message.id);
+    }
+  });
+
+  // Waits for the first client, so an agent that fails at once fails that client, with its output.
+  let reading = false;
+  const startReading = Effect.gen(function* () {
+    reading = true;
+    yield* Stream.fromQueue(outgoing).pipe(
+      Stream.run(child.stdin),
+      // An agent that no longer reads cannot answer anyone, so its exit has to end their requests.
+      Effect.onExit(() => Effect.forkDetach(stop)),
+      Effect.ignore,
+      Effect.forkIn(processScope),
+    );
+    const errorOutput = yield* child.stderr.pipe(
+      Stream.runForEach((chunk) =>
+        Effect.forEach([...connections], ({ stderr }) => Queue.offer(stderr, chunk), {
+          discard: true,
+        }),
+      ),
+      Effect.ignore,
+      Effect.ensuring(
+        Effect.suspend(() =>
+          Effect.forEach([...connections], ({ stderr }) => Queue.end(stderr), { discard: true }),
+        ),
+      ),
+      Effect.forkIn(processScope),
+    );
+    const splitOutput = makeLineSplitter();
+    yield* child.stdout.pipe(
+      Stream.runForEach((chunk) =>
+        Effect.forEach(splitOutput(chunk), fromAgent, { discard: true }),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logWarning("Could not read from a shared ACP process", { cause }),
+      ),
+      // Clients read the exit status themselves once their output ends.
+      Effect.ensuring(
+        Effect.suspend(() => {
+          closed = true;
+          return Effect.forEach([...connections], ({ stdout }) => Queue.end(stdout), {
+            discard: true,
+          }).pipe(
+            // Clients quote the last error output, which can arrive just after.
+            Effect.andThen(
+              Fiber.await(errorOutput).pipe(
+                Effect.timeoutOption("250 millis"),
+                Effect.andThen(stop),
+                Effect.forkDetach,
+              ),
+            ),
+          );
+        }),
+      ),
+      Effect.forkIn(processScope),
+    );
+  });
+
+  const disconnect = Effect.fnUntraced(function* (connection: Connection) {
+    if (!connections.delete(connection)) return yield* Deferred.await(connection.ended);
+    // In the same step as the delete, so nobody connects to a process that is about to end.
+    if (connections.size === 0) closed = true;
+    // The agent may never answer these. A session one of them opens still has to be closed.
+    for (const [id, request] of pending) {
+      if (request._tag === "Handshake") {
+        const { handshake } = request;
+        handshake.waiting = handshake.waiting.filter((waiter) => waiter.connection !== connection);
+      } else if (
+        request._tag === "Forwarded" &&
+        request.connection === connection &&
+        !request.claimed &&
+        !opensSession(request)
+      ) {
+        pending.delete(id);
+      }
+    }
+    yield* Effect.gen(function* () {
+      if (connections.size === 0) return yield* stop;
+      const sessions = [...owners].flatMap(([id, owner]) =>
+        owner.connection === connection ? [id] : [],
+      );
+      if (!closed && sessions.length > 0) yield* closeSessions(sessions);
+      yield* Effect.forEach(sessions, release, { discard: true });
+    }).pipe(
+      Effect.ensuring(Queue.end(connection.stdout)),
+      Effect.ensuring(Queue.end(connection.stderr)),
+      Effect.ensuring(Deferred.succeed(connection.ended, undefined)),
+    );
+  }, Effect.uninterruptible);
+
+  return {
+    /** Undefined once the process has ended or is about to. */
+    connect: Effect.fnUntraced(function* (onSession: Connection["onSession"]) {
+      const connection: Connection = {
+        stdout: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
+        stderr: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
+        ended: yield* Deferred.make<void>(),
+        onSession,
+      };
+      if (closed) return undefined;
+      connections.add(connection);
+      if (!reading) yield* startReading;
+      const splitInput = makeLineSplitter();
+      const stdout = Stream.fromQueue(connection.stdout);
+      const stderr = Stream.fromQueue(connection.stderr);
+      const ended = Deferred.await(connection.ended);
+      return {
+        disconnect: disconnect(connection),
+        child: ChildProcessSpawner.makeHandle({
+          ...child,
+          stdin: Sink.forEach((chunk: Uint8Array) =>
+            Effect.forEach(splitInput(chunk), (line) => fromConnection(connection, line), {
+              discard: true,
+            }),
+          ),
+          stdout,
+          stderr,
+          all: Stream.merge(stdout, stderr),
+          exitCode: Effect.raceFirst(
+            child.exitCode,
+            ended.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          ),
+          kill: () => disconnect(connection),
+        }),
+      };
+    }),
+  };
+});
+
+interface SharedAcpProcessRequest<Launch, E, R> {
+  /** Everyone who asks with this key gets the same process. */
+  readonly key: string;
+  /** Starts the process in the current scope, which ends with its last connection. */
+  readonly start: Effect.Effect<
+    { readonly launch: Launch; readonly agent: AcpAgentProcess },
+    E,
+    R | Scope.Scope
+  >;
+  /** Runs before the client learns of a session it opened, or the agent of one it reopens. */
+  readonly onSession: (launch: Launch, sessionId: string) => Effect.Effect<void>;
+}
+
+/** Keeps one agent process per key while anyone is connected to it. */
+export const makeSharedAcpProcesses = Effect.fnUntraced(function* <Launch>() {
+  const lock = yield* Semaphore.make(1);
+  const processes = new Map<
+    string,
+    { readonly launch: Launch; readonly server: Effect.Success<ReturnType<typeof serve>> }
+  >();
+
+  const launchProcess = Effect.fnUntraced(function* <E, R>({
+    key,
+    start,
+  }: Pick<SharedAcpProcessRequest<Launch, E, R>, "key" | "start">) {
+    const processScope = yield* Scope.make();
+    const started = yield* Effect.gen(function* () {
+      const { launch, agent } = yield* start;
+      return { launch, server: yield* serve(agent, processScope) };
+    }).pipe(
+      Effect.provideService(Scope.Scope, processScope),
+      Effect.onError((cause) => Scope.close(processScope, Exit.failCause(cause))),
+    );
+    processes.set(key, started);
+    // Runs at once if the process has already ended.
+    yield* Scope.addFinalizer(
+      processScope,
+      Effect.sync(() => {
+        if (processes.get(key) === started) processes.delete(key);
+      }),
+    );
+    return started;
+  });
+
+  return {
+    /** Connects for the current scope: its end closes the sessions this connection opened. */
+    connect: <E, R>({
+      key,
+      start,
+      onSession,
+    }: SharedAcpProcessRequest<Launch, E, R>): Effect.Effect<
+      { readonly launch: Launch; readonly agent: AcpAgentProcess },
+      E,
+      R | Scope.Scope
+    > =>
+      Effect.acquireRelease(
+        lock.withPermit(
+          Effect.gen(function* () {
+            while (true) {
+              const { launch, server } =
+                processes.get(key) ?? (yield* launchProcess({ key, start }));
+              const connection = yield* server.connect((sessionId) => onSession(launch, sessionId));
+              if (connection !== undefined) return { launch, connection };
+              processes.delete(key);
+            }
+          }),
+        ),
+        ({ connection }) => connection.disconnect,
+      ).pipe(
+        Effect.map(({ launch, connection }) => ({
+          launch,
+          agent: { child: connection.child, beginTeardown: () => {} },
+        })),
+      ),
+  };
+});

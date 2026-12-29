@@ -198,6 +198,8 @@ export interface AntigravityInstanceDirectories {
   readonly profile: string;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
+  /** Shell shims of running shared processes. */
+  readonly shells: string;
 }
 
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
@@ -210,6 +212,7 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   return {
     profile: path.join(stateDir, "providers", "antigravity", key),
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
+    shells: path.join(stateDir, "antigravity-shells"),
   } satisfies AntigravityInstanceDirectories;
 });
 
@@ -260,6 +263,24 @@ function antigravityEnvironment(
     ELECTRON_RUN_AS_NODE: "1",
   };
 }
+
+// Everything else in a thread's environment is the same for all threads of its workspace.
+const SESSION_VARIABLES = new Set([
+  "T3CODE_THREAD_ID",
+  "T3_ACP_MCP_ENDPOINT",
+  "T3_ACP_MCP_AUTHORIZATION",
+]);
+
+/** Separates what belongs to one thread, which a process that serves several must not carry. */
+export const splitSessionEnvironment = (environment: NodeJS.ProcessEnv) => {
+  const session: Record<string, string> = {};
+  const process: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(environment)) {
+    if (!SESSION_VARIABLES.has(name)) process[name] = value;
+    else if (value !== undefined) session[name] = value;
+  }
+  return { session, process };
+};
 
 /** Bundled Python may look for certificates at paths absent on this Linux distribution. */
 export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle")(function* (
