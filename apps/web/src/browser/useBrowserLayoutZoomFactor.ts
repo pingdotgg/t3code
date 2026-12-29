@@ -1,15 +1,19 @@
 import { useSyncExternalStore } from "react";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
+
 import { resolveBrowserLayoutZoomFactor } from "./browserViewportLayout";
 
 // App zoom changes the CSS viewport, so resize also signals zoom changes.
-const subscribeToWindowZoom = (onChange: () => void) => {
-  window.addEventListener("resize", onChange);
-  return () => window.removeEventListener("resize", onChange);
-};
-const readWindowZoomFactor = () => window.desktopBridge?.getWindowZoomFactor() ?? 1;
-
 export function useBrowserLayoutZoomFactor(previewZoomFactor: number) {
-  const windowZoomFactor = useSyncExternalStore(subscribeToWindowZoom, readWindowZoomFactor);
+  const view = useOwnerWindow();
+  const windowZoomFactor = useSyncExternalStore(
+    (onChange) => {
+      view.addEventListener("resize", onChange);
+      return () => view.removeEventListener("resize", onChange);
+    },
+    () =>
+      view.desktopBridge?.getWindowZoomFactor() ?? window.desktopBridge?.getWindowZoomFactor() ?? 1,
+  );
   return resolveBrowserLayoutZoomFactor(previewZoomFactor, windowZoomFactor);
 }

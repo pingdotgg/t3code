@@ -6,10 +6,12 @@ import type {
   PreviewStreamEvents,
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
+import { OwnerWindowContext } from "../lib/ownerWindow";
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
@@ -540,5 +542,92 @@ describe("ServerBrowserSurface frame cap", () => {
     ];
     expect(second.maxWidth).toBeGreaterThan(first.maxWidth);
     expect(second.maxHeight).toBeGreaterThan(first.maxHeight);
+  });
+});
+
+describe("ServerBrowserSurface thread pop-out", () => {
+  it("tracks visibility, DPR cap, and Basic Auth focus in the owning pop-out window", async () => {
+    setup();
+    const popout = window.open("about:blank", "", "popup,width=640,height=480");
+    if (!popout) throw new Error("expected a pop-out window");
+    using _close = { [Symbol.dispose]: () => popout.close() };
+    const host = popout.document.createElement("div");
+    host.style.cssText = "width: 400px; height: 300px; display: flex;";
+    popout.document.body.appendChild(host);
+
+    let popoutHidden = false;
+    using _hidden = vi
+      .spyOn(popout.document, "hidden", "get")
+      .mockImplementation(() => popoutHidden);
+    using _dpr = vi.spyOn(popout, "devicePixelRatio", "get").mockReturnValue(3);
+    using _mainDpr = vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(1);
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popout}>
+          <ServerBrowserSurface
+            environmentId={EnvironmentId.make("environment-popout")}
+            threadId="thread-popout"
+            tabId="tab-popout"
+            visible
+            followSize={false}
+            className="flex-1"
+          />
+        </OwnerWindowContext>,
+        host,
+      ),
+      // Portaled surface in a pop-out; nothing here navigates.
+      { router: false },
+    );
+
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
+    const rect = host.querySelector("canvas")!.parentElement!.getBoundingClientRect();
+    expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({
+      maxWidth: Math.round(rect.width) * 3,
+      maxHeight: Math.round(rect.height) * 3,
+      paused: false,
+    });
+
+    popoutHidden = true;
+    await act(() => {
+      popout.document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
+
+    popoutHidden = false;
+    await act(() => {
+      popout.document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(false);
+
+    const handlers = mocks.createClient.mock.calls[0]![1];
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
+    );
+    const textarea = host.querySelector("textarea")!;
+    using _activeEl = vi.spyOn(popout.document, "activeElement", "get").mockReturnValue(textarea);
+    const focusedInputs: HTMLInputElement[] = [];
+    const origFocus = (popout as typeof window).HTMLInputElement.prototype.focus;
+    using _focusSpy = vi
+      .spyOn((popout as typeof window).HTMLInputElement.prototype, "focus")
+      .mockImplementation(function (this: HTMLInputElement, ...args) {
+        focusedInputs.push(this);
+        return origFocus.apply(this, args);
+      });
+    await act(() =>
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "you",
+        generation: 2,
+        dialog: {
+          dialogId: "dialog-popout-auth",
+          authChallengeId: "auth-popout-1",
+          type: "auth",
+          message: "Sign in to preview",
+          defaultValue: "",
+        },
+      }),
+    );
+    expect(focusedInputs.map((input) => input.getAttribute("aria-label"))).toEqual(["Username"]);
   });
 });
