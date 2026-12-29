@@ -71,7 +71,11 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import {
+  proposedPlanFileName,
+  proposedPlanTitle,
+  stripDisplayedPlanMarkdown,
+} from "@t3tools/shared/proposedPlanText";
 import {
   createAssistantTextSelector,
   splitsSurrogatePair,
@@ -264,7 +268,7 @@ import {
   workDisclosureId,
 } from "./timelineAgents.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
-import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
+import { collapsedPlanPreview, planExportMarkdown } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { CommandOutputNotice } from "./commandOutputNotice.ts";
@@ -583,7 +587,7 @@ const DownloadPlan = Command.make(
   { args: { markdown: Schema.String } },
   ({ markdown }) =>
     HtmlFiles.download(
-      new File([planExportMarkdown(markdown)], planFileName(markdown), {
+      new File([planExportMarkdown(markdown)], proposedPlanFileName(markdown), {
         type: "text/markdown;charset=utf-8",
       }),
     ).pipe(Effect.as(Component.noop)),
