@@ -136,6 +136,24 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
+vi.mock("../../components/ui/ScopedSwitchRow", () => ({
+  ScopedSwitchRow: (props: {
+    label: string;
+    state: { value: boolean; disabled: boolean };
+    onChange: (on: boolean) => void;
+  }) => (
+    <button
+      role="switch"
+      disabled={props.state.disabled}
+      onClick={() => props.onChange(!props.state.value)}
+    >
+      {props.label}
+    </button>
+  ),
+}));
+vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
+vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
+vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
@@ -234,7 +252,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Auto-settle merged threads",
+      (button) => button.textContent === "Merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
   });
@@ -253,7 +271,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.targets = [withWorkspace("local")];
     act(() => root.render(<SettingsThreadsRouteScreen />));
     const inactive = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Auto-settle inactive threads",
+      (button) => button.textContent === "Inactive threads",
     )!;
     act(() => inactive.click());
     expect(mocks.updateSettings).not.toHaveBeenCalled();
