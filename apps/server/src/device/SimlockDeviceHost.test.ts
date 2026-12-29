@@ -22,6 +22,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type * as DeviceHost from "./DeviceHost.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
@@ -60,6 +61,8 @@ const fakePool = (
     readonly failOpen?: unknown;
     /** What `GET /v1/status` answers; no enrolled phones by default. */
     readonly status?: unknown;
+    /** What `GET /v1/leases` answers. */
+    readonly leases?: ReadonlyArray<{ readonly id: string; readonly udid: string }>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -81,6 +84,10 @@ const fakePool = (
         if (url.pathname === "/v1/catalog") return json(CATALOG);
         if (url.pathname === "/v1/status") return json(options.status ?? {}, statusCode);
         if (url.pathname.endsWith("/renew")) return json({}, renewStatus);
+        if (request.method === "GET" && url.pathname === "/v1/leases")
+          return json({ leases: options.leases ?? [] });
+        const lease = options.leases?.find(({ id }) => url.pathname === `/v1/leases/${id}`);
+        if (request.method === "GET" && lease) return json({ lease });
         if (request.method === "DELETE") return json({}, 202);
         return json({}, 404);
       }),
@@ -535,6 +542,76 @@ describe("Simlock device host", () => {
       yield* service.close({ threadId, deviceId, shutdown: true });
       expect((yield* service.state).sessions).toEqual([]);
       expect(pool.ran("close")).toHaveLength(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodeCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("lists a leased simulator once when this machine also discovers it", () =>
+    Effect.gen(function* () {
+      const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+      const pool = yield* fakePool({ leases: [{ id: "lease-1", udid }] });
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const simulator = (id: string, name: string): DeviceHost.HostDevice => ({
+        id,
+        name,
+        platform: "ios",
+        version: "iOS 27.0",
+        booted: true,
+        physical: false,
+      });
+      const poolReady = yield* host.ensureReady(() => Effect.void);
+      const localReady: DeviceHost.DeviceHostReady = {
+        ...poolReady,
+        devices: {
+          ...poolReady.devices,
+          list: Effect.succeed({
+            devices: [simulator(udid, "simlock-6f1d2a8c"), simulator("own-udid", "My iPhone")],
+            detail: undefined,
+          }),
+          endsDevices: false,
+        },
+      };
+      const local: DeviceHost.DeviceHost["Service"] = {
+        ...host,
+        id: "local",
+        label: "This machine",
+        summary: Effect.succeed({
+          id: "local",
+          label: "This machine",
+          kind: "local",
+          platforms: [{ platform: "ios", available: true }],
+          hubInstalled: true,
+          agentDeviceInstalled: true,
+        }),
+        ensureReady: () => Effect.succeed(localReady),
+        current: Effect.succeed(localReady),
+      };
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          ["local", local],
+          ["pool", host],
+        ]),
+      );
+      yield* service.open({
+        threadId: ThreadId.make("thread"),
+        hostId: "pool",
+        deviceId: DeviceId.make("simlock:ios:iPhone 17 Pro"),
+        platform: "ios",
+      });
+
+      const running = (yield* service.list).devices.filter((device) => device.booted);
+      expect(running.map((device) => `${device.hostId}: ${device.name}`).sort()).toEqual([
+        "local: My iPhone",
+        "pool: iPhone 17 Pro",
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
