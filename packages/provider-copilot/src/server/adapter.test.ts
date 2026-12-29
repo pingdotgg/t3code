@@ -27,6 +27,7 @@ import {
   copilotEnvironmentProvider,
   copilotInstanceEnvironment,
   type CopilotMessageOptions,
+  type CopilotPermissionResult,
 } from "./sdk.ts";
 
 const CWD = "/work/project";
@@ -46,6 +47,27 @@ const open = (options: {
     });
     return { copilot, harness, thread: yield* harness.ensureThread() };
   });
+
+const requestExtensionOnOpen = (copilot: FakeCopilotRuntime, waitForAnswer = true) => {
+  const answer = Promise.withResolvers<CopilotPermissionResult | undefined>();
+  copilot.onOpen = async (session) => {
+    const request = {
+      kind: "extension-launch" as const,
+      extensionName: "copilot-cost",
+      capabilities: ["observe permission requests"],
+    };
+    answer.resolve(
+      session.options.permissions?.onRequest?.(request, {
+        sessionId: session.sessionId,
+        requestId: "launch",
+        promptRequest: request,
+        requiresHumanApproval: true,
+      }),
+    );
+    if (waitForAnswer) await answer.promise;
+  };
+  return Effect.promise(() => answer.promise);
+};
 
 const askToWrite = (session: FakeCopilotSession, file: string, humanOnly = false) => {
   const promptRequest = {
@@ -569,6 +591,115 @@ describe("CopilotAdapter", () => {
           assert.equal(next.terminal.status, "completed");
           assert.include(copilot.session.calls, "cancelTask:agent-1");
           assert.equal(harness.assistantText(next.turn), "Next answer");
+        }),
+      ),
+    );
+
+    it.effect.each([
+      { decision: "accept", result: { kind: "approve-once" } },
+      { decision: "decline", result: { kind: "reject", feedback: "No extensions" } },
+      { decision: "cancel", result: { kind: "reject" } },
+    ] as const)(
+      "answers extension launch during session creation with $decision",
+      ({ decision, result }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, harness, thread } = yield* open({ runtimeMode: "full-access" });
+            const answer = requestExtensionOnOpen(copilot);
+            const start = yield* thread.startTurn("Hello").pipe(Effect.forkScoped);
+            const pending = yield* harness.awaitRequest();
+            assert.isNull(pending.providerTurnId);
+            assert.deepInclude(harness.turnItems()[0], {
+              type: "approval_request",
+              requestId: pending.id,
+              threadId: thread.threadId,
+              runId: null,
+              prompt: "Start Copilot extension: copilot-cost",
+              reason: "observe permission requests",
+              options: [
+                { decision: "accept", label: "Approve" },
+                { decision: "decline", label: "Decline" },
+              ],
+            });
+            assert.deepInclude(harness.eventsOf("node.updated")[0]?.node, {
+              parentNodeId: null,
+              rootNodeId: pending.nodeId,
+            });
+            assert.isTrue(copilot.session.options.extensions?.requireRepositoryTrust);
+            assert.notInclude(copilot.session.calls, "send:immediate");
+            yield* harness.session.respondToRuntimeRequest({
+              requestId: pending.id,
+              decision,
+              feedback: "No extensions",
+            });
+            if (decision === "cancel") {
+              yield* Effect.flip(Fiber.join(start));
+              assert.notInclude(copilot.session.calls, "send:immediate");
+            } else {
+              const turn = yield* Fiber.join(start);
+              assert.equal((yield* turn.awaitTerminal()).status, "completed");
+            }
+            assert.deepInclude(yield* answer, {
+              kind: "attributed",
+              result,
+              decisionContext: {
+                source: "human_response",
+                responseCapability: "interactive",
+                surface: "sdk",
+                outcome: "prompted_user",
+              },
+            });
+            assert.equal(harness.requests()[0]?.status, "resolved");
+          }),
+        ),
+    );
+
+    it.effect.each(["stop", "dismiss"] as const)("cancels a startup approval on %s", (action) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          const answer = requestExtensionOnOpen(copilot);
+          const start = yield* thread.startTurn("Hello").pipe(Effect.forkScoped);
+          const pending = yield* harness.awaitRequest();
+          if (action === "stop") {
+            yield* Fiber.interrupt(start);
+            yield* Effect.promise(() => copilot.session.closed.promise);
+            assert.notInclude(copilot.session.calls, "send:immediate");
+          } else {
+            copilot.session.emit("permission.completed", { requestId: "launch" });
+            const turn = yield* Fiber.join(start);
+            assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          }
+          assert.deepEqual(yield* answer, { kind: "user-not-available" });
+          yield* harness.awaitEventOf(
+            "runtime_request.updated",
+            ({ runtimeRequest }) =>
+              runtimeRequest.id === pending.id && runtimeRequest.status === "cancelled",
+          );
+        }),
+      ),
+    );
+
+    it.effect("answers extension launch during session resume before the next turn", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ runtimeMode: "full-access" });
+          yield* thread.turn("Hello");
+          const answer = requestExtensionOnOpen(copilot, false);
+          const resume = yield* thread
+            .resume({ runtimePolicy: { runtimeMode: "approval-required" } })
+            .pipe(Effect.forkScoped);
+          const pending = yield* harness.awaitRequest();
+          assert.isNull(pending.providerTurnId);
+          yield* harness.session.respondToRuntimeRequest({
+            requestId: pending.id,
+            decision: "accept",
+          });
+          yield* Fiber.join(resume);
+          assert.deepInclude(yield* answer, { result: { kind: "approve-once" } });
+          assert.isFalse(
+            yield* harness.session.owesBackgroundWake!(thread.currentProviderThread()),
+          );
         }),
       ),
     );

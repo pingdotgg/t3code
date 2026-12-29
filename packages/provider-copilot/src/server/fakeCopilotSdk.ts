@@ -31,6 +31,7 @@ export class FakeCopilotSession {
   todos: ReadonlyArray<CopilotTodo> = [];
   skills: Readonly<Record<string, string>> = {};
   disconnected = false;
+  readonly closed = Promise.withResolvers<void>();
   canCancelTask = true;
   readonly sessionId: string;
   readonly options: CopilotSessionOptions;
@@ -127,6 +128,7 @@ export class FakeCopilotSession {
       disconnect: async () => {
         await call("disconnect");
         this.disconnected = true;
+        this.closed.resolve();
       },
       setPermissionMode: async (mode) => {
         await call("setPermissionMode");
@@ -194,6 +196,7 @@ export class FakeCopilotRuntime {
   signOutError: Error | undefined;
   /** Account calls in order, each with what it was given. */
   readonly accountCalls: Array<readonly [name: string, input?: unknown]> = [];
+  onOpen?: (session: FakeCopilotSession) => Promise<void>;
   onSend: (session: FakeCopilotSession, message: CopilotMessageOptions) => void = (
     session,
     message,
@@ -208,9 +211,14 @@ export class FakeCopilotRuntime {
     return session;
   }
 
-  private open(id: string, options: CopilotSessionOptions, history: ReadonlyArray<CopilotEvent>) {
+  private async open(
+    id: string,
+    options: CopilotSessionOptions,
+    history: ReadonlyArray<CopilotEvent>,
+  ) {
     const session = new FakeCopilotSession(id, options, this, history);
     this.sessions.push(session);
+    await this.onOpen?.(session);
     return session.handle();
   }
 
