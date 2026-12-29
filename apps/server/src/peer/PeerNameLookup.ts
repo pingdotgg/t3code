@@ -87,7 +87,7 @@ const parseWorkerReply = (line: string): PeerNameLookupReply | undefined => {
 
 const writableStdin = ({ process: child }: RunningWorker) => {
   const { stdin } = child;
-  if (child.killed || child.exitCode !== null || child.signalCode !== null || child.stdout === null)
+  if (child.killed || child.exitCode !== null || child.signalCode !== null || child.stdout == null)
     return undefined;
   return stdin?.writable && !stdin.destroyed && !stdin.writableEnded ? stdin : undefined;
 };
@@ -114,6 +114,7 @@ export const makeWorkerResolver = (host: {
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
   );
   let worker: RunningWorker | undefined;
+  const workers = new Set<RunningWorker>();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Without a worker, names resolve in this process, as they did before there was one.
   let cannotStart = false;
@@ -143,7 +144,10 @@ export const makeWorkerResolver = (host: {
   };
 
   const retire = (target: RunningWorker) => {
-    if (worker === target) worker = undefined;
+    if (worker === target) {
+      worker = undefined;
+      clearIdleTimer();
+    }
     if (target.asked.size === 0) target.end(true);
   };
 
@@ -162,12 +166,12 @@ export const makeWorkerResolver = (host: {
       },
     );
     const asked: RunningWorker["asked"] = new Map();
-    const lines =
-      started.stdout !== null ? NodeReadline.createInterface({ input: started.stdout }) : undefined;
+    let lines: NodeReadline.Interface | undefined;
     let stopped = false;
     const ended = (kill = false) => {
       if (stopped) return;
       stopped = true;
+      workers.delete(running);
       if (kill) started.kill();
       if (worker === running) {
         worker = undefined;
@@ -179,6 +183,7 @@ export const makeWorkerResolver = (host: {
       asked.clear();
     };
     const running: RunningWorker = { process: started, asked, end: ended };
+    workers.add(running);
     started.on("error", () => {
       cannotStart = started.pid === undefined;
       ended();
@@ -189,8 +194,9 @@ export const makeWorkerResolver = (host: {
     });
     // A write to a worker that just ended fails here; `exit` already settled its lookups.
     started.stdin?.on("error", () => {});
-    started.stdout?.on("error", () => ended());
-    if (lines !== undefined) {
+    started.stdout?.on("error", () => ended(true));
+    if (started.stdout != null) {
+      lines = NodeReadline.createInterface({ input: started.stdout });
       lines.on("close", () => ended(asked.size > 0));
       lines.on("line", (line) => {
         const reply = parseWorkerReply(line);
@@ -233,9 +239,8 @@ export const makeWorkerResolver = (host: {
 
   const close = () => {
     clearIdleTimer();
-    const current = worker;
     worker = undefined;
-    current?.end(true);
+    for (const running of workers) running.end(true);
   };
 
   return { lookup, concurrent, close, pid: () => worker?.process.pid };
