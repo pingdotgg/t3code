@@ -223,4 +223,19 @@ describe("browse entry filtering", () => {
     );
     expect(filterFilesystemBrowseEntries(composed, "cafe\u0301").visibleEntries).toEqual(composed);
   });
+
+  it("includes hidden dotfolders after regular folders when requested", () => {
+    const withHidden = [".config", "alpha", ".secret-app", "beta"].map((name) => ({
+      name,
+      fullPath: `~/${name}`,
+    }));
+    const list = (query: string, options?: { readonly includeHidden?: boolean }) =>
+      filterFilesystemBrowseEntries(withHidden, query, options).visibleEntries.map(
+        (entry) => entry.name,
+      );
+    expect(list("")).toEqual(["alpha", "beta"]);
+    expect(list("", { includeHidden: true })).toEqual(["alpha", "beta", ".config", ".secret-app"]);
+    expect(list("sec", { includeHidden: true })).toEqual([".secret-app"]);
+    expect(list(".")).toEqual([".config", ".secret-app"]);
+  });
 });

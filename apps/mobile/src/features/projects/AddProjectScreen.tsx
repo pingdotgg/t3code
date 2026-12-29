@@ -1172,6 +1172,7 @@ function FolderBrowser(props: {
   const { visibleEntries: visibleBrowseEntries } = filterFilesystemBrowseEntries(
     browseState.data?.entries ?? [],
     browseFilterQuery,
+    { includeHidden: true },
   );
   const gt = useGT();
 

@@ -101,12 +101,13 @@ const BROWSE_BOUNDARY_MARKERS = [" ", "-", "_", "."];
 export function filterFilesystemBrowseEntries(
   entries: ReadonlyArray<FilesystemBrowseEntry>,
   query: string,
+  options?: { readonly includeHidden?: boolean },
 ) {
   // macOS Finder stores names decomposed (NFD), while typed text is composed (NFC).
   const normalizedQuery = query.normalize("NFC");
   const lowerQuery = query.toLowerCase();
   const foldedQuery = foldSearchText(query);
-  const showHidden = query.startsWith(".");
+  const showHidden = options?.includeHidden === true || query.startsWith(".");
   const candidates = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
   // A literal object per call: spreading shared options here dominated filtering large folders.
   const score = (value: string, scoreQuery: string) =>
@@ -142,7 +143,12 @@ export function filterFilesystemBrowseEntries(
   }
   const visibleEntries =
     lowerQuery.length === 0
-      ? candidates
+      ? options?.includeHidden === true
+        ? [
+            ...candidates.filter((entry) => !entry.name.startsWith(".")),
+            ...candidates.filter((entry) => entry.name.startsWith(".")),
+          ]
+        : candidates
       : matches.sort((left, right) => left.score - right.score).map((match) => match.entry);
   const normalizedMatches = visibleEntries.filter(
     (entry) => entry.name.normalize("NFC") === normalizedQuery,

@@ -459,6 +459,7 @@ function FolderBrowser(props: {
   const { visibleEntries } = filterFilesystemBrowseEntries(
     AsyncResult.getOrElse(browseResult, () => null)?.entries ?? [],
     pinnedMatches ? "" : browsePath.filterQuery,
+    { includeHidden: true },
   );
   const failure =
     browseResult._tag === "Failure"
