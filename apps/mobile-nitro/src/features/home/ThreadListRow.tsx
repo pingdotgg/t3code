@@ -1642,7 +1642,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const live: ThreadCardLive = {
     titleWarning:
       warning && !selectionMode ? (
-        <View layout={{ padding: 5 }}>
+        <View layout={{ ...PR_PRESSABLE_LAYOUT, minHeight: GROUP_ROW_MIN_HEIGHT, marginRight: 0 }}>
           <Text
             fontSize={12}
             color={theme.warningForeground}
@@ -1657,7 +1657,7 @@ function ThreadListRowView(props: ThreadRowData) {
             items={[]}
             onPress={openTitleActions}
             onSelect={() => {}}
-            accessibilityTitle={warning}
+            accessibilityTitle={warning + " " + thread.title}
           />
         </View>
       ) : null,
