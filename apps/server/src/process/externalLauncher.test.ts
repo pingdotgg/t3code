@@ -32,6 +32,7 @@ interface MockSpawnResult {
   readonly spawnError?: PlatformError.PlatformError;
   readonly exitCode?: number;
   readonly stdout?: string | ReadonlyArray<string>;
+  readonly stdoutBytes?: Uint8Array;
   readonly stall?: boolean;
 }
 
@@ -51,8 +52,9 @@ function makeMockDetachedHandle(input: MockSpawnResult & { readonly onUnref?: ()
       return Effect.void;
     }),
     stdin: Sink.drain,
-    stdout:
-      input.stdout === undefined
+    stdout: input.stdoutBytes
+      ? Stream.succeed(input.stdoutBytes)
+      : input.stdout === undefined
         ? Stream.empty
         : Stream.fromIterable(
             (typeof input.stdout === "string" ? [input.stdout] : input.stdout).map((chunk) =>
@@ -590,6 +592,55 @@ it.effect("a Linux editor opened from the systemd service starts in its own scop
     // Stopping the service SIGKILLs everything left in its cgroup; only a scope leaves it.
     const launch = spawned.find((command) => command.includes("/workspace"));
     assert.match(launch ?? "", /systemd-run .*--scope .*code .*\/workspace/);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("the systemd service in WSL opens VS Code installed on Windows", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const mounts = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-mounts-" });
+    const drive = path.join(mounts, "c");
+    const bin = path.join(drive, "Users/Zoë/AppData/Local/Programs/Microsoft VS Code/bin");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(path.join(bin, "code"), "#!/bin/sh\n");
+    yield* fs.chmod(path.join(bin, "code"), 0o755);
+    const windowsPath = String.raw`C:\Users\Zoë\AppData\Local\Programs\Microsoft VS Code\bin`;
+    const env = { PATH: path.join(mounts, "linux-bin"), T3_BOOT_SERVICE_UNIT: "t3code.service" };
+
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "vscode");
+      yield* launcher.launchEditor({ editor: "vscode", cwd: "/home/zoe/project" });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env,
+          onSpawn: (command) => spawned.push(command),
+          spawnResult: (command) => {
+            if (command.command === "wslpath") {
+              return {
+                stdout: command.args[0] === "-w" ? "\\\\wsl.localhost\\Ubuntu\\\n" : `${drive}\n`,
+              };
+            }
+            return command.command.endsWith("/cmd.exe")
+              ? { stdoutBytes: Buffer.from(`PATHEXT=.EXE\r\nPath=${windowsPath}\r\n`, "utf16le") }
+              : undefined;
+          },
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(HostProcess.KernelRelease, "6.18.58.1-microsoft-standard-WSL2"),
+    );
+
+    const launch = spawned.find((command) => command.args.includes("/home/zoe/project"));
+    assert.equal(launch?.command, "code");
+    // Windows programs do not start from a Linux folder here, and the launcher needs the distro.
+    assert.equal(launch?.options.cwd, drive);
+    assert.equal(launch?.options.env?.WSL_DISTRO_NAME, "Ubuntu");
+    assert.include(launch?.options.env?.PATH, bin);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
