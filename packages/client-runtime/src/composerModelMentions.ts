@@ -188,13 +188,15 @@ export function composerModelMentionsToPlainText(
   let result = "";
   let cursor = 0;
   for (const mention of collectModelMentionsOutsideCodeBlocks(text)) {
-    for (const candidate of composerModelMentionCandidates(mention)) {
+    const write = (candidate: ComposerModelMentionOccurrence) => {
       const label = labelFor(candidate.source, candidate);
-      if (label === undefined) continue;
+      if (label === undefined) return false;
       result += text.slice(cursor, candidate.start) + label;
       cursor = candidate.end;
-      break;
-    }
+      return true;
+    };
+    // The shorter candidates are costly to list for a long curly tail, and rarely needed.
+    if (!write(mention)) composerModelMentionCandidates(mention).slice(1).some(write);
   }
   return result + text.slice(cursor);
 }
