@@ -324,7 +324,15 @@ export function useSidebarOutlines(input: {
   };
   const expandGroup = (section: SidebarSection, groupId: string) => {
     const key = collapseKey(section, groupId);
-    setStored((ids) => (ids.includes(key) ? ids.filter((id) => id !== key) : ids));
+    setStored((ids) =>
+      startsCollapsed(section)
+        ? ids.includes(key)
+          ? ids
+          : [...ids, key].slice(-MAX_COLLAPSED_GROUPS)
+        : ids.includes(key)
+          ? ids.filter((id) => id !== key)
+          : ids,
+    );
   };
   const { outlines, groupOutlines, groupOutlinesByGroup, threadAncestorOutlines } = sidebarOutlines(
     input.sections,

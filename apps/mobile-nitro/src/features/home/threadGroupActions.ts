@@ -9,6 +9,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   buildNewSubgroup,
   buildThreadGroupDissolveChanges,
+  currentThreadGroup,
   threadGroupEditTargets,
   threadGroupName,
   type ThreadGroupDestination,
@@ -173,7 +174,11 @@ export async function createThreadSubgroup(
   if (entered === undefined) return;
   const name = threadGroupName(entered);
   if (name === null) return;
-  const subgroup = buildNewSubgroup(parentGroup, { id: randomUUID(), name });
+  const liveParent = currentThreadGroup(
+    parentGroup,
+    liveThreads().filter((thread) => thread.archivedAt === null),
+  );
+  const subgroup = buildNewSubgroup(liveParent, { id: randomUUID(), name });
   await chooseNewThreadInGroup(subgroup, destinations);
 }
 

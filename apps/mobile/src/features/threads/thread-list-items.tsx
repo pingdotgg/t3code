@@ -2739,19 +2739,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           )
         ) : (
           <View>
-            <View
-              className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}
-              style={
-                props.outline && props.outline.depth > 0
-                  ? {
-                      paddingLeft:
-                        Math.min(props.outline.depth, MAX_MOBILE_GROUP_VISUAL_DEPTH) *
-                        MOBILE_GROUP_INDENT_STEP,
-                    }
-                  : undefined
-              }
-            >
-              {selectableCardContent}
+            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>
+              {props.outline && props.outline.depth > 0 ? (
+                <View
+                  style={{
+                    paddingLeft:
+                      Math.min(props.outline.depth, MAX_MOBILE_GROUP_VISUAL_DEPTH) *
+                      MOBILE_GROUP_INDENT_STEP,
+                  }}
+                >
+                  {selectableCardContent}
+                </View>
+              ) : (
+                selectableCardContent
+              )}
             </View>
             {THREAD_LIST_ROW_DIVIDERS &&
             props.showTrailingDivider !== false &&

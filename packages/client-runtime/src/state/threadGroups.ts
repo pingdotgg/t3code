@@ -229,17 +229,21 @@ export function buildThreadGroupEditChanges<T extends Archivable>(
   const liveThreads = threads.filter((thread) => thread.archivedAt === null);
   let nextParents: readonly ThreadGroupRef[] | undefined;
   if (next.parentGroup !== undefined) {
+    const forest = canonicalThreadGroupForest(liveThreads);
+    const resolvedParent =
+      next.parentGroup === null
+        ? null
+        : (forest.get(next.parentGroup.id)?.group ?? next.parentGroup);
     if (
-      next.parentGroup !== null &&
-      (threadGroupHasCycle(next.parentGroup) || threadGroupContainsId(next.parentGroup, groupId))
+      resolvedParent !== null &&
+      (threadGroupHasCycle(resolvedParent) || threadGroupContainsId(resolvedParent, groupId))
     ) {
       return [];
     }
-    const forest = canonicalThreadGroupForest(liveThreads);
-    if (!canReparentThreadGroup(forest, groupId, next.parentGroup?.id ?? null)) {
+    if (!canReparentThreadGroup(forest, groupId, resolvedParent?.id ?? null)) {
       return [];
     }
-    nextParents = next.parentGroup ? threadGroupPath(next.parentGroup) : [];
+    nextParents = resolvedParent ? threadGroupPath(resolvedParent) : [];
   }
 
   const updatedRef = threadGroupRefOf({

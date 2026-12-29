@@ -468,7 +468,9 @@ export function resolveSidebarDropTarget(
       : before?.kind === "group"
         ? before.group
         : before?.kind === "thread" && before.group !== undefined
-          ? (sharedGroupBetweenBeforeAndAfter ?? (before.group === own ? before.group : null))
+          ? before.group === own
+            ? before.group
+            : (sharedGroupBetweenBeforeAndAfter ?? null)
           : null;
   const loose = (item: SidebarListItem | undefined) =>
     item?.kind === "thread" && item.group === undefined;
@@ -486,10 +488,12 @@ export function resolveSidebarDropTarget(
       : loose(before);
   if (section === "active" && crosses) return null;
   const firstThreadInSubtree = (startIndex: number, unitGroup: string): string | null => {
+    const minIndex = startIndex >= at + block.length ? at + block.length : 0;
+    const maxIndex = startIndex < at ? at : moved.length;
     let first = startIndex;
-    while (inGroupSubtree(moved[first - 1], unitGroup)) first -= 1;
+    while (first > minIndex && inGroupSubtree(moved[first - 1], unitGroup)) first -= 1;
     let cursor = first;
-    while (cursor < moved.length && inGroupSubtree(moved[cursor], unitGroup)) {
+    while (cursor < maxIndex && inGroupSubtree(moved[cursor], unitGroup)) {
       const candidate = moved[cursor]!;
       if (candidate.kind === "thread") return candidate.key;
       cursor += 1;
@@ -515,8 +519,15 @@ export function resolveSidebarDropTarget(
     }
     // In Active, a unit is bounded only by units of its own kind.
     if (section === "active" && loose(item) === (group !== null)) return lead(index + step, step);
+    const groupPath = itemGroupPath(item);
+    if (
+      active.kind === "group" &&
+      destinationAncestors.some((id, depth) => groupPath[depth] !== id)
+    ) {
+      return null;
+    }
     if (loose(item)) return item.key;
-    const unitGroup = itemGroupPath(item).find((id) => !activeUnitAncestors.includes(id));
+    const unitGroup = groupPath.find((id) => !activeUnitAncestors.includes(id));
     if (unitGroup === undefined) {
       return item.kind === "thread" ? item.key : lead(index + step, step);
     }
@@ -524,15 +535,22 @@ export function resolveSidebarDropTarget(
     return firstThreadInSubtree(index, unitGroup) ?? lead(index + step, step);
   };
   const joins = active.kind === "thread" && group !== null;
-  const next = items[activeIndex + 1];
-  const heir =
+  let heir: string | undefined;
+  if (
     active.kind === "thread" &&
     active.group !== undefined &&
     items[activeIndex - 1]?.kind === "group" &&
-    inGroup(next, active.group) &&
     !(group === active.group && before?.kind === "group")
-      ? sidebarListItemId(next!)
-      : undefined;
+  ) {
+    for (let i = activeIndex + 1; i < items.length; i += 1) {
+      const candidate = items[i]!;
+      if (!inGroupSubtree(candidate, active.group)) break;
+      if (candidate.kind === "thread") {
+        heir = candidate.key;
+        break;
+      }
+    }
+  }
   let top = at;
   if (joins) while (inGroup(moved[top - 1], group)) top -= 1;
   let beforeHeadingIndex = at - 1;

@@ -157,8 +157,8 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
   const { id, name } = group;
   const icon = group.icon ?? threadGroupIcons(threads).get(id);
   const forest = canonicalThreadGroupForest(threads.filter((thread) => thread.archivedAt === null));
-  const parents =
-    group.parents && group.parents.length > 0 ? group.parents : forest.get(id)?.parents;
+  const canonicalNode = forest.get(id);
+  const parents = canonicalNode ? canonicalNode.parents : group.parents;
   const parentId = parents && parents.length > 0 ? parents.at(-1)!.id : null;
   const parentGroup = parentId === null ? null : (forest.get(parentId)?.group ?? null);
   return {

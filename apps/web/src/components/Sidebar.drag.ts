@@ -284,7 +284,7 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
-      if (item.kind === "thread" && item.hidden) continue;
+      if (item.hidden) continue;
       // Rows under a group heading have their own height.
       if (item.kind === "thread" && item.group === undefined) {
         if (item.section === "pinned" || item.section === "active" || item.section === "working")
@@ -326,9 +326,7 @@ export function createSidebarSortingStrategy(input: {
     group.splice(
       index < 0 ? group.length : index,
       0,
-      ...block.flatMap((item) =>
-        item.kind === "thread" && item.hidden ? [] : [{ ...item, section: target.section }],
-      ),
+      ...block.flatMap((item) => (item.hidden ? [] : [{ ...item, section: target.section }])),
     );
     const settledOrder = (
       input.settledOrder.length > 0 ? input.settledOrder : groups.settled.map((item) => item.key)

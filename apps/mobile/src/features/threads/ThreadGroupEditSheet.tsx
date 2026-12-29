@@ -130,6 +130,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
       </View>
       {parentOptions.length > 0 || draft.parentGroup !== null ? (
         <Menu
+          accessibilityLabel={gt`Parent group: ${{ parent: parentLabel }}`}
           actions={[
             {
               id: ":none",

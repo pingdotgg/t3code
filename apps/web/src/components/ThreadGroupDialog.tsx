@@ -10,6 +10,7 @@ import {
   buildThreadGroupEditChanges,
   canReparentThreadGroup,
   canonicalThreadGroupForest,
+  currentThreadGroup,
   listedThreadGroups,
   searchableThreadGroups,
   threadGroupBreadcrumb,
@@ -185,7 +186,8 @@ function threadKey(thread: Thread) {
 
 function initialParentGroupFor(group: ThreadGroup, shells: readonly Thread[]): ThreadGroup | null {
   const forest = canonicalThreadGroupForest(shells.filter((thread) => thread.archivedAt === null));
-  const canonicalParentId = forest.get(group.id)?.parentId ?? threadGroupParentId(group);
+  const canonicalNode = forest.get(group.id);
+  const canonicalParentId = canonicalNode ? canonicalNode.parentId : threadGroupParentId(group);
   if (canonicalParentId === null) return null;
   const canonicalParent = forest.get(canonicalParentId)?.group;
   if (canonicalParent) return canonicalParent;
@@ -374,7 +376,7 @@ export function ThreadGroupDialog({
 
   const selectedSubgroupThreads =
     request.kind === "create-subgroup"
-      ? request.threads.filter((thread) => selectedThreadKeys.includes(threadKey(thread)))
+      ? pendingThreads.filter((thread) => selectedThreadKeys.includes(threadKey(thread)))
       : [];
 
   const toggleSubgroupThread = (key: string, checked: boolean) => {
@@ -434,9 +436,12 @@ export function ThreadGroupDialog({
 
   const applyCreateSubgroup = async (nextName: string) => {
     if (request.kind !== "create-subgroup") return;
-    const subgroup = createdSubgroup
-      ? normalizeThreadGroup({ ...createdSubgroup, name: nextName })
-      : buildNewSubgroup(request.parentGroup, { id: randomUUID(), name: nextName });
+    const liveParent = currentThreadGroup(
+      request.parentGroup,
+      currentShells().filter((thread) => thread.archivedAt === null),
+    );
+    const subgroup =
+      createdSubgroup ?? buildNewSubgroup(liveParent, { id: randomUUID(), name: nextName });
     if (selectedSubgroupThreads.length === 0) {
       if (!request.onStartNewThreadInSubgroup) return;
       request.onStartNewThreadInSubgroup(subgroup);
@@ -444,14 +449,28 @@ export function ThreadGroupDialog({
       return;
     }
     setBusy(true);
-    const failed = await setGroups(
-      selectedSubgroupThreads.map((thread) => ({ thread, group: subgroup })),
-    );
+    const targets = selectedSubgroupThreads;
+    const attempt = pendingThreadsAtom(targets.map((thread) => ({ thread, conflict: true })));
+    const release = appAtomRegistry.mount(attempt);
+    const failed = await setGroups(targets.map((thread) => ({ thread, group: subgroup })));
+    const duringSave = appAtomRegistry.get(attempt);
+    release();
     if (failed.length === 0) {
       close();
       return;
     }
-    if (failed.length < selectedSubgroupThreads.length) setCreatedSubgroup(subgroup);
+    if (failed.length < targets.length) setCreatedSubgroup(subgroup);
+    setFailedThreads(
+      failed.map((failure) => {
+        const firstMove = duringSave[failure.index];
+        if (!failure.conflict || !firstMove || firstMove.conflict) return failure;
+        const { thread } = failure;
+        const current = serverThread((atom) => appAtomRegistry.get(atom), thread);
+        return current && sameThreadGroupIdentity(current.group, thread.group)
+          ? { thread, conflict: false }
+          : firstMove;
+      }),
+    );
     setSelectedThreadKeys(failed.map((failure) => threadKey(failure.thread)));
     setBusy(false);
   };
@@ -521,15 +540,19 @@ export function ThreadGroupDialog({
     void applyAdd(
       namedGroup ??
         (addParentGroup
-          ? buildNewSubgroup(addParentGroup, { id: randomUUID(), name: groupName })
+          ? buildNewSubgroup(
+              currentThreadGroup(
+                addParentGroup,
+                currentShells().filter((thread) => thread.archivedAt === null),
+              ),
+              { id: randomUUID(), name: groupName },
+            )
           : { id: randomUUID(), name: groupName }),
     );
   };
 
   const showAddParentSelect =
-    request.kind === "add" &&
-    groups.length > 0 &&
-    ((groupName !== null && !namedGroup) || addParentGroup !== null);
+    request.kind === "add" && groups.length > 0 && (groupName !== null || addParentGroup !== null);
 
   return (
     <Dialog
@@ -594,6 +617,7 @@ export function ThreadGroupDialog({
               <Input
                 aria-label={creatingSubgroup ? gt`Subgroup name` : gt`Group name`}
                 autoFocus
+                disabled={busy || (creatingSubgroup && createdSubgroup !== null)}
                 placeholder={creatingSubgroup ? gt`Subgroup name` : gt`Group name`}
                 value={name}
                 maxLength={80}
@@ -680,7 +704,7 @@ export function ThreadGroupDialog({
                   })}
               </div>
             ) : null}
-            {creatingSubgroup && request.threads.length > 0 ? (
+            {creatingSubgroup && pendingThreads.length > 0 ? (
               <div className="mt-3 space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>
@@ -697,7 +721,7 @@ export function ThreadGroupDialog({
                   ) : null}
                 </div>
                 <div className="max-h-48 overflow-y-auto overscroll-contain rounded-lg border border-border/60 p-1">
-                  {request.threads.map((thread) => {
+                  {pendingThreads.map((thread) => {
                     const key = threadKey(thread);
                     const checked = selectedThreadKeys.includes(key);
                     return (
