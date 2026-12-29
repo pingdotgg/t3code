@@ -24,7 +24,10 @@ import {
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  resolveModelPreferences,
+  resolveSubstitutedTextGenerationSelection,
+} from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
@@ -431,10 +434,11 @@ export function resolveAppModelSelectionState(
   // Project-scoped entries; snapshots alone carry only the environment's enabled flag.
   scopedEntries?: ReadonlyArray<ProviderInstanceEntry>,
 ): ModelSelection {
-  const selection = settings.textGenerationModelSelection ?? {
+  const saved = settings.textGenerationModelSelection ?? {
     instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
     model: DEFAULT_TEXT_GENERATION_MODEL,
   };
+  const selection = resolveSubstitutedTextGenerationSelection(settings, providers, saved) ?? saved;
   const provider = resolveTextGenerationProvider(
     selection.instanceId,
     scopedEntries

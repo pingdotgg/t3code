@@ -20,27 +20,54 @@ const ModelSelectionSource = Schema.Struct({
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 });
 
+const decodeSource = (raw: typeof ModelSelectionSource.Type) => {
+  const base: Record<string, unknown> = {
+    instanceId: raw.instanceId ?? raw.provider ?? undefined,
+    model: raw.model,
+  };
+  if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
+  return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
+};
+
+const encodeSource = (value: typeof ModelSelectionWire.Encoded) => {
+  const base: Record<string, unknown> = {
+    instanceId: value.instanceId,
+    model: value.model,
+  };
+  if (value.options !== undefined) base.options = value.options;
+  return Effect.succeed(base as typeof ModelSelectionSource.Type);
+};
+
 export const ModelSelection = ModelSelectionSource.pipe(
   Schema.decodeTo(
     ModelSelectionWire,
-    SchemaTransformation.transformEffect({
-      decode: (raw) => {
-        const base: Record<string, unknown> = {
-          instanceId: raw.instanceId ?? raw.provider ?? undefined,
-          model: raw.model,
-        };
-        if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
-        return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
-      },
-      encode: (value) => {
-        const base: Record<string, unknown> = {
-          instanceId: value.instanceId,
-          model: value.model,
-        };
-        if (value.options !== undefined) base.options = value.options;
-        return Effect.succeed(base as typeof ModelSelectionSource.Type);
-      },
-    }),
+    SchemaTransformation.transformEffect({ decode: decodeSource, encode: encodeSource }),
   ),
 );
 export type ModelSelection = typeof ModelSelection.Type;
+
+const Substituted = { substituted: Schema.optionalKey(Schema.Literal(true)) };
+type Substituted = { readonly substituted?: true };
+const keepSubstituted = ({ substituted }: Substituted): Substituted =>
+  substituted === true ? { substituted } : {};
+
+/**
+ * The text generation setting. The server and project resolution set `substituted` when they fill
+ * in a model for a provider that is off, so whoever has provider snapshots can refine it with
+ * `resolveSubstitutedTextGenerationSelection`. Never saved.
+ */
+export const TextGenerationModelSelection = Schema.Struct({
+  ...ModelSelectionSource.fields,
+  ...Substituted,
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ ...ModelSelectionWire.fields, ...Substituted }),
+    SchemaTransformation.transformEffect({
+      decode: (raw) =>
+        Effect.map(decodeSource(raw), (base) => ({ ...base, ...keepSubstituted(raw) })),
+      encode: (value) =>
+        Effect.map(encodeSource(value), (base) => ({ ...base, ...keepSubstituted(value) })),
+    }),
+  ),
+);
+export type TextGenerationModelSelection = typeof TextGenerationModelSelection.Type;

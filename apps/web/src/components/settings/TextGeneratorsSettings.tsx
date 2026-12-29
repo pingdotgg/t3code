@@ -28,6 +28,7 @@ import { PlusIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
+import { resolveSubstitutedTextGenerationSelection } from "@t3tools/shared/serverSettings";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
@@ -566,7 +567,9 @@ function TextGenerationTaskPicker({
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const own = settings[settingKey];
   // Source control and voice follow the text generation model until they get their own.
-  const selection = own ?? settings.textGenerationModelSelection;
+  const followed = own ?? settings.textGenerationModelSelection;
+  const selection =
+    resolveSubstitutedTextGenerationSelection(settings, providers, followed) ?? followed;
   const targets = useTextGenerationTargets({
     environmentId,
     settings,

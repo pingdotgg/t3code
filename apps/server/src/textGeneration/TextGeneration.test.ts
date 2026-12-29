@@ -6,10 +6,12 @@ import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/mo
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts/settings";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveSubstitutedTextGenerationSelection } from "@t3tools/shared/serverSettings";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +20,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
@@ -248,6 +251,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
   }),
 );
 
+const encodeSettings = Schema.encodeEffect(ServerSettingsSchema);
+const decodeSettings = Schema.decodeEffect(ServerSettingsSchema);
+
 const HAIKU = "claude-haiku-5-5";
 const GATEWAY_AUTH = {
   status: "authenticated",
@@ -264,14 +270,23 @@ interface FallbackModelScenario {
   readonly explicit?: boolean;
   readonly projectDefault?: string;
   readonly model: string;
+  /** The effective setting where it is not `model`; null when its instance has no usable model. */
+  readonly shown?: string | null;
 }
 
 it.effect.each<FallbackModelScenario>([
-  { name: "exhausted primary, gateway", codex: "exhausted", auth: GATEWAY_AUTH, model: "custom-a" },
+  {
+    name: "exhausted primary, gateway",
+    codex: "exhausted",
+    auth: GATEWAY_AUTH,
+    model: "custom-a",
+    shown: "chat-model",
+  },
   {
     name: "exhausted primary, gateway environment overridden to first party",
     codex: "exhausted",
     model: HAIKU,
+    shown: "chat-model",
   },
   { name: "primary off in settings, gateway", codex: "off", auth: GATEWAY_AUTH, model: "custom-a" },
   {
@@ -301,6 +316,7 @@ it.effect.each<FallbackModelScenario>([
     hidden: true,
     incapable: ["custom-a", "custom-b"],
     model: "antigravity-default",
+    shown: null,
   },
   {
     name: "explicit built-in model on a gateway",
@@ -409,12 +425,24 @@ it.effect.each<FallbackModelScenario>([
     yield* Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
       const service = yield* TextGeneration.make;
+      const effective = yield* settings.getSettings;
+      const selection = resolveProjectSettings(effective, projectId).settings
+        .textGenerationModelSelection;
+      // Clients resolve the settings they receive over the wire with the same rule.
+      const received = yield* encodeSettings(effective).pipe(Effect.flatMap(decodeSettings));
+      const shown = resolveSubstitutedTextGenerationSelection(
+        received,
+        yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
+        resolveProjectSettings(received, projectId).settings.textGenerationModelSelection,
+      );
+      expect(shown?.model ?? null).toEqual(
+        scenario.shown === undefined ? scenario.model : scenario.shown,
+      );
       yield* service.generateThreadTitle({
         cwd: "/tmp",
         message: "hello",
         linkedContext: "",
-        modelSelection: resolveProjectSettings(yield* settings.getSettings, projectId).settings
-          .textGenerationModelSelection,
+        modelSelection: selection,
         projectId,
       });
     }).pipe(

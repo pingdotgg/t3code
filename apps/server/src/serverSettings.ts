@@ -1046,7 +1046,9 @@ function fallbackTextGenerationProvider(
       ),
     { defaultModelSelection: settings.defaultModelSelection },
   );
-  return fallback === null ? settings : { ...settings, textGenerationModelSelection: fallback };
+  return fallback === null
+    ? settings
+    : { ...settings, textGenerationModelSelection: { ...fallback, substituted: true } };
 }
 
 const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([

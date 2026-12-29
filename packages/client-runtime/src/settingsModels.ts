@@ -9,6 +9,7 @@ import {
   textGeneratorForSelection,
 } from "@t3tools/contracts/settings";
 import { readCustomModelEntries } from "@t3tools/shared/model";
+import { resolveSubstitutedTextGenerationSelection } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
@@ -67,6 +68,17 @@ export function modelProviderNote(
     : resolve(msg`${{ provider: provider.displayName }} is unavailable.`);
 }
 
+/** The model a target runs: a substituted text model depends on what its provider reports. */
+const settingModel = (
+  { providers, settings }: ModelSettingTarget,
+  key: ModelSettingKey,
+): ModelSelection | null => {
+  const saved = settings[key];
+  return saved === null
+    ? null
+    : (resolveSubstitutedTextGenerationSelection(settings, providers ?? [], saved) ?? saved);
+};
+
 /** What a model setting's row shows for the selected environments or checkouts. */
 export function describeModelSetting(
   targets: ReadonlyArray<ModelSettingTarget>,
@@ -80,8 +92,8 @@ export function describeModelSetting(
   readonly note: string | null;
 } {
   const first = targets[0];
-  const saved = first?.settings[key] ?? null;
-  const mixed = targets.some((target) => !Equal.equals(target.settings[key], saved));
+  const saved = first === undefined ? null : settingModel(first, key);
+  const mixed = targets.some((target) => !Equal.equals(settingModel(target, key), saved));
   if (first === undefined || mixed) {
     return {
       selection: null,

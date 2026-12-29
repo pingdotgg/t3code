@@ -5,7 +5,10 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
 } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  ModelSelection,
+  TextGenerationModelSelection,
+} from "@t3tools/contracts/modelSelection";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -36,7 +39,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
-import { createModelSelection, readCustomModelEntries } from "./model.ts";
+import { createModelSelection, readCustomModelEntries, readCustomModelSlugs } from "./model.ts";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -70,12 +73,54 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
-// In-process only: a selection the user saved never carries this, whatever model it names.
-const substitutedSelections = new WeakSet<ModelSelection>();
+type CustomModelSettings = Pick<ServerSettings, "providerInstances"> &
+  Partial<Pick<ServerSettings, "providerModelPreferences">>;
 
-/** Settings chose this selection for a disabled provider, without knowing where the instance's requests go. */
-export const isSubstitutedTextGenerationSelection = (selection: ModelSelection): boolean =>
-  substitutedSelections.has(selection);
+/**
+ * The models to try on an instance in place of its driver default, or undefined to keep that. A
+ * custom endpoint may not serve the default, and a hidden default is unwanted; one that is also
+ * configured as a custom model is neither. Only the snapshot knows the endpoint: a provider's own
+ * config files can override the instance's environment.
+ */
+export function preferredTextGenerationModels(
+  settings: CustomModelSettings,
+  provider: ServerProvider | undefined,
+  driverDefault: string,
+): ReadonlyArray<string> | undefined {
+  if (!provider?.enabled) return undefined;
+  const { auth, instanceId } = provider;
+  const hidden =
+    settings.providerModelPreferences?.[instanceId]?.hiddenModels.includes(driverDefault) === true;
+  if (!hidden && auth.type !== "customEndpoint" && auth.endpoint === undefined) return undefined;
+  const config = settings.providerInstances[instanceId]?.config as
+    | { customModels?: unknown }
+    | undefined;
+  const custom = readCustomModelSlugs(config?.customModels);
+  if (custom.length === 0 || custom.includes(driverDefault)) return undefined;
+  return hidden ? custom : [...custom, driverDefault];
+}
+
+/**
+ * The model text generation uses for a selection that settings substituted; a selection the user
+ * made is returned as it is. Null when the instance has no usable model that the user wants.
+ */
+export function resolveSubstitutedTextGenerationSelection(
+  settings: CustomModelSettings,
+  providers: ReadonlyArray<ServerProvider>,
+  selection: ModelSelection | TextGenerationModelSelection,
+): ModelSelection | null {
+  if (!("substituted" in selection)) return selection;
+  const { substituted: _, ...own } = selection;
+  const provider = providers.find((candidate) => candidate.instanceId === own.instanceId);
+  const preferred = preferredTextGenerationModels(settings, provider, own.model);
+  if (preferred === undefined) return own;
+  const model = preferred.find(
+    (slug) =>
+      provider?.models.find((candidate) => candidate.slug === slug)?.supportsTextGeneration !==
+      false,
+  );
+  return model === undefined ? null : { instanceId: own.instanceId, model };
+}
 
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
@@ -83,7 +128,6 @@ export function fallbackTextGenerationModelSelection(
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
   options?: {
     readonly defaultModelSelection?: ModelSelection | null;
-    /** Models to try on an instance in place of its driver default. */
     readonly preferredModels?: (
       instanceId: ProviderInstanceId,
       driverDefault: string,
@@ -119,10 +163,7 @@ export function fallbackTextGenerationModelSelection(
   ];
   for (const [instanceId, driver] of candidates) {
     for (const selection of selectionsFor(instanceId, driver)) {
-      if (!isEnabled(instanceId, driver, selection.model)) continue;
-      const substituted = { ...selection };
-      substitutedSelections.add(substituted);
-      return substituted;
+      if (isEnabled(instanceId, driver, selection.model)) return selection;
     }
   }
   return null;

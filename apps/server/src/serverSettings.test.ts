@@ -520,6 +520,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const fallbackSelection = {
           instanceId: fallbackInstanceId,
           model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
+          substituted: true as const,
         };
         assert.deepEqual(next.textGenerationModelSelection, fallbackSelection);
         assert.deepEqual(
