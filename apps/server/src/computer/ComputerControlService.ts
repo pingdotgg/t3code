@@ -19,6 +19,7 @@ import {
   type ComputerElement,
   type ComputerEvent,
   type ComputerInputEvent,
+  type ComputerKeyModifier,
   type ComputerStateSnapshot,
   type ComputerWindow,
   formatCleanAppName,
@@ -42,6 +43,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -66,12 +68,31 @@ import {
   systemSettingsDenyReason,
   systemSettingsPaneArgs,
 } from "./SystemSettingsPane.ts";
+import {
+  isUnknownStoreWindow,
+  knowsSettings,
+  STORE_APP_UNKNOWN,
+  STORE_APP_UNVERIFIED,
+  type StoreApps,
+  storeAppsOf,
+  storeWindowArgs,
+  storeWindowDenyReason,
+  withStoreApp,
+} from "./WindowsStoreApps.ts";
 
 export const COMPUTER_MEDIA_STREAM_ID = "computer:local";
 const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Settings → Control.";
 const SDK_CALL_TIMEOUT = "8 seconds";
 const SDK_SHUTDOWN_TIMEOUT = "2 seconds";
 const APPROVAL_TIMEOUT = "5 minutes";
+/** On Wayland the desktop itself asks before the first capture or input, and the call waits for it. */
+const desktopMayBeAsking = (error: ComputerControlError, platform: NodeJS.Platform): boolean =>
+  error.code === "timeout" && platform === "linux" && Boolean(process.env.WAYLAND_DISPLAY?.trim());
+const DESKTOP_ASKING =
+  "The desktop may be asking for permission to share the screen or control this computer. Answer its dialog to continue.";
+/** How long a caller without a thread here, which has no turn end, keeps control between calls. */
+const THREADLESS_LEASE_IDLE = "2 minutes";
+const WAITING_FOR_CLIENT_APPROVAL = "Waiting for approval.";
 const APPS_CACHE_TTL_MS = 4_000;
 const WINDOWS_CACHE_TTL_MS = 1_500;
 const CAPTURE_HUMAN_FAST_INTERVAL_MS = 50;
@@ -95,7 +116,7 @@ const LINUX_DAEMON_RE =
   /^(?:systemd|kthreadd|kworker|ksoftirqd|migration|rcu_|cpuhp|kdevtmpfs|netns|khungtaskd|oom_reaper|writeback|kcompactd|ksmd|khugepaged|kintegrityd|kblockd|blkcg_|tpm_dev|ata_sff|md|edac-|devfreq|watchdogd|irq\/|scsi_|dm_|jbd2|ext4-|dbus-|pipewire|wireplumber|pulseaudio|gvfs|xdg-|at-spi|ibus-|fcitx|gnome-shell-calendar|evolution-|tracker-|goa-|gsd-|dconf-|polkit|gcr-|ssh-agent|gpg-agent|chrome_crashpad|crashpad_handler|chrome-headless|headless_shell|node|bun|python|bash|sh|zsh|fish|tmux|screen|sshd|cron|udevd|journald|logind|resolved|timesyncd|networkd|avahi|cupsd|dockerd|containerd|tailscaled|cloudflared)/i;
 
 const KNOWN_BROWSER_APP_RE =
-  /\b(?:google\s*chrome|chromium|arc|brave|microsoft\s*edge|vivaldi|opera|dia|firefox|zen\s*browser|safari)\b/i;
+  /\b(?:chrome|chromium|arc|brave|microsoft[\s-]*edge|msedge|edgemac|vivaldi|opera|dia|firefox|zen\s*browser|safari)\b/i;
 
 export const isLikelyBrowserAppName = (appName: string): boolean =>
   KNOWN_BROWSER_APP_RE.test(appName.trim());
@@ -123,7 +144,69 @@ const TEXT_NAVIGATION_KEYS = new Set([
   "home",
   "end",
 ]);
-const DELETE_KEYS = new Set(["backspace", "delete", "del", "forwarddelete", "forward_delete"]);
+const DELETE_KEYS = new Set(["backspace", "delete", "del", "forwarddelete", "fwddelete"]);
+// Any other named key (Super, Launchpad, volume, a raw keysym) can act outside the app's window.
+const IN_WINDOW_KEYS = new Set([
+  ...TEXT_NAVIGATION_KEYS,
+  ...DELETE_KEYS,
+  "leftarrow",
+  "rightarrow",
+  "uparrow",
+  "downarrow",
+  "insert",
+  "ins",
+  "pageup",
+  "pgup",
+  "pagedown",
+  "pgdn",
+  "pgdown",
+  "pagedn",
+  "return",
+  "enter",
+  "tab",
+  "escape",
+  "esc",
+  "space",
+  "spacebar",
+  "shift",
+  "ctrl",
+  "control",
+  "alt",
+  "option",
+]);
+const KEY_MODIFIERS: Readonly<Record<string, ComputerKeyModifier>> = {
+  cmd: "cmd",
+  command: "cmd",
+  super: "cmd",
+  meta: "cmd",
+  win: "cmd",
+  windows: "cmd",
+  ctrl: "ctrl",
+  control: "ctrl",
+  alt: "alt",
+  option: "alt",
+  shift: "shift",
+};
+
+/**
+ * Splits a key such as "cmd+q", which the driver would split itself after the approval, so that the
+ * approval sees the same key and modifiers. Null when a part before the key is not a modifier.
+ */
+export const parseKeyPress = (
+  key: string,
+  modifiers: ReadonlyArray<ComputerKeyModifier> = [],
+): { readonly key: string; readonly modifiers: ReadonlyArray<ComputerKeyModifier> } | null => {
+  const parts = key.split("+").map((part) => part.trim());
+  const last = parts.pop()!;
+  const held = new Set(modifiers);
+  for (const part of parts) {
+    if (part.length === 0) continue;
+    const modifier = KEY_MODIFIERS[part.toLowerCase()];
+    if (modifier === undefined) return null;
+    held.add(modifier);
+  }
+  return { key: last.length > 0 ? last : "+", modifiers: [...held] };
+};
 
 const FILE_MANAGER_RE =
   /^(?:com\.apple\.finder|finder|(?:windows |file )?explorer(?:\.exe)?|(?:org\.gnome\.)?nautilus|(?:org\.kde\.)?dolphin|thunar|nemo|caja|pcmanfm(?:-qt)?|files)$/i;
@@ -136,8 +219,10 @@ export const isFullAccessKey = (
   modifiers: ReadonlyArray<string> = [],
   inFileManager = false,
 ): boolean => {
-  const name = key.trim().toLowerCase();
+  const lower = key.trim().toLowerCase();
+  const name = lower.length > 1 ? lower.replace(/[\s_-]/g, "") : lower;
   const held = new Set(modifiers.filter((modifier) => modifier !== "shift"));
+  if ([...name].length > 1 && !IN_WINDOW_KEYS.has(name) && !/^f\d{1,2}$/.test(name)) return true;
   // These delete the selected item in many apps, such as a file in Finder or a message in Mail.
   // A plain Backspace stays an edit: a file manager needs it to rename.
   if (DELETE_KEYS.has(name)) {
@@ -192,10 +277,19 @@ const baseHardDenyReasonForWindow = (win: ComputerWindow): string | null =>
     windowTitle: win.title,
   });
 
-// System Settings stays protected wherever its open pane has not just been checked.
+// System Settings, and a Store app T3 Code cannot name, stay protected wherever the open pane or
+// the app has not just been checked.
 const hardDenyReasonForWindow = (win: ComputerWindow): string | null =>
   baseHardDenyReasonForWindow(win) ??
-  (isSystemSettingsWindow(win) ? SYSTEM_SETTINGS_UNVERIFIED : null);
+  (isSystemSettingsWindow(win)
+    ? SYSTEM_SETTINGS_UNVERIFIED
+    : isUnknownStoreWindow(win)
+      ? STORE_APP_UNVERIFIED
+      : null);
+
+/** What a grant for this window covers. Store apps share a process, so its name is not enough. */
+const grantTargetOf = (win: ComputerWindow): string =>
+  win.bundleId ?? (isUnknownStoreWindow(win) ? `${win.appName}: ${win.title}` : win.appName);
 
 const isHardDeniedWindow = (win: ComputerWindow): boolean => hardDenyReasonForWindow(win) !== null;
 const isListedWindow = (win: ComputerWindow): boolean => baseHardDenyReasonForWindow(win) === null;
@@ -395,7 +489,8 @@ export const filterUserFacingApps = (
     if (app.pid !== undefined) seenPids.add(app.pid);
     out.push({
       ...app,
-      running: app.running ?? app.pid !== undefined,
+      // A Store app's window belongs to a shared process, so only the window shows that it runs.
+      running: count > 0 || (app.running ?? app.pid !== undefined),
       windowCount: count,
     });
   }
@@ -901,7 +996,7 @@ export const makeClientApprovals = () => {
         // Never read: the elicitation request is this call's answer.
         return yield* new ComputerControlError({
           code: "approval-denied",
-          detail: "Waiting for approval.",
+          detail: WAITING_FOR_CLIENT_APPROVAL,
         });
       case "unavailable":
         return yield* new ComputerControlError({
@@ -1375,7 +1470,14 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   // The driver lists windows without bundle IDs; its app list has them, keyed by pid.
   const bundleIdByPid = new Map<number, string>();
   const lookedUpPids = new Set<number>();
+  let storeApps: StoreApps = new Map();
+  /** Processes that show several Store apps' windows. */
+  const storeHostPids = new Set<number>();
   const rememberBundleIds = (apps: ReadonlyArray<CuaApplication>) => {
+    if (platform === "win32") {
+      const listed = storeAppsOf(apps);
+      if (listed.size > 0) storeApps = listed;
+    }
     for (const app of apps) {
       if (app.pid !== undefined && app.bundleId !== undefined)
         bundleIdByPid.set(app.pid, app.bundleId);
@@ -1383,15 +1485,23 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   };
   const withBundleIds = (windows: ReadonlyArray<ComputerWindow>): ReadonlyArray<ComputerWindow> =>
     windows.map((win) => {
+      if (isUnknownStoreWindow(win) && win.pid !== undefined) storeHostPids.add(win.pid);
       const bundleId = win.pid !== undefined ? bundleIdByPid.get(win.pid) : undefined;
-      if (win.bundleId !== undefined || bundleId === undefined) return win;
+      const enriched =
+        win.bundleId === undefined && bundleId !== undefined
+          ? { ...win, bundleId }
+          : withStoreApp(win, storeApps);
+      if (enriched === win) return win;
       const meta = getWindowStackMeta(win);
-      const enriched = { ...win, bundleId };
       return meta !== undefined ? setWindowStackMeta(enriched, meta) : enriched;
     });
   const idempotencyCache = new Map<
     string,
-    { readonly request: ReadonlyArray<unknown>; readonly output: ComputerActOutput }
+    {
+      /** The target as asked for: its window may be gone when the batch is retried. */
+      readonly request: ReadonlyArray<unknown>;
+      readonly output: ComputerActOutput;
+    }
   >();
   const windowSnapshotDims = new Map<
     string,
@@ -1417,6 +1527,9 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   const captureWakeup = yield* Queue.sliding<void>(1);
   let captureFiber: Fiber.Fiber<void, never> | null = null;
   let lastFrameBase64: string | null = null;
+  let desktopAsking = false;
+  // The viewer sends takeover input in its frame's logical points; the driver reads frame pixels.
+  let viewerFrameScale = { x: 1, y: 1 };
   let lastAgentSafeFrameOwner: string | null = null;
   let lastPublishedMediaStatusKey: string | null = null;
   let unchangedFrameStreak = 0;
@@ -1567,7 +1680,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       const unseenPids = listed.flatMap((win) =>
         win.pid !== undefined && !lookedUpPids.has(win.pid) ? [win.pid] : [],
       );
-      if (unseenPids.length > 0) {
+      if (
+        unseenPids.length > 0 ||
+        (!knowsSettings(storeApps) && listed.some((win) => isUnknownStoreWindow(win)))
+      ) {
         yield* withDriverClient((client) => client.listApps()).pipe(
           Effect.tap((apps) =>
             Effect.sync(() => {
@@ -1764,6 +1880,20 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       Effect.orElseSucceed(() => systemSettingsDenyReason(undefined)),
     );
 
+  const readStoreWindowDenyReason = (win: ComputerWindow) =>
+    knowsSettings(storeApps)
+      ? withDriverClient(
+          (client) => client.callTool("get_window_state", storeWindowArgs(win)),
+          undefined,
+          "viewer",
+        ).pipe(
+          Effect.map((result) =>
+            storeWindowDenyReason(result.isError ? undefined : result.structuredJson),
+          ),
+          Effect.orElseSucceed(() => STORE_APP_UNKNOWN),
+        )
+      : Effect.succeed(STORE_APP_UNKNOWN);
+
   const verifyLiveTargetSafety = Effect.fn("ComputerControlService.verifyLiveTargetSafety")(
     function* (
       win: ComputerWindow | undefined,
@@ -1797,7 +1927,9 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           baseHardDenyReasonForWindow(liveWin) ??
           (isSystemSettingsWindow(liveWin) && options?.skipSettingsPane !== true
             ? yield* readSystemSettingsDenyReason(liveWin)
-            : null);
+            : isUnknownStoreWindow(liveWin)
+              ? yield* readStoreWindowDenyReason(liveWin)
+              : null);
         if (liveDeny !== null) {
           return yield* new ComputerControlError({
             code: "policy-denied",
@@ -2071,7 +2203,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       code: "control-interrupted",
       detail:
         answer === "asked"
-          ? "Waiting for approval."
+          ? WAITING_FOR_CLIENT_APPROVAL
           : answer === "unavailable"
             ? "Computer Use is paused and this MCP client cannot ask to resume it. Ask the user to resume it in T3 Code."
             : answer === "accepted"
@@ -2522,7 +2654,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               activeWindow.bounds?.height !== undefined && activeWindow.bounds.height > 0
                 ? Math.round(activeWindow.bounds.height)
                 : undefined,
-            appName: state.appName ? formatCleanAppName(state.appName) : activeWindow.appName,
+            appName:
+              state.appName && platform !== "win32"
+                ? formatCleanAppName(state.appName)
+                : activeWindow.appName,
             windowTitle: state.windowTitle ?? activeWindow.title,
           };
         }
@@ -2547,15 +2682,23 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       },
       undefined,
       "viewer",
-    ).pipe(Effect.orElseSucceed(() => null));
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          desktopAsking ||= desktopMayBeAsking(error, platform);
+          return null;
+        }),
+      ),
+    );
 
     if (frame === null) {
       lastFrameBase64 = null;
       unchangedFrameStreak += 1;
-      yield* publishMediaStatusIfChanged({
-        state: "idle",
-        detail: "Waiting for an active window.",
-      });
+      yield* publishMediaStatusIfChanged(
+        desktopAsking
+          ? { state: "unavailable", detail: DESKTOP_ASKING }
+          : { state: "idle", detail: "Waiting for an active window." },
+      );
       return;
     }
 
@@ -2610,6 +2753,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     }
     lastAgentSafeFrameOwner = frameSafeForAgent ? (activeLeaseOwner ?? null) : null;
 
+    viewerFrameScale = {
+      x: width / (frame.logicalWidth ?? width),
+      y: height / (frame.logicalHeight ?? height),
+    };
     yield* mediaHub.publishImageFrame(
       COMPUTER_MEDIA_STREAM_ID,
       {
@@ -2631,11 +2778,16 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       },
       bytes,
     );
+    // Capture can work while the first takeover input still waits for the desktop's dialog.
+    const inputWaits = desktopAsking && controlState.controller === "you";
+    if (!inputWaits) desktopAsking = false;
     yield* publishMediaStatusIfChanged({
-      state: controlState.pausedByHandoff ? "paused" : "live",
-      ...(controlState.pausedByHandoff && controlState.handoffReason
-        ? { detail: controlState.handoffReason }
-        : {}),
+      state: inputWaits ? "unavailable" : controlState.pausedByHandoff ? "paused" : "live",
+      ...(inputWaits
+        ? { detail: DESKTOP_ASKING }
+        : controlState.pausedByHandoff && controlState.handoffReason
+          ? { detail: controlState.handoffReason }
+          : {}),
       activeApp: frame.appName,
       activeWindowTitle: frame.windowTitle,
     });
@@ -2711,6 +2863,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
       if (controlState.controller !== "you") {
         // Human input always wins! Automatically claim takeover and invalidate agent refs.
+        pausedAtRunId = activeRunId;
+        yield* denyAllPendingApprovals;
         yield* updateControl(
           {
             controller: "you",
@@ -2746,6 +2900,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           ? { kind: "window", pid: targetWindow.pid, window_id: Number(targetWindow.windowId) }
           : { kind: "desktop", display_id: "primary" };
 
+      const { x: scaleX, y: scaleY } = viewerFrameScale;
       const toolResult = yield* withDriverClient(
         async (client) => {
           switch (event.kind) {
@@ -2759,8 +2914,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               pendingFallbackPress = null;
               return client.callTool("click", {
                 target: targetPayload,
-                x: event.x,
-                y: event.y,
+                x: event.x * scaleX,
+                y: event.y * scaleY,
                 button,
                 count: clicks,
                 delivery_mode: "foreground",
@@ -2773,17 +2928,17 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               if (Math.hypot(event.x - press.x, event.y - press.y) > 8) {
                 return client.callTool("drag", {
                   target: targetPayload,
-                  from_x: press.x,
-                  from_y: press.y,
-                  to_x: event.x,
-                  to_y: event.y,
+                  from_x: press.x * scaleX,
+                  from_y: press.y * scaleY,
+                  to_x: event.x * scaleX,
+                  to_y: event.y * scaleY,
                   delivery_mode: "foreground",
                 });
               }
               return client.callTool("click", {
                 target: targetPayload,
-                x: press.x,
-                y: press.y,
+                x: press.x * scaleX,
+                y: press.y * scaleY,
                 button: press.button,
                 count: press.clicks,
                 delivery_mode: "foreground",
@@ -2793,10 +2948,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               pendingFallbackPress = null;
               return client.callTool("drag", {
                 target: targetPayload,
-                from_x: event.fromX,
-                from_y: event.fromY,
-                to_x: event.toX,
-                to_y: event.toY,
+                from_x: event.fromX * scaleX,
+                from_y: event.fromY * scaleY,
+                to_x: event.toX * scaleX,
+                to_y: event.toY * scaleY,
                 delivery_mode: "foreground",
               });
             case "pointerMove":
@@ -2804,8 +2959,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             case "wheel":
               return client.callTool("scroll", {
                 target: targetPayload,
-                x: event.x,
-                y: event.y,
+                x: event.x * scaleX,
+                y: event.y * scaleY,
                 direction: event.deltaY >= 0 ? "down" : "up",
                 amount: Math.max(1, Math.min(20, Math.round(Math.abs(event.deltaY) / 40) || 1)),
                 delivery_mode: "foreground",
@@ -2863,6 +3018,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         undefined,
         "viewer",
       ).pipe(Effect.result);
+      if (toolResult._tag === "Failure") {
+        desktopAsking = desktopMayBeAsking(toolResult.failure, platform);
+      } else if (toolResult.success !== undefined) {
+        desktopAsking = false;
+      }
       if (toolResult._tag === "Success" && toolResult.success?.isError) {
         yield* Effect.logWarning("Human takeover input failed in Cua driver", {
           kind: event.kind,
@@ -2876,6 +3036,16 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     }),
   );
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribeInput));
+
+  const explainDesktopDialog = Effect.mapError((error: ComputerControlError) =>
+    desktopMayBeAsking(error, platform)
+      ? new ComputerControlError({
+          code: "timeout",
+          detail:
+            "The screenshot did not arrive in time. The desktop may be showing a permission dialog for it: ask the user to answer it, then take the computer_snapshot again.",
+        })
+      : error,
+  );
 
   const takeSnapshot: ComputerControlService["Service"]["takeSnapshot"] = Effect.fn(
     "ComputerControlService.takeSnapshot",
@@ -2892,7 +3062,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       });
     }
 
-    const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+    const targetName = win !== undefined ? grantTargetOf(win) : "desktop";
     const targetLabel = win !== undefined ? win.appName : "Desktop";
 
     yield* ensurePolicyAndApproval(
@@ -2940,7 +3110,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             maxImageDimension,
           }),
         () => checkAgentMayOperateSync(caller, generation),
-      );
+      ).pipe(explainDesktopDialog);
 
       const img = includeImage ? state.images[0] : undefined;
       let captureDiagnostic: ComputerCaptureDiagnostic = "ok";
@@ -3038,7 +3208,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       const treeMarkdown = truncateTreeMarkdown(state.treeMarkdown);
       return {
         target: targetName,
-        appName: state.appName ?? win.appName,
+        // Windows names a Store app's host process here.
+        appName: platform === "win32" ? win.appName : (state.appName ?? win.appName),
         windowId: win.windowId,
         windowTitle: state.windowTitle ?? win.title,
         generation,
@@ -3061,7 +3232,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     const desktop = yield* withDriverClient(
       (client) => client.getDesktopState({ maxImageDimension }),
       () => checkAgentMayOperateSync(caller, generation),
-    );
+    ).pipe(explainDesktopDialog);
     const img = includeImage ? desktop.images[0] : undefined;
     let width = maxImageDimension;
     let height = Math.round((maxImageDimension * 9) / 16);
@@ -3100,8 +3271,21 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           detail: `Provide between 1 and ${MAX_BATCH_ACTIONS} actions per batch.`,
         });
       }
+      const actions: Array<ComputerActionItem> = [];
       for (let i = 0; i < options.actions.length; i++) {
         const action = options.actions[i]!;
+        if (action.kind === "key") {
+          const press = parseKeyPress(action.key, action.modifiers);
+          if (press === null) {
+            return yield* new ComputerControlError({
+              code: "invalid-input",
+              detail: `Action ${i} (key) has an unknown modifier in '${action.key}'. Use one key, with modifiers from cmd, ctrl, alt and shift.`,
+            });
+          }
+          actions.push({ ...action, ...press });
+        } else {
+          actions.push(action);
+        }
         if (
           action.kind === "click" &&
           action.ref === undefined &&
@@ -3126,6 +3310,33 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       yield* assertRemoteAllowed(caller);
       yield* ensureControlOrRequestResume(caller, options.app);
 
+      const cacheKey =
+        options.batchId !== undefined ? `${leaseOwnerOf(caller)}:${options.batchId}` : undefined;
+      const request = [
+        options.app?.trim().toLowerCase(),
+        options.windowId?.trim(),
+        options.dispatch,
+        options.actions,
+      ] as const;
+      const replayed = Effect.gen(function* () {
+        yield* assertRemoteAllowed(caller);
+        yield* assertAgentMayOperate(caller);
+        const cached = cacheKey !== undefined ? idempotencyCache.get(cacheKey) : undefined;
+        if (cached === undefined) return undefined;
+        if (!Equal.equals(cached.request, request)) {
+          return yield* new ComputerControlError({
+            code: "invalid-input",
+            detail: `batchId '${options.batchId}' already ran other actions, so nothing was done. Use a new batchId for these.`,
+          });
+        }
+        return { ...cached.output, replayedFromBatchId: true };
+      });
+      // Before the target, which the batch itself may have closed.
+      if (cacheKey !== undefined) {
+        const replay = yield* actMutex.withPermits(1)(replayed);
+        if (replay !== undefined) return replay;
+      }
+
       const resolved = yield* resolveTargetForAgent(options.app, options.windowId);
       const win = resolved.kind === "window" ? resolved.window : undefined;
       if (win !== undefined && win.pid === undefined) {
@@ -3135,7 +3346,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         });
       }
 
-      const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+      const targetName = win !== undefined ? grantTargetOf(win) : "desktop";
       const targetLabel = win !== undefined ? win.appName : "Desktop";
       const deliveryMode =
         options.dispatch ?? (resolved.kind === "window" ? "background" : "foreground");
@@ -3155,7 +3366,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       };
       // Typing without a target goes where the batch last clicked.
       let onPassword = false;
-      const steps = options.actions.map((action) => {
+      const steps = actions.map((action) => {
         const targeted =
           ("ref" in action && action.ref !== undefined) ||
           ("x" in action && action.x !== undefined);
@@ -3191,7 +3402,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
       // A drop acts on the target window's app too, so that app needs its own approval.
       const dropWindows = new Map<string, ComputerWindow>();
-      for (const action of options.actions) {
+      for (const action of actions) {
         if (action.kind !== "drag" || action.toWindowId === undefined) continue;
         if (action.toWindowId === win?.windowId || dropWindows.has(action.toWindowId)) continue;
         if (win === undefined || deliveryMode !== "foreground") {
@@ -3210,7 +3421,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         }
         yield* ensurePolicyAndApproval(
           caller,
-          drop.window.bundleId ?? drop.window.appName,
+          grantTargetOf(drop.window),
           drop.window.appName,
           tier,
           `drop into ${drop.window.appName}`,
@@ -3221,31 +3432,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
       return yield* actMutex.withPermits(1)(
         Effect.gen(function* () {
-          yield* assertRemoteAllowed(caller);
-          yield* assertAgentMayOperate(caller);
-
-          const cacheKey =
-            options.batchId !== undefined
-              ? `${leaseOwnerOf(caller)}:${options.batchId}`
-              : undefined;
-          const request = [
-            targetName,
-            options.windowId ?? null,
-            deliveryMode,
-            options.actions,
-          ] as const;
-          if (cacheKey !== undefined) {
-            const cached = idempotencyCache.get(cacheKey);
-            if (cached !== undefined) {
-              if (!Equal.equals(cached.request, request)) {
-                return yield* new ComputerControlError({
-                  code: "invalid-input",
-                  detail: `batchId '${options.batchId}' already ran other actions, so nothing was done. Use a new batchId for these.`,
-                });
-              }
-              return { ...cached.output, replayedFromBatchId: true };
-            }
-          }
+          const replay = yield* replayed;
+          if (replay !== undefined) return replay;
 
           activeRunId = caller.runId;
           yield* updateControl(
@@ -3419,7 +3607,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           // The window in front before this batch raised another one, to put back afterwards.
           let userWindow: ComputerWindow | undefined;
 
-          for (let i = 0; i < options.actions.length; i++) {
+          for (let i = 0; i < actions.length; i++) {
             const remoteErr = yield* assertRemoteAllowed(caller).pipe(Effect.result);
             if (remoteErr._tag === "Failure") {
               failedIndex = i;
@@ -3432,7 +3620,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               errorDetail = preErr.detail;
               break;
             }
-            const action = options.actions[i]!;
+            const action = actions[i]!;
             if (action.kind === "wait") {
               let interrupted: ComputerControlError | null = null;
               for (let left = action.ms; left > 0 && interrupted === null; left -= WAIT_STEP_MS) {
@@ -3584,7 +3772,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               const authErrBefore = checkAgentMayOperateSync(caller, startGen);
               if (authErrBefore !== null) return authErrBefore.detail;
               try {
-                const windowsNow = await client.listWindows();
+                const windowsNow = withBundleIds(await client.listWindows());
                 if (signal.aborted) return "Cua Driver operation timed out.";
                 // Recheck authority/generation after awaiting listWindows() so takeover or remote
                 // disable occurring during enumeration still cancels the pending continuation.
@@ -3614,11 +3802,15 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             // The macOS driver waits up to 300 ms after each input to report new windows; only the
             // batch's last action needs that. Linux and Windows drivers reject the argument.
             const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
-            const settle = i < options.actions.length - 1 ? noWait : {};
+            let typedText = false;
+            const settle = i < actions.length - 1 ? noWait : {};
             const stepResult = yield* withDriverClient(
               async (client, signal) => {
                 // Return says nothing about whether the text before it arrived.
                 const submitted = async (text: CuaSdk.ToolResult) => {
+                  typedText = true;
+                  const liveErr = await verifyLiveWithinClient(client, signal);
+                  if (liveErr !== null) return { isError: true, text: liveErr, images: [] };
                   const pressed = await client.callTool("press_key", {
                     target: targetPayload,
                     key: "Return",
@@ -3678,12 +3870,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                           })
                         : undefined;
                     if (replaced !== undefined && !replaced.isError) {
-                      if (!action.submit) return replaced;
-                      const afterSetErr = await verifyLiveWithinClient(client, signal);
-                      if (afterSetErr !== null) {
-                        return { isError: true, text: afterSetErr, images: [] };
-                      }
-                      return submitted(replaced);
+                      return action.submit === true ? submitted(replaced) : replaced;
                     }
                     if (resolvedRefPayload !== undefined && linuxToken === undefined) {
                       const focusClick = await client.callTool("click", {
@@ -3722,14 +3909,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                             text: action.text,
                             delivery_mode: deliveryMode,
                           });
-                    if (!typed.isError && action.submit) {
-                      const afterTypeErr = await verifyLiveWithinClient(client, signal);
-                      if (afterTypeErr !== null) {
-                        return { isError: true, text: afterTypeErr, images: [] };
-                      }
-                      return submitted(typed);
-                    }
-                    return typed;
+                    return !typed.isError && action.submit === true ? submitted(typed) : typed;
                   }
                   case "set":
                     return client.callTool("set_value", {
@@ -3770,6 +3950,14 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               () => checkAgentMayOperateSync(caller, startGen),
             ).pipe(Effect.result);
 
+            const toolErr =
+              stepResult._tag === "Success" ? extractToolResultError(stepResult.success) : null;
+            if (typedText && (stepResult._tag === "Failure" || toolErr !== null)) {
+              failedIndex = i;
+              mayStillLand = true;
+              errorDetail = `The text was already typed, but pressing Return after it failed (${toolErr ?? (stepResult._tag === "Failure" ? stepResult.failure.detail : "")}). Don't type it again. Take a computer_snapshot, then press only Return if it is still needed.`;
+              break;
+            }
             if (stepResult._tag === "Failure") {
               failedIndex = i;
               mayStillLand = stepResult.failure.code === "timeout";
@@ -3778,7 +3966,6 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                 : stepResult.failure.detail;
               break;
             }
-            const toolErr = extractToolResultError(stepResult.success);
             if (toolErr !== null) {
               failedIndex = i;
               errorDetail = toolErr;
@@ -3788,7 +3975,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             completedCount += 1;
             // A plain click on an already selected item clears the rest of the selection only after the
             // double-click delay (Finder), which would undo a modified click sent before then.
-            const next = options.actions[i + 1];
+            const next = actions[i + 1];
             if (action.kind === "click" && next?.kind === "click" && !!next.modifiers?.length) {
               if (!action.modifiers?.length) yield* Effect.sleep("500 millis");
             }
@@ -3823,7 +4010,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             target: targetName,
             targetLabel,
             tool: "computer_act",
-            summary: `${summary} (${completedCount}/${options.actions.length})`,
+            summary: `${summary} (${completedCount}/${actions.length})`,
             tier,
             ...(grantId !== undefined ? { grantId } : {}),
             ok: failedIndex === undefined,
@@ -3913,7 +4100,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         });
       }
       resolvedWindow = match;
-      resolvedTarget = match.bundleId ?? match.appName;
+      resolvedTarget = grantTargetOf(match);
       resolvedLabel = match.appName;
       resolvedBundleId = match.bundleId;
       resolvedPid = match.pid;
@@ -3981,7 +4168,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         );
       if (matchedWin !== undefined) {
         resolvedWindow = matchedWin;
-        resolvedTarget = matchedWin.bundleId ?? matchedWin.appName;
+        resolvedTarget = grantTargetOf(matchedWin);
         resolvedLabel = matchedWin.appName;
         resolvedBundleId = matchedWin.bundleId ?? matchedApp?.bundleId;
         resolvedLaunchPath = matchedApp?.launchPath;
@@ -3994,6 +4181,13 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         resolvedLaunchPath = matchedApp.launchPath;
         resolvedPid = matchedApp.pid;
       }
+    }
+
+    if (options.action === "quit" && resolvedPid !== undefined && storeHostPids.has(resolvedPid)) {
+      return yield* new ComputerControlError({
+        code: "invalid-input",
+        detail: `${resolvedLabel} shares its process with other Store apps, so quitting it would close them too. Nothing was quit. Close its window with its Close button instead.`,
+      });
     }
 
     // Launching or focusing a pre-approved app falls under the "view" ("Start & watch only") tier;
@@ -4071,7 +4265,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           activeApp: resolvedLabel,
           ...(resolvedWindow !== undefined
             ? { activeWindowId: resolvedWindow.windowId, activeWindowTitle: resolvedWindow.title }
-            : {}),
+            : { activeWindowId: undefined, activeWindowTitle: undefined }),
         },
         false,
       );
@@ -4321,6 +4515,59 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       }),
     );
 
+  // Release the agent lease so the user can interact with the app, while keeping the app visible in the panel.
+  const releaseLease = Effect.suspend(() => {
+    activeRunId = undefined;
+    return updateControl(
+      { controller: "unclaimed", activeLeaseOwner: undefined, activeThreadId: undefined },
+      true,
+    );
+  });
+
+  const threadlessCalls = new Map<string, { running: number; latest: number }>();
+  /** Runs a call, then frees the lease of a caller that no turn end will free once it goes quiet. */
+  const releasingWhenIdle =
+    <Options, A>(
+      call: (
+        caller: ComputerCallerContext,
+        options: Options,
+      ) => Effect.Effect<A, ComputerControlError>,
+    ) =>
+    (caller: ComputerCallerContext, options: Options): Effect.Effect<A, ComputerControlError> => {
+      if (caller.threadId !== undefined) return call(caller, options);
+      const owner = leaseOwnerOf(caller);
+      return Effect.suspend(() => {
+        const calls = threadlessCalls.get(owner) ?? { running: 0, latest: 0 };
+        threadlessCalls.set(owner, calls);
+        calls.running += 1;
+        calls.latest += 1;
+        return call(caller, options).pipe(
+          Effect.onExit((exit) => {
+            calls.running -= 1;
+            if (calls.running > 0) return Effect.void;
+            const ended = calls.latest;
+            const error = Option.getOrUndefined(Exit.findErrorOption(exit));
+            return Effect.sleep(
+              error?.detail === WAITING_FOR_CLIENT_APPROVAL
+                ? APPROVAL_TIMEOUT
+                : THREADLESS_LEASE_IDLE,
+            ).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (calls.running > 0 || calls.latest !== ended) return Effect.void;
+                  threadlessCalls.delete(owner);
+                  return controlState.controller === "agent" && activeLeaseOwner === owner
+                    ? releaseLease
+                    : Effect.void;
+                }),
+              ),
+              Effect.forkIn(workers),
+            );
+          }),
+        );
+      });
+    };
+
   const releaseThreadLease = Effect.fn("ComputerControlService.releaseThreadLease")(function* (
     threadId: ThreadId,
     cancelPendingApprovals: boolean,
@@ -4339,16 +4586,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       }
     }
     if (controlState.controller === "agent" && controlState.activeThreadId === threadId) {
-      activeRunId = undefined;
-      // Release the agent lease so the user can interact with the app, while keeping the app visible in the panel.
-      yield* updateControl(
-        {
-          controller: "unclaimed",
-          activeLeaseOwner: undefined,
-          activeThreadId: undefined,
-        },
-        true,
-      );
+      yield* releaseLease;
     }
   });
 
@@ -4362,7 +4600,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         options?.windowId ?? controlState.activeWindowId,
       );
       const win = resolved.kind === "window" ? resolved.window : undefined;
-      const targetName = win !== undefined ? (win.bundleId ?? win.appName) : "desktop";
+      const targetName = win !== undefined ? grantTargetOf(win) : "desktop";
       const targetLabel = win !== undefined ? win.appName : "Desktop";
 
       yield* ensurePolicyAndApproval(
@@ -4382,6 +4620,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       activeRunId = caller.runId;
       yield* updateControl(
         {
+          controller: "agent",
           activeThreadId: caller.threadId,
           activeLeaseOwner: leaseOwnerOf(caller),
           activeApp: targetLabel,
@@ -4430,9 +4669,9 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     }),
     control,
     resolveApproval,
-    takeSnapshot,
-    act,
-    appOperation,
+    takeSnapshot: releasingWhenIdle(takeSnapshot),
+    act: releasingWhenIdle(act),
+    appOperation: releasingWhenIdle(appOperation),
     handoff,
     authorizeProofRecording,
     notifyTurnEnded: Effect.fn("ComputerControlService.notifyTurnEnded")((threadId) =>

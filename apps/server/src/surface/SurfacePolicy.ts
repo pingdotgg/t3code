@@ -19,6 +19,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { WINDOWS_SETTINGS_DENIED } from "../computer/WindowsStoreApps.ts";
 import * as ServerConfig from "../config.ts";
 
 export type SurfaceProvenance =
@@ -73,7 +74,7 @@ interface HardDenyRule {
    * Titles count only in apps that host other apps' windows. Anywhere else the words are content,
    * such as the Discord server "#prs | T3Code (dev) - Discord".
    */
-  readonly hosted: { readonly by: RegExp; readonly title: RegExp };
+  readonly hosted?: { readonly by: RegExp; readonly title: RegExp };
   readonly label: string;
 }
 
@@ -101,11 +102,19 @@ const HARD_DENY_APPS: ReadonlyArray<HardDenyRule> = [
     apps: [
       /^com\.apple\.(?:securityagent|loginwindow|screensaver\.engine|localauthentication)/i,
       /securityagent|loginwindow|screensaverengine|^coreauth/i,
-      /windows\s+security|sechealthui|lockapp|consent\.exe|^consent$|credentialuibroker/i,
+      /windows\s+security|sechealthui|lockapp|^logonui(?:\.exe)?$|consent\.exe|^consent$|credentialuibroker/i,
       /polkit|pkexec|gcr-prompter|gnome-screensaver/i,
     ],
     hosted: { by: WINDOWS_FRAME_HOST, title: /^windows\s+security$/i },
     label: "System security prompts and lock screens cannot be controlled by agents.",
+  },
+  {
+    apps: [
+      /\bwindows\.immersivecontrolpanel|\bms-settings:|^systemsettings\.exe$/i,
+      // KDE's System Settings has the same name in lower case.
+      /^SystemSettings$/,
+    ],
+    label: WINDOWS_SETTINGS_DENIED,
   },
 ];
 
@@ -252,7 +261,8 @@ export const checkHardDeny = (input: HardDenyInput): string | null => {
   const denied =
     HARD_DENY_APPS.find((rule) => names.some((name) => rule.apps.some((app) => app.test(name)))) ??
     HARD_DENY_APPS.find(
-      ({ hosted }) => hosted.title.test(title) && names.some((name) => hosted.by.test(name)),
+      ({ hosted }) =>
+        hosted?.title.test(title) === true && names.some((name) => hosted.by.test(name)),
     );
   return denied?.label ?? null;
 };

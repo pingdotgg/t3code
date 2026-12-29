@@ -40,6 +40,7 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 - **Computer Use** (`computer_*`): available while Computer Use is on in **Settings → Control**. Apps your default permission profile does not cover are approved in your MCP client, which asks you. One approval lasts for that client's sign-in until the T3 Code server restarts. A client that cannot ask is refused, unless you allow the app with a per-app override in **Settings → Control**.
   - After you stop or take over the computer, the client can use it again only if it asks to resume and you agree, or if you resume it in T3 Code.
   - A recording is kept for 24 hours. Ask the agent to send it to a thread to keep it.
+  - One agent controls the computer at a time. A client frees it two minutes after its last call.
 - Use `t3_thread_launch` + `t3_thread_wait` / `t3_thread_read` to run and follow work.
 - If a launch reply is lost, call `t3_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `t3_thread_launch` can start work if the first request never arrived.
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t3_thread_list`).

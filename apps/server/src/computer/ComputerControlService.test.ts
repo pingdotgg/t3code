@@ -24,11 +24,13 @@ import {
   evaluateSurfacePolicy,
   checkHardDeny,
   layer as SurfacePolicyLayer,
+  SurfacePolicyService,
 } from "../surface/SurfacePolicy.ts";
 import { systemSettingsDenyReason } from "./SystemSettingsPane.ts";
 import {
   encodeSurfaceMediaRecord,
   layer as SurfaceMediaHubLayer,
+  SurfaceMediaHub,
   make as makeSurfaceMediaHub,
 } from "../surface/SurfaceMediaHub.ts";
 import {
@@ -38,6 +40,7 @@ import {
   filterUserFacingApps,
   isFullAccessKey,
   isLikelyBrowserAppName,
+  parseKeyPress,
   type ComputerCallerContext,
   type ComputerDriverClient,
   make,
@@ -239,6 +242,8 @@ describe("SurfacePolicy", () => {
     expect(deniedTitle("ApplicationFrameHost", "Windows Security")).toBe(true);
     expect(deniedTitle("com.hnc.Discord", "#1password | Work - Discord")).toBe(false);
     expect(deniedTitle("com.apple.Notes", "Windows Security checklist")).toBe(false);
+    expect(checkHardDeny({ surface: "computer", target: "LogonUI.exe" })).not.toBeNull();
+    expect(checkHardDeny({ surface: "computer", target: "org.kde.systemsettings" })).toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "onepassword" })).not.toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "SecurityAgent" })).not.toBeNull();
     expect(
@@ -949,6 +954,8 @@ describe("ComputerControlService helpers", () => {
 
   it("identifies browser app names for smart preview_* routing hints", () => {
     expect(isLikelyBrowserAppName("Google Chrome")).toBe(true);
+    expect(isLikelyBrowserAppName("com.google.Chrome")).toBe(true);
+    expect(isLikelyBrowserAppName("msedge.exe")).toBe(true);
     expect(isLikelyBrowserAppName("Firefox")).toBe(true);
     expect(isLikelyBrowserAppName("Safari")).toBe(true);
     expect(isLikelyBrowserAppName("Calculator")).toBe(false);
@@ -965,6 +972,8 @@ describe("isFullAccessKey", () => {
       ["backspace", ["alt"]],
       ["Return", []],
       ["A", ["shift"]],
+      ["Page_Down", []],
+      ["F5", []],
     ] as const;
     const full = [
       ["q", ["cmd"]],
@@ -976,6 +985,12 @@ describe("isFullAccessKey", () => {
       ["left", ["ctrl"]],
       ["F4", ["alt"]],
       ["escape", ["cmd", "alt"]],
+      ["Super", []],
+      ["Meta", []],
+      ["Win", []],
+      ["Super_L", []],
+      ["keysym:0xffeb", []],
+      ["forward-delete", ["cmd"]],
     ] as const;
     for (const [key, modifiers] of act) expect(isFullAccessKey(key, modifiers)).toBe(false);
     for (const [key, modifiers] of full) expect(isFullAccessKey(key, modifiers)).toBe(true);
@@ -983,6 +998,25 @@ describe("isFullAccessKey", () => {
     expect(isFullAccessKey("Delete", [], true)).toBe(true);
     expect(isFullAccessKey("Delete", ["shift"], true)).toBe(true);
     expect(isFullAccessKey("BackSpace", [], true)).toBe(false);
+  });
+
+  it("reads modifiers out of the key as the driver does", () => {
+    for (const [key, modifiers, expected] of [
+      ["cmd+q", [], ["q", ["cmd"]]],
+      [" Command + Q ", [], ["Q", ["cmd"]]],
+      ["meta+shift+option+control+Delete", [], ["Delete", ["cmd", "shift", "alt", "ctrl"]]],
+      ["win+cmd+r", ["cmd"], ["r", ["cmd"]]],
+      ["+super+l", [], ["l", ["cmd"]]],
+      ["ctrl++", [], ["+", ["ctrl"]]],
+      ["+", ["cmd"], ["+", ["cmd"]]],
+      ["ctrl+super", [], ["super", ["ctrl"]]],
+    ] as const) {
+      expect(parseKeyPress(key, modifiers), key).toEqual({
+        key: expected[0],
+        modifiers: expected[1],
+      });
+    }
+    expect(parseKeyPress("hyper+q")).toBeNull();
   });
 });
 
@@ -1008,9 +1042,11 @@ describe("ComputerControlService with a fake driver", () => {
     options: {
       readonly apps?: ReadonlyArray<CuaApplication>;
       readonly elements?: ReadonlyArray<Record<string, unknown>>;
+      readonly screenshot?: Record<string, unknown>;
       readonly reply?: (name: string, calls: ReadonlyArray<Call>) => object | undefined;
       readonly onCall?: (name: string) => unknown;
       readonly runtimeMode?: ComputerCallerContext["runtimeMode"];
+      readonly platform?: NodeJS.Platform;
     } = {},
   ) {
     const calls: Array<Call> = [];
@@ -1028,6 +1064,7 @@ describe("ComputerControlService with a fake driver", () => {
         images: [],
         screenshotWidth: 400,
         screenshotHeight: 300,
+        ...options.screenshot,
         elements: options.elements ?? [],
         treeMarkdown: (options.elements ?? []).map(({ value }) => String(value)).join("\n"),
       }),
@@ -1040,7 +1077,7 @@ describe("ComputerControlService with a fake driver", () => {
       close: async () => {},
     } as unknown as ComputerDriverClient;
     const service = yield* make({
-      platform: "darwin",
+      platform: options.platform ?? "darwin",
       connectClient: () => Effect.succeed(client),
     });
     const caller = {
@@ -1144,6 +1181,125 @@ describe("ComputerControlService with a fake driver", () => {
         concurrency: 2,
       });
       expect(t.names()).toEqual(["type_text", "type_text"]);
+
+      const submit = { app: "Notes", batchId: "d", actions: [{ ...type, submit: true }] };
+      const failing = yield* start([window("1", "Notes", 10, { focused: true })], {
+        reply: (name) => (name === "press_key" ? { isError: true, text: "No focus." } : undefined),
+      });
+      const unsent = yield* failing.service.act(failing.caller, submit);
+      expect(unsent).toMatchObject({ ok: false, completedCount: 0 });
+      expect(unsent.error).toContain("already typed");
+      // The window the batch closed is gone by the time it is retried.
+      failing.world.windows = [];
+      expect(yield* failing.service.act(failing.caller, submit)).toMatchObject({
+        ok: false,
+        replayedFromBatchId: true,
+      });
+      expect(failing.names()).toEqual(["type_text", "press_key"]);
+      yield* failing.service.control({ action: "take" });
+      expect((yield* failing.service.act(failing.caller, submit).pipe(Effect.flip)).code).toBe(
+        "control-interrupted",
+      );
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("a caller without a thread gives control back once it goes quiet", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        allowRemoteComputerControl: true,
+        computerDefaultPreset: "act",
+      });
+      const callers = [
+        { kind: "peer", linkOrigin: "link", remoteAllowed: true },
+        { kind: "external-client", clientSessionId: "client" },
+      ] as const;
+      for (const provenance of callers) {
+        const t = yield* start([window("1", "Notes", 10, { focused: true })]);
+        const { threadId: _, runId: __, ...threadless } = { ...t.caller, provenance };
+        const key = { app: "Notes", actions: [{ kind: "key", key: "a" }] } as const;
+        yield* t.service.act(threadless, key);
+        const waiting = yield* t.service
+          .act(threadless, {
+            ...key,
+            actions: Array.from({ length: 12 }, () => ({ kind: "wait", ms: 10_000 }) as const),
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("119 seconds");
+        expect((yield* t.service.act(t.caller, key).pipe(Effect.flip)).code).toBe(
+          "control-interrupted",
+        );
+        while (waiting.pollUnsafe() === undefined) yield* TestClock.adjust("100 millis");
+        expect(yield* Fiber.join(waiting)).toMatchObject({ ok: true, completedCount: 12 });
+        yield* TestClock.adjust("119 seconds");
+        yield* t.service.act(t.caller, key).pipe(Effect.flip);
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* t.service.act(t.caller, key)).ok).toBe(true);
+      }
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("Windows Settings stays off limits in any language, and other Store apps do not", () =>
+    Effect.gen(function* () {
+      const policy = yield* SurfacePolicyService;
+      const storeApp = (name: string, bundleId: string) => ({
+        name,
+        bundleId,
+        launchPath: `shell:appsFolder\\${bundleId}!App`,
+        running: false,
+      });
+      const apps = [
+        storeApp("Einstellungen", "windows.immersivecontrolpanel_cw5n1h2txyewy"),
+        storeApp("Rechner", "Microsoft.WindowsCalculator_8wekyb3d8bbwe"),
+        storeApp("Fotos", "Microsoft.Windows.Photos_8wekyb3d8bbwe"),
+      ];
+      const frame = (windowId: string, title: string) =>
+        window(windowId, "ApplicationFrameHost", 7, { title });
+      const windows = [
+        frame("1", "Einstellungen"),
+        frame("2", "Rechner"),
+        frame("3", "a.png - Fotos"),
+        frame("4", "Unnamed"),
+      ];
+      const options = { platform: "win32", runtimeMode: "approval-required" } as const;
+      let tree = "- [3] ComboBox [id=SystemSettings_Personalize_Color_ColorMode_ComboBox]";
+      const t = yield* start(windows, {
+        ...options,
+        apps,
+        reply: () => ({ structuredJson: JSON.stringify({ tree_markdown: tree }) }),
+      });
+      const click = (windowId: string) =>
+        t.service.act(t.caller, { windowId, actions: [{ kind: "click", x: 5, y: 5 }] });
+      const denied = "Windows Settings is always protected";
+      expect((yield* click("1").pipe(Effect.flip)).detail).toContain(denied);
+      for (const app of ["Einstellungen", "ms-settings:privacy", "SystemSettings.exe"]) {
+        const launch = t.service.appOperation(t.caller, { action: "launch", app });
+        expect((yield* launch.pipe(Effect.flip)).detail, app).toContain(denied);
+      }
+
+      yield* policy.grant({
+        surface: "computer",
+        target: "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+        tier: "full",
+        scope: "always",
+      });
+      expect((yield* click("2")).ok).toBe(true);
+      expect((yield* click("3")).ok).toBe(true);
+      expect(t.asked).toEqual(["act: click in Fotos"]);
+      const quit = t.service.appOperation(t.caller, { action: "quit", app: "Rechner" });
+      expect((yield* quit.pipe(Effect.flip)).detail).toContain("Nothing was quit");
+
+      // An app Windows does not name is told from Settings by its controls.
+      expect((yield* click("4")).error).toContain(denied);
+      tree = "- [3] Button [id=Play]";
+      expect((yield* click("4")).ok).toBe(true);
+      const unlisted = yield* start([frame("4", "Rechner")], options);
+      const unknown = yield* unlisted.service.act(unlisted.caller, {
+        windowId: "4",
+        actions: [{ kind: "click", x: 5, y: 5 }],
+      });
+      expect(unknown.error).toContain("could not tell which Store app");
+      expect(unlisted.calls).toEqual([]);
     }).pipe(Effect.provide(layerDriver)),
   );
 
@@ -1278,6 +1434,37 @@ describe("ComputerControlService with a fake driver", () => {
     }).pipe(Effect.provide(layerDriver)),
   );
 
+  it.effect("takeover input reaches the point the viewer shows, in a scaled window", () =>
+    Effect.gen(function* () {
+      const hub = yield* SurfaceMediaHub;
+      const stream = "computer:local";
+      const png = makeFilteredRgbPng(8, 8, 0, () => [9, 200, 9]);
+      const t = yield* start([window("1", "Notes", 10, { focused: true })], {
+        screenshot: {
+          images: [{ dataBase64: Buffer.from(png).toString("base64"), mimeType: "image/png" }],
+          screenshotFrameValid: true,
+          screenshotWidth: 800,
+          screenshotHeight: 600,
+        },
+      });
+      yield* t.service.control({ action: "watch", windowId: "1" });
+      yield* hub.subscribe(stream).pipe(
+        Stream.filter((record) => record[4] === SURFACE_MEDIA_RECORD_TYPE.image),
+        Stream.runHead,
+      );
+      t.calls.length = 0;
+      yield* hub.dispatchInput(stream, { kind: "pointerDown", x: 200, y: 150 });
+      yield* hub.dispatchInput(stream, { kind: "pointerUp", x: 200, y: 150 });
+      yield* hub.dispatchInput(stream, { kind: "drag", fromX: 1, fromY: 2, toX: 3, toY: 4 });
+      yield* hub.dispatchInput(stream, { kind: "wheel", x: 5, y: 6, deltaX: 0, deltaY: 40 });
+      expect(t.calls).toMatchObject([
+        ["click", { x: 400, y: 300 }],
+        ["drag", { from_x: 2, from_y: 4, to_x: 6, to_y: 8 }],
+        ["scroll", { x: 10, y: 12 }],
+      ]);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
   it.effect("password fields hide their length, and typing into one asks for full control", () =>
     Effect.gen(function* () {
       const t = yield* start([window("1", "Notes", 10, { focused: true })], {
@@ -1304,6 +1491,7 @@ describe("ComputerControlService with a fake driver", () => {
         ],
         [{ kind: "type", text: "secret", x: 20, y: 15 }],
         [{ kind: "key", key: "backspace", modifiers: ["cmd"] }],
+        [{ kind: "key", key: "Command+q" }],
         [{ kind: "type", text: "note" }],
       ] as const;
       t.asked.length = 0;
@@ -1313,8 +1501,10 @@ describe("ComputerControlService with a fake driver", () => {
         "full: click → type into a password field in Notes",
         "full: type into a password field in Notes",
         "full: press cmd+backspace in Notes",
+        "full: press cmd+q in Notes",
         "act: type in Notes",
       ]);
+      expect(t.calls.find(([, { key }]) => key === "q")?.[1]).toMatchObject({ modifiers: ["cmd"] });
     }).pipe(Effect.provide(layerDriver)),
   );
 
