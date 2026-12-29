@@ -88,6 +88,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
+import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";
 
@@ -622,6 +623,35 @@ it.layer(
   Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
 )("ProviderRegistry", (it) => {
   describe("checkCodexProviderStatus", () => {
+    it.effect.each([
+      { reasoningEffort: "low", expected: "low" },
+      { reasoningEffort: "none", expected: "high" },
+    ])(
+      "uses a configured Codex effort of $reasoningEffort only on models that advertise it",
+      ({ reasoningEffort, expected }) =>
+        Effect.gen(function* () {
+          const status = yield* checkCodexProviderStatus(
+            decodeCodexSettings({ customModels: ["private-model"] }),
+            () => Effect.succeed(makeCodexProbeSnapshot({ reasoningEffort })),
+          );
+          const defaults = status.models.map((model) => {
+            const effort = model.capabilities?.optionDescriptors?.find(
+              (descriptor) => descriptor.id === "reasoningEffort",
+            );
+            assert.ok(effort?.type === "select");
+            return [
+              model.slug,
+              effort.currentValue,
+              effort.options.filter((option) => option.isDefault).map((option) => option.id),
+            ];
+          });
+          assert.deepEqual(defaults, [
+            ["gpt-live-codex", expected, [expected]],
+            ["private-model", "high", ["high"]],
+          ]);
+        }),
+    );
+
     it.effect("uses the app-server account and model list for provider status", () =>
       Effect.gen(function* () {
         const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
@@ -2050,6 +2080,8 @@ it.layer(
         const updateEvents = yield* Ref.make<ReadonlyArray<string>>([]);
         const hookFails = yield* Ref.make(false);
         const installerRefreshes = yield* Ref.make(0);
+        // The lock is machine-wide, so another run of this test must not share it.
+        const installerLockKey = `shared-installer-${process.pid}`;
         const settings = yield* ServerSettingsModule.ServerSettingsService;
         const makeInstance = (name: string) =>
           Effect.gen(function* () {
@@ -2093,7 +2125,17 @@ it.layer(
                       // Both instances sit on one installation.
                       refreshLatestVersionSource: {
                         key: "shared-installer",
-                        run: Ref.update(installerRefreshes, (count) => count + 1),
+                        lockKey: installerLockKey,
+                        // Counts twice if the refresh does not hold the lock, so an updater could start.
+                        run: Ref.update(installerRefreshes, (count) => count + 1).pipe(
+                          Effect.andThen(
+                            runUnlessUpdating(
+                              installerLockKey,
+                              Ref.update(installerRefreshes, (count) => count + 1),
+                            ),
+                          ),
+                          Effect.asVoid,
+                        ),
                       },
                     }),
                   ),
@@ -2267,6 +2309,16 @@ it.layer(
             refreshed.map((provider) => provider.instanceId),
             first.instance.instanceId,
           );
+
+          // A check during an update leaves the installer alone; the next one refreshes it.
+          yield* ProviderLatestVersions.ProviderLatestVersions.use((versions) =>
+            versions.invalidate("shared-installer"),
+          );
+          const refreshesBefore = yield* Ref.get(installerRefreshes);
+          yield* runUnlessUpdating(installerLockKey, registry.invalidateModelCaches({}));
+          assert.strictEqual(yield* Ref.get(installerRefreshes), refreshesBefore);
+          yield* registry.invalidateModelCaches({});
+          assert.strictEqual(yield* Ref.get(installerRefreshes), refreshesBefore + 1);
         }).pipe(
           Effect.provide(
             ProviderRegistry.layer.pipe(
@@ -2542,6 +2594,110 @@ it.layer(
           assert.equal(yield* Queue.size(h.scans), 0);
           assert.isUndefined(yield* h.skillsOf("/workspace"));
         }),
+    );
+
+    it.effect("publishes a usage access answer for an instance the registry kept live", () =>
+      Effect.gen(function* () {
+        const driverKind = ProviderDriverKind.make("pi");
+        const instanceId = ProviderInstanceId.make("usage-access");
+        // Like a driver that already asked for access, it has nothing new to publish.
+        const snapshot = {
+          instanceId,
+          driver: driverKind,
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-10-03T00:00:00.000Z",
+          version: "1.0.0",
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt: "2026-10-03T00:00:00.000Z",
+            windows: [],
+            needsUsageAccess: true,
+          },
+        } as const satisfies ServerProvider;
+        const driver: AnyProviderDriver = {
+          driverKind,
+          metadata: { displayName: "Usage access fixture" },
+          configSchema: Schema.Unknown,
+          defaultConfig: () => ({}),
+          create: () =>
+            Effect.succeed({
+              instanceId,
+              driverKind,
+              enabled: true,
+              displayName: undefined,
+              continuationIdentity: { driverKind, continuationKey: `${driverKind}:usage-access` },
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driverKind,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Effect.succeed(snapshot),
+                refresh: Effect.succeed(snapshot),
+                streamChanges: Stream.empty,
+                applyUsageLimits: () => Effect.void,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            } satisfies ProviderInstance),
+        };
+        const entry = { driver: driverKind, enabled: true };
+        const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: { [instanceId]: entry },
+        }).pipe(
+          Effect.provide(
+            SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const [unanswered] = yield* registry.getProviders;
+          expect(unanswered?.usageLimits).toEqual(snapshot.usageLimits);
+          const answer = Effect.fnUntraced(function* (
+            usageAccess: "allowed" | "denied",
+            denied: true | undefined,
+          ) {
+            const published = yield* registry.streamChanges.pipe(
+              Stream.filter(([row]) => row?.usageLimits?.usageAccessDenied === denied),
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* built.mutator.reconcile({ [instanceId]: { ...entry, usageAccess } });
+            yield* Fiber.join(published);
+          });
+          yield* answer("denied", true);
+          yield* answer("allowed", undefined);
+        }).pipe(
+          Effect.provide(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(
+                Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, built.registry),
+              ),
+              Layer.provide(
+                Layer.succeed(
+                  ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+                  built.mutator,
+                ),
+              ),
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-usage-access-" }).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
     );
 
     it.effect("rescans a requested cwd whose snapshot is still current", () =>
@@ -3635,6 +3791,40 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("explains a missing Claude binary without exposing wrapper output", () =>
+      Effect.gen(function* () {
+        for (const [stderr, missing] of [
+          ["Error: claude native binary not installed.\nprivate-token", true],
+          ["private-token", false],
+        ] as const) {
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings).pipe(
+            Effect.provide(layerMockSpawner(() => ({ stdout: "", stderr, code: 1 }))),
+          );
+          assert.strictEqual(status.status, "error");
+          assert.strictEqual(
+            status.message?.startsWith("Error: claude native binary not installed."),
+            missing,
+          );
+          assert.ok(!status.message?.includes("private-token"));
+        }
+      }),
+    );
+
+    it.effect("reports an unexecutable Claude launcher without disclosing its path", () =>
+      Effect.gen(function* () {
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.die(Object.assign(new Error("spawn /private/path"), { code: "ENOEXEC" })),
+        );
+        const status = yield* checkClaudeProviderStatus(defaultClaudeSettings).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.installed, true);
+        assert.ok(status.message?.includes("ENOEXEC"));
+        assert.ok(!status.message?.includes("/private/path"));
+      }),
+    );
+
     it.effect("runs the Claude version and capabilities checks concurrently (#40141)", () =>
       Effect.gen(function* () {
         const versionStarted = yield* Deferred.make<void>();

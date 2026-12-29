@@ -1,3 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -11,22 +14,28 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";
+import { createEnvironmentQueriesAtom } from "./environmentQueries.ts";
 
 export function createSourceControlEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
+  const discovery = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:source-control-discovery",
+    tag: WS_METHODS.serverDiscoverSourceControl,
+  });
+  const tracked = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:source-control:tracked-repositories",
+    tag: WS_METHODS.sourceControlTrackedRepositories,
+    idleTtlMs: 0,
+    staleTimeMs: 0,
+  });
+  const empty = Atom.make(AsyncResult.success<ReadonlyArray<RepositoryIdentity>>([]));
   return {
-    discovery: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:source-control-discovery",
-      tag: WS_METHODS.serverDiscoverSourceControl,
-    }),
-    trackedRepositories: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:source-control:tracked-repositories",
-      tag: WS_METHODS.sourceControlTrackedRepositories,
-      idleTtlMs: 0,
-      staleTimeMs: 0,
-    }),
+    trackedRepositories: (environmentId: EnvironmentId, paths: ReadonlyArray<string>) =>
+      paths.length ? tracked({ environmentId, input: { paths } }) : empty,
+    discovery,
+    discoveries: createEnvironmentQueriesAtom(discovery),
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,
