@@ -1284,6 +1284,34 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("continues an ODT sub-list after the paragraph or list that splits it", async () => {
+    const item = (content: string) => `<text:list-item>${content}</text:list-item>`;
+    const step = (name: string, ...subSteps: string[]) =>
+      item(
+        `${name && `<text:p>${name}</text:p>`}${subSteps.length ? `<text:list>${subSteps.map((sub) => item(`<text:p>${sub}</text:p>`)).join("")}</text:list>` : ""}`,
+      );
+    const list = (attributes: string, ...steps: string[]) =>
+      `<text:list text:style-name="Steps" ${attributes}>${steps.join("")}</text:list>`;
+    const level = (value: number) =>
+      `<text:list-level-style-number text:level="${value}" style:num-suffix="." style:num-format="1"/>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="Steps">${level(1)}${level(2)}</text:list-style></office:automatic-styles><office:body><office:text>${list("", step("Install", "Download", "Unpack"))}<text:p>Note</text:p>${list('text:continue-numbering="true" xml:id="first"', step("", "Run"), step("Set up"))}<text:p>Note</text:p>${list('text:continue-list="first" xml:id="second"', step("", "Sign in"))}<text:p>Other</text:p>${list('text:continue-list="second"', step("", "Pick a folder"), step("Finish"))}${list("", step("", "Fresh"))}${list('xml:id="one"', step("One", "Copy", "Paste"))}${list('xml:id="two"', step("Two", "Open"))}${list('text:continue-list="one"', step("", "Save"))}</office:text></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<ol><li><p>Install</p><ol><li><p>Download</p></li><li><p>Unpack</p></li></ol></li></ol><p>Note</p>" +
+        '<ol start="2"><ol start="3"><li><p>Run</p></li></ol><li><p>Set up</p></li></ol><p>Note</p>' +
+        '<ol start="3"><ol><li><p>Sign in</p></li></ol></ol><p>Other</p>' +
+        '<ol start="3"><ol start="2"><li><p>Pick a folder</p></li></ol><li><p>Finish</p></li></ol>' +
+        '<ol start="2"><ol><li><p>Fresh</p></li></ol></ol>' +
+        "<ol><li><p>One</p><ol><li><p>Copy</p></li><li><p>Paste</p></li></ol></li></ol>" +
+        "<ol><li><p>Two</p><ol><li><p>Open</p></li></ol></li></ol>" +
+        '<ol start="2"><ol start="3"><li><p>Save</p></li></ol></ol>',
+    );
+  });
+
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
       "content.xml",
