@@ -1190,8 +1190,11 @@
   "cba52a6b34d8905d": "Indéfiniment",
   "2f6c81d757321d23": "maintenant",
   "8d962e28492f3fd6": [["minutes"], " min"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["Reporté, encore ", ["remaining"]] }]],
   "410d2dafa1c24692": [["hours"], " h"],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["Reporté, encore ", ["remaining"]] }]],
   "82e06f1c9780e8ed": [["days"], " j"],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["Reporté, encore ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -5865,7 +5868,6 @@
   "47858a23ae75e538": "Checkout changé, mais le fil n’a pas pu être mis à jour",
   "61538f025c25d18f": "Échec de l’arrêt du travail en arrière-plan.",
   "7675677d0e0f3d4d": "Ce fil n’est plus disponible",
-  "28b9ab2fb372233a": ["Reporté, encore ", ["remaining"]],
   "5d941e754e3b1b2f": "Reporté",
   "4a837115df4980bb": "Réveil...",
   "623ede11df14bf5a": ["Clos ", ["time"]],
@@ -8134,6 +8136,7 @@
   "deac3ea8d60804a3": "Désactiver",
   "568aae4a722512f5": "Portées accordées",
   "95e792b0c8b0121a": "Créez un nouveau lien à partager depuis ce client.",
+  "2dd5b32bd8fa8e0e": ["L’accès réseau est désactivé, ce lien n’a donc pas de QR code. Pour appairer via votre réseau local, activez « Accès réseau » dans « Partage et accès ». Après le redémarrage de ", { "i": 1, "v": "v" }, ", créez un nouveau lien."],
   "c70997735272aa6c": "Copiez le jeton et appairez-vous depuis un autre client avec l’hôte joignable de ce backend.",
   "13488d9b83ff07dc": "Partager",
   "5adbfd44f824ee4e": "Joindre cette machine via",
