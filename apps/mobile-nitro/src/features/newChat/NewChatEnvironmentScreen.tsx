@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -158,6 +159,10 @@ function EnvironmentRow(props: {
   );
 }
 
+const scratchRootOf = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.scratchWorkspaceRoot ??
+  null;
+
 function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
@@ -168,16 +173,14 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   useEffect(() => () => opening.current?.abort(), []);
   /** Creates the folder on a machine that has none yet, so the chat stays without a project. */
   const moveScratch = async (chosen: EnvironmentId) => {
-    const chosenConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(chosen));
     const connected = targets.find((entry) => entry.environmentId === chosen)?.connected;
-    if (!connected || chosenConfig?.scratchWorkspaceRoot == null) {
+    if (!connected || scratchRootOf(chosen) === null) {
       alert(
         m(msg("Could not start without a project")),
         m(msg("This machine cannot start threads without a project.")),
       );
       return;
     }
-    opening.current?.abort();
     const request = new AbortController();
     opening.current = request;
     const result = await openScratchProject(chosen, request.signal);
@@ -190,12 +193,14 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     navigation.goBack();
   };
   const select = (chosen: EnvironmentId) => {
+    opening.current?.abort();
     if (chosen !== environmentId) {
       // An open project at the same folder of the repository on the other machine, else the same title.
       const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
-      const match =
-        (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
-        onChosen.find((entry) => entry.title === project?.title);
+      const match = isScratchDraft
+        ? onChosen.find((entry) => isScratchProject(entry, scratchRootOf(chosen)))
+        : ((project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
+          onChosen.find((entry) => entry.title === project?.title));
       if (isScratchDraft && match === undefined) {
         void moveScratch(chosen);
         return;
