@@ -13,6 +13,7 @@ import {
   beginAttachmentAddition,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
+  dedupeComposerAttachments,
   deletePendingAttachmentUpload,
   endAttachmentAddition,
   fileAttachmentTooLargeMessage,
@@ -73,6 +74,7 @@ import {
 export type DraftAttachment = PickedAttachment & {
   readonly id: string;
   readonly kind: "image" | "video" | "file";
+  readonly contentDigest?: string;
   readonly source?: PastedTextAttachmentSource;
 };
 
@@ -861,9 +863,25 @@ async function importPastedImages(
   }
   discardAttachmentFiles(rejected);
   if (kept.length > 0) {
-    setDraft(target.key, target.environmentId, insertInAddedOrder(current, kept, addition));
+    await addDraftAttachments(readTarget, kept, addition);
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
+}
+
+async function addDraftAttachments(
+  readTarget: () => { readonly key: string; readonly environmentId: EnvironmentId } | null,
+  incoming: readonly DraftAttachment[],
+  add: AttachmentAddition,
+) {
+  const held = readDraftAttachments(readTarget()?.key ?? "");
+  const hash = async (a: DraftAttachment) =>
+    t3Platform().digest("SHA-256", await t3Platform().readCacheFileBytes(a.path));
+  const kept = await dedupeComposerAttachments(held, incoming, hash, discardAttachmentFiles);
+  const t = readTarget();
+  if (!t) discardAttachmentFiles(kept);
+  else if (kept.length > 0)
+    setDraft(t.key, t.environmentId, insertInAddedOrder(readDraftAttachments(t.key), kept, add));
+  return t ? kept.length : 0;
 }
 
 /**
@@ -1083,7 +1101,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
+    await addDraftAttachments(readTarget, accepted, addition);
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
@@ -1165,12 +1183,5 @@ async function importSharedAttachments(
     }
   }
   discardAttachmentFiles(rejected);
-  if (accepted.length > 0) {
-    setDraft(
-      target.key,
-      target.environmentId,
-      insertInAddedOrder(readDraftAttachments(target.key), accepted, addition),
-    );
-  }
-  return { addedCount: accepted.length, warnings };
+  return { addedCount: await addDraftAttachments(readTarget, accepted, addition), warnings };
 }

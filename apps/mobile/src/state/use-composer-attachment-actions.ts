@@ -5,7 +5,10 @@ import { useRef } from "react";
 
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  dedupeComposerAttachments,
+} from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
@@ -27,6 +30,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
+  scheduleUnusedComposerAttachmentCleanup as release,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -35,6 +39,11 @@ import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 type ComposerDraftOperationHandle = ReturnType<typeof startComposerDraftOperation>;
+async function hashFile({ fileUri }: DraftComposerAttachment) {
+  if (!fileUri) return undefined;
+  const [{ File }, c] = await Promise.all([import("expo-file-system"), import("expo-crypto")]);
+  return c.digestStringAsync(c.CryptoDigestAlgorithm.SHA256, await new File(fileUri).base64());
+}
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
@@ -60,6 +69,10 @@ export function useComposerAttachmentActions(props: {
     attachments: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ) => {
+    const d = operation.draftKey();
+    const b = (d === key ? getComposerDraftAfterSelection : getComposerDraftSnapshot)(d, insertion);
+    if (!operation.signal.aborted)
+      attachments = await dedupeComposerAttachments(b.attachments, attachments, hashFile, release);
     if (operation.signal.aborted) {
       await Promise.all(
         attachments.flatMap((item) =>

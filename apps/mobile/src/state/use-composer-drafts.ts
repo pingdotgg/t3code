@@ -5,6 +5,7 @@ import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
   type AttachmentAddition,
   insertInAddedOrder,
+  isSameComposerAttachment,
 } from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -1672,12 +1673,7 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
 
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
-  if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
-  if (a.type !== "image" || b.type !== "image") return true;
-  if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
-    return a.contentDigest === b.contentDigest;
-  }
-  return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
+  return isSameComposerAttachment(a, b, a.type !== "image" && b.type !== "image");
 }
 
 /**
