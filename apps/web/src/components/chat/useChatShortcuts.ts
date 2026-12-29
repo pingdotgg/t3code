@@ -23,6 +23,7 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
   ESCAPE_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
@@ -57,6 +58,9 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+
+const isCopyReferenceBlocked = (doc: Document) =>
+  doc.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null;
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -286,6 +290,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
       if (doc.querySelector(selector)) return;
     }
+    if (command === "thread.copyReference" && isCopyReferenceBlocked(doc)) return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -340,6 +345,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
       readContext: () => input.getShortcutContext(event.target),
     });
+    if (command === "thread.copyReference" && isCopyReferenceBlocked(eventDocument(event))) return;
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (
