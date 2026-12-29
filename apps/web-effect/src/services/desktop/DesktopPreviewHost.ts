@@ -110,6 +110,11 @@ interface Recording {
   compositor: { readonly stream: MediaStream; readonly dispose: () => void } | null;
   /** Set by a stop, so a start still waiting on its capture gives up. */
   cancelled: boolean;
+  /** Settles on a stop, so a start gives up waiting on a grant, a capture or a first frame. */
+  readonly stopped: Promise<void>;
+  readonly requestStop: () => void;
+  /** The display-media grant began: a stop then waits for its screencast to start and stop. */
+  grantStarted: boolean;
   stopping: Promise<SavedRecording | null> | null;
 }
 
@@ -638,6 +643,10 @@ const make = Effect.gen(function* () {
 
   const beginRecording = async (key: string, tab: HostedTab, options: RecordingOptions) => {
     const id = tab.runtimeTabId;
+    let requestStop!: () => void;
+    const stopped = new Promise<void>((resolve) => {
+      requestStop = resolve;
+    });
     const recording: Recording = {
       runtimeTabId: id,
       chunks: [],
@@ -646,6 +655,9 @@ const make = Effect.gen(function* () {
       recorder: null,
       compositor: null,
       cancelled: false,
+      stopped,
+      requestStop,
+      grantStarted: false,
       stopping: null,
     };
     recordings.set(key, recording);
@@ -653,12 +665,17 @@ const make = Effect.gen(function* () {
     const throwIfCancelled = () => {
       if (recording.cancelled) throw RECORDING_START_CANCELLED;
     };
+    const untilStopped = recording.stopped.then((): never => {
+      throw RECORDING_START_CANCELLED;
+    });
+    untilStopped.catch(() => undefined);
     const start = async () => {
       // A scaled or hidden guest keeps its raster at full detail only on request.
       await afterPaint();
       await enqueue(tab, () => bridge.setCaptureDrawn(id, true));
       // Electron grants one display-media request at a time.
       const granted = grantTail.then(async () => {
+        recording.grantStarted = true;
         throwIfCancelled();
         const capture = new Promise<MediaStream>((resolve, reject) => {
           pendingCaptures.set(id, () => {
@@ -676,11 +693,14 @@ const make = Effect.gen(function* () {
         });
         try {
           unwrapCapture(await bridge.recording.startScreencast(id));
-          return await withTimeout(
-            capture,
-            RECORDING_STARTUP_TIMEOUT_MS,
-            "The preview video source did not start in time.",
-          );
+          return await Promise.race([
+            withTimeout(
+              capture,
+              RECORDING_STARTUP_TIMEOUT_MS,
+              "The preview video source did not start in time.",
+            ),
+            untilStopped,
+          ]);
         } catch (cause) {
           void capture.then(stopStream, () => undefined);
           throw cause;
@@ -692,10 +712,18 @@ const make = Effect.gen(function* () {
         () => undefined,
         () => undefined,
       );
-      recording.stream = await granted;
+      // A stop while another tab holds the grant leaves the queue; a started grant is waited on,
+      // so its late screencast never stops a newer recording.
+      recording.stream = await Promise.race([
+        granted,
+        recording.stopped.then(() => {
+          if (!recording.grantStarted) throw RECORDING_START_CANCELLED;
+          return granted;
+        }),
+      ]);
       throwIfCancelled();
       const { createRecordingCompositor } = await import("./recordingCompositor.ts");
-      const compositor = await createRecordingCompositor(
+      const compositor = createRecordingCompositor(
         recording.stream,
         options,
         (listener) =>
@@ -705,6 +733,8 @@ const make = Effect.gen(function* () {
         readAnnotationTheme().primary,
       );
       recording.compositor = compositor;
+      // A page that never draws a first frame leaves the compositor waiting.
+      await Promise.race([compositor.ready, untilStopped]);
       const recorder = createRecorder(compositor.stream);
       recording.recorder = recorder;
       recorder.addEventListener("dataavailable", (event) => {
@@ -713,7 +743,9 @@ const make = Effect.gen(function* () {
       recorder.start(1_000);
     };
     recording.started = start().catch(async (cause: unknown) => {
-      await bridge.recording.stopScreencast(id).catch(() => undefined);
+      if (recording.grantStarted) {
+        await bridge.recording.stopScreencast(id).catch(() => undefined);
+      }
       releaseRecording(key, recording);
       throw cause;
     });
@@ -724,6 +756,7 @@ const make = Effect.gen(function* () {
     const recording = recordings.get(key);
     if (!recording) return Promise.resolve(null);
     recording.cancelled = true;
+    recording.requestStop();
     recording.stopping ??= (async () => {
       // A failed start cleaned up after itself.
       if (
