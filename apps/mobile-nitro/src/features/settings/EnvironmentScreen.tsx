@@ -15,8 +15,10 @@ import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection.tsx";
+import { SharedThreadsSection } from "./SharedThreadsSection.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
@@ -72,7 +74,9 @@ export function EnvironmentScreen() {
           presentation={presentation}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
-          onRemoved={() => navigation.goBack()}
+          onRemoved={() => {
+            if (navigation.isFocused()) navigation.goBack();
+          }}
         />
         <ToggleRow
           title={m(msg({ context: "verb, keep the environment at the top" })`Pin`)}
@@ -86,9 +90,12 @@ export function EnvironmentScreen() {
         <GroupedRow
           icon="person.2"
           title={m(msg("Sharing & access"))}
-          subtitle={m(msg("Pairing links and the clients that can connect."))}
+          subtitle={m(msg("Clients and pairing links"))}
           chevron
-          onPress={() => navigation.push("AccessEnvironment", { environmentId })}
+          onPress={() => {
+            selectOnlySettingsEnvironment(environmentId);
+            navigation.push("Access");
+          }}
         />
       </GroupedSection>
       {connected ? (
@@ -97,6 +104,7 @@ export function EnvironmentScreen() {
           environmentLabel={entry.target.label}
         />
       ) : null}
+      {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
       {outdated ? (
         <ServerUpdateSection environmentId={environmentId} connected={connected} outdated />
       ) : null}
