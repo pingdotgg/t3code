@@ -183,7 +183,7 @@ function NoticeText({
 
 // Document bubbling gives the editor first refusal and runs before the window stop shortcut.
 function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
-  if (event.key !== "Escape" || event.defaultPrevented) return false;
+  if (event.key !== "Escape" || event.repeat || event.defaultPrevented) return false;
   if (event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
   // A maximized right panel leaves the chat column mounted but inert.
