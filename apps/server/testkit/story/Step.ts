@@ -70,6 +70,11 @@ export type Step =
       readonly threadId: ThreadId;
       readonly expected: boolean;
     }
+  | {
+      readonly _tag: "OwnAgentCloses";
+      readonly threadId: ThreadId;
+      readonly action: "settle" | "archive";
+    }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "FailWrites"; readonly failing: boolean | "refused" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
@@ -171,6 +176,13 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
   _tag: "BrowserFocus",
   threadId,
   expected,
+});
+
+/** The thread's own agent asks to settle or archive it, which waits for the running turn to end. */
+export const ownAgentCloses = (threadId: ThreadId, action: "settle" | "archive"): Step => ({
+  _tag: "OwnAgentCloses",
+  threadId,
+  action,
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });

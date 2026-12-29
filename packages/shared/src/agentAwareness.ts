@@ -121,6 +121,23 @@ function buildAgentAwarenessDeepLink(input: {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
 }
 
+/**
+ * A stopped run and a scheduled check that said nothing have no result to announce, and a thread
+ * its own agent settles or archives after the turn leaves nothing for the user to do.
+ */
+export function completionNeedsNoAlert(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "latestRunClosesThread" | "latestRunQuiet" | "latestRunStopRequested"
+  >,
+): boolean {
+  return (
+    thread.latestRunStopRequested === true ||
+    thread.latestRunQuiet === true ||
+    thread.latestRunClosesThread === true
+  );
+}
+
 export interface ProjectThreadAwarenessV2Input {
   readonly environmentId: EnvironmentId;
   readonly project: Pick<Project, "title">;
@@ -131,6 +148,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunClosesThread"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
@@ -158,13 +176,7 @@ export function projectThreadAwarenessV2(
   }
   // A side chat only announces its result; its waits reach the user through its parent.
   if (sideChat && phase !== "completed" && phase !== "failed") return null;
-  // A stopped run, or a scheduled check that said nothing, has no result to announce.
-  if (
-    phase === "completed" &&
-    (thread.latestRunStopRequested === true || thread.latestRunQuiet === true)
-  ) {
-    return null;
-  }
+  if (phase === "completed" && completionNeedsNoAlert(thread)) return null;
   // Like a local subagent's, a linked environment's task outcome reaches the user through its parent.
   if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
     return null;

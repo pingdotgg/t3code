@@ -95,6 +95,7 @@ function makeFullThreadShell(
     latestRunBackgroundWake: false,
     latestRunQuiet: false,
     latestRunPermissionDenied: false,
+    latestRunClosesThread: false,
     activeRunId: null,
     activityRunStartedAt: null,
     activityRunStatus: null,

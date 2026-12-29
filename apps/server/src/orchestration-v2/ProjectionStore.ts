@@ -1906,6 +1906,7 @@ type ShellThreadRow = {
   readonly latest_run_background_wake: number;
   readonly latest_run_quiet_tools_json: string | null;
   readonly latest_run_permission_denied: number;
+  readonly latest_run_closes_thread: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly handoff_blocked: number;
@@ -2747,6 +2748,7 @@ export function threadShellFromProjection(
     latestRunQuiet: latestRun != null && isQuietRunForShell(latestRun, projection),
     latestRunPermissionDenied:
       latestRun?.status === "completed" && latestRun.permissionDenied === true,
+    latestRunClosesThread: latestRun?.status === "completed" && latestRun.closesThread === true,
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     // Every run, silent and held ones too, as ThreadHandoff.start checks them.
@@ -2957,6 +2959,7 @@ type ShellThreadState = {
   readonly latestRunBackgroundWake: boolean;
   readonly latestRunQuiet: boolean;
   readonly latestRunPermissionDenied: boolean;
+  readonly latestRunClosesThread: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly handoffBlocked: boolean;
@@ -3055,6 +3058,7 @@ function shellFromState(input: {
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     latestRunQuiet: input.state.latestRunQuiet,
     latestRunPermissionDenied: input.state.latestRunPermissionDenied,
+    latestRunClosesThread: input.state.latestRunClosesThread,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     ...(input.state.handoffBlocked ? { handoffBlocked: true as const } : {}),
@@ -13493,6 +13497,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
               ${permissionDeniedShellRun("presented")} AS latest_run_permission_denied,
+              (
+                presented.status IS 'completed'
+                AND json_extract(presented.payload_json, '$.closesThread') IS 1
+              ) AS latest_run_closes_thread,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
@@ -14345,6 +14353,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
         let latestRunQuiet = yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json);
         let latestRunPermissionDenied = row.latest_run_permission_denied === 1;
+        let latestRunClosesThread = row.latest_run_closes_thread === 1;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
             row.blocking_failure_payload_json,
@@ -14361,6 +14370,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
             latestRunQuiet = false;
             latestRunPermissionDenied = false;
+            latestRunClosesThread = false;
             latestRunStatus = "failed";
             latestRunRequestedAt =
               row.blocking_run_requested_at === null
@@ -14413,6 +14423,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunBackgroundWake,
           latestRunQuiet,
           latestRunPermissionDenied,
+          latestRunClosesThread,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
             activeRun:

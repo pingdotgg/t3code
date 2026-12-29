@@ -27,6 +27,7 @@ import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as ThreadManagementService from "../../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -138,6 +139,7 @@ const run = Effect.fn("Story.run")(function* (
     runtime,
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   );
+  const threadManagement = Context.get(runtime, ThreadManagementService.ThreadManagementService);
   const sql = Context.get(runtime, SqlClient.SqlClient);
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
 
@@ -428,6 +430,19 @@ const run = Effect.fn("Story.run")(function* (
           });
         }
         return;
+      }
+      case "OwnAgentCloses": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        yield* threadManagement
+          .closeThread({
+            action: step.action,
+            threadId,
+            commandId: commandContext.nextCommandId(step.action),
+            byOwnAgent: true,
+          })
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return yield* settle;
       }
       case "ResumeQueuedRuns": {
         yield* orchestrator.resumeQueuedRuns.pipe(

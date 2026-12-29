@@ -58,6 +58,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
+import * as PendingThreadCloses from "./PendingThreadCloses.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -839,6 +840,7 @@ export const layer: Layer.Layer<
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | PendingThreadCloses.PendingThreadCloses
   | Path.Path
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
@@ -863,6 +865,7 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const pendingThreadCloses = yield* PendingThreadCloses.PendingThreadCloses;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1024,13 +1027,19 @@ export const layer: Layer.Layer<
         // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
         const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
           input.run;
+        const permissionDenied =
+          input.terminal.status === "completed" && input.terminal.permissionDenied === true;
+        // Blocked tool calls still need the user, whatever happens to the thread next.
+        const closesThread =
+          input.terminal.status === "completed" &&
+          !permissionDenied &&
+          (yield* pendingThreadCloses.closesAfter(input.run.threadId, input.run.id));
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
           completedAt,
-          ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
-            ? { permissionDenied: true as const }
-            : {}),
+          ...(permissionDenied ? { permissionDenied: true as const } : {}),
+          ...(closesThread ? { closesThread: true as const } : {}),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,

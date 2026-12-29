@@ -114,6 +114,62 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect.each([
+    { name: "settle", action: "settle" as const, next: "nothing" as const, closes: true },
+    { name: "archive", action: "archive" as const, next: "nothing" as const, closes: true },
+    {
+      name: "settle, then a queued user message",
+      action: "settle" as const,
+      next: "message" as const,
+      closes: false,
+    },
+    {
+      name: "settle, then an unsettle",
+      action: "settle" as const,
+      next: "unsettle" as const,
+      closes: false,
+    },
+  ])(
+    "[#68384] the completed run says whether its own agent closes the thread: $name",
+    ({ action, next, closes }) => {
+      const story = Story.make({ name: `lifecycle-own-close-${action}-${next}` });
+      const t1 = Thread.ref(`own-close-${action}-${next}`);
+      return story(
+        Story.runningTurn(t1, "finish and close"),
+        Story.ownAgentCloses(t1, action),
+        ...(next === "message" ? [Story.when(Thread.queue(t1, "one more thing"))] : []),
+        ...(next === "unsettle" ? [Story.when(Thread.unsettle(t1))] : []),
+        Story.emit(Provider.turnCompleted(t1)),
+        ...(next === "message"
+          ? [Story.turnStarts(t1, "one more thing"), Story.emit(Provider.turnCompleted(t1))]
+          : []),
+        ...(closes
+          ? [
+              Story.call(Provider.unloadThread, { threadId: t1 }),
+              Story.succeed(Provider.unloadThread),
+            ]
+          : []),
+        // Clients alert on this event, so the later settle or archive is too late to tell them.
+        Story.events(t1, (events) => {
+          const completed = events.flatMap((event) =>
+            event.type === "run.updated" && event.payload.status === "completed"
+              ? [event.payload.closesThread === true]
+              : [],
+          );
+          assert.isNotEmpty(completed);
+          assert.isTrue(completed.every((closesThread) => closesThread === closes));
+        }),
+        Story.shell(t1, (shell) => {
+          assert.equal(shell.latestRunClosesThread, closes);
+          assert.equal(shell.settledOverride === "settled" || shell.archivedAt !== null, closes);
+        }),
+        Story.projection(t1, (p) => {
+          assert.equal(threadShellFromProjection(p).latestRunClosesThread, closes);
+        }),
+      );
+    },
+  );
+
   it.effect("refuses to move a thread to another folder while background work runs", () => {
     const story = Story.make({
       name: "lifecycle-move-background-work",
