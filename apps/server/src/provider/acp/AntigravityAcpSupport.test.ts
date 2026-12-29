@@ -13,7 +13,6 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { antigravityCoordinatesMcpOAuthRefresh } from "./AntigravityConfig.ts";
 import {
   applyAntigravityAcpModelSelection,
   antigravityAuthMethodId,
@@ -69,31 +68,6 @@ describe("antigravityServesT3Code", () => {
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
-  });
-});
-
-describe("antigravityCoordinatesMcpOAuthRefresh", () => {
-  it.each([
-    [undefined, true],
-    [null, true],
-    ["", true],
-    ["dev", true],
-    ["1.4.9", false],
-    ["1.5.16", false],
-    ["1.5.26", false],
-    ["1.5.27", false],
-    ["v1.5.27", false],
-    ["agy_acp_server_1.5.27", false],
-    ["  1.5.27  ", false],
-    ["1.5.28", true],
-    ["1.5.30", true],
-    ["1.6.5", true],
-    ["2.0.0", true],
-    ["v1.5.28", true],
-    ["agy_acp_server_1.5.28", true],
-    ["  1.5.28  ", true],
-  ] as const)("%s → %s", (version, coordinates) => {
-    expect(antigravityCoordinatesMcpOAuthRefresh(version)).toBe(coordinates);
   });
 });
 

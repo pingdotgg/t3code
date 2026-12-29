@@ -49,8 +49,8 @@ import {
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
-  antigravityCoordinatesMcpOAuthRefresh,
   antigravityExpandsSkillsConfigHome,
+  antigravityLocksMcpOAuthRefresh,
   antigravityModelOptions,
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
@@ -72,6 +72,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  linkAntigravityMcpOAuthTokens,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -663,7 +664,6 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
-        linkMcpOAuthTokens: antigravityCoordinatesMcpOAuthRefresh(executable.version),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -809,6 +809,16 @@ export const AntigravityDriver: ProviderDriver<
         if (refused) {
           return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
         }
+        // agy reads its MCP sign-ins after `initialize`. Only the handshake knows the version behind a
+        // custom path or launcher.
+        yield* linkAntigravityMcpOAuthTokens({
+          profileDirectory,
+          userHome,
+          enabled: antigravityLocksMcpOAuthRefresh(version),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
         return yield* runtime.start();
       });
       return {

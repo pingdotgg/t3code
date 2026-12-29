@@ -571,110 +571,42 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 });
 
 /**
- * Symlink the user's MCP OAuth token store into the isolated profile when `agy` coordinates
- * cross-process refreshes on the resolved target (>= 1.5.28). Never copy the token file.
+ * Shares the agy CLI's MCP sign-ins with the profile. A link, never a copy: refresh tokens rotate, so
+ * two copies would sign each other out.
  */
-const linkAntigravityMcpOAuthTokens = Effect.fn("linkAntigravityMcpOAuthTokens")(function* (input: {
-  readonly profileDirectory: string;
-  readonly userHome: string;
-  readonly enabled: boolean;
-}): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const userGemini = path.join(input.userHome, ".gemini");
-  const candidates: ReadonlyArray<string> = [
-    path.join(userGemini, "antigravity-cli", "mcp_oauth_tokens.json"),
-    path.join(userGemini, "antigravity", "mcp_oauth_tokens.json"),
-  ];
-  const link = path.join(input.profileDirectory, "antigravity-acp", "mcp_oauth_tokens.json");
-  const parentDir = path.dirname(link);
-  let desiredTarget: string | undefined;
-
-  const createFileSymlink = (target: string, destination: string) =>
-    Effect.tryPromise({
-      try: () => NodeFSP.symlink(target, destination, "file"),
-      catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
-    });
-
-  yield* Effect.gen(function* () {
-    if (yield* isSymlink(fs, parentDir)) return;
-
-    if (input.enabled) {
-      for (const candidate of candidates) {
-        const isFile = yield* fs.stat(candidate).pipe(
-          Effect.map((info) => info.type === "File"),
-          Effect.orElseSucceed(() => false),
-        );
-        if (isFile) {
-          desiredTarget = candidate;
-          break;
-        }
-      }
-    }
-
-    const existing = yield* fs.readLink(link).pipe(
-      Effect.map((target) => ({ _tag: "symlink" as const, target })),
-      Effect.catchReason("PlatformError", "NotFound", () =>
-        Effect.succeed({ _tag: "missing" as const }),
-      ),
-      Effect.orElseSucceed(() => ({ _tag: "other" as const })),
-    );
-
-    if (existing._tag === "symlink") {
-      // We create absolute links. Normalizing a custom link can collapse ".." across a symlink.
-      if (!candidates.includes(existing.target)) return;
-      if (desiredTarget === existing.target) return;
-      if (desiredTarget === undefined) {
-        yield* fs
-          .remove(link)
-          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
+export const linkAntigravityMcpOAuthTokens = Effect.fn("linkAntigravityMcpOAuthTokens")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+    readonly enabled: boolean;
+  }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fileName = "mcp_oauth_tokens.json";
+    const target = path.join(input.userHome, ".gemini", "antigravity-cli", fileName);
+    const parentDir = path.join(input.profileDirectory, "antigravity-acp");
+    const link = path.join(parentDir, fileName);
+    yield* Effect.gen(function* () {
+      if (yield* isSymlink(fs, parentDir)) return;
+      const wanted = input.enabled && (yield* fs.exists(target));
+      const existing = yield* fs.readLink(link).pipe(Effect.option);
+      if (Option.isSome(existing)) {
+        if (existing.value === target && !wanted) yield* fs.remove(link);
         return;
       }
-      const nextTarget = desiredTarget;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const tempDir = yield* fs.makeTempDirectoryScoped({
-            directory: parentDir,
-            prefix: ".t3-mcp-oauth-",
-          });
-          const tempLink = path.join(tempDir, "mcp_oauth_tokens.json");
-          yield* createFileSymlink(nextTarget, tempLink);
-          yield* fs.rename(tempLink, link);
+      if (!wanted || (yield* fs.exists(link))) return;
+      yield* fs.symlink(target, link);
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity MCP sign-ins are not linked into the profile.", {
+          link,
+          target,
+          error,
         }),
-      );
-      return;
-    }
-
-    if (desiredTarget === undefined) return;
-    const nextTarget = desiredTarget;
-
-    if (existing._tag === "missing") {
-      yield* fs.makeDirectory(parentDir, { recursive: true });
-      yield* createFileSymlink(nextTarget, link);
-      return;
-    }
-
-    const isEmptyPlaceholder = yield* Effect.tryPromise({
-      try: async () => {
-        const info = await NodeFSP.lstat(link);
-        if (!info.isFile() || info.size !== 0) return false;
-        await NodeFSP.unlink(link);
-        return true;
-      },
-      catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
-    });
-    if (!isEmptyPlaceholder) return;
-    yield* createFileSymlink(nextTarget, link);
-  }).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("Antigravity MCP OAuth tokens are not linked into the profile.", {
-        link,
-        target: desiredTarget,
-        error,
-      }),
-    ),
-  );
-});
+      ),
+    );
+  },
+);
 
 /** Copies refresh each launch; the recorded copy keeps edited files untouched, and clears the retired skills.json record once handled. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
@@ -747,7 +679,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
-  readonly linkMcpOAuthTokens?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -883,11 +814,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     userHome,
     platform,
     linkSkillDirectories: skillsSync !== "synced",
-  });
-  yield* linkAntigravityMcpOAuthTokens({
-    profileDirectory: geminiHome,
-    userHome,
-    enabled: input.linkMcpOAuthTokens ?? true,
   });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({

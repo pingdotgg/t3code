@@ -1151,7 +1151,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           profileDirectory,
           platform,
           baseEnv: environment,
-          linkMcpOAuthTokens: false,
         });
         const { makeAntigravityAcpRuntime } = yield* Effect.tryPromise({
           try: () => import("./acp/AntigravityAcpSupport.ts"),

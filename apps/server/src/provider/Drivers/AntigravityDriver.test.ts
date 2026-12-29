@@ -1027,61 +1027,38 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost || !symlinksSupported)(
-    "links MCP OAuth tokens into the profile only for runtimes that coordinate refresh",
+    "shares the CLI's MCP sign-ins only with runtimes that lock token refreshes (#51291)",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-oauth-home-" });
-        const userCliTokens = path.join(
-          fakeHome,
-          ".gemini",
-          "antigravity-cli",
-          "mcp_oauth_tokens.json",
-        );
-        yield* fs.makeDirectory(path.dirname(userCliTokens), { recursive: true });
-        yield* fs.writeFileString(
-          userCliTokens,
-          '{"https://example.invalid/mcp":{"client_id":"c"}}',
-        );
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mcp-oauth-home-" });
+        const fileName = "mcp_oauth_tokens.json";
+        const cliTokens = path.join(home, ".gemini", "antigravity-cli", fileName);
+        yield* fs.makeDirectory(path.dirname(cliTokens), { recursive: true });
+        yield* fs.writeFileString(cliTokens, "cli sign-ins");
 
-        const h = yield* makeHarness({ environment: [{ name: "HOME", value: fakeHome }] });
-        const profileTokens = path.join(
-          h.profileDirectory,
-          "antigravity-acp",
-          "mcp_oauth_tokens.json",
-        );
-        const isLink = fs.readLink(profileTokens).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        const preCoord = yield* h.makeExecutable("1.5.27", { agentVersion: "1.5.27" });
-        const coord = yield* h.makeExecutable("1.5.28", { agentVersion: "1.5.28" });
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: home }] });
+        const profileTokens = path.join(h.profileDirectory, "antigravity-acp", fileName);
+        // A custom binary path has no version until the handshake.
+        const refreshWith = Effect.fnUntraced(function* (agentVersion: string) {
+          const executable = yield* h.makeExecutable(agentVersion, { agentVersion });
+          h.controls.selected = { ...executable, source: "override", version: null };
+          yield* h.refresh();
+        });
 
-        h.controls.selected = preCoord;
-        yield* h.refresh();
-        expect(yield* isLink).toBe(false);
+        yield* refreshWith("1.5.27");
         expect(yield* fs.exists(profileTokens)).toBe(false);
-
-        h.controls.selected = coord;
-        yield* h.refresh();
-        expect(yield* fs.readLink(profileTokens)).toBe(userCliTokens);
-
-        // Switching back to a runtime below 1.5.28 cleans up the managed symlink.
-        h.controls.selected = preCoord;
-        yield* h.refresh();
-        expect(yield* isLink).toBe(false);
+        yield* refreshWith("1.5.28");
+        expect(yield* fs.readLink(profileTokens)).toBe(cliTokens);
+        yield* refreshWith("1.5.27");
         expect(yield* fs.exists(profileTokens)).toBe(false);
+        expect(yield* fs.readFileString(cliTokens)).toBe("cli sign-ins");
 
-        // An unversioned PATH runtime keeps linking enabled.
-        h.controls.selected = {
-          ...coord,
-          source: "path",
-          version: null,
-          managedVersionDirectory: null,
-        };
-        yield* h.refresh();
-        expect(yield* fs.readLink(profileTokens)).toBe(userCliTokens);
+        yield* fs.writeFileString(profileTokens, "profile sign-ins");
+        yield* refreshWith("1.5.28");
+        expect(yield* fs.readFileString(profileTokens)).toBe("profile sign-ins");
+        expect(yield* fs.readFileString(cliTokens)).toBe("cli sign-ins");
         yield* h.assertClosed;
       }),
   );
