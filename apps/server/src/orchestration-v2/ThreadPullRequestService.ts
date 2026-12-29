@@ -7,6 +7,7 @@ import type {
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -322,6 +323,10 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+    const sweepSize =
+      request.threadId === null && !request.backfill
+        ? groups.size - scheduled.size + scheduledLookups.size
+        : 0;
     yield* Effect.forEach(
       groups,
       ([key, group]) =>
@@ -340,10 +345,12 @@ export const make = Effect.gen(function* () {
           const detected =
             first.branch === null
               ? null
-              : yield* git.branchPullRequest(
-                  { cwd, branch: first.branch },
-                  { refresh: request.refresh, confirmTerminal: false },
-                );
+              : yield* git
+                  .branchPullRequest(
+                    { cwd, branch: first.branch },
+                    { refresh: request.refresh, confirmTerminal: false },
+                  )
+                  .pipe(Effect.provideService(SourceControlRateLimit.BranchSweepSize, sweepSize));
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);

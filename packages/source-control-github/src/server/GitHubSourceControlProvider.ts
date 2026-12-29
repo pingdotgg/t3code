@@ -721,6 +721,9 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW),
   );
 
+  // A large sweep feeds the resolver gradually as local git reads finish.
+  const sweepHeadResolver = backgroundHeadResolver.pipe(RequestResolver.setDelay("1 second"));
+
   const listByHead = Effect.fn("GitHubSourceControlProvider.listByHead")(function* (input: {
     readonly cwd: string;
     readonly headSelector: string;
@@ -770,6 +773,11 @@ export const make = Effect.gen(function* () {
         .filter((row) => input.state === "all" || row.state === input.state)
         .slice(0, limit);
     }
+    const resolver = input.allowReserve
+      ? interactiveHeadResolver
+      : (yield* SourceControlRateLimit.BranchSweepSize) > BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT
+        ? sweepHeadResolver
+        : backgroundHeadResolver;
     const result = yield* asAccountOf(
       locator,
       graphqlRead(
@@ -789,7 +797,7 @@ export const make = Effect.gen(function* () {
             states: GRAPHQL_STATES[input.state],
             first: limit,
           },
-          input.allowReserve ? interactiveHeadResolver : backgroundHeadResolver,
+          resolver,
         ),
         repositoryUnreadable(locator),
       ),

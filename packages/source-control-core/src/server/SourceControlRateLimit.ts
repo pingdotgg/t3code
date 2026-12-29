@@ -28,6 +28,12 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/** Eligible branch groups in a periodic sweep, before local cache hits. */
+export const BranchSweepSize = Context.Reference<number>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/BranchSweepSize",
+  { defaultValue: () => 0 },
+);
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;

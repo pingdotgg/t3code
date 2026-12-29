@@ -385,6 +385,35 @@ const restNode = (number: number, mergedAt: string | null) => ({
 describe("GitHubSourceControlProvider change request lookups by head", () => {
   const remotes = remotesOutput(["origin", "git@github.com:acme/web.git"]);
 
+  it.effect.each([
+    { size: 4, documents: 2 },
+    { size: 40, documents: 1 },
+  ])("groups staggered lookups during a sweep of $size branches", ({ size, documents }) => {
+    const { layer, graphqlCalls } = harness({
+      remotes,
+      graphql: ({ head }) => ({ pullRequests: { nodes: [node(1, String(head))] } }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const lookup = (headSelector: string) =>
+        gh.listChangeRequests({ cwd: "/repo", headSelector, state: "all", limit: 100 });
+      const reads = yield* Effect.all(
+        [lookup("first"), lookup("second").pipe(Effect.delay("700 millis"))],
+        { concurrency: 2 },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      const results = yield* Fiber.join(reads);
+      assert.deepStrictEqual(
+        results.map(([pr]) => pr?.headRefName),
+        ["first", "second"],
+      );
+      assert.lengthOf(graphqlCalls, documents);
+    }).pipe(
+      Effect.provideService(SourceControlRateLimit.BranchSweepSize, size),
+      Effect.provide(layer),
+    );
+  });
+
   it.effect("filters an owner:branch selector by owner through REST", () => {
     const paths: string[] = [];
     const reserves: Array<boolean | undefined> = [];
