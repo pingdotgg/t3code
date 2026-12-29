@@ -200,6 +200,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
       : undefined;
 
+  // Base UI otherwise waits a frame, during which the composer can receive the first keystroke.
+  const focusSearchOnOpen = () => {
+    const popup = popupRef.current;
+    if (popup && !popup.contains(popup.ownerDocument.activeElement)) {
+      searchInputRef.current?.focus({ preventScroll: true });
+    }
+    return false;
+  };
+
   const setIsMenuOpen = (open: boolean) => {
     props.onOpenChange?.(open);
     if (props.open === undefined) {
@@ -392,6 +401,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           if (!openedOnPress.current) return;
           // In a short window the popup opens under the cursor, and a release there would pick a model.
           event.currentTarget.setPointerCapture(event.pointerId);
+          // Let the search field take focus without an intervening focus on the trigger.
+          event.preventDefault();
           setIsMenuOpen(true);
         }}
         onClick={(event) => {
@@ -512,7 +523,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
+        initialFocus={isCoarsePointer ? popupRef : docked ? focusSearchOnOpen : searchInputRef}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
