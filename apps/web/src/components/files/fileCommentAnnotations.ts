@@ -1,10 +1,10 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import type { EditorChange } from "@pierre/diffs/edit";
-import { relocateReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import { findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
+import { buildFileReviewRows } from "@t3tools/shared/reviewCommentFormat";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import {
-  buildFileReviewRows,
   fileLineRange,
   fileReviewCommentMatches,
   type ReviewCommentContext,
@@ -200,20 +200,27 @@ export function restoreFileCommentAnnotations(
   let rows: ReturnType<typeof buildFileReviewRows> | undefined;
   for (const comment of reviewComments) {
     if (comment.sectionId !== `file:${relativePath}` || comment.text.length === 0) continue;
-    let resolved = comment;
+    let startLine = comment.startIndex + 1;
+    let endLine = comment.endIndex + 1;
     if (!fileReviewCommentMatches(comment, contents)) {
       rows ??= buildFileReviewRows(contents);
-      const relocated = relocateReviewComment(comment, rows);
-      if (!relocated) continue;
-      resolved = relocated;
+      const { found } = findDiffExcerptInRows(
+        rows,
+        comment.diff,
+        comment.startIndex,
+        comment.endIndex - comment.startIndex + 1,
+        true,
+      );
+      if (!found) continue;
+      startLine = found.startIndex + 1;
+      endLine = found.endIndex + 1;
     }
-    const endLine = resolved.endIndex + 1;
     const entry: FileCommentAnnotationEntry = {
-      id: resolved.id,
+      id: comment.id,
       kind: "comment",
-      startLine: resolved.startIndex + 1,
+      startLine,
       endLine,
-      text: resolved.text,
+      text: comment.text,
     };
     const entries = entriesByLine.get(endLine);
     if (entries) entries.push(entry);
@@ -226,15 +233,15 @@ export function restoreFileCommentAnnotations(
 }
 
 /**
- * Reconciles inline annotations after a disk reload. Drafts drop if their line vanished;
- * comments whose lines shifted move onto the lines they still quote, and ones whose quoted
- * code changed or vanished drop so the next edit cannot requote the wrong lines.
+ * Reconciles inline annotations after a disk reload while preserving group indices so an open
+ * draft is not remounted. Drafts drop if their line vanished; comments whose lines shifted move
+ * onto the lines they still quote, and ones whose quoted code changed or vanished drop so the
+ * next edit cannot requote the wrong lines.
  */
 export function relocateFileCommentAnnotationsOnReload(
   lineAnnotations: ReadonlyArray<FileCommentLineAnnotation>,
   previousContents: string,
   nextContents: string,
-  relativePath: string,
 ): FileCommentLineAnnotation[] | null {
   if (lineAnnotations.length === 0) return null;
   const lastLine = Math.max(
@@ -248,57 +255,46 @@ export function relocateFileCommentAnnotationsOnReload(
   const linesAfter = fileLineRange(nextContents, 1, lastLine);
   let rows: ReturnType<typeof buildFileReviewRows> | undefined;
   let changed = false;
-  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
-  const addEntry = (lineNumber: number, entry: FileCommentAnnotationEntry) => {
-    const existing = entriesByLine.get(lineNumber);
-    if (existing) existing.push(entry);
-    else entriesByLine.set(lineNumber, [entry]);
-  };
-
-  for (const annotation of lineAnnotations) {
-    for (const entry of annotation.metadata.entries) {
-      if (entry.kind === "draft") {
-        if (entry.endLine > linesAfter.length) {
-          changed = true;
-          continue;
-        }
-        addEntry(annotation.lineNumber, entry);
-        continue;
-      }
+  const mapped = lineAnnotations.map((annotation) => {
+    let { lineNumber } = annotation;
+    const entries = annotation.metadata.entries.flatMap((entry) => {
       const start = entry.startLine - 1;
       const quotedLines = linesBefore.slice(start, entry.endLine);
       const matchesInPlace =
         entry.endLine <= linesAfter.length &&
         quotedLines.length === entry.endLine - start &&
         quotedLines.every((line, index) => line === linesAfter[start + index]);
-      if (matchesInPlace) {
-        addEntry(annotation.lineNumber, entry);
-        continue;
+      if (matchesInPlace) return [entry];
+      const found =
+        quotedLines.length === entry.endLine - start
+          ? findDiffExcerptInRows(
+              (rows ??= buildFileReviewRows(nextContents)),
+              quotedLines.join("\n"),
+              start,
+              quotedLines.length,
+              true,
+            ).found
+          : null;
+      if (found) {
+        changed = true;
+        return [{ ...entry, startLine: found.startIndex + 1, endLine: found.endIndex + 1 }];
       }
+      // Keep an open draft on its line when the reload edited it; drop it only if the file shrank past it.
+      if (entry.kind === "draft" && entry.endLine <= linesAfter.length) return [entry];
       changed = true;
-      if (quotedLines.length !== entry.endLine - start) continue;
-      rows ??= buildFileReviewRows(nextContents);
-      const relocated = relocateReviewComment(
-        {
-          sectionId: `file:${relativePath}`,
-          startIndex: start,
-          endIndex: entry.endLine - 1,
-          rangeLabel: formatFileCommentRange(entry.startLine, entry.endLine),
-          diff: quotedLines.join("\n"),
-        },
-        rows,
-      );
-      if (!relocated) continue;
-      const startLine = relocated.startIndex + 1;
-      const endLine = relocated.endIndex + 1;
-      addEntry(endLine, { ...entry, startLine, endLine });
-    }
-  }
+      return [];
+    });
+    const [first] = entries;
+    if (first) lineNumber = first.endLine;
+    else if (lineNumber > linesAfter.length) lineNumber = Math.max(1, linesAfter.length);
+    return { lineNumber, metadata: { entries } };
+  });
   if (!changed) return null;
-  return Array.from(entriesByLine, ([lineNumber, entries]) => ({
-    lineNumber,
-    metadata: { entries },
-  }));
+  // Pierre keys annotations by index, so dropping an empty group before an open draft would remount it.
+  const hasDraft = mapped.some(({ metadata }) =>
+    metadata.entries.some((entry) => entry.kind === "draft"),
+  );
+  return hasDraft ? mapped : mapped.filter(({ metadata }) => metadata.entries.length > 0);
 }
 
 /** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */

@@ -29,6 +29,7 @@ export default function LargeFilePreview(props: {
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
   readonly onLoad: () => void;
+  readonly onFullTextLoaded?: ((text: string) => void) | undefined;
   readonly onPostRender?:
     | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
     | undefined;
@@ -52,12 +53,15 @@ function estimatedLines(preview: string, sizeBytes: number): number {
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
-  const isDone = typeof file === "object" && file.done;
+  const doneText = typeof file === "object" && file.done ? file.text : null;
   const handleLoad = useEffectEvent(props.onLoad);
+  const handleFullTextLoaded = useEffectEvent((text: string) => props.onFullTextLoaded?.(text));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a download that finished in an atom, which has no event for it
   useEffect(() => {
-    if (isDone) handleLoad();
-  }, [isDone]);
+    if (doneText === null) return;
+    handleLoad();
+    handleFullTextLoaded(doneText);
+  }, [doneText]);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;

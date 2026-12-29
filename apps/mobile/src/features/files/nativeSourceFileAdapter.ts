@@ -1,3 +1,4 @@
+import { buildFileReviewRows } from "@t3tools/shared/reviewCommentFormat";
 import type {
   NativeReviewDiffRow,
   NativeReviewDiffStyle,
@@ -80,15 +81,9 @@ export function buildNativeSourceCommentData(
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
 } {
-  const commentLines: ReviewRenderableLineRow[] = lines.map((content, index) => ({
-    kind: "line",
+  const commentLines: ReviewRenderableLineRow[] = buildFileReviewRows(lines).map((row, index) => ({
+    ...row,
     id: nativeSourceRowId(index),
-    change: "context",
-    oldLineNumber: index + 1,
-    newLineNumber: index + 1,
-    oldPosition: index + 1,
-    newPosition: index + 1,
-    content,
     additionTokenIndex: null,
     deletionTokenIndex: null,
     comparison: null,

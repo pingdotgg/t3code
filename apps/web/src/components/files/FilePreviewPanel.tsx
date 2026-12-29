@@ -95,14 +95,11 @@ import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
 import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { relocateFileReviewComments } from "@t3tools/shared/reviewCommentFormat";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import {
-  buildFileReviewComment,
-  relocateFileReviewComments,
-  type ReviewCommentContext,
-} from "~/reviewCommentContext";
+import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -1116,6 +1113,23 @@ function useFileLineReveal(
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
+function useRelocateFileReviewComments(
+  composerDraftTarget: ScopedThreadRef | DraftId,
+  relativePath: string | null,
+  contents: string | null,
+) {
+  const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed file moves the lines they quote, so their chip, range and excerpt follow
+  useEffect(() => {
+    if (relativePath === null || contents === null || reviewComments.length === 0) return;
+    const next = relocateFileReviewComments(reviewComments, relativePath, contents);
+    if (next) setReviewComments(composerDraftTarget, next);
+  }, [composerDraftTarget, contents, relativePath, reviewComments, setReviewComments]);
+}
+
 const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   editorType,
   options,
@@ -1153,6 +1167,7 @@ interface EditableFileSurfaceProps {
   relativePath: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
   contents: string;
+  hasLocalEdit: boolean;
   resolvedTheme: "light" | "dark";
   revealRequestId: number;
   wordWrap: boolean;
@@ -1173,6 +1188,7 @@ function EditableFileSurface({
   relativePath,
   composerDraftTarget,
   contents,
+  hasLocalEdit,
   resolvedTheme,
   revealRequestId,
   wordWrap,
@@ -1225,10 +1241,14 @@ function EditableFileSurface({
       lineAnnotations,
       previousContents,
       contents,
-      relativePath,
     );
     if (nextAnnotations !== null) setLineAnnotations(nextAnnotations);
   }
+  useRelocateFileReviewComments(
+    composerDraftTarget,
+    relativePath,
+    editedContents === null && !hasLocalEdit ? externalFile.contents : null,
+  );
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
@@ -1611,6 +1631,7 @@ function RenderedMarkdownSurface({
   EditableFileSurfaceProps,
   | "resolvedTheme"
   | "composerDraftTarget"
+  | "hasLocalEdit"
   | "revealLine"
   | "revealRequestId"
   | "wordWrap"
@@ -1719,10 +1740,6 @@ function FilePreviewPanelContent({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
-  const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
-  const reviewComments = useComposerDraftStore(
-    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-  );
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
     addReviewComment(
       composerDraftTarget,
@@ -1808,22 +1825,10 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const relocatableFileContents =
-    previewPath !== null && file.data !== null && !file.data.truncated ? file.data.contents : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed file moves the lines they quote, so their chip, range and excerpt follow
-  useEffect(() => {
-    if (previewPath === null || relocatableFileContents === null || reviewComments.length === 0) {
-      return;
-    }
-    const next = relocateFileReviewComments(reviewComments, previewPath, relocatableFileContents);
-    if (next) setReviewComments(composerDraftTarget, next);
-  }, [
-    composerDraftTarget,
-    previewPath,
-    relocatableFileContents,
-    reviewComments,
-    setReviewComments,
-  ]);
+  const [loadedFullText, setLoadedFullText] = useState<{
+    readonly key: string;
+    readonly text: string;
+  } | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
   const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
@@ -1929,6 +1934,36 @@ function FilePreviewPanelContent({
     !isDocument &&
     !renderMermaid &&
     file.data?.truncated === true;
+  const keptDocuments = attachment === undefined ? (keptDocumentPaths ?? []) : [];
+  const showsKeptDocument = previewPath !== null && keptDocuments.includes(previewPath);
+  const showsEditableFile =
+    previewPath !== null &&
+    !isHostFile &&
+    canWriteFiles &&
+    !showsKeptDocument &&
+    !isMedia &&
+    !isDocument &&
+    !renderBrowserFile &&
+    !renderMermaid &&
+    !(isMarkdown && renderMarkdown) &&
+    !(tableDelimiter && renderTable) &&
+    file.readError?.failure !== "binary_file" &&
+    file.data !== null &&
+    !file.data.truncated &&
+    file.data.readOnly !== true;
+  const fullTextKey =
+    previewPath !== null && showsLargeText
+      ? `${threadRef.threadId}:${previewPath}:${workspaceMutationId ?? ""}:${fileRefreshRevision}`
+      : null;
+  const relocatableFileContents =
+    previewPath === null || showsEditableFile || file.hasLocalEdit
+      ? null
+      : file.data !== null && !file.data.truncated
+        ? file.data.contents
+        : fullTextKey !== null && loadedFullText?.key === fullTextKey
+          ? loadedFullText.text
+          : null;
+  useRelocateFileReviewComments(composerDraftTarget, previewPath, relocatableFileContents);
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
@@ -2131,8 +2166,6 @@ function FilePreviewPanelContent({
   }
 
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
-  const keptDocuments = attachment === undefined ? (keptDocumentPaths ?? []) : [];
-  const showsKeptDocument = previewPath !== null && keptDocuments.includes(previewPath);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
@@ -2469,6 +2502,12 @@ function FilePreviewPanelContent({
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
+              {...(fullTextKey !== null
+                ? {
+                    onFullTextLoaded: (text: string) =>
+                      setLoadedFullText({ key: fullTextKey, text }),
+                  }
+                : {})}
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
           ) : relativePath &&
@@ -2577,6 +2616,7 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
+                  hasLocalEdit={file.hasLocalEdit}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
@@ -2732,6 +2772,7 @@ export function WorkspaceLargeTextPreview(props: {
   revealLine: number | null;
   revealRequestId: number;
   wordWrap: boolean;
+  onFullTextLoaded?: ((text: string) => void) | undefined;
   onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const m = useMessages();
@@ -2812,6 +2853,7 @@ export function WorkspaceLargeTextPreview(props: {
       revealLine={props.revealLine}
       revealRequestId={props.revealRequestId}
       wordWrap={props.wordWrap}
+      {...(props.onFullTextLoaded ? { onFullTextLoaded: props.onFullTextLoaded } : {})}
       {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
     />
   );

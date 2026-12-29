@@ -1,3 +1,5 @@
+import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS } from "@t3tools/contracts/composerContext";
+
 export interface DiffExcerptLine {
   readonly change: "context" | "add" | "delete";
   readonly oldLineNumber: number | null;
@@ -29,7 +31,13 @@ export function findDiffExcerpt(
   expectedLineCount?: number,
   plain = false,
 ): { startIndex: number; endIndex: number } | null {
-  const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
+  // Plain file excerpts can literally end with the marker line; only treat it as synthetic
+  // truncation when the excerpt length matches the clamped review-diff budget.
+  const truncated =
+    excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER) &&
+    (!plain ||
+      (excerpt.length >= COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS - 1 &&
+        excerpt.length <= COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS));
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
   const rawLines = body.split("\n");
   // The cut can fall after a newline or inside a hunk header, leaving no partial row to match.

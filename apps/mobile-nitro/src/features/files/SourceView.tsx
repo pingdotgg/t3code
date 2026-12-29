@@ -1,3 +1,4 @@
+import { buildFileReviewRows } from "@t3tools/shared/reviewCommentFormat";
 import { useMemo } from "react";
 
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
@@ -19,15 +20,9 @@ export function splitSourceFileLines(contents: string): ReadonlyArray<string> {
 export function buildSourceCommentLines(
   lines: ReadonlyArray<string>,
 ): ReadonlyArray<ReviewRenderableLineRow> {
-  return lines.map((content, index) => ({
-    kind: "line",
+  return buildFileReviewRows(lines).map((row, index) => ({
+    ...row,
     id: sourceLineRowId(index),
-    change: "context",
-    oldLineNumber: index + 1,
-    newLineNumber: index + 1,
-    oldPosition: index + 1,
-    newPosition: index + 1,
-    content,
     additionTokenIndex: null,
     deletionTokenIndex: null,
     comparison: null,

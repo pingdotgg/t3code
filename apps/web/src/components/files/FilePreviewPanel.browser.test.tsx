@@ -193,6 +193,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
       isFile: true,
       changedOnDisk: false,
       isOverwriting: false,
+      hasLocalEdit: optimistic !== null,
       refresh: state.fileRefresh,
     };
   },

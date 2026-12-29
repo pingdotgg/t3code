@@ -17,6 +17,22 @@ import {
 
 /** One diff line a review comment can cover. */
 export type ReviewCommentLine = DiffExcerptLine;
+export type FileReviewRow = ReviewCommentLine & { readonly kind: "line" };
+
+export function buildFileReviewRows(
+  source: string | ReadonlyArray<string>,
+): ReadonlyArray<FileReviewRow> {
+  const lines = typeof source === "string" ? source.split(/\r\n|\r|\n/) : source;
+  return lines.map((content, index) => ({
+    kind: "line",
+    change: "context",
+    oldLineNumber: index + 1,
+    newLineNumber: index + 1,
+    oldPosition: index + 1,
+    newPosition: index + 1,
+    content,
+  }));
+}
 
 export const FILE_COMMENT_SECTION_TITLE = "File comment";
 const FILE_EXCERPT_SECTION_TITLE = "File excerpt";
@@ -220,6 +236,48 @@ export function relocateReviewComment<
         }
       : {}),
   };
+}
+
+/** Moves queued file comments on `filePath` onto the lines they quote in `contents`, or returns null when none moved. */
+export function relocateFileReviewComments<
+  Comment extends {
+    readonly sectionId: string;
+    readonly filePath: string;
+    readonly startIndex: number;
+    readonly endIndex: number;
+    readonly rangeLabel: string;
+    readonly diff: string;
+    readonly label?: string;
+  },
+>(comments: ReadonlyArray<Comment>, filePath: string, contents: string): Comment[] | null {
+  const rawSectionId = `file:${filePath}`;
+  const sectionId = clampReviewCommentSectionId(rawSectionId);
+  const clampedPath = clampReviewCommentShortString(filePath);
+  let rows: ReadonlyArray<FileReviewRow> | undefined;
+  let moved = false;
+  const next = comments.map((comment) => {
+    if (
+      (comment.sectionId !== rawSectionId && comment.sectionId !== sectionId) ||
+      (comment.filePath !== filePath && comment.filePath !== clampedPath)
+    ) {
+      return comment;
+    }
+    const inPlaceLines = contents
+      .split(/\r\n|\r|\n/, Math.min(comment.endIndex + 1, 0xffffffff))
+      .slice(comment.startIndex);
+    if (
+      inPlaceLines.length === comment.endIndex - comment.startIndex + 1 &&
+      inPlaceLines.join("\n") === comment.diff
+    ) {
+      return comment;
+    }
+    rows ??= buildFileReviewRows(contents);
+    const relocated = relocateReviewComment(comment, rows);
+    if (!relocated) return comment;
+    moved = true;
+    return relocated;
+  });
+  return moved ? next : null;
 }
 
 function escapeReviewCommentAttribute(value: string): string {

@@ -349,7 +349,9 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const fileTruncated = file?.truncated === true;
   // Pending comments live in an app atom; a refreshed file moves the lines they quote.
   useEffect(() => {
-    if (fileTruncated || pendingReviewComments.length === 0) return;
+    if (fileTruncated || pendingReviewComments.length === 0 || sourceCommentLines.length === 0) {
+      return;
+    }
     relocateReviewComments(threadRef, fileSectionId, [
       { path: clampReviewCommentShortString(path), rows: sourceCommentLines },
     ]);
