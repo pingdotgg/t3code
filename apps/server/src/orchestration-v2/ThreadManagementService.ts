@@ -1508,8 +1508,11 @@ const make = Effect.gen(function* () {
       );
       if (runIds.length === 0) return undefined;
       const runs = yield* readRunsWith(runIds);
+      // A queued answer takes on the owed result only once it starts.
       const answers = runs.filter(
-        (run) => messageIds.includes(run.userMessageId) && run.outputSchema !== undefined,
+        (run) =>
+          messageIds.includes(run.userMessageId) &&
+          (run.outputSchema !== undefined || run.status === "queued"),
       );
       const answer = answers.find((run) => run.output !== undefined) ?? answers.at(-1);
       return answer === undefined ? undefined : { runs, answer };
@@ -1962,15 +1965,14 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+    const watchesRequests = input.questionCursor !== undefined || untilDelegatedWorkSettled;
     const wait = Stream.merge(
       Stream.mergeAll(
         (
           [
             "run.updated",
             "thread.deleted",
-            ...(input.questionCursor === undefined && !untilDelegatedWorkSettled
-              ? []
-              : (["runtime-request.updated"] as const)),
+            ...(watchesRequests ? (["runtime-request.updated"] as const) : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
@@ -2008,13 +2010,15 @@ const make = Effect.gen(function* () {
           Stream.switchMap((runId) =>
             Stream.merge(
               Stream.fromEffect(orchestrator.awaitRunInterrupt(input.threadId, runId)),
-              orchestrator
-                .streamStoredEventsFrom({
-                  threadId: input.threadId,
-                  afterSequence,
-                  eventType: "runtime-request.updated",
-                })
-                .pipe(Stream.mapError(loadError)),
+              watchesRequests
+                ? Stream.empty
+                : orchestrator
+                    .streamStoredEventsFrom({
+                      threadId: input.threadId,
+                      afterSequence,
+                      eventType: "runtime-request.updated",
+                    })
+                    .pipe(Stream.mapError(loadError)),
             ),
           ),
         ),

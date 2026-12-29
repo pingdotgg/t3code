@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -709,6 +709,42 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(thread)),
       Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
       Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
+      }),
+      // A client's own message id can look like an answer's without naming a request.
+      Story.when(
+        Thread.steer(thread, "one more note", { messageId: MessageId.make("async-answer:") }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /one more note/),
+    );
+  });
+
+  it.effect("an answer queued behind an empty restart continuation owes the result", () => {
+    const thread = Thread.ref("queued-answer");
+    const outputSchema = { type: "object" };
+    const queuingStory = Story.make({
+      name: "delegated-restart-queued-answer",
+      continueThreadsAfterServerUpdate: true,
+      providers: {
+        codex: { driver: "codex", capabilities: { turns: { supportsActiveSteering: false } } },
+      },
+    });
+    return queuingStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.runs(thread, ["completed", "cancelled", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, /Teal/),
       Story.projection(thread, (p) => {
         assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
       }),
