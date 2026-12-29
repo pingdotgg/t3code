@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
 const environmentId = EnvironmentId.make("env");
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => vi.fn(),
+  useRouter: () => ({ state: { location: { pathname: "/" } } }),
+}));
 vi.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
 }));
