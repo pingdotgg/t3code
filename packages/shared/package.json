@@ -197,6 +197,8 @@
     "./fileLinks": "./src/fileLinks.ts",
     "./inlineSkills": "./src/inlineSkills.ts",
     "./mcpApp": "./src/mcpApp.ts",
+    "./mcpAppHostApi": "./src/mcpAppHostApi.ts",
+    "./threadWidgetGuide": "./src/threadWidgetGuide.ts",
     "./atomicWrite": "./src/atomicWrite.ts",
     "./mcpResponsePayloads": "./src/mcpResponsePayloads.ts",
     "./PtyAdapter": "./src/PtyAdapter.ts",

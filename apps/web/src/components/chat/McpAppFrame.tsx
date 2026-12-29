@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
@@ -20,6 +21,7 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import { T3_HOST_EVENT, type T3ThreadInfo, type T3View } from "@t3tools/shared/mcpAppHostApi";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
@@ -39,7 +41,7 @@ import { isElectron } from "~/env";
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
@@ -48,6 +50,13 @@ import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { WIDGET_COPY } from "~/widgets/widgetCopy";
+import {
+  makeWidgetExtensions,
+  type WidgetFeatureHost,
+  type WidgetHost,
+  type WidgetWireEvents,
+} from "~/widgets/widgetFeatures";
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -58,6 +67,15 @@ const commandFailure = (result: {
       error instanceof Error && error.message.trim() !== "" ? error.message : "Request failed.",
   });
 };
+
+const appThreadStatus = (
+  status: ReturnType<typeof resolveThreadListStatus>,
+): T3ThreadInfo["status"] =>
+  status === "preparing" || status === "working" || status === "waiting"
+    ? "working"
+    : status === "approval" || status === "input" || status === "action" || status === "request"
+      ? "needs-you"
+      : "idle";
 
 const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
@@ -93,12 +111,17 @@ export function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;
-  readonly itemId: TurnItemId;
+  /** Null for a widget an agent published: there is no MCP server behind it. */
+  readonly itemId: TurnItemId | null;
   readonly revision: string;
   readonly app: McpAppReference;
   readonly onSendMessage: ((text: string) => Promise<void>) | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** Set for a pinned widget: its page fills the box it is in and can use the header icon. */
+  readonly widget?: WidgetHost & { readonly view: T3View };
+  /** A prop, not a call to `widget.pin()`: React Compiler would keep the first call's result. */
+  readonly widgetData?: WidgetWireEvents["data"];
 }) {
   const m = useMessages();
   const { app } = props;
@@ -121,7 +144,7 @@ export function McpAppFrame(props: {
     const stopResize = observeResize(box, ([entry]) => {
       if (entry) setWidth(Math.round(entry.contentRect.width));
       // Full screen reports the viewport, which can change height alone.
-      if (fullscreenSupported && box.matches(":popover-open")) {
+      if (fill || (fullscreenSupported && box.matches(":popover-open"))) {
         hostRef.current?.updateHostContext();
       }
     });
@@ -150,12 +173,16 @@ export function McpAppFrame(props: {
     setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof });
   }
 
-  const detail = useTurnItemDetail({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-    itemId: props.itemId,
-    revision: props.revision,
-  });
+  const detail = useTurnItemDetail(
+    props.itemId === null
+      ? null
+      : {
+          environmentId: props.environmentId,
+          threadId: props.threadId,
+          itemId: props.itemId,
+          revision: props.revision,
+        },
+  );
   const storedItem = detail.data?.item;
   // Keep tool-call identity stable for the host's delivery effect.
   const toolCall =
@@ -171,15 +198,25 @@ export function McpAppFrame(props: {
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
   const toolDefinition = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
+    props.itemId === null
+      ? null
+      : mcpAppEnvironment.toolInfoQuery({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
+        }),
   ).data?.tool;
   const readResource = useAtomCommand(mcpAppEnvironment.readResource, { reportFailure: false });
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
+
+  const threadShell = useQuietThreadShell(
+    scopeThreadRef(props.environmentId, props.conversationThreadId),
+  );
+  const threadTitle = threadShell?.title;
+  const threadStatus = threadShell ? appThreadStatus(resolveThreadListStatus(threadShell)) : null;
+  const widgetView = props.widget?.view ?? "chat";
+  const fill = props.widget !== undefined;
 
   const navigate = useNavigate();
   const view = useOwnerWindow();
@@ -198,6 +235,11 @@ export function McpAppFrame(props: {
     updateModelContext,
     displayMode,
     toolDefinition,
+    widgetView,
+    thread:
+      threadTitle === undefined || threadStatus === null
+        ? null
+        : { title: threadTitle, status: threadStatus },
   }));
   const hostRef = useRef<McpAppHost | null>(null);
 
@@ -250,7 +292,9 @@ export function McpAppFrame(props: {
                 width: frameRef.current?.clientWidth || window.innerWidth,
                 height: frameRef.current?.clientHeight || window.innerHeight,
               }
-            : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
+            : current.props.widget
+              ? { width: current.width, height: boxRef.current?.clientHeight ?? 0 }
+              : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
         locale: navigator.language,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -267,6 +311,9 @@ export function McpAppFrame(props: {
     };
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
+      if (readLive().widgetView === "hidden") {
+        throw new McpAppHostRefusal({ message: m(WIDGET_COPY.closedRefusal) });
+      }
       flushSync(() => setDisplayMode("inline"));
       const approved = await requestConfirmDialog(message);
       if (approved === undefined) {
@@ -276,6 +323,9 @@ export function McpAppFrame(props: {
     };
     const scope = () => {
       const { environmentId, threadId, itemId } = readLive().props;
+      if (itemId === null) {
+        throw new McpAppHostRefusal({ message: "This app has no MCP server." });
+      }
       return { environmentId, input: { threadId, itemId } };
     };
     const requireCurrentDocument = () => {
@@ -283,6 +333,29 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
       }
     };
+    const clicked = () =>
+      document.activeElement === frameRef.current && navigator.userActivation?.isActive === true;
+    const sendMessage = async (text: string) => {
+      const { onSendMessage: send, widget } = readLive().props;
+      if (send === undefined)
+        throw new McpAppHostRefusal({ message: "Messages are not available here." });
+      // The user chose to keep this app, and the click says what to send. Nothing sends without one.
+      if (widget !== undefined) {
+        if (!clicked()) {
+          throw new McpAppHostRefusal({ message: "Messages send only from a click in the app." });
+        }
+        await send(text);
+        return;
+      }
+      const approved = await ask(
+        `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
+      );
+      if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+      requireCurrentDocument();
+      await send(text);
+    };
+    const emit: WidgetFeatureHost["emit"] = (name, value) =>
+      host.notify(T3_HOST_EVENT, { name, value });
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
@@ -331,7 +404,7 @@ export function McpAppFrame(props: {
         return result.value;
       },
       openLink: async (url) => {
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+        if (!clicked()) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
         const { environmentId } = readLive().props;
@@ -350,17 +423,16 @@ export function McpAppFrame(props: {
         }
         await readLive().openLink(url);
       },
-      sendMessage: async (text) => {
-        const send = readLive().props.onSendMessage;
-        if (send === undefined)
-          throw new McpAppHostRefusal({ message: "Messages are not available here." });
-        const approved = await ask(
-          `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
-        );
-        if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
-        requireCurrentDocument();
-        await send(text);
-      },
+      sendMessage,
+      extensions: makeWidgetExtensions({
+        view: () => readLive().widgetView,
+        thread: () => readLive().thread,
+        clicked,
+        send: sendMessage,
+        confirm: ask,
+        emit,
+        widget: props.widget,
+      }),
       updateModelContext: async (context) => {
         const { environmentId, input } = scope();
         const result = await readLive().updateModelContext({
@@ -453,6 +525,31 @@ export function McpAppFrame(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
   }, [theme, width, displayMode, toolDefinition]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app in the iframe where it is now shown
+  useEffect(() => {
+    hostRef.current?.notify(T3_HOST_EVENT, { name: "view", value: widgetView });
+  }, [widgetView]);
+
+  const sharedData = props.widgetData?.data;
+  const sharedVersion = props.widgetData?.version;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the app in the iframe what an agent changed
+  useEffect(() => {
+    if (sharedData === undefined || sharedVersion === undefined) return;
+    hostRef.current?.notify(T3_HOST_EVENT, {
+      name: "data",
+      value: { data: sharedData, version: sharedVersion },
+    });
+  }, [sharedData, sharedVersion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app in the iframe what its thread is doing
+  useEffect(() => {
+    if (threadTitle === undefined || threadStatus === null) return;
+    hostRef.current?.notify(T3_HOST_EVENT, {
+      name: "thread",
+      value: { title: threadTitle, status: threadStatus },
+    });
+  }, [threadTitle, threadStatus]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {
     if (toolCall !== undefined) hostRef.current?.setToolCall(toolCall);
@@ -502,12 +599,13 @@ export function McpAppFrame(props: {
     // Preserve inline row height during fullscreen to prevent timeline jumps.
     <div
       // Content-box keeps the iframe at the height the app reported.
-      className={
-        app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border"
-          : undefined
-      }
-      style={{ height }}
+      className={cn(
+        app.prefersBorder === true &&
+          !fill &&
+          "box-content overflow-hidden rounded-lg border border-border",
+        fill && "h-full",
+      )}
+      style={fill ? undefined : { height }}
     >
       <div
         ref={attachBox}

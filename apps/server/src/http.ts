@@ -12,6 +12,7 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
+import { injectMcpAppHostApi } from "@t3tools/shared/mcpAppHostApi";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
@@ -309,6 +310,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
     const html = Function.pipe(
       new TextDecoder().decode(bytes),
+      injectMcpAppHostApi,
       injectMcpAppThemeBootstrap,
       injectMcpAppCookieBootstrap,
     );

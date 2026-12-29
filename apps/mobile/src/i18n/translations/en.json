@@ -7802,5 +7802,7 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "f9aaa94253a73f96": [["count", "plural", { "one": ["Worked on a mini ", ["count"], " time"], "other": ["Worked on a mini ", ["count"], " times"] }]],
+  "ddd68bc917f0038e": [["count", "plural", { "one": ["Tried to work on a mini ", ["count"], " time"], "other": ["Tried to work on a mini ", ["count"], " times"] }]]
 }

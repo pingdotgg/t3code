@@ -298,6 +298,7 @@ import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindin
 import { CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import { useWidgetPaletteItems } from "../widgets/useWidgetPaletteItems";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
@@ -606,6 +607,9 @@ function OpenCommandPaletteDialog(props: {
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const widgetItems = useWidgetPaletteItems(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  );
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1673,6 +1677,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push(...widgetItems);
   if (portForwardItem) actionItems.push(portForwardItem);
 
   const promptLinkTarget = paletteRouteTarget

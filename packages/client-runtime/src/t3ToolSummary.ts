@@ -1679,6 +1679,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "thread-widget": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Worked on a mini ${{ count }} time`,
+                other: part`Worked on a mini ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to work on a mini ${{ count }} time`,
+                other: part`Tried to work on a mini ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "widget-delete": {
       const count = selected.length;
       label = done

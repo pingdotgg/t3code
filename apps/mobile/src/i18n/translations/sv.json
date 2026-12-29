@@ -8054,5 +8054,7 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "f9aaa94253a73f96": [["count", "plural", { "one": ["Arbetade med en mini ", ["count"], " gång"], "other": ["Arbetade med en mini ", ["count"], " gånger"] }]],
+  "ddd68bc917f0038e": [["count", "plural", { "one": ["Försökte arbeta med en mini ", ["count"], " gång"], "other": ["Försökte arbeta med en mini ", ["count"], " gånger"] }]]
 }

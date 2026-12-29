@@ -66,6 +66,7 @@ import {
   ThreadRightPanelSurfaceContent,
   ThreadWorkspaceMutationIdProvider,
 } from "./chat/ThreadWorkspaceReaders";
+import { WidgetLayer } from "../widgets/WidgetLayer";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -2308,6 +2309,12 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const draftAppMessageStable = useStableCallback((text: string) => {
+    const inserted =
+      composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) === true;
+    if (inserted) scheduleComposerFocusStable();
+    return inserted;
+  });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -5058,6 +5065,13 @@ export default function ChatView(props: ChatViewProps) {
           onPendingChange={handleFilePendingChangeStable}
           workspace={threadWorkspace}
           filesHead={filesHead}
+        />
+      )}
+      {embedded || !isServerThread ? null : (
+        <WidgetLayer
+          key={routeThreadKey}
+          threadRef={routeThreadRef}
+          onDraftMessage={draftAppMessageStable}
         />
       )}
       {embedded || backgroundThread || poppedOut ? null : (

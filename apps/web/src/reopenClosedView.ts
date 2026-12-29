@@ -175,6 +175,7 @@ function reopenPanelTab(
       panels.openLinkedThread(ref, surface);
       break;
     case "workflow-run":
+    case "widget":
       return false;
     default:
       panels.open(ref, surface.kind);

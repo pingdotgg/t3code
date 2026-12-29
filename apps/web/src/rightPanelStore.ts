@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "widget",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -123,7 +124,9 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  /** An app pinned to the thread's header; the pin itself lives in `widgetPinsStore`. */
+  | { id: `widget:${string}`; kind: "widget"; pinId: string; title: string };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -214,8 +217,19 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "widget"
     >,
+  ) => void;
+  openWidget: (
+    ref: ScopedThreadRef,
+    target: { pinId: string; title: string; cover: boolean },
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -351,6 +365,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "widget"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1315,6 +1330,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   ),
                 }
               : next;
+          }),
+        ),
+      openWidget: (ref, { pinId, title, cover }) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const { maximized: _maximized, ...next } = upsertSurface(current, {
+              id: `widget:${pinId}`,
+              kind: "widget",
+              pinId,
+              title,
+            });
+            return cover ? { ...next, maximized: true } : next;
           }),
         ),
       openWorkflowRun: (ref, target) =>

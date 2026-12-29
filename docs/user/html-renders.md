@@ -18,3 +18,12 @@ MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ex
 - **Safety**: T3 Code asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.
+
+## Minis
+
+A mini is a small app pinned to the top of a thread and connected to its agent (web and desktop). Ask the agent for one (e.g. "pin a bug list to this thread"), or choose **Pin as mini** on an MCP app.
+
+- **Look and open**: Hover the icon for a summary. Click it to open the mini beside the chat; right-click for **Open over chat** and other options.
+- **Shared data**: The mini and the agent read and change the same saved data, so an open mini updates when the agent changes something.
+- **Messages**: A mini can message the agent only after you click or type in it. Its messages end with "(Sent from the … mini)".
+- **Network**: Minis an agent writes cannot load anything from the network.

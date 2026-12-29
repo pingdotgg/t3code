@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadWidgetChange, ThreadWidgetId } from "@t3tools/contracts/threadWidget";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -6,6 +7,8 @@ import {
   MCP_APP_DOCUMENT_MESSAGE,
   MCP_APP_DOCUMENT_TIMEOUT_MS,
 } from "@t3tools/shared/mcpApp";
+
+import { injectMcpAppHostApi } from "@t3tools/shared/mcpAppHostApi";
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
@@ -98,6 +101,84 @@ describe("McpAppFrame", () => {
       .element(screen.getByText("The Demo app left its page and was stopped"))
       .toBeInTheDocument();
     expect(row.style.height).toBe("321px");
+  });
+
+  it("gives an app T3's functions, and shared data and the icon only once it is pinned", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        injectMcpAppHostApi(`<script>
+t3.setBadge(3);
+t3.save({ jobs: { a: { stage: "Applied" } } });
+t3.on("data", (data) => { if (data.jobs.a.stage === "Offer") t3.notify(data.jobs.b); });
+t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view === "chat") ${sizeChanged(403)} });
+</script>`),
+        DOCUMENT_PROOF,
+      ),
+    );
+    const threadRef = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+    };
+    const app = {
+      attachmentId: "attachment",
+      server: "Demo",
+      tool: "show",
+      resourceUri: "ui://demo/app",
+    };
+    const pin = {
+      id: ThreadWidgetId.make("demo"),
+      threadId: threadRef.threadId,
+      name: "Demo",
+      app,
+      notifications: [],
+      data: {},
+      version: 1,
+    };
+    const change = vi.fn(async (_change: ThreadWidgetChange) => 2);
+    let stored = pin;
+    // The same object each time, as the compiled widget layer passes it.
+    const widget = {
+      view: "panel" as const,
+      threadRef,
+      pinId: pin.id,
+      pin: () => stored,
+      change,
+      draft: () => true,
+      onReady: () => undefined,
+    };
+    const frame = (current?: typeof pin) => (
+      <McpAppFrame
+        key={String(current !== undefined)}
+        {...threadRef}
+        conversationThreadId={threadRef.threadId}
+        itemId={null}
+        revision=""
+        app={app}
+        onSendMessage={undefined}
+        {...(current
+          ? { widget, widgetData: { data: current.data, version: current.version } }
+          : {})}
+      />
+    );
+    await using screen = await render(frame());
+    const row = () =>
+      screen.getByTitle("Demo app").element().parentElement!.parentElement as HTMLElement;
+    await expect.poll(() => row().style.height).toBe("403px");
+    expect(change).not.toHaveBeenCalled();
+
+    await screen.rerender(frame(pin));
+    await expect
+      .poll(() => change.mock.calls.map(([edit]) => edit))
+      .toEqual([
+        { type: "set", badge: 3 },
+        { type: "data", patch: { jobs: { a: { stage: "Applied" } } } },
+      ]);
+    const data = { jobs: { a: { stage: "Offer" }, b: "Offer from Demo" } };
+    stored = { ...pin, data, version: 3 };
+    await screen.rerender(frame(stored));
+    await expect
+      .poll(() => change.mock.calls.at(-1)?.[0])
+      .toMatchObject({ type: "notify", notification: { title: "Offer from Demo", read: true } });
   });
 
   it("reports an unsupported server before mounting the app", async () => {

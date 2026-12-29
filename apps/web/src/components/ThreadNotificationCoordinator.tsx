@@ -59,6 +59,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { isThreadShownByWidget } from "../widgets/widgetThread";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -320,6 +321,14 @@ export function startThreadNotifications(
         to: "/$environmentId/$threadId",
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
+    const active = activeThread();
+    if (
+      kind === "completion" &&
+      active.environmentId === environmentId &&
+      active.threadId !== undefined &&
+      isThreadShownByWidget({ environmentId, threadId: active.threadId }, thread.id)
+    )
+      return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
