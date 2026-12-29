@@ -100,7 +100,7 @@ const dependencies = [
 const SlackGetStatusTool = Tool.make(SLACK_GET_STATUS_TOOL, {
   description:
     "Check whether the owner's personal Slack account is connected through TruSphere, which capabilities are granted (reading, search/mentions, live sending), and whether this bot is allowed to read Slack during scheduled routines. Call this first before reading or sending Slack messages when connection state is unknown. Read-only with no side effects.",
-  parameters: Schema.Struct({}),
+  parameters: Tool.EmptyParams,
   success: Schema.Struct({
     connected: Schema.Boolean,
     slackUserId: Schema.NullOr(Schema.String),
