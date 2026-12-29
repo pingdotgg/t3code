@@ -6882,7 +6882,7 @@
     ", ",
     ["deletions", "plural", { "few": [["deletions"], " usunięcia"], "many": [["deletions"], " usunięć"], "one": [["deletions"], " usunięcie"], "other": [["deletions"], " usunięć"] }]
   ],
-  "653692a820450798": [["passed"], " z ", ["total"], " przeszło"],
+  "653692a820450798": [["passed"], " z ", ["total"], " ", ["passed", "plural", { "few": "przeszły", "one": "przeszła", "other": "przeszło" }]],
   "31d72dc8c4834ab1": [["count", "plural", { "few": [["count"], " zakończone"], "many": [["count"], " zakończonych"], "one": [["count"], " zakończona"], "other": [["count"], " zakończonych"] }]],
   "f3174755b76d201b": ["Dokończone: ", ["title"]],
   "bffbde386696893e": "Nie udało się zapisać opisu",
