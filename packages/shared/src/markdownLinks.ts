@@ -726,7 +726,7 @@ function tableColumnCount(row: string): number {
   return columns;
 }
 
-function isTableDelimiter(header: string, line: string): boolean {
+export function isTableDelimiter(header: string, line: string): boolean {
   const first = line[0];
   if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (
