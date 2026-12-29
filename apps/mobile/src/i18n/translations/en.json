@@ -8017,5 +8017,15 @@
   "57cdf8a072906efa": ["Mixed · couldn't check ", ["environment"]],
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
-  "e093287cf174e3bb": "No permission to change it"
+  "e093287cf174e3bb": "No permission to change it",
+  "aa0ab5e60ad6bd78": "Ignore whitespace",
+  "2c6680d736cab92a": "Collapse files",
+  "7be755d463d8e89c": "Diff colors",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Red & green",
+  "18b4948181700915": "Blue & orange",
+  "9ccddfede1724878": "whitespace",
+  "e3b04ad131fd5924": "collapse files",
+  "427c3fd406560dff": "colorblind",
+  "3e97b85dbe7cd3ff": "review"
 }

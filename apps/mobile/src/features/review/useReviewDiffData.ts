@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
+import { diffIgnoreWhitespaceAtom } from "../../state/diff-preferences";
 import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
@@ -192,11 +193,13 @@ export function useReviewDiffData(input: {
   );
   const registry = useContext(RegistryContext);
   const { environmentId, cwd } = input;
+  const ignoreWhitespace = useAtomValue(diffIgnoreWhitespaceAtom);
   const scope = JSON.stringify([
     environmentId,
     cwd,
     lazySource?.kind,
     lazySource?.kind === "commit" ? lazySource.headRef : source?.baseRef,
+    ignoreWhitespace,
   ]);
   const readsGroups =
     useEnvironmentServerConfig(environmentId ?? null)?.environment.capabilities.reviewFileGroups ===
@@ -230,11 +233,20 @@ export function useReviewDiffData(input: {
               preview:
                 lazySource.kind === "commit"
                   ? lazySource.headRef
-                    ? { cwd, commitSha: lazySource.headRef }
-                    : { cwd }
-                  : { cwd, sourceKind: lazySource.kind },
+                    ? {
+                        cwd,
+                        commitSha: lazySource.headRef,
+                        ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+                      }
+                    : { cwd, ...(ignoreWhitespace ? { ignoreWhitespace } : {}) }
+                  : {
+                      cwd,
+                      sourceKind: lazySource.kind,
+                      ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+                    },
               request: {
                 cwd,
+                ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
                 ...(lazySource.kind === "commit" && lazySource.headRef
                   ? { commitSha: lazySource.headRef }
                   : {}),
@@ -243,7 +255,7 @@ export function useReviewDiffData(input: {
               },
             },
           }),
-    [environmentId, cwd, lazySource, scope],
+    [environmentId, cwd, ignoreWhitespace, lazySource, scope],
   );
   const queries = useMemo(
     () =>

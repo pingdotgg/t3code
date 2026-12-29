@@ -17,8 +17,12 @@ const lastGitSectionsFamily = Atom.family((key: string) =>
   ),
 );
 
-export function lastReviewGitSectionsAtom(environmentId: EnvironmentId, cwd: string) {
-  return lastGitSectionsFamily(JSON.stringify([environmentId, cwd]));
+export function lastReviewGitSectionsAtom(
+  environmentId: EnvironmentId,
+  cwd: string,
+  ignoreWhitespace: boolean,
+) {
+  return lastGitSectionsFamily(JSON.stringify([environmentId, cwd, ignoreWhitespace]));
 }
 
 export const reviewEnvironment = createReviewEnvironmentAtoms(connectionAtomRuntime, {
@@ -26,7 +30,11 @@ export const reviewEnvironment = createReviewEnvironmentAtoms(connectionAtomRunt
     Effect.sync(() => {
       // Single-commit previews omit sourceKind; never let them overwrite the working-tree/branch cache.
       if (target.input.commitSha !== undefined) return;
-      const atom = lastReviewGitSectionsAtom(target.environmentId, target.input.cwd);
+      const atom = lastReviewGitSectionsAtom(
+        target.environmentId,
+        target.input.cwd,
+        target.input.ignoreWhitespace === true,
+      );
       const kind = target.input.sourceKind;
       registry.set(
         atom,

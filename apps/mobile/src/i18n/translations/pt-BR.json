@@ -8473,5 +8473,15 @@
   "57cdf8a072906efa": ["Misto · não foi possível verificar ", ["environment"]],
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
-  "e093287cf174e3bb": "Sem permissão para alterar"
+  "e093287cf174e3bb": "Sem permissão para alterar",
+  "aa0ab5e60ad6bd78": "Ignorar espaços em branco",
+  "2c6680d736cab92a": "Recolher arquivos",
+  "7be755d463d8e89c": "Cores do diff",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Vermelho e verde",
+  "18b4948181700915": "Azul e laranja",
+  "9ccddfede1724878": "espaços em branco",
+  "e3b04ad131fd5924": "recolher arquivos",
+  "427c3fd406560dff": "daltonismo",
+  "3e97b85dbe7cd3ff": "revisão"
 }
