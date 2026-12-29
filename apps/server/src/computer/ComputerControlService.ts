@@ -96,7 +96,7 @@ const LINUX_DAEMON_RE =
   /^(?:systemd|kthreadd|kworker|ksoftirqd|migration|rcu_|cpuhp|kdevtmpfs|netns|khungtaskd|oom_reaper|writeback|kcompactd|ksmd|khugepaged|kintegrityd|kblockd|blkcg_|tpm_dev|ata_sff|md|edac-|devfreq|watchdogd|irq\/|scsi_|dm_|jbd2|ext4-|dbus-|pipewire|wireplumber|pulseaudio|gvfs|xdg-|at-spi|ibus-|fcitx|gnome-shell-calendar|evolution-|tracker-|goa-|gsd-|dconf-|polkit|gcr-|ssh-agent|gpg-agent|chrome_crashpad|crashpad_handler|chrome-headless|headless_shell|node|bun|python|bash|sh|zsh|fish|tmux|screen|sshd|cron|udevd|journald|logind|resolved|timesyncd|networkd|avahi|cupsd|dockerd|containerd|tailscaled|cloudflared)/i;
 
 const KNOWN_BROWSER_APP_RE =
-  /\b(?:google\s*chrome|chromium|arc|brave|microsoft\s*edge|vivaldi|opera|dia|firefox|zen\s*browser|safari)\b/i;
+  /\b(?:chrome|chromium|arc|brave|microsoft[\s-]*edge|msedge|edgemac|vivaldi|opera|dia|firefox|zen\s*browser|safari)\b/i;
 
 export const isLikelyBrowserAppName = (appName: string): boolean =>
   KNOWN_BROWSER_APP_RE.test(appName.trim());
@@ -2727,6 +2727,8 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
       if (controlState.controller !== "you") {
         // Human input always wins! Automatically claim takeover and invalidate agent refs.
+        pausedAtRunId = activeRunId;
+        yield* denyAllPendingApprovals;
         yield* updateControl(
           {
             controller: "you",
@@ -4101,7 +4103,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           activeApp: resolvedLabel,
           ...(resolvedWindow !== undefined
             ? { activeWindowId: resolvedWindow.windowId, activeWindowTitle: resolvedWindow.title }
-            : {}),
+            : { activeWindowId: undefined, activeWindowTitle: undefined }),
         },
         false,
       );
@@ -4412,6 +4414,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       activeRunId = caller.runId;
       yield* updateControl(
         {
+          controller: "agent",
           activeThreadId: caller.threadId,
           activeLeaseOwner: leaseOwnerOf(caller),
           activeApp: targetLabel,

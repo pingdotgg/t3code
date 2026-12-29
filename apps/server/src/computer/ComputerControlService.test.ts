@@ -918,6 +918,8 @@ describe("ComputerControlService helpers", () => {
 
   it("identifies browser app names for smart preview_* routing hints", () => {
     expect(isLikelyBrowserAppName("Google Chrome")).toBe(true);
+    expect(isLikelyBrowserAppName("com.google.Chrome")).toBe(true);
+    expect(isLikelyBrowserAppName("msedge.exe")).toBe(true);
     expect(isLikelyBrowserAppName("Firefox")).toBe(true);
     expect(isLikelyBrowserAppName("Safari")).toBe(true);
     expect(isLikelyBrowserAppName("Calculator")).toBe(false);
