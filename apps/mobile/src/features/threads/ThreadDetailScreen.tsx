@@ -151,7 +151,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -1243,6 +1243,9 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
+  // Android popovers need a full-height host to receive gestures above the editor.
+  const draftComposerInFlow = Platform.OS === "ios" && props.draftMode !== undefined;
+  const composerInFlow = questionInFlow || draftComposerInFlow;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
@@ -1328,7 +1331,14 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
+  // The screen safe area already includes the iOS bar before the native header measurement arrives.
+  const draftHeaderInset = useContentTopInset();
+  const draftViewportHeight = screenAreaHeight - draftHeaderInset - liveKeyboardHeight;
+  const draftContent = props.draftMode?.content(
+    draftHeaderInset,
+    liveKeyboardHeight + (draftComposerInFlow ? 0 : estimatedOverlayHeight) + 24,
+    draftViewportHeight,
+  );
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1910,10 +1920,10 @@ function ThreadDetailBody(
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
-          draftViewportHeight,
+        draftComposerInFlow ? (
+          <View className="flex-1">{draftContent}</View>
+        ) : (
+          draftContent
         )
       ) : showContent ? (
         <View
@@ -1978,7 +1988,7 @@ function ThreadDetailBody(
           enabled={keyboardStickyEnabled}
           pointerEvents="box-none"
           style={
-            questionInFlow
+            composerInFlow
               ? {
                   marginLeft: controlInsets.left,
                   marginRight: controlInsets.right,
@@ -1991,7 +2001,7 @@ function ThreadDetailBody(
           <ComposerPopoverHost
             hidden={composerSlotHidden}
             popoverHeight={composerPopoverHeight}
-            inFlow={questionInFlow}
+            inFlow={composerInFlow}
           >
             {/* The fixed sticky host gives this bottom-anchored child a stable
               coordinate space. Its top and height can then animate together
@@ -1999,7 +2009,7 @@ function ThreadDetailBody(
             <Animated.View
               pointerEvents="box-none"
               style={
-                questionInFlow
+                composerInFlow
                   ? (columnComposerWidthStyle ?? (isSplitLayout ? composerWidthStyle : undefined))
                   : columnComposerWidthStyle
                     ? [
