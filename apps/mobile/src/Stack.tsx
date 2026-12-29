@@ -126,7 +126,9 @@ import {
 import { SettingsPairingLinkRouteScreen } from "./features/settings/access/SettingsPairingLinkRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
+  SettingsIssueTrackerOverviewRouteScreen,
   SettingsIssueTrackerRouteScreen,
+  SettingsSourceControlHostRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
@@ -206,9 +208,13 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsPairingLink: msg("New pairing link"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
+  SettingsSourceControlHost: msg({
+    context: "settings page of one source control provider",
+  })`Provider`,
   SettingsSourceControlProvider: msg({
     context: "settings page of one source control provider",
   })`Provider`,
+  SettingsIssueTrackerOverview: msg("Issue tracker"),
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
@@ -328,8 +334,16 @@ const SETTINGS_SCREENS = {
     linking: "settings/source-control",
     options: settingsPage(),
   }),
+  SettingsSourceControlHost: createNativeStackScreen({
+    screen: SettingsSourceControlHostRouteScreen,
+    options: settingsPage(),
+  }),
   SettingsSourceControlProvider: createNativeStackScreen({
     screen: SettingsSourceControlProviderRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsIssueTrackerOverview: createNativeStackScreen({
+    screen: SettingsIssueTrackerOverviewRouteScreen,
     options: settingsPage(),
   }),
   SettingsIssueTracker: createNativeStackScreen({

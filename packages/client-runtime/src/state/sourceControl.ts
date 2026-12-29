@@ -11,7 +11,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";
-import { createDiscoveriesAtom } from "../versionControl.ts";
+import { createEnvironmentQueriesAtom } from "./environmentQueries.ts";
 
 export function createSourceControlEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
@@ -23,7 +23,7 @@ export function createSourceControlEnvironmentAtoms<R, E>(
   });
   return {
     discovery,
-    discoveries: createDiscoveriesAtom(discovery),
+    discoveries: createEnvironmentQueriesAtom(discovery),
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,
