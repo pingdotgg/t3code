@@ -110,6 +110,8 @@ const RESTORED_MODES = new Set([
   1049, 2004,
 ]);
 const MODE_SEQUENCE = /\u001b(?:([=>c])|\[([?<>=])([\d;]*)([hlmu]))/g;
+// Most output only colours or moves text. This skips the parse for it, unless it ends mid-sequence.
+const MODE_SEQUENCE_START = /\u001b(?:[=>c]|\[[?<>=]|\[?$)/;
 const UNFINISHED_MODE_SEQUENCE = /^\u001b(?:\[(?:[?<>=][\d;]*)?)?$/;
 const MAX_UNFINISHED_MODE_SEQUENCE_LENGTH = 256;
 const MAX_KITTY_KEYBOARD_STACK = 8;
@@ -132,7 +134,10 @@ function kittyKeyboardSequences([base = 0, ...pushed]: ReadonlyArray<number>): s
  * is dropped from a replay. It ends with a sequence `text` left unfinished, so results can be chained.
  */
 export function terminalModesAfter(modes: string, text: string): string {
-  if (text.length === 0 || (!text.includes("\u001b") && unfinishedModeSequence(modes) === "")) {
+  if (
+    text.length === 0 ||
+    (!MODE_SEQUENCE_START.test(text) && unfinishedModeSequence(modes) === "")
+  ) {
     return modes;
   }
   const output = modes + text;
@@ -322,17 +327,15 @@ export function retainTerminalSnapshotHistory(
   initialState = TERMINAL_SEQUENCE_GROUND,
   initialModes = "",
 ) {
-  let retained = retainedTerminalHistory(history, maxBytes, initialState);
+  // The modes share the budget: a client would trim them off again otherwise.
+  let reserved = initialModes.length;
+  let retained = retainedTerminalHistory(history, maxBytes - reserved, initialState);
   let modes = terminalModesReplay(
     terminalModesAfter(initialModes, history.slice(0, history.length - retained.length)),
   );
-  // The modes share the budget: a client would trim them off again otherwise.
-  while (
-    modes !== "" &&
-    retained !== "" &&
-    modes.length + historyEncoder.encode(retained).byteLength > maxBytes
-  ) {
-    const rest = retainedTerminalHistory(retained, maxBytes - modes.length);
+  while (modes.length > reserved && retained !== "") {
+    reserved = modes.length;
+    const rest = retainedTerminalHistory(retained, maxBytes - reserved);
     modes = terminalModesReplay(
       terminalModesAfter(modes, retained.slice(0, retained.length - rest.length)),
     );

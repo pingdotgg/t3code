@@ -22,8 +22,12 @@ internal class TerminalOutputBuffer {
   private val modes = LinkedHashMap<String, String>()
   private var unfinished = ""
 
+  // How far into the first chunk they were read. Discarded bytes stay in it until it is dropped.
+  private var recordedOffset = 0
+
   val data: ByteArray
     get() {
+      recordDiscardedModes()
       // An unfinished sequence goes on in the retained bytes.
       val prefix =
         (modes.entries.joinToString("") { (mode, change) -> "\u001b[?$mode$change" } + unfinished)
@@ -64,20 +68,24 @@ internal class TerminalOutputBuffer {
     while (remaining > 0) {
       val end = if (chunks.size == 1) tailSize else chunks.first.size
       val discarded = minOf(remaining, end - firstOffset)
-      recordModes(chunks.first, firstOffset, discarded)
       firstOffset += discarded
       remaining -= discarded
       size -= discarded
       if (firstOffset == end) {
+        recordDiscardedModes()
         chunks.removeFirst()
         firstOffset = 0
+        recordedOffset = 0
         if (chunks.isEmpty()) tailSize = 0
       }
     }
   }
 
-  private fun recordModes(bytes: ByteArray, offset: Int, count: Int) {
-    val text = unfinished + String(bytes, offset, count, Charsets.ISO_8859_1)
+  private fun recordDiscardedModes() {
+    if (recordedOffset == firstOffset) return
+    val count = firstOffset - recordedOffset
+    val text = unfinished + String(chunks.first, recordedOffset, count, Charsets.ISO_8859_1)
+    recordedOffset = firstOffset
     for (match in MODE_SEQUENCE.findAll(text)) {
       if (match.value == "\u001bc") modes.clear()
       for (mode in match.groupValues[1].split(";")) {
@@ -94,6 +102,7 @@ internal class TerminalOutputBuffer {
   private fun clear() {
     modes.clear()
     unfinished = ""
+    recordedOffset = 0
     chunks.clear()
     firstOffset = 0
     tailSize = 0

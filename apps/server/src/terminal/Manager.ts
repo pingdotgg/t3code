@@ -1209,6 +1209,8 @@ interface TerminalHistoryChunk {
   lineBreaks: number;
   // The modes set before this chunk, so a viewer can start here without a scan of earlier output.
   modes: string;
+  // Text cut from the start of this chunk that `modes` does not cover yet.
+  trimmed: string;
 }
 
 interface TerminalHistoryPersistenceCursor {
@@ -1309,7 +1311,7 @@ export class BoundedTerminalHistory {
       previous.byteLength += byteLength;
       previous.lineBreaks += lineBreaks;
     } else {
-      this.chunks.push({ data, byteLength, lineBreaks, modes: this.endModes() });
+      this.chunks.push({ data, byteLength, lineBreaks, modes: this.endModes(), trimmed: "" });
     }
     this.byteLength += byteLength;
     this.lineBreaks += lineBreaks;
@@ -1333,7 +1335,9 @@ export class BoundedTerminalHistory {
       return;
     }
     this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data, 0, offset);
-    first.modes = terminalModesAfter(first.modes, first.data.slice(0, offset));
+    // Parsed when a viewer needs it: most chunks are discarded whole before that.
+    first.trimmed += first.data.slice(0, offset);
+    if (first.trimmed.length > MAX_HISTORY_CHUNK_LENGTH) this.startModes(first);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
     first.lineBreaks -= lineBreaks;
@@ -1417,9 +1421,15 @@ export class BoundedTerminalHistory {
     this.emptyModes = modes;
   }
 
+  private startModes(chunk: TerminalHistoryChunk): string {
+    chunk.modes = terminalModesAfter(chunk.modes, chunk.trimmed);
+    chunk.trimmed = "";
+    return chunk.modes;
+  }
+
   private endModes(): string {
     const last = this.chunks.at(-1);
-    return last ? terminalModesAfter(last.modes, last.data) : this.emptyModes;
+    return last ? terminalModesAfter(this.startModes(last), last.data) : this.emptyModes;
   }
 
   persistenceUpdate(previous?: TerminalHistoryPersistenceCursor) {
@@ -1482,11 +1492,14 @@ export class BoundedTerminalHistory {
     readonly prefixState: number;
     readonly prefixModes: string;
   } {
-    const whole = () => ({
-      history: this.value(),
-      prefixState: this.sequenceState,
-      prefixModes: this.chunks[this.start]?.modes ?? this.emptyModes,
-    });
+    const whole = () => {
+      const first = this.chunks[this.start];
+      return {
+        history: this.value(),
+        prefixState: this.sequenceState,
+        prefixModes: first ? this.startModes(first) : this.emptyModes,
+      };
+    };
     if (this.byteLength <= maxBytes) return whole();
     if (maxBytes <= 0) {
       return {
@@ -5173,7 +5186,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const terminalId = input.terminalId;
         const session = yield* requireSession(input.threadId, terminalId);
         let queuedExit: PendingProcessEvent | undefined;
-        // Discard pre-clear output while keeping the parser in sync with the PTY.
+        // Discard pre-clear output while keeping the parser and the modes in sync with the PTY.
         for (const event of session.pendingProcessEvents.slice(session.pendingProcessEventIndex)) {
           if (event?.type === "exit") {
             queuedExit = event;
@@ -5181,10 +5194,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             break;
           }
           if (event?.type === "output") {
-            session.pendingHistoryControlSequence = sanitizeTerminalHistoryChunk(
+            const sanitized = sanitizeTerminalHistoryChunk(
               session.pendingHistoryControlSequence,
               event.data,
-            ).pendingControlSequence;
+            );
+            session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
+            session.history.append(sanitized.visibleText);
           }
         }
         // Controls embedded in an unfinished CSI have already run before the clear.
@@ -5195,7 +5210,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             "",
           );
         }
-        session.history.clearText();
+        // The modes of a program that has exited must not reach the next one.
+        if (session.process && !queuedExit) session.history.clearText();
+        else session.history.clear();
         session.pendingProcessEvents = queuedExit ? [queuedExit] : [];
         session.pendingProcessEventIndex = 0;
         const eventStamp = advanceEventSequence(session);

@@ -1723,10 +1723,16 @@ it.layer(
         const { manager, ptyAdapter } = yield* createManager(3);
         yield* manager.open(openInput());
         const drained = yield* Deferred.make<void>();
+        const holding = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
         const unsubscribe = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data.includes("last")
-            ? Deferred.succeed(drained, undefined)
-            : Effect.void,
+          event.type !== "output"
+            ? Effect.void
+            : event.data === "hold"
+              ? Deferred.succeed(holding, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : event.data.includes("last")
+                ? Deferred.succeed(drained, undefined)
+                : Effect.void,
         );
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         const process = ptyAdapter.processes[0]!;
@@ -1753,6 +1759,15 @@ it.layer(
         yield* manager.clear({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
         yield* attach;
         expect((yield* Ref.get(snapshots))[1]).toBe("\u001b[?2004h");
+
+        // Output still queued at the clear is dropped too, but its mode changes count.
+        process.emitData("hold");
+        yield* Deferred.await(holding);
+        process.emitData("\u001b[?2004l$ ");
+        yield* manager.clear({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+        yield* attach;
+        expect((yield* Ref.get(snapshots))[2]).toBe("\u001b[?2004l");
+        yield* Deferred.succeed(release, undefined);
       }),
   );
 
