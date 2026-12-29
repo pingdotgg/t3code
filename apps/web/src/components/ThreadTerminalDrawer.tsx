@@ -68,6 +68,7 @@ import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
 import {
+  isBrowserReopenTabShortcut,
   isDiffToggleShortcut,
   isTerminalClearShortcut,
   isTerminalFindShortcut,
@@ -1204,6 +1205,7 @@ function TerminalSessionViewport({
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
           isThreadNavigationShortcut(event, currentKeybindings, options) ||
+          isBrowserReopenTabShortcut(event) ||
           hasCommandForKeyDown(event)
         ) {
           return false;

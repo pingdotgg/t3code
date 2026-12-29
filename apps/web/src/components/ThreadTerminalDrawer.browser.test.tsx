@@ -475,6 +475,8 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     false,
   ]);
   expect(terminalHandles("C", "KeyC")).toBe(true);
+  // No app command takes this on web, but the browser reopens its closed tab with it.
+  expect(terminalHandles("T", "KeyT")).toBe(false);
   // Sidebar sees the open preview and the closed drawer and rejects these, so the shell keeps them.
   expect([terminalHandles("r", "KeyR", false), terminalHandles("g", "KeyG", false)]).toEqual([
     true,
