@@ -4,13 +4,6 @@ import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
-export function latestBrowserTab(tabs: ReadonlyArray<PreviewSessionSnapshot>) {
-  return tabs.reduce<PreviewSessionSnapshot | null>(
-    (latest, tab) => (latest === null || tab.updatedAt > latest.updatedAt ? tab : latest),
-    null,
-  );
-}
-
 export function browserTabUrl(tab: PreviewSessionSnapshot) {
   return tab.navStatus._tag === "Idle" ? "" : tab.navStatus.url;
 }

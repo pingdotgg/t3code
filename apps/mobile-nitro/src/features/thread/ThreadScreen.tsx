@@ -892,10 +892,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   });
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
   const openBrowserPreview = (tabId?: string) => {
-    if (tabId !== undefined)
+    if (tabId !== undefined) {
       appAtomRegistry.set(pickedBrowserTabAtom(scopedThreadKey(threadRef)), tabId);
+    }
     if (canUseInspectorColumn) toggleInspectorMode("browser");
-    else openBrowserPreviewScreen();
+    else openBrowserPreviewScreen(tabId);
   };
   const openDevicePreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("device");
