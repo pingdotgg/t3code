@@ -11,6 +11,7 @@ import {
   BearerConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
   EventId,
@@ -54,6 +55,7 @@ import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -923,6 +925,30 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
     })
     .toHaveLength(0);
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+});
+
+it("Fork on a reply goes away when the session loses operate access, and returns with it", async () => {
+  const thread = threadWithHistory("fork-operate", 1);
+  let canOperate = true;
+  using _environment = installFakeEnvironment([thread], {
+    scopes: () =>
+      AuthStandardClientScopes.filter(
+        (scope) => canOperate || scope !== AuthOrchestrationOperateScope,
+      ),
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const fork = page.getByRole("button", { name: "Fork from this response" });
+  await expect.element(fork).toBeVisible();
+
+  const sessionAtom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  canOperate = false;
+  appAtomRegistry.refresh(sessionAtom);
+  await expect.element(fork).not.toBeInTheDocument();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  canOperate = true;
+  appAtomRegistry.refresh(sessionAtom);
+  await expect.element(fork).toBeVisible();
 });
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
