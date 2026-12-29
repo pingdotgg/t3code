@@ -9598,16 +9598,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               mcpServerNames !== undefined &&
               turnInput.resume !== true &&
               turnInput.restartContinuationOfRunId === undefined &&
-              !turnContinuations.has(threadId)
+              !turnContinuations.has(threadId) &&
+              // Unloading ends commands and subagents that still run between turns, and new
+              // gateway routes drop the MCP sessions they hold.
+              !(yield* runtime.hasPendingBackgroundWorkForThread!(turnInput.providerThread))
             ) {
               if (mcpSession.refreshGatewayTools) {
                 mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
               }
-              // Unloading ends commands and subagents that may still be running between turns.
               reloadTools =
                 mcpSession !== undefined &&
-                pinned.toolsFingerprint !== (mcpSession.tools?.fingerprint ?? "") &&
-                !(yield* runtime.hasPendingBackgroundWorkForThread!(turnInput.providerThread));
+                pinned.toolsFingerprint !== (mcpSession.tools?.fingerprint ?? "");
             }
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
