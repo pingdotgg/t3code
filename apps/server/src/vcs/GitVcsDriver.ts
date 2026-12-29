@@ -3869,9 +3869,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           : Effect.void,
       );
 
+      // Submodules restore from their own checkpoints below. A recursive restore would detach
+      // their HEADs and overwrite local edits even where there is no submodule checkpoint.
+      const restore = [
+        ...longPaths,
+        "-c",
+        "submodule.recurse=false",
+        "restore",
+        "--source",
+        commitOid,
+        "--worktree",
+        // Records the written size; status reports a file whose size left the index.
+        "--staged",
+      ];
       const restoreSubmodules = Effect.gen(function* () {
         if (!(yield* hasGitlinks(input.cwd))) return;
-        // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
         // The root is already restored, so a failing submodule must not hide that from the caller.
         yield* listSubmodules(input.cwd).pipe(
           Effect.flatMap((submodules) =>
@@ -3987,13 +3999,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 operation,
                 cwd: input.cwd,
                 args: [
-                  ...longPaths,
-                  "restore",
-                  "--source",
-                  commitOid,
-                  "--worktree",
-                  // Records the written size; status reports a file whose size left the index.
-                  "--staged",
+                  ...restore,
                   "--ignore-skip-worktree-bits",
                   "--pathspec-from-file=-",
                   "--pathspec-file-nul",
@@ -4123,7 +4129,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // that is kept decodes to "" when it starts a longer character, so ask whether more was cut.
       if (tracked.stdoutTruncated) {
         yield* keepUntouched;
-        const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreArgs = sparseCheckout ? restore : [...restore, "--ignore-skip-worktree-bits"];
