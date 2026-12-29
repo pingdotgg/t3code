@@ -731,9 +731,12 @@ const usageLimitResetAt = (error: {
   readonly message: string;
   readonly response?: { readonly body?: string | undefined } | undefined;
 }) =>
-  explicitResetAt(error.message) ??
-  decodeUsageLimitBody(error.response?.body).pipe(
-    Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
+  DateTime.make(explicitResetAt(error.message) ?? "").pipe(
+    Option.orElse(() =>
+      decodeUsageLimitBody(error.response?.body).pipe(
+        Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
+      ),
+    ),
     Option.map(DateTime.formatIso),
     Option.getOrNull,
   );
