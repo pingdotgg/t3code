@@ -577,12 +577,20 @@ function TerminalSessionViewport({
     readonly open: boolean;
     readonly focusId: number;
     readonly query: string;
-    readonly matches: readonly TerminalFindMatch[];
+    readonly matches: readonly TerminalFindMatch[] | null;
     readonly active: number;
   }>({ open: false, focusId: 0, query: "", matches: [], active: -1 });
   const showFind = () =>
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   const openFind = useEffectEvent(showFind);
+  // Let the next click retry an empty search without scanning scrollback on every write.
+  const invalidateEmptyFind = useEffectEvent(() => {
+    if (find.query && find.matches?.length === 0) {
+      setFind((current) =>
+        current.matches === find.matches ? { ...current, matches: null } : current,
+      );
+    }
+  });
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const hostname = useAtomValue(configAtom, (config) => config?.hostname);
@@ -694,7 +702,7 @@ function TerminalSessionViewport({
     ...(providerInstanceId ? { providerInstanceId } : {}),
   });
   // Attaching starts with the viewport, while the WASM surface is still loading;
-  // the surface reads the session itself, so output chunks never re-render here.
+  // the surface reads the session itself, so the drawer need not render for every output chunk.
   useAtomMount(terminalSessionAtom);
   const readTerminalSession = useEffectEvent(() => appAtomRegistry.get(terminalSessionAtom));
   const subscribeTerminalSession = useEffectEvent(
@@ -873,6 +881,7 @@ function TerminalSessionViewport({
             return;
           }
           previousSession = session;
+          if (previous.output !== session.output) invalidateEmptyFind();
           terminal.setSharedGrid(session.grid);
           synchronizeTerminalStatus(terminal, session.status, session.version);
           outputCursorRef.current = synchronizeTerminalSession(
@@ -1414,7 +1423,7 @@ function TerminalSessionViewport({
     const terminal = terminalRef.current;
     if (!terminal || find.query.length === 0) return;
     // Output since the last step can add or move matches, so search again from the current one.
-    const current = find.matches[find.active];
+    const current = find.matches?.[find.active];
     const matches = terminal.findMatches(find.query);
     const at =
       matches === find.matches
@@ -1442,7 +1451,7 @@ function TerminalSessionViewport({
     setFind((current) => ({ ...current, open: false, query: "", matches: [], active: -1 }));
     terminal?.focus();
   };
-  const findTotal = find.matches.length;
+  const findTotal = find.matches?.length;
 
   return (
     <div
@@ -1465,9 +1474,13 @@ function TerminalSessionViewport({
         <FindBar
           label={gt`Find in terminal`}
           query={find.query}
-          countLabel={find.query ? formatThreadFindCount(find.active, findTotal) : ""}
+          countLabel={
+            find.query && findTotal !== undefined
+              ? formatThreadFindCount(find.active, findTotal)
+              : ""
+          }
           noResults={find.query.length > 0 && findTotal === 0}
-          navigationDisabled={findTotal === 0}
+          navigationDisabled={!find.query || findTotal === 0}
           focusRequestId={find.focusId}
           onQueryChange={changeFindQuery}
           onStep={stepFind}
