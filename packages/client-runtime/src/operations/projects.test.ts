@@ -55,10 +55,13 @@ describe("add project shared logic", () => {
     const url = "https://github.com/octocat/Hello-World.git";
     expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
     expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
+    expect(normalizePastedCloneUrl("gh repo clone octocat_acme/notes")).toBe(
+      "https://github.com/octocat_acme/notes.git",
+    );
     for (const unchanged of [
       `git clone --depth 1 ${url}`,
       "git clone demo.git",
-      "gh repo clone my_org/repo",
+      "gh repo clone _org/repo",
     ]) {
       expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
     }
