@@ -68,6 +68,7 @@ import {
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -2122,6 +2123,116 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "reloads a changed MCP command on the same Codex thread once background work ends",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "changed-mcp-command";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const tools = (role: string) =>
+          agentTools(
+            [
+              {
+                name: "notes",
+                transport: { type: "stdio", command: "notes", args: [role], env: [] },
+              },
+            ],
+            [],
+          );
+        let role = "reader";
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          tools: tools(role),
+          refreshGatewayTools: (thread) =>
+            Effect.gen(function* () {
+              const session = yield* sessions.read(thread.id);
+              if (!session) return;
+              const updated = { ...session, tools: tools(role) };
+              yield* sessions.set(updated);
+              return updated;
+            }),
+          relayCommands: (session) => {
+            const transport = session.tools?.servers[0]?.transport;
+            assert.equal(transport?.type, "stdio");
+            const url = `${session.endpoint}/up/~${transport?.type === "stdio" && transport.args[0]}`;
+            return Effect.succeed({
+              ...session,
+              tools: {
+                ...session.tools!,
+                servers: [{ name: "notes", transport: { type: "http", url, headers: [] } }],
+              },
+            });
+          },
+        });
+        const command = { id: "bg-cmd", command: "sleep 60", processId: "4242" };
+        const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (turnId === "fake-codex-turn-1")
+                  yield* controller.emitCommand({
+                    ...command,
+                    threadId,
+                    turnId,
+                    status: "inProgress",
+                  });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/backgroundTerminals/list"
+                ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+                : fallback(),
+          },
+        });
+        const id = nativeThreadId();
+        yield* thread.turn("Read.");
+        role = "sender";
+        yield* thread.turn("Wait.");
+        // New routes would drop the MCP sessions the running work holds.
+        assert.equal(
+          (yield* sessions.read(ThreadId.make(`thread-${scenario}`)))?.tools?.fingerprint,
+          tools("reader").fingerprint,
+        );
+        yield* controller.emitCommand({
+          ...command,
+          threadId: id,
+          turnId: "fake-codex-turn-1",
+          status: "completed",
+        });
+        yield* thread.turn("Write.");
+        yield* thread.turn("Continue.");
+        const requests = controller
+          .requests()
+          .filter(({ method }) =>
+            ["thread/unsubscribe", "thread/resume", "turn/start"].includes(method),
+          );
+        assert.deepEqual(
+          requests.map(({ method }) => method),
+          [
+            "turn/start",
+            "turn/start",
+            "thread/unsubscribe",
+            "thread/resume",
+            "turn/start",
+            "turn/start",
+          ],
+        );
+        assert.include(requests[3]?.params, { threadId: id });
+        assert.nestedPropertyVal(
+          requests[3]?.params,
+          "config.mcp_servers\\.notes.url",
+          "http://127.0.0.1:43123/mcp/up/~sender",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("asks Codex to refresh MCP tools when a server says its list changed", () =>
@@ -5561,6 +5672,70 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("keeps an unfinished image cancelled after its thread closes", () =>
+    Effect.gen(function* () {
+      const image = (id: string, phase: "started" | "completed") => ({
+        phase,
+        threadId: "fake-codex-thread-1",
+        turnId: "fake-codex-turn-1",
+        item: {
+          type: "imageGeneration" as const,
+          id,
+          revisedPrompt: "A friendly green tree",
+          transparentBackground: true,
+          status: phase === "started" ? "inProgress" : "completed",
+          result: "",
+          ...(phase === "completed" ? { savedPath: `/tmp/${id}.png` } : {}),
+        },
+      });
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "codex-orphaned-image",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (turnId === "fake-codex-turn-1") {
+                yield* controller.emitItem(image("finished", "started"));
+                yield* controller.emitItem(image("finished", "completed"));
+                yield* controller.emitItem(image("unfinished", "started"));
+                // Retains the settled turn, so the late completion below still finds it.
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "dynamicToolCall",
+                    id: "persistent-monitor",
+                    namespace: "grok",
+                    tool: "monitor",
+                    status: "inProgress",
+                    arguments: { persistent: true, command: "tail -f" },
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const statuses = () =>
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen"
+              ? [item.status]
+              : [],
+          );
+
+      yield* thread.turn("Generate two.");
+      assert.deepEqual(statuses(), ["completed", "running"]);
+      yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+      yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+      yield* controller.emitItem(image("unfinished", "completed"));
+      yield* thread.turn("Again.");
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
@@ -7245,6 +7420,59 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.isFalse(yield* hasPendingBackgroundWork);
         assert.isEmpty(continuationRequests);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("ends both nodes before an interrupted child's turn can close the stream", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-late-child-interrupted",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: threadId,
+                parentTurnId: turnId,
+                childThreadId,
+                childTurnId: "worker-turn",
+              });
+              yield* controller.completeTurn({ threadId, turnId });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  type: "subAgentActivity",
+                  id: "worker-interrupted",
+                  kind: "interrupted",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/worker",
+                },
+              });
+            }),
+        },
+      });
+      yield* thread.turn("Spawn.");
+      const task = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.status === "interrupted",
+      );
+      yield* controller.completeTurn({
+        threadId: childThreadId,
+        turnId: "worker-turn",
+        status: "interrupted",
+      });
+      const terminal = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "interrupted",
+      );
+      const beforeEnd = harness.events().slice(0, harness.events().indexOf(terminal));
+      assert.sameMembers(
+        beforeEnd.flatMap((e) =>
+          e.type === "node.updated" && e.node.status === "interrupted" ? [e.node.id] : [],
+        ),
+        [task.subagent.id, terminal.providerTurn.nodeId],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("keeps an outliving subagent open until Codex confirms Stop", () =>

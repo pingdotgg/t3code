@@ -157,6 +157,37 @@ describe("AcpClientTerminals", () => {
       ),
   );
 
+  it.live("trims released snapshots before output the agent can still request", () =>
+    withTerminals((terminals) =>
+      Effect.gen(function* () {
+        const sessionId = "session";
+        const limit = 8 * 1024 * 1024;
+        const run = Effect.fnUntraced(function* (bytes: number) {
+          const terminal = yield* terminals.create({
+            sessionId,
+            command: process.execPath,
+            args: ["-e", `process.stdout.write(Buffer.alloc(${bytes}, 97))`],
+            outputByteLimit: limit,
+          });
+          const request = { sessionId, ...terminal };
+          yield* terminals.waitForExit(request);
+          return request;
+        });
+        const pending = yield* run(4);
+        const released = yield* run(limit);
+        yield* terminals.release(released);
+        yield* run(limit);
+
+        const result = yield* terminals.output(pending);
+        expect(result.output).toBe("aaaa");
+        expect(result.truncated).toBe(false);
+        const snapshot = terminals.readOutputSnapshot(sessionId, released.terminalId);
+        expect(snapshot?.truncated).toBe(true);
+        expect(snapshot?.output.length).toBe(limit - 4);
+      }),
+    ),
+  );
+
   it.live("kills long-running commands and rejects released terminal handles", () =>
     withTerminals((terminals) =>
       Effect.gen(function* () {

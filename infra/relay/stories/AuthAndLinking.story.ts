@@ -1,4 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { RelayEnvironmentLinkProofPayload } from "@t3tools/contracts/relay";
+import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
+import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { eq, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -7,7 +10,9 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as DpopProofs from "../src/auth/DpopProofs.ts";
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
+import * as EnvironmentLinks from "../src/environments/EnvironmentLinks.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
@@ -171,6 +176,92 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   );
 
   it.effect(
+    "a removal ends the link the user saw, and only an explicit link brings it back",
+    () => {
+      const owner = Story.User.ref("user_removal");
+      const box = Story.Host.ref("env-removal");
+      let seen = "";
+      const seeLink = [
+        Story.User.listEnvironments(owner),
+        Story.response("the user sees the link", (res) => {
+          seen = (
+            res.body as { readonly environments: ReadonlyArray<{ readonly linkedAt: string }> }
+          ).environments[0]!.linkedAt;
+        }),
+      ];
+      const listed = (count: number) => [
+        Story.User.listEnvironments(owner),
+        Story.response(`the account lists ${count}`, (res) => {
+          expect(
+            (res.body as { readonly environments: ReadonlyArray<unknown> }).environments,
+          ).toHaveLength(count);
+        }),
+      ];
+      const renew = [
+        Story.User.startLink(owner),
+        Story.ok(),
+        Story.User.completeLink(owner, box, { renewOnly: true }),
+      ];
+      return story(
+        Story.User.link(owner, box),
+        ...seeLink,
+        // A restart renews the link, so what the user saw still names it.
+        Story.advance("1 minute"),
+        ...renew,
+        Story.ok(),
+        // An online host holds its tunnel open, which must not fail the removal.
+        Story.Cloudflare.setConnections(box, 1),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: true }),
+        Story.expect("no tunnel left", ({ ctx }) => {
+          expect([...ctx.cloudflare.tunnels.values()].filter((t) => t.deletedAt === null)).toEqual(
+            [],
+          );
+        }),
+
+        ...renew,
+        Story.status(400, { reason: "link_removed" }),
+        ...listed(0),
+
+        // Linked again while another device still shows the old link.
+        Story.User.link(owner, box),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: false }),
+        ...listed(1),
+        // A restart that read the old link before it was removed saves nothing over the new one.
+        Story.do("a late renewal of the old link is refused", ({ ctx, lastLinkProof }) =>
+          ctx
+            .run(
+              Effect.gen(function* () {
+                const links = yield* EnvironmentLinks.EnvironmentLinks;
+                const claims: unknown = yield* decodeRelayJwt(lastLinkProof!);
+                const proof = claims as RelayEnvironmentLinkProofPayload;
+                const saved = yield* links.upsert({
+                  userId: owner.userId,
+                  request: {
+                    proof: lastLinkProof!,
+                    notificationsEnabled: true,
+                    liveActivitiesEnabled: true,
+                    managedTunnelsEnabled: false,
+                  },
+                  proof,
+                  endpoint: proof.endpoint,
+                  renews: seen,
+                });
+                expect(saved).toBe(false);
+              }),
+            )
+            .pipe(Effect.orDie),
+        ),
+        // An older client names no link.
+        Story.User.unlink(owner, box),
+        Story.ok({ ok: true }),
+        ...listed(0),
+      );
+    },
+  );
+
+  it.effect(
     "enforces DPoP token exchange, access-token hash binding, clock windows, and replay protection",
     () => {
       const alice = Story.User.ref("user_dpop");
@@ -200,6 +291,10 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.User.checkStatus(alice, box, { dpop, iatOffsetSeconds: -301 }),
         Story.status(401),
 
+        // An ID too long to record is a bad proof, not a server error.
+        Story.User.checkStatus(alice, box, { dpop, jti: "x".repeat(256) }),
+        Story.status(401),
+
         // Future-skewed proof (+250s within ±300s tolerance) succeeds once and stays rejected
         // past +300s until its own window closes.
         Story.User.checkStatus(alice, box, { dpop, iatOffsetSeconds: 250, jti: "future-jti-1" }),
@@ -209,6 +304,103 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.cron(),
         Story.User.checkStatus(alice, box, { dpop, replayLast: true }),
         Story.status(401),
+      );
+    },
+  );
+
+  it.effect("accepts a link challenge once, for as long as it could be accepted", () => {
+    const alice = Story.User.ref("user_challenge");
+    const box = Story.Host.ref("env-challenge");
+    /** `unused` was issued with the used challenge, so it shows the relay would still accept it. */
+    const useTwice = (hostClockOffsetSeconds: number) => {
+      let used: string | undefined;
+      let unused: string | undefined;
+      return [
+        Story.User.startLink(alice),
+        Story.ok(),
+        Story.do("keep an unused challenge", (state) =>
+          Effect.sync(() => {
+            unused = state.lastChallenge;
+          }),
+        ),
+        Story.User.startLink(alice),
+        Story.ok(),
+        Story.User.completeLink(alice, box, { hostClockOffsetSeconds }),
+        Story.ok(),
+        Story.advance("355 seconds"),
+        Story.cron(),
+        Story.User.completeLink(alice, box),
+        Story.status(400, { reason: "challenge_invalid" }),
+        Story.do("switch to the unused challenge", (state) =>
+          Effect.sync(() => {
+            used = state.lastChallenge;
+            state.lastChallenge = unused;
+            expect(unused).not.toBe(used);
+          }),
+        ),
+        Story.User.completeLink(alice, box),
+        Story.ok(),
+      ];
+    };
+    return story(
+      ...useTwice(0),
+      // A slow host clock signs a first proof that expires three minutes before the challenge.
+      ...useTwice(-180),
+    );
+  });
+
+  it.effect(
+    "keeps used proofs through every version's cleanup until no request can reuse them",
+    () => {
+      const start = Story.DEFAULT_START_TIME;
+      const proof = (jti: string) => ({
+        thumbprint: "thumbprint",
+        jti,
+        iat: 0,
+        expiresAt: DateTime.makeUnsafe(start + 1_000),
+      });
+      const consume = (input: ReturnType<typeof proof>, expected: boolean) =>
+        Story.do(`record ${input.jti}, expecting ${expected}`, ({ ctx }) =>
+          ctx
+            .run(Effect.flatMap(DpopProofs.DpopProofReplay, (proofs) => proofs.consume(input)))
+            .pipe(Effect.map((recorded) => expect(recorded).toBe(expected))),
+        );
+      const recorded = (jtis: ReadonlyArray<string>) =>
+        Story.expect(`recorded proofs are ${jtis.join(", ") || "gone"}`, ({ ctx }) =>
+          Effect.promise(() => ctx.db.select().from(RelaySchema.relayDpopProofs)).pipe(
+            Effect.map((rows) => expect(rows.map((row) => row.jti).toSorted()).toEqual(jtis)),
+          ),
+        );
+      return story(
+        consume(proof("this version"), true),
+        consume(proof("this version"), false),
+        Story.do("record one like the previous version, without the margin", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db.insert(RelaySchema.relayDpopProofs).values({
+              ...proof("previous version"),
+              expiresAt: DateTime.formatIso(proof("").expiresAt),
+              createdAt: DateTime.formatIso(DateTime.makeUnsafe(start)),
+            }),
+          ),
+        ),
+        // Both have expired, and a request can take up to 9 seconds.
+        Story.advance("9 seconds"),
+        Story.cron(),
+        recorded(["previous version", "this version"]),
+
+        Story.do("clean up like the previous version", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .delete(RelaySchema.relayDpopProofs)
+              .where(sql`${RelaySchema.relayDpopProofs.expiresAt} < '2026-07-01T12:00:09.000Z'`),
+          ),
+        ),
+        recorded(["this version"]),
+        consume(proof("this version"), false),
+
+        Story.advance("2 minutes"),
+        Story.cron(),
+        recorded([]),
       );
     },
   );
@@ -582,9 +774,149 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     );
   });
 
+  it.effect(
+    "keeps an approved request with its approver after the address changes accounts",
+    () => {
+      const email = "shared@example.test";
+      const approver = Story.User.ref("user_approver", { email });
+      const next = Story.User.ref("user_next", { email: "next@example.test" });
+      const box = Story.Host.ref("env-transferred");
+      return story(
+        Story.User.exists(approver),
+        Story.User.exists(next),
+        Story.Host.requestEnrollment(box, { address: email }),
+        Story.ok(),
+        Story.User.listHostRequests(approver),
+        Story.ok({ requests: [{ status: "pending" }] }),
+        Story.User.approveHostRequest(approver, box),
+        Story.ok(),
+        Story.User.listHostRequests(approver),
+        Story.ok({ requests: [{ status: "approved" }] }),
+
+        Story.do("move the address to the other account", ({ ctx }) =>
+          Effect.sync(() => {
+            ctx.identity.users.set(approver.userId, { primaryEmail: null, verifiedEmails: [] });
+            ctx.identity.users.set(next.userId, { primaryEmail: email, verifiedEmails: [email] });
+          }),
+        ),
+        // Every copy of the approver's old address has expired.
+        Story.advance("11 minutes"),
+        Story.User.listHostRequests(next),
+        Story.ok({ requests: [] }),
+        Story.User.approveHostRequest(next, box),
+        Story.status(404),
+        Story.User.rejectHostRequest(next, box),
+        Story.status(404),
+
+        Story.User.listHostRequests(approver),
+        Story.ok({ requests: [{ status: "approved" }] }),
+        Story.User.rejectHostRequest(approver, box),
+        Story.ok({ status: "rejected" }),
+        Story.Host.pollEnrollment(box),
+        Story.ok({ status: "rejected", challenge: null }),
+      );
+    },
+  );
+
+  it.effect("lets one of two accounts decide a request without telling the other who did", () => {
+    const email = "shared@example.test";
+    const first = Story.User.ref("user_first", { email });
+    const second = Story.User.ref("user_second", { email });
+    const approvedBox = Story.Host.ref("env-raced-approve");
+    const rejectedBox = Story.Host.ref("env-raced-reject");
+    /** Both read the request before either decides; decisions land in the order given. */
+    const race = (box: Story.HostRef, order: ReadonlyArray<"approve" | "reject">) =>
+      Story.do("both accounts decide at once", (state) =>
+        state.ctx.run(
+          Effect.gen(function* () {
+            const requests = yield* HostRequests.HostRequests;
+            const { requestId } = state.getEnrollment(box);
+            const thumbprint = hostKeyThumbprint(state.ensureHost(box).publicKeyPem)!;
+            const decide = {
+              approve: requests.approve({
+                userId: first.userId,
+                requestId,
+                hostKeyThumbprint: thumbprint,
+              }),
+              reject: requests.reject({ userId: second.userId, requestId }),
+            };
+            const [winner, loser] = yield* Effect.forEach(
+              order,
+              (decision) => Effect.result(decide[decision]),
+              { concurrency: "unbounded" },
+            );
+            expect(winner).toMatchObject({ _tag: "Success" });
+            expect(loser).toMatchObject({
+              failure:
+                order[0] === "approve"
+                  ? { _tag: "HostRequestNotFound" }
+                  : { _tag: "HostRequestConflict", status: "rejected" },
+            });
+          }),
+        ),
+      );
+    return story(
+      Story.User.exists(first),
+      Story.User.exists(second),
+      Story.Host.requestEnrollment(approvedBox, { address: email }),
+      Story.ok(),
+      race(approvedBox, ["approve", "reject"]),
+      Story.Host.pollEnrollment(approvedBox),
+      Story.ok({ status: "approved" }),
+
+      Story.Host.requestEnrollment(rejectedBox, { address: email }),
+      Story.ok(),
+      race(rejectedBox, ["reject", "approve"]),
+      Story.Host.pollEnrollment(rejectedBox),
+      Story.ok({ status: "rejected", challenge: null }),
+    );
+  });
+
+  it.effect("lists a request once when it is approved while the list is being read", () => {
+    const owner = Story.User.ref("user_listing", { email: "owner@example.test" });
+    return story(
+      Story.User.exists(owner),
+      Story.Host.requestEnrollment(Story.Host.ref("env-listing"), {
+        address: "owner@example.test",
+      }),
+      Story.ok(),
+      Story.do("approve it right after the waiting requests are read", ({ ctx }) =>
+        Effect.sync(() => {
+          const query = ctx.pg.query.bind(ctx.pg);
+          ctx.pg.query = async (text, ...rest) => {
+            const result = await query<never>(text, ...rest);
+            if (text.startsWith('select "request_id"') && text.includes('"address_digest" in')) {
+              ctx.pg.query = query;
+              await query(
+                `update relay_host_requests set status = 'approved', approver_user_id = $1
+                  where environment_id = 'env-listing'`,
+                [owner.userId],
+              );
+            }
+            return result;
+          };
+        }),
+      ),
+      // Above the limit the isolate can't tell who has a request, so the list makes both reads.
+      Story.do("add 2,001 other live requests", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db.execute(sql`
+            insert into relay_host_requests (request_id, environment_id, environment_public_key,
+              host_key_thumbprint, address_digest, managed_tunnels_enabled, reported_json, status,
+              created_at, last_seen_at, expires_at)
+            select 'hr_other_' || i, 'env-other-' || i, 'key', 'thumb', 'digest_' || i,
+              true, '{}', 'pending', '2026', '2026', '2099' from generate_series(1, 2001) i`),
+        ),
+      ),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ status: "approved" }] }),
+    );
+  });
+
   it.effect("finds a request among more than the shared list remembers", () => {
     const owner = Story.User.ref("user_flooded", { email: "owner@example.test" });
     const other = Story.User.ref("user_other", { email: "other@example.test" });
+    const box = Story.Host.ref("env-flooded");
     return story(
       Story.User.exists(owner),
       Story.User.exists(other),
@@ -597,12 +929,16 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
               true, '{}', 'pending', '2026', '2026', '2099' from generate_series(1, 2001) i`),
         ),
       ),
-      Story.Host.requestEnrollment(Story.Host.ref("env-flooded"), { hostName: "box" }),
+      Story.Host.requestEnrollment(box, { hostName: "box" }),
       Story.ok(),
       Story.User.listHostRequests(owner),
       Story.ok({ requests: [{ reported: { hostName: "box" } }] }),
       Story.User.listHostRequests(other),
       Story.ok({ requests: [] }),
+      Story.User.approveHostRequest(owner, box),
+      Story.ok(),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ status: "approved" }] }),
     );
   });
 
@@ -612,7 +948,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     const listActive = Effect.fnUntraced(
       function* (digest: string) {
         const store = yield* HostRequests.HostRequestStore;
-        const rows = yield* store.listActive([digest], DateTime.formatIso(yield* DateTime.now));
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* store.listActive({ userId: "user", addressDigests: [digest], now });
         return rows.length;
       },
       Effect.orElseSucceed(() => "failed" as const),
@@ -625,7 +962,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       const query = ctx.pg.query.bind(ctx.pg);
       const seen = { refreshes: 0 };
       ctx.pg.query = async (text, ...rest) => {
-        if (text.startsWith('select "address_digest" from "relay_host_requests"')) {
+        if (text.startsWith('select "address_digest", "approver_user_id"')) {
           seen.refreshes += 1;
           await before(seen.refreshes);
         }
