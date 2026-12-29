@@ -109,13 +109,13 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
-// Clicking empty footer space focuses the composer wrapper, but Chromium targets the next paste
-// at the button nearest the selection, which does not have focus.
-function isUnfocusedComposerFooterPaste(event: Event): boolean {
+// Clicking empty space in the composer focuses its wrapper, but Chromium targets the next paste
+// at the element nearest the selection, often a button that does not have focus.
+function isUnfocusedComposerPaste(event: Event): boolean {
   if (!event.isTrusted || !isElementOfAnyWindow(event.target)) return false;
   const active = eventDocument(event).activeElement;
   if (!active?.matches('[data-workspace-area="composer"]')) return false;
-  return active.contains(event.target.closest('[data-chat-composer-footer="true"]'));
+  return active.contains(event.target);
 }
 
 export function shouldRedirectInputToComposer(event: Event): boolean {
@@ -125,7 +125,7 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (
     eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR) &&
-    !isUnfocusedComposerFooterPaste(event)
+    !isUnfocusedComposerPaste(event)
   ) {
     return false;
   }
