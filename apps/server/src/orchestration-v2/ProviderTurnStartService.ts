@@ -2771,27 +2771,31 @@ export const layer: Layer.Layer<
               { messageIds: [sourceRun.userMessageId] },
             )).messages.find((message) => message.id === sourceRun.userMessageId);
             const forked = yield* Effect.result(
-              session.forkThread({
-                sourceProviderThread,
-                sourceRunHasAssistantMessage: projectionStore
-                  .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
-                    messageRunIds: [sourceRun.id],
-                    messageRoles: ["assistant"],
-                    recentMessageLimit: 1,
-                  })
-                  .pipe(
-                    Effect.map(({ messages }) => messages.length > 0),
-                    Effect.orElseSucceed(() => true),
-                  ),
-                sourceProviderTurns: sourceProjection.providerTurns,
-                targetThreadId: projection.thread.id,
-                modelSelection: run.modelSelection,
-                runtimePolicy: resolvedRuntimePolicy,
-                ...(sourceProviderTurn === undefined
-                  ? {}
-                  : { providerTurnId: sourceProviderTurn.id }),
-                ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
-              }),
+              // A large native fork can outlast the idle timeout before the first turn starts.
+              providerSessions.holdForTurnStart(
+                { providerSessionId, providerThreadId: providerThread.id, runOrdinal: run.ordinal },
+                session.forkThread({
+                  sourceProviderThread,
+                  sourceRunHasAssistantMessage: projectionStore
+                    .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
+                      messageRunIds: [sourceRun.id],
+                      messageRoles: ["assistant"],
+                      recentMessageLimit: 1,
+                    })
+                    .pipe(
+                      Effect.map(({ messages }) => messages.length > 0),
+                      Effect.orElseSucceed(() => true),
+                    ),
+                  sourceProviderTurns: sourceProjection.providerTurns,
+                  targetThreadId: projection.thread.id,
+                  modelSelection: run.modelSelection,
+                  runtimePolicy: resolvedRuntimePolicy,
+                  ...(sourceProviderTurn === undefined
+                    ? {}
+                    : { providerTurnId: sourceProviderTurn.id }),
+                  ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
+                }),
+              ),
             );
             if (forked._tag === "Success") return forked.success;
             if (input.willRetry === true) return yield* forked.failure;

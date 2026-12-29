@@ -79,6 +79,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -3467,6 +3468,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         ),
       );
       let stopWorker = true;
+      // Retry on a volume that cannot link transcripts.
+      const noLink = Effect.fail(
+        PlatformError.systemError({ _tag: "Unknown", module: "FileSystem", method: "link" }),
+      );
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         query: {
@@ -3479,7 +3484,13 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
               ),
             ),
         },
-      });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          symlink: (from, to) => (stopWorker ? fileSystem.symlink(from, to) : noLink),
+          link: (from, to) => (stopWorker ? fileSystem.link(from, to) : noLink),
+        }),
+      );
       const now = yield* DateTime.now;
       const providerTurnId = ProviderTurnId.make("provider-turn-claude-source");
       const targetThreadId = ThreadId.make("thread-claude-fork-target");

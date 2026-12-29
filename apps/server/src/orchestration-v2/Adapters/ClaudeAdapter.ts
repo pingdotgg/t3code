@@ -103,6 +103,8 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile has no exclusive flag.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -204,6 +206,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -19137,6 +19140,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return { compacted, afterTokenCount, tokensAtCut, exited: query.exited };
         }, scopedInSession);
 
+        // A side chat must still work on a volume without links. Neither path may
+        // replace an existing session, even if the worker returns an id already in use.
+        const linkOrCopy = (from: string, to: string) =>
+          fileSystem.link(from, to).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag !== "AlreadyExists",
+              () =>
+                Effect.tryPromise({
+                  try: () => NodeFSP.copyFile(from, to, NodeFSP.constants.COPYFILE_EXCL),
+                  catch: (cause) =>
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "copyFile",
+                      pathOrDescriptor: to,
+                      cause,
+                    }),
+                }),
+            ),
+          );
+
         const stageFork = Effect.fn("ClaudeAdapter.stageFork")(function* (
           sourcePath: string,
           sessionId: string,
@@ -19161,7 +19185,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Windows allows symbolic links only to some users.
           yield* fileSystem
             .symlink(sourcePath, linkedSource)
-            .pipe(Effect.catch(() => fileSystem.link(sourcePath, linkedSource)));
+            .pipe(Effect.catch(() => linkOrCopy(sourcePath, linkedSource)));
           const forked = yield* queryRunner
             .forkSession({
               sessionId,
@@ -19174,11 +19198,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             .pipe(Effect.forkScoped, Effect.flatMap(Fiber.join), scopedInSession);
           const copyName = `${forked.sessionId}.jsonl`;
           const destination = path.join(projectDir, copyName);
-          // Only publish a completed copy. A link cannot replace an existing transcript.
+          // Publish only once the worker has finished writing the transcript.
           return {
             forked,
             destination,
-            publish: fileSystem.link(path.join(copyDir, copyName), destination),
+            publish: linkOrCopy(path.join(copyDir, copyName), destination),
           };
         });
 

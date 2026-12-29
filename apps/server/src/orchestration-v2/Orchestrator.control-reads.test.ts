@@ -4733,6 +4733,8 @@ it.effect.each<{
   "forks a long thread from its source run: %j",
   (scenario) => {
     const providerCalls: Array<unknown> = [];
+    const copying = Deferred.makeUnsafe<ProviderSessionId>();
+    const copied = Deferred.makeUnsafe<void>();
     const layer = makeTestLayer(undefined, {
       ...liveSessionAdapter,
       openSession: (input) =>
@@ -4740,7 +4742,9 @@ it.effect.each<{
           Effect.map((session) => ({
             ...session,
             forkThread: (fork) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
+                yield* Deferred.succeed(copying, input.providerSessionId);
+                yield* Deferred.await(copied);
                 providerCalls.push({
                   forkedFromTurnId: fork.providerTurnId,
                   sourceTurnIds: fork.sourceProviderTurns?.map((turn) => turn.id),
@@ -4843,7 +4847,14 @@ it.effect.each<{
       });
       // The source's own start is still queued; only the fork's first turn is under test.
       yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}`;
-      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const draining = yield* worker.drain().pipe(Effect.forkChild);
+      const sessionId = yield* Deferred.await(copying);
+      yield* TestClock.adjust("3 minutes");
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      assert.isTrue(yield* sessions.isLive(sessionId));
+      yield* Deferred.succeed(copied, undefined);
+      yield* Fiber.join(draining);
       assert.deepEqual(providerCalls, [
         {
           forkedFromTurnId: "provider-turn:fork-source",
