@@ -93,7 +93,7 @@ function StaticDiffHtml({ html }: { html: string }) {
     bridge.textContent = diffFontPreviewCss;
     shadow.append(bridge);
   };
-  return <div ref={attachHtml} />;
+  return <div dir="ltr" ref={attachHtml} />;
 }
 
 const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>

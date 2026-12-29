@@ -494,7 +494,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     unicode-bidi: plaintext;
   }
   /* Dialogs run right to left in a right-to-left language. Code in them keeps its order. */
-  html[dir="rtl"] :is(code, pre, .font-mono):not([dir], pre *) {
+  html[dir="rtl"] :is(code, pre, .font-mono, diffs-container):not([dir], pre *) {
     direction: ltr;
     unicode-bidi: isolate;
   }
