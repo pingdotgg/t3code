@@ -103,7 +103,10 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SourceControlIcon } from "./SourceControlIcon";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderName,
+} from "@t3tools/client-runtime/source-control-clients";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { uuidv4 } from "../../lib/uuid";
 import { useAtomValue } from "@effect/atom-react";
@@ -1407,7 +1410,9 @@ export function AddProjectNewScreen(props: {
       }).then((publishResult) => {
         if (AsyncResult.isFailure(publishResult)) {
           Dialog.alert(
-            m(msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`),
+            m(
+              msg`Could not create the ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }} repository`,
+            ),
             errorMessage(Cause.squash(publishResult.cause), m),
           );
         } else {
@@ -1508,7 +1513,7 @@ export function AddProjectNewScreen(props: {
           {publishTarget !== null ? (
             <ListSection>
               <ListRow
-                title={gt`Create private repository on ${{ provider: publishTarget.definition.label }}`}
+                title={gt`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`}
                 subtitle={
                   trimmedName.length > 0 && pathPreview !== null
                     ? getNewProjectRepository(publishTarget, pathPreview)
@@ -1524,7 +1529,7 @@ export function AddProjectNewScreen(props: {
                 isFirst
                 right={
                   <ThemedSwitch
-                    accessibilityLabel={gt`Create private repository on ${{ provider: publishTarget.definition.label }}`}
+                    accessibilityLabel={gt`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`}
                     value={publishes}
                     onValueChange={setPublishes}
                   />
@@ -1537,7 +1542,7 @@ export function AddProjectNewScreen(props: {
                     return (
                       <ListRow
                         key={target.definition.kind}
-                        title={target.definition.label}
+                        title={sourceControlProviderName(target.definition.kind)}
                         icon={
                           <SourceControlIcon
                             icon={target.definition.icon}
