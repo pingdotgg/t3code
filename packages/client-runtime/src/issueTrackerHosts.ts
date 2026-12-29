@@ -138,7 +138,7 @@ export function issueTrackerMatrixRow({ tracker, label, cells }: IssueTrackerRow
       case "connected":
         return { kind: "on", text: STATE_TEXT.connected };
       case "disconnected":
-        return used ? { kind: "sign-in" } : { kind: "none", text: STATE_TEXT.disconnected };
+        return { kind: used ? "sign-in" : "none", text: STATE_TEXT.disconnected };
       case "rejected":
         return { kind: "failed", text: STATE_TEXT.rejected };
       case "missing":

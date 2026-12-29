@@ -126,14 +126,14 @@ export function sourceControlHostMatrixRow({ kind, label, cells }: SourceControl
       case "ready":
         return { kind: "on", text: STATE_TEXT.ready };
       case "signed-out":
-        return used ? { kind: "sign-in" } : { kind: "none", text: STATE_TEXT["signed-out"] };
+        return { kind: used ? "sign-in" : "none", text: STATE_TEXT["signed-out"] };
       case "off":
         return { kind: "off" };
       case "missing":
         return { kind: "none", text: STATE_TEXT.missing };
       case "unverified":
       case "failed":
-        return { kind: "unknown", failed: true };
+        return { kind: "unknown", failed: true, text: STATE_TEXT[state] };
       case "checking":
         return { kind: "unknown", failed: false };
     }
@@ -170,6 +170,7 @@ export function sourceControlHostStatus({ cells }: SourceControlHostRow, resolve
       case "checking":
         return resolve(msg`Checking ${{ environment }}…`);
       case "unverified":
+        return resolve(msg`Mixed · couldn't verify ${{ environment }}`);
       case "failed":
         return resolve(msg`Mixed · couldn't check ${{ environment }}`);
     }

@@ -12665,6 +12665,7 @@
   "29e7d3a9c617a433": ["Mixed · signed in on ", ["environment"]],
   "946cb715a86c34dd": ["Mixed · not signed in on ", ["environment"]],
   "abdb9c15ec34be59": ["Mixed · turned off on ", ["environment"]],
+  "1c65d18c199f142a": ["Mixed · couldn't verify ", ["environment"]],
   "7a6e8954f57e1303": ["Mixed · not available on ", ["environment"]],
   "49d1d39add4e2ca7": ["Checking ", ["environment"], "…"],
   "57cdf8a072906efa": ["Mixed · couldn't check ", ["environment"]],

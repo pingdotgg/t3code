@@ -20,13 +20,14 @@ export interface MatrixEnvironment {
 export type MatrixState =
   /** `text` replaces the usual word for it. */
   | { readonly kind: "on" | "off" | "none"; readonly text?: string | Msg }
-  | { readonly kind: "offline" | "sign-in" }
+  | { readonly kind: "offline" }
+  | { readonly kind: "sign-in"; readonly text?: string | Msg }
   /** When a client last connected; `now` while it is. */
   | { readonly kind: "time"; readonly text: string | Msg; readonly now: boolean }
   /** Asks for access there. */
   | { readonly kind: "waiting" }
   /** Not read yet, or the read failed. Never shown as "Not added". */
-  | { readonly kind: "unknown"; readonly failed: boolean }
+  | { readonly kind: "unknown"; readonly failed: boolean; readonly text?: string | Msg }
   /** `text` says what failed, when more is known than that it failed to start. */
   | { readonly kind: "failed"; readonly text?: string | Msg }
   /** Only in these agents' own configs. */
@@ -158,9 +159,9 @@ export function matrixStateLabel(state: MatrixState): string | Msg {
     case "offline":
       return msg({ context: "state of an environment" })`Offline`;
     case "sign-in":
-      return msg({ context: "state on one environment" })`Needs sign-in`;
+      return state.text ?? msg({ context: "state on one environment" })`Needs sign-in`;
     case "unknown":
-      return state.failed ? msg("Couldn't check") : msg("Checking…");
+      return state.text ?? (state.failed ? msg("Couldn't check") : msg("Checking…"));
     case "failed":
       return state.text ?? msg("Failed to start");
     case "found":
