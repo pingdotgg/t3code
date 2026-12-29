@@ -47,7 +47,7 @@ export class ProjectCloneTracker extends Context.Service<
     /** Interrupts a running clone and deletes the partial checkout. */
     readonly cancel: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly retry: (projectId: ProjectId) => Effect.Effect<boolean, SourceControlRepositoryError>;
-    /** Stops tracking, interrupts any running clone and removes unfinished checkouts. */
+    /** Stops tracking; a clone still running is interrupted and its partial checkout removed. */
     readonly discard: (projectId: ProjectId) => Effect.Effect<void>;
     readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
@@ -315,8 +315,8 @@ export const make = Effect.gen(function* () {
             tracked.snapshot.projectId === input.projectId ||
             tracked.input.destinationPath === prepared.destinationPath,
         );
-        // Only a running clone owns its destination; a failed or cancelled one
-        // left nothing behind, so a fresh start supersedes it.
+        // Only a running clone owns its destination; the folder was just checked
+        // to be empty, so a fresh start supersedes a failed or cancelled one.
         if (overlapping.some((tracked) => tracked.snapshot.phase === "running")) {
           return [null, current] as const;
         }
@@ -415,7 +415,12 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      yield* repositories.discardClone(tracked.input.destinationPath);
+      // An ended clone no longer owns its folder: anything there now may be the
+      // user's own work, so refuse it as `start` does instead of clearing it.
+      yield* repositories.prepareClone({
+        remoteUrl: tracked.input.cloneUrl,
+        destinationPath: tracked.input.destinationPath,
+      });
       const startedAt = yield* nowIso;
       yield* modify(projectId, (entry) => ({
         ...entry,
@@ -443,10 +448,11 @@ export const make = Effect.gen(function* () {
     const tracked = current.get(projectId);
     if (!tracked) return;
     if (tracked.fiber) yield* Fiber.interrupt(tracked.fiber);
-    // Git may have finished while the interrupt was landing; the project
-    // is going away either way, but a complete checkout is the user's.
+    // Only a clone that was still running owns its folder; one that ended earlier
+    // may since hold the user's own work. Git may also have finished while the
+    // interrupt was landing, and a complete checkout is the user's.
     const after = yield* get(projectId);
-    if (after?.phase !== "done") {
+    if (tracked.snapshot.phase === "running" && after?.phase !== "done") {
       yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
     }
     yield* clearRetention(projectId);
