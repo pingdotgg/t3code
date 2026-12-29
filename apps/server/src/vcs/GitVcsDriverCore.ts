@@ -8721,12 +8721,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : Effect.undefined;
 
     // Deepening or unshallowing a clone changes ancestry without moving HEAD or refs.
-    const shallowDigest = yield* Effect.gen(function* () {
+    const readShallowDigest = Effect.gen(function* () {
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const shallowPath = path.join(gitCommonDir, "shallow");
       if (!(yield* fileSystem.exists(shallowPath))) return "full";
       return yield* sha256Hex(yield* fileSystem.readFileString(shallowPath));
     }).pipe(Effect.orElseSucceed(() => "unknown"));
+    const shallowDigest = yield* readShallowDigest;
     const headSnapshotToken = (sha: string) => `${sha}:${shallowDigest}`;
 
     let snapshotToken: string | undefined;
@@ -8936,12 +8937,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (result.stdoutTruncated && commits.length === 0) {
       return yield* fail("Commit graph metadata exceeds the response limit.");
     }
+    const afterShallowDigest = yield* readShallowDigest;
+    const shallowChanged = afterShallowDigest === "unknown" || afterShallowDigest !== shallowDigest;
+    if (skip > 0 && shallowChanged) {
+      return {
+        isRepo: true,
+        headSha,
+        commits: [],
+        truncated: false,
+        snapshotStale: true,
+      };
+    }
     return {
       isRepo: true,
       headSha,
       commits,
       truncated: result.stdoutTruncated || count > REVIEW_COMMIT_GRAPH_LIMIT,
-      ...(snapshotToken === undefined ? {} : { snapshotToken }),
+      ...(snapshotToken === undefined || shallowChanged ? {} : { snapshotToken }),
       ...(uncommitted === undefined ? {} : { uncommitted }),
     };
   });

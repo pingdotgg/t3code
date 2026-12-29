@@ -6821,11 +6821,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             anchoredHeadPage.commits.map((c) => c.sha),
             headGraph.commits.slice(1).map((c) => c.sha),
           );
+
+          // Changing the .git/shallow boundary invalidates paged HEAD snapshots even when HEAD stays fixed.
+          const path = yield* Path.Path;
+          const shallowFile = path.join(cwd, ".git", "shallow");
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* fileSystem.writeFileString(shallowFile, `${mainParent}\n`);
+          const shallowHeadGraph = yield* driver.getReviewCommitGraph({ cwd, scope: "head" });
+          assert.isString(shallowHeadGraph.snapshotToken);
+          assert.notStrictEqual(shallowHeadGraph.snapshotToken, `${merge}:full`);
+          yield* fileSystem.remove(shallowFile);
           const staleShallowHeadPage = yield* driver.getReviewCommitGraph({
             cwd,
             scope: "head",
             skip: 1,
-            expectedSnapshotToken: `${merge}:different-shallow-boundary`,
+            expectedSnapshotToken: shallowHeadGraph.snapshotToken!,
           });
           assert.strictEqual(staleShallowHeadPage.snapshotStale, true);
           assert.deepStrictEqual(staleShallowHeadPage.commits, []);
