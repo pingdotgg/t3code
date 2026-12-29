@@ -522,6 +522,8 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  /** Shown as a side chat or workflow thread in another thread's panel. */
+  embedded: boolean;
   /** Runs on each edit of the message, but not of an answer to a question. */
   onPromptEdit: () => void;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -761,6 +763,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     composerDraftTarget,
     environmentId,
+    embedded,
     canOperateThread,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
@@ -2989,7 +2992,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       window.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
-    const activeElement = document.activeElement;
+    const activeElement = view.document.activeElement;
     if (activeElement instanceof HTMLElement) {
       activeElement.blur();
     }
@@ -4609,7 +4612,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const composerSurface = composerSurfaceRef.current;
       const composerForm = composerFormRef.current;
-      const activeElement = document.activeElement;
+      const activeElement = view.document.activeElement;
       if (isInsideRestingComposerControlScope(activeElement)) {
         return;
       }
@@ -5186,6 +5189,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {pendingUserInputs.length > 0 ? (
                   <FileLinkOpenerContext value={openFileLinkFromChat}>
                     <ComposerPendingUserInputPanel
+                      embedded={embedded}
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}
