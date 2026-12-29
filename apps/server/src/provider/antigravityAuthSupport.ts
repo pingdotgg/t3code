@@ -570,6 +570,58 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   }
 });
 
+/**
+ * Shares the agy CLI's MCP sign-ins with the profile, or stops sharing them. Only a symlink works:
+ * refresh tokens rotate and agy rewrites the file on each refresh, so a copy would sign one side out.
+ *
+ * Returns false while the CLI has no sign-ins yet, so the caller asks again on the next start.
+ */
+export const syncAntigravityMcpOAuthLink = Effect.fn("syncAntigravityMcpOAuthLink")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+    readonly share: boolean;
+  }): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fileName = "mcp_oauth_tokens.json";
+    const target = path.join(input.userHome, ".gemini", "antigravity-cli", fileName);
+    const parentDir = path.join(input.profileDirectory, "antigravity-acp");
+    const link = path.join(parentDir, fileName);
+    // Marks the link as T3's, so a link the user made to the same file is never retired.
+    const marker = path.join(parentDir, ".t3-mcp-oauth-link");
+    return yield* Effect.gen(function* () {
+      if (input.share) {
+        if (!(yield* fs.exists(target))) return false;
+        if (
+          (yield* isSymlink(fs, parentDir)) ||
+          (yield* isSymlink(fs, link)) ||
+          (yield* fs.exists(link))
+        ) {
+          return true;
+        }
+        yield* fs.symlink(target, link);
+        yield* fs.writeFileString(marker, "");
+        return true;
+      }
+      if (!(yield* fs.exists(marker))) return true;
+      const existing = yield* fs.readLink(link).pipe(Effect.option);
+      if (Option.isSome(existing) && existing.value === target) yield* fs.remove(link);
+      yield* fs.remove(marker);
+      return true;
+    }).pipe(
+      // Windows refuses file symlinks without Developer Mode or elevation; asking again cannot help.
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity MCP sign-ins are not shared with the profile.", {
+          link,
+          target,
+          error,
+        }).pipe(Effect.as(true)),
+      ),
+    );
+  },
+);
+
 /** Copies refresh each launch; the recorded copy keeps edited files untouched, and clears the retired skills.json record once handled. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
   function* (input: {

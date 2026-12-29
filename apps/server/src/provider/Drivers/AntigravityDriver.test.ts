@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import {
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderUsageAccess,
@@ -22,6 +23,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { collectLimitNotices } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -137,6 +139,8 @@ const makeTestInstallation = (
 
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
+    /** Defaults to an added instance with a unique id. */
+    readonly instanceId?: ProviderInstanceId;
     readonly config?: Partial<AntigravitySettings>;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
@@ -166,7 +170,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
-  const instanceId = ProviderInstanceId.make(path.basename(root));
+  const instanceId = options.instanceId ?? ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -1022,6 +1026,51 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         h.controls.selected = { ...h.second, source: "override", version: null };
         expect(yield* listsHomeSkill).toBe(false);
         expect((yield* h.instance.snapshot.getSnapshot).version).toBe("1.5.30");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost || !symlinksSupported)(
+    "shares the CLI's MCP sign-ins only with a default account whose runtime locks token refreshes (#51291)",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mcp-oauth-home-" });
+        const fileName = "mcp_oauth_tokens.json";
+        const cliTokens = path.join(home, ".gemini", "antigravity-cli", fileName);
+        yield* fs.makeDirectory(path.dirname(cliTokens), { recursive: true });
+        yield* fs.writeFileString(cliTokens, "cli sign-ins");
+        const environment = [{ name: "HOME", value: home }];
+        const profileTokensOf = (profileDirectory: string) =>
+          path.join(profileDirectory, "antigravity-acp", fileName);
+        type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
+        // A custom binary path has no version until the handshake.
+        const refreshWith = Effect.fnUntraced(function* (h: Harness, agentVersion: string) {
+          const executable = yield* h.makeExecutable(agentVersion, { agentVersion });
+          h.controls.selected = { ...executable, source: "override", version: null };
+          yield* h.refresh();
+        });
+
+        const h = yield* makeHarness({
+          environment,
+          instanceId: defaultInstanceIdForDriver(AntigravityDriver.driverKind),
+        });
+        const profileTokens = profileTokensOf(h.profileDirectory);
+        yield* refreshWith(h, "1.5.27");
+        expect(yield* fs.exists(profileTokens)).toBe(false);
+        yield* refreshWith(h, "1.5.28");
+        expect(yield* fs.realPath(profileTokens)).toBe(yield* fs.realPath(cliTokens));
+        yield* refreshWith(h, "1.5.28");
+        expect(yield* fs.realPath(profileTokens)).toBe(yield* fs.realPath(cliTokens));
+        yield* refreshWith(h, "1.5.27");
+        expect(yield* fs.exists(profileTokens)).toBe(false);
+        expect(yield* fs.readFileString(cliTokens)).toBe("cli sign-ins");
+        yield* h.assertClosed;
+
+        const addedAccount = yield* makeHarness({ environment });
+        yield* refreshWith(addedAccount, "1.5.28");
+        expect(yield* fs.exists(profileTokensOf(addedAccount.profileDirectory))).toBe(false);
+        yield* addedAccount.assertClosed;
       }),
   );
 

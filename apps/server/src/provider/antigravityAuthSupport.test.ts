@@ -26,6 +26,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  syncAntigravityMcpOAuthLink,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -593,6 +594,61 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.symlink(external, path.dirname(configLink));
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readDirectory(external)).toEqual([]);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "shares the CLI's MCP sign-ins through a link it can retire, and keeps the user's own (#51291)",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const cliTokens = path.join(
+          userHome,
+          ".gemini",
+          "antigravity-cli",
+          "mcp_oauth_tokens.json",
+        );
+        const profileTokens = path.join(
+          profileDirectory,
+          "antigravity-acp",
+          "mcp_oauth_tokens.json",
+        );
+        yield* fs.makeDirectory(path.dirname(profileTokens), { recursive: true });
+        const sync = (share: boolean) =>
+          syncAntigravityMcpOAuthLink({ profileDirectory, userHome, share });
+
+        // Nothing to share yet, so the next start asks again.
+        expect(yield* sync(true)).toBe(false);
+        expect(yield* fs.exists(profileTokens)).toBe(false);
+
+        yield* fs.makeDirectory(path.dirname(cliTokens), { recursive: true });
+        yield* fs.writeFileString(cliTokens, "cli sign-ins");
+        expect(yield* sync(true)).toBe(true);
+        expect(yield* fs.readFileString(profileTokens)).toBe("cli sign-ins");
+        // agy replaces the CLI's file on a refresh; the profile follows it.
+        yield* fs.writeFileString(`${cliTokens}.next`, "rotated sign-ins");
+        yield* fs.rename(`${cliTokens}.next`, cliTokens);
+        expect(yield* fs.readFileString(profileTokens)).toBe("rotated sign-ins");
+
+        expect(yield* sync(false)).toBe(true);
+        expect(yield* fs.exists(profileTokens)).toBe(false);
+        expect(yield* fs.readFileString(cliTokens)).toBe("rotated sign-ins");
+
+        // A link the user made to the same file stays, whatever the runtime.
+        yield* fs.symlink(cliTokens, profileTokens);
+        yield* sync(true);
+        yield* sync(false);
+        expect(yield* fs.readFileString(profileTokens)).toBe("rotated sign-ins");
+        yield* fs.remove(profileTokens);
+
+        yield* fs.writeFileString(profileTokens, "profile sign-ins");
+        expect(yield* sync(true)).toBe(true);
+        expect(yield* fs.readFileString(profileTokens)).toBe("profile sign-ins");
+        expect(yield* fs.readFileString(cliTokens)).toBe("rotated sign-ins");
       }),
   );
 
