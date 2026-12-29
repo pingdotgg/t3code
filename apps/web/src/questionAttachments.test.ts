@@ -22,10 +22,7 @@ import { restoreComposerDraft } from "./components/chat/chatViewSend";
 import { toastManager } from "./components/ui/toast";
 import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
-import {
-  collectInlineContextIds,
-  formatInlineContextReference,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference, threadContextReference } from "./lib/composerContextRecords";
 import {
   createPendingUserInputVoicePersistentDraft,
@@ -325,42 +322,51 @@ it.each(["failed send", "stopped question"] as const)(
   },
 );
 
-it("stopping a question with the same file on two answers leaves no chip without an attachment", () => {
-  const store = useComposerDraftStore.getState();
-  const thread = { environmentId, threadId };
-  const request = RuntimeRequestId.make("stopped-duplicate");
-  const attach = (questionId: string) => {
-    const file = {
-      type: "file" as const,
-      id: `notes-${questionId}`,
-      name: "notes.txt",
-      mimeType: "text/plain",
-      sizeBytes: 5,
-      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+// A chip pasted into both answers shares the copied File; a same-size edit has its own.
+it.each(["the same file", "a same-size edit"] as const)(
+  "stopping a question with chips for a file and %s keeps every chip on its own bytes",
+  (second) => {
+    const store = useComposerDraftStore.getState();
+    const request = RuntimeRequestId.make("stopped-duplicate");
+    const original = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const other =
+      second === "the same file"
+        ? original
+        : new File(["edits"], "notes.txt", { type: "text/plain" });
+    const attach = (questionId: string, bytes: File) => {
+      const file = {
+        type: "file" as const,
+        id: `notes-${questionId}`,
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: bytes,
+      };
+      store.addFiles(questionAttachmentDraftId(environmentId, threadId, request, questionId), [
+        file,
+      ]);
+      return formatInlineContextReference(fileContextReference(file));
     };
-    store.addFiles(questionAttachmentDraftId(environmentId, threadId, request, questionId), [file]);
-    return formatInlineContextReference(fileContextReference(file));
-  };
-  usePendingUserInputAnswers.setState({
-    [userInputDraftKey(environmentId, threadId, request)]: {
-      first: { customAnswer: `Like ${attach("first")}` },
-      second: { customAnswer: `Also ${attach("second")}` },
-    },
-  });
+    usePendingUserInputAnswers.setState({
+      [userInputDraftKey(environmentId, threadId, request)]: {
+        first: { customAnswer: `Like ${attach("first", original)}` },
+        second: { customAnswer: `Also ${attach("second", other)}` },
+      },
+    });
 
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadId,
-  )([{ id: request, status: "cancelled" }]);
+    makeThreadRequestsResolvedAnnouncer(
+      environmentId,
+      threadId,
+    )([{ id: request, status: "cancelled" }]);
 
-  const draft = store.getComposerDraft(thread);
-  const attached = draft?.files.map((file) => fileContextReference(file).contextId) ?? [];
-  const chips = collectInlineContextIds(draft?.prompt ?? "");
-  expect(attached).toHaveLength(1);
-  expect(chips.filter((contextId) => !attached.includes(contextId))).toEqual([]);
-  const chip = formatInlineContextReference(fileContextReference(draft!.files[0]!));
-  expect(draft?.prompt).toBe(`Like ${chip}\n\nAlso ${chip}`);
-});
+    const draft = store.getComposerDraft({ environmentId, threadId });
+    const files = draft?.files ?? [];
+    expect(files.map(({ file }) => file)).toEqual([...new Set([original, other])]);
+    const chip = (bytes: File) =>
+      formatInlineContextReference(fileContextReference(files.find(({ file }) => file === bytes)!));
+    expect(draft?.prompt).toBe(`Like ${chip(original)}\n\nAlso ${chip(other)}`);
+  },
+);
 
 it("persists question voice drafts while pending and stops writing once resolved", () => {
   const request = RuntimeRequestId.make("voice-question");

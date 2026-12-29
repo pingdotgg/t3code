@@ -1,4 +1,5 @@
 import {
+  collectInlineContextIds,
   type ComposerContextReference,
   formatInlineContextReference,
   removeInlineContextReference,
@@ -11,7 +12,6 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
-  composerFileDedupKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
@@ -23,24 +23,19 @@ function ToastMessage({ message }: { readonly message: string | Msg }) {
   return m(message);
 }
 
-/** For each attachment the draft skipped as a copy of one it holds: its context id and the held one's reference. */
-function skippedCopies<T extends { readonly id: string }>(
-  restored: ReadonlyArray<T>,
-  held: ReadonlyArray<T>,
-  dedupKey: (attachment: T) => string,
-  reference: (attachment: T) => ComposerContextReference,
-): Array<[contextId: string, held: ComposerContextReference]> {
-  const heldIds = new Set(held.map(({ id }) => id));
-  return restored.flatMap((attachment) => {
-    if (heldIds.has(attachment.id)) return [];
-    const key = dedupKey(attachment);
-    const copy = held.find((other) => dedupKey(other) === key);
-    return copy ? [[reference(attachment).contextId, reference(copy)]] : [];
-  });
+// Name, type and size can match an edited copy; only these prove two files are one.
+function isSameFile(held: ComposerFileAttachment, file: ComposerFileAttachment): boolean {
+  return (
+    (file.file !== null && held.file === file.file) ||
+    (file.uploadedAttachmentId !== undefined &&
+      held.uploadedAttachmentId === file.uploadedAttachmentId &&
+      held.uploadEnvironmentId === file.uploadEnvironmentId)
+  );
 }
 
 /**
- * Returns attachments to a draft. Chips of one the draft already holds a copy of point to that copy.
+ * Returns attachments to a draft. A chip of one the draft already holds points to the held one, and
+ * a file that only looks like a held one is kept beside it when the text has its chip.
  * Any past the per-message limit lose their chips and are named in a toast.
  */
 export function restoreDraftAttachments(
@@ -54,22 +49,48 @@ export function restoreDraftAttachments(
     onCapacityExceeded: (image) =>
       dropped.push({ name: image.name, contextId: imageContextReference(image).contextId }),
   });
-  store.addFiles(target, files, {
-    onCapacityExceeded: (file) =>
-      dropped.push({ name: file.name, contextId: fileContextReference(file).contextId }),
-  });
-  const draft = store.getComposerDraft(target);
-  const copies = new Map([
-    ...skippedCopies(images, draft?.images ?? [], composerImageDedupKey, imageContextReference),
-    ...skippedCopies(files, draft?.files ?? [], composerFileDedupKey, fileContextReference),
-  ]);
-  if (draft && copies.size > 0) {
-    const repointed = replaceComposerContextReferences(draft.prompt, ({ contextId, source }) => {
-      const held = copies.get(contextId);
-      return held ? formatInlineContextReference(held) : source;
-    });
-    if (repointed !== draft.prompt) store.setPrompt(target, repointed);
+  const onFileCapacityExceeded = (file: ComposerFileAttachment) =>
+    dropped.push({ name: file.name, contextId: fileContextReference(file).contextId });
+  store.addFiles(target, files, { onCapacityExceeded: onFileCapacityExceeded });
+
+  const restored = store.getComposerDraft(target);
+  const unresolved = new Set(collectInlineContextIds(restored?.prompt ?? ""));
+  for (const { contextId } of dropped) unresolved.delete(contextId);
+  for (const image of restored?.images ?? []) {
+    unresolved.delete(imageContextReference(image).contextId);
   }
+  for (const file of restored?.files ?? []) unresolved.delete(fileContextReference(file).contextId);
+
+  const heldReferences = new Map<string, ComposerContextReference>();
+  for (const image of images) {
+    const { contextId } = imageContextReference(image);
+    if (!unresolved.has(contextId)) continue;
+    const key = composerImageDedupKey(image);
+    const held = restored?.images.find((other) => composerImageDedupKey(other) === key);
+    if (held) heldReferences.set(contextId, imageContextReference(held));
+  }
+  for (const file of files) {
+    const { contextId } = fileContextReference(file);
+    if (!unresolved.has(contextId)) continue;
+    const held = store.getComposerDraft(target)?.files.find((other) => isSameFile(other, file));
+    if (held) heldReferences.set(contextId, fileContextReference(held));
+    else {
+      store.addFiles(target, [file], {
+        allowDuplicates: true,
+        onCapacityExceeded: onFileCapacityExceeded,
+      });
+    }
+  }
+  if (restored && heldReferences.size > 0) {
+    store.setPrompt(
+      target,
+      replaceComposerContextReferences(restored.prompt, ({ contextId, source }) => {
+        const held = heldReferences.get(contextId);
+        return held ? formatInlineContextReference(held) : source;
+      }),
+    );
+  }
+
   if (dropped.length === 0) return;
   const prompt = store.getComposerDraft(target)?.prompt ?? "";
   const chipFreePrompt = removeInlineContextReference(
