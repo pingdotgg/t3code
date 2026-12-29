@@ -156,6 +156,7 @@ function LucideIconPane({
           onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            // Edit group embeds the picker in a form, which Enter would submit.
             if (event.key === "Enter") {
               event.preventDefault();
               return;
