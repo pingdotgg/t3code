@@ -96,6 +96,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg({ context: "verb, archives a project" })`Archive`,
       msg("Pin"),
       msg("Pinned projects come first in project pickers."),
+      msg("Remove project"),
       msg("name icon emoji image checkout remove delete"),
     ],
   },
