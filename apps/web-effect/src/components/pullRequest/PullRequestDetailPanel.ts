@@ -688,17 +688,36 @@ export const PullRequestDetailPanel = Html.component({
                 composerMode: "comment" as const,
               }
             : {}),
-          ...(write._tag === "Update"
-            ? { editingTitle: null, editingBody: null, savingTitle: null }
+          // apps/web: a save closes only its own editor, so one opened meanwhile stays open. A
+          // title editor reopened during the save started from the title it replaced.
+          ...(write._tag === "Update" && write.title !== null
+            ? {
+                savingTitle: null,
+                editingTitle:
+                  $.model.editingTitle === readOf($.queries)?.detail.title
+                    ? write.title
+                    : $.model.editingTitle,
+              }
             : {}),
-          ...(write._tag === "UpdateComment" ? { editingCommentId: null } : {}),
+          ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
+          ...(write._tag === "UpdateComment" && $.model.editingCommentId === write.commentId
+            ? { editingCommentId: null }
+            : {}),
           ...(write._tag === "Reply" ? { replyThreadId: null, replyDraft: "" } : {}),
           ...(write._tag === "Action" && write.stack !== null ? { stackOpen: false } : {}),
           // The write re-reads the pull request, which replaces what was shown.
           unseenHeadSha: null,
           replies: {},
         });
-        if (write._tag === "Update" && write.title !== null) return step.run(focusEditTitle);
+        // An editor opened during the save keeps its focus.
+        if (
+          write._tag === "Update" &&
+          write.title !== null &&
+          $.model.editingTitle === null &&
+          $.model.editingBody === null
+        ) {
+          return step.run(focusEditTitle);
+        }
         if (write._tag === "Comment" || write._tag === "CommentThenAction") {
           return step.run(
             SavePullRequestCommentDraft.make({

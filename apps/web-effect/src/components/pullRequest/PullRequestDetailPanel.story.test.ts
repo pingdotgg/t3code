@@ -3,11 +3,13 @@ import { assert, it } from "@effect/vitest";
 import * as Story from "effect/ui/testing/Story";
 import * as Component from "effect/ui/Component";
 import * as Effect from "effect/Effect";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 
 import { askOf, PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { explainPullRequestHandoff } from "./pullRequestHandoff.ts";
 import { ReadPullRequestReviewDraft } from "./pullRequestReviewDrafts.ts";
 import { RememberTimelineGroups, timelineKey } from "./pullRequestTimelineMemory.ts";
+import { PullRequestWrite, WritePullRequest } from "./pullRequestWrites.ts";
 import {
   PullRequestDetailPanelEvents,
   PullRequestDetailPanelMessage,
@@ -156,4 +158,40 @@ it("a link into the pull request opens the tab its anchor names, as apps/web's r
     PullRequestDetailPanelMessage.ReceivedRevealLink({ seq: 4, url: `${url}/artifacts` }),
   ).emitted(PullRequestDetailPanelEvents.ChangedTab({ tab: "artifacts" }));
   assert.isTrue(s.model.revealLink?.shown);
+});
+
+it("a title save leaves the description and comment editors opened meanwhile open, as apps/web (#68068)", () => {
+  const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark", initialTab: "summary" })
+    .keepPending(ReadPullRequestReviewDraft)
+    .keepPending("detail")
+    .keepPending("stack")
+    .keepPending("linked")
+    .keepPending("guides")
+    .keepPending("config")
+    .keepPending("cached")
+    .keepPending("activity");
+  s.send(PullRequestDetailPanelMessage.PressedEditTitle())
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(PullRequestDetailPanelMessage.UpdatedTitleDraft({ value: "Fix the sidebar" }))
+    .send(PullRequestDetailPanelMessage.PressedSaveTitle())
+    .resolve(HtmlCommand.Focus, { found: true });
+  // While the title saves, the description and a comment open for editing.
+  s.send(PullRequestDetailPanelMessage.PressedEditBody()).send(
+    PullRequestDetailPanelMessage.PressedEditComment({ commentId: "c-1", body: "First" }),
+  );
+  s.resolve(
+    WritePullRequest,
+    PullRequestDetailPanelMessage.SucceededWritePullRequest({
+      write: PullRequestWrite.Update({ title: "Fix the sidebar", body: null }),
+    }),
+  );
+  assert.strictEqual(s.model.editingBody, "");
+  assert.strictEqual(s.model.editingCommentId, "c-1");
+  // Another comment's save leaves this one's editor open too.
+  s.send(
+    PullRequestDetailPanelMessage.SucceededWritePullRequest({
+      write: PullRequestWrite.UpdateComment({ commentId: "c-2", kind: "issue-comment", body: "x" }),
+    }),
+  );
+  assert.strictEqual(s.model.editingCommentId, "c-1");
 });
