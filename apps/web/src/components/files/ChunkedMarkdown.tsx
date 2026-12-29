@@ -259,7 +259,7 @@ function markdownSelection(
     "[data-footnotes] li",
   );
   const runs: string[] = [];
-  let selectedChip: Element | null = null;
+  let previousChip: Element | null = null;
   let first = -1;
   let last = -1;
   for (const row of container.querySelectorAll("[data-markdown-find-row]")) {
@@ -267,15 +267,21 @@ function markdownSelection(
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const chip = node.parentElement?.closest(".chat-markdown-file-link");
       if (chip) {
-        if (chip !== selectedChip && range.intersectsNode(node) && node.nodeValue?.trim()) {
-          // Generated labels omit the path. Only quote chips with a literal source match.
-          const source = chip.getAttribute("data-markdown-copy");
-          if (chip.closest("[data-footnotes] li") !== note || !source?.startsWith("`")) return null;
-          selectedChip = chip;
+        if (chip === previousChip || !node.nodeValue?.trim()) continue;
+        const selected = range.intersectsNode(chip);
+        const copy = chip.getAttribute("data-markdown-copy");
+        if (chip.closest("[data-footnotes] li") !== note || !copy?.startsWith("`")) {
+          if (selected) return null;
+          continue;
+        }
+        previousChip = chip;
+        if (selected) {
           if (first < 0) first = runs.length;
           last = runs.length;
-          runs.push(source);
         }
+        // The renderer regenerates delimiters and strips padding. Match the path
+        // inside the original span, including unselected chips to disambiguate repeats.
+        runs.push(copy.slice(1, -1).trim());
         continue;
       }
       if (

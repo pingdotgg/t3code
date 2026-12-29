@@ -16,13 +16,18 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
-    /^ {0,3}\[[^\]\n]+\]:|\\([!-/:-@[-`{-~])|<!--|<\/?[a-z][\w-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|\]\(|\n(?=[ \t>])|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
+    /^ {0,3}\[[^\]\n]+\]:|\\([!-/:-@[-`{-~])|<!--|<\/?[a-z][\w-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|!\[|\]\(|\n(?=[ \t>])|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
   if (!tokens.test(markdown) && !/~~~|```/.test(markdown)) return markdown;
   tokens.lastIndex = 0;
   let masked = "";
   let copied = 0;
-  const links = new Map<number, number>();
-  const spans = [...inlineCodeRanges(markdown, (_, start, end) => links.set(start, end))];
+  // Skip a whole image from ![, but only the destination of a link from ](.
+  const hiddenLinks = new Map<number, number>();
+  const spans = [
+    ...inlineCodeRanges(markdown, (_, from, end, start, image) => {
+      hiddenLinks.set(image ? start : from - 1, end);
+    }),
+  ];
   const inCode = ascendingRangeLookup(spans);
   const continuations = new Map<number, number>();
   const definitionStarts = new Set<number>();
@@ -68,8 +73,8 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
       if (tag[0] === "<!--") {
         const end = markdown.indexOf("-->", tag.index + 2);
         scan.lastIndex = end < 0 ? markdown.length : end + 3;
-      } else if (tag[0] === "](") {
-        scan.lastIndex = links.get(tag.index + 1) ?? scan.lastIndex;
+      } else if (tag[0] === "![" || tag[0] === "](") {
+        scan.lastIndex = hiddenLinks.get(tag.index) ?? scan.lastIndex;
       } else if (tag[0].startsWith("<") && !literalTag.test(tag[0])) {
         children.push({ type: "raw", value: tag[0], offset: tag.index });
       }
@@ -123,13 +128,12 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
       } else {
         result += match[0];
       }
-    } else if (match[0] === "](") {
-      // A hidden destination or title must not compete with visible prose.
-      const end = links.get(match.index + 1);
+    } else if (match[0] === "](" || match[0] === "![") {
+      const end = hiddenLinks.get(match.index);
       if (end === undefined) {
         result += match[0];
       } else {
-        result += "]" + markdown.slice(match.index + 1, end).replace(/[^\n]/g, " ");
+        result += markdown.slice(match.index, end).replace(/[^\n]/g, " ");
         tokens.lastIndex = end;
       }
     } else if (match[0].startsWith("<")) {

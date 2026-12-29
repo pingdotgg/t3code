@@ -1874,6 +1874,7 @@ it.each([
   ["Review this\n\n> [!NOTE]\n> Context", "p", "L1", "Review this"],
   ["A &amp; B\n\nA & B", "p", "L1", "A &amp; B"],
   ["# Example\n\n`foo\n   bar`\n\nliteral foo bar", "code", "L3 to L4", "`foo\n   bar`"],
+  ["# Installation\n\n![Installation](./logo.png)", "h1", "L1", "# Installation"],
 ])("resolves rendered %s to its own source", async (contents, selector, rangeLabel, diff) => {
   using _settings = setup();
   await using screen = await render(

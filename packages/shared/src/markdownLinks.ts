@@ -1284,7 +1284,7 @@ export function maskMultilineCodeSpans(text: string): string {
 /** Where each inline code span starts and ends, including spans that run over line breaks. */
 export function inlineCodeRanges(
   text: string,
-  onLinkTail?: (href: string, from: number, to: number) => void,
+  onLinkTail?: (href: string, from: number, to: number, start: number, image: boolean) => void,
 ): ReadonlyMap<number, number> {
   const markdown = normalizeLoneCarriageReturns(text);
   const ranges = new Map<number, number>();
