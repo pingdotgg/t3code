@@ -7,7 +7,11 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
-import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  threadGroupPinnable,
+  type ThreadGroupDestination,
+} from "@t3tools/client-runtime/state/thread-groups";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
@@ -29,7 +33,12 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
-import { runThreadGroupHeadingAction, ungroupThreadGroup } from "./threadGroupActions.ts";
+import {
+  chooseNewThreadInGroup,
+  runThreadGroupHeadingAction,
+  startNewThreadInGroup,
+  ungroupThreadGroup,
+} from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
@@ -92,6 +101,7 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
 };
 
 const GROUP_MENU_ACTION_IDS = {
+  newThread: "group:new-thread",
   edit: "group:edit",
   ungroup: "group:ungroup",
   pin: "group:pin",
@@ -138,6 +148,8 @@ export function ThreadGroupHeader(props: {
   readonly canSnooze: boolean;
   /** The snooze presets of the heading's first machine. */
   readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  /** The projects and machines a new thread in the group can start in. */
+  readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
   readonly onToggle: () => void;
   readonly sidebarPane?: boolean;
 }) {
@@ -158,6 +170,7 @@ export function ThreadGroupHeader(props: {
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
   // Resolved when the long-press menu opens, so the presets' times are current there.
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
+  const newThreadTitle = m(msg("New thread in group"));
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
       ? [
@@ -199,13 +212,33 @@ export function ThreadGroupHeader(props: {
   };
   // The long-press menu lists the snooze presets in a submenu.
   const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
-    if (snoozed) return [...leadingEntries, wakeEntry, ...editEntries];
+    const destinations = props.newThreadDestinations;
+    const newThreadEntry: MenuEntry =
+      destinations.length > 1
+        ? {
+            id: GROUP_MENU_ACTION_IDS.newThread,
+            title: newThreadTitle,
+            systemImage: "square.and.pencil",
+            children: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+              id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
+              title: projectLabel,
+              ...(environmentLabel === null ? {} : { subtitle: environmentLabel }),
+            })),
+          }
+        : {
+            id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+            title: newThreadTitle,
+            systemImage: "square.and.pencil",
+            disabled: destinations.length === 0,
+          };
+    if (snoozed) return [newThreadEntry, ...leadingEntries, wakeEntry, ...editEntries];
     const presets = resolveThreadListSnoozePresets(
       { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
       m,
     );
     shownSnoozePresets.current = presets;
     return [
+      newThreadEntry,
       ...leadingEntries,
       {
         id: GROUP_MENU_ACTION_IDS.snooze,
@@ -232,6 +265,12 @@ export function ThreadGroupHeader(props: {
   };
   // The ⋯ menu has no submenus, so its Snooze group asks for a custom time, as the selection bar's More menu does.
   const overflowMenuItems: ReadonlyArray<MenuItem> = [
+    {
+      id: GROUP_MENU_ACTION_IDS.newThread,
+      title: newThreadTitle,
+      systemImage: "square.and.pencil",
+      disabled: props.newThreadDestinations.length === 0,
+    },
     ...leadingEntries,
     snoozed
       ? wakeEntry
@@ -252,6 +291,19 @@ export function ThreadGroupHeader(props: {
     ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
   }));
   const handleMenuAction = (id: string) => {
+    if (id === GROUP_MENU_ACTION_IDS.newThread) {
+      void chooseNewThreadInGroup(heading.group, props.newThreadDestinations);
+      return;
+    }
+    if (id.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
+      // An open menu keeps its items while the destinations change: look the project up, not a row.
+      const key = id.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
+      const destination = props.newThreadDestinations.find(
+        (entry) => scopedProjectKey(entry.projectRef) === key,
+      );
+      if (destination) startNewThreadInGroup(heading.group, destination);
+      return;
+    }
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
     if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {

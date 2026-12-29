@@ -38,6 +38,17 @@ export function chooseOption(
   return native.chooseOption(title, [...options]);
 }
 
+/** See T3UIKit.pickColor (iOS only). */
+export function pickSystemColor(
+  title: string,
+  color: string | undefined,
+  onChange: (color: string) => void,
+  onClose: () => void,
+): void {
+  native ??= new T3UIKit();
+  native.pickColor(title, color ?? "", onChange, onClose);
+}
+
 /** See T3UIKit.setAlertButtonTitles. */
 export function setAlertButtonTitles(cancel: string, ok: string): void {
   native ??= new T3UIKit();
@@ -357,8 +368,13 @@ export function shareUrl(url: string): void {
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
+  return shareBase64File(Base64.encode(bytes), fileName);
+}
+
+/** {@link shareFile} for bytes that already arrive as base64, such as a page's data URL. */
+export function shareBase64File(base64: string, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
-  return native.shareFile(Base64.encode(bytes), fileName);
+  return native.shareFile(base64, fileName);
 }
 
 /** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */

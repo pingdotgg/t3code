@@ -1,5 +1,6 @@
 package expo.modules.t3nativecontrols
 
+import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -31,14 +32,9 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
-    // React Native sets this once, at launch, from the system theme rather than the app's.
-    AsyncFunction("setNavigationBarStyle") { light: Boolean ->
-      // Below Android 10, React Native paints the navigation bar color itself.
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@AsyncFunction
-      val window = appContext.currentActivity?.window ?: return@AsyncFunction
-      val controller = WindowCompat.getInsetsController(window, window.decorView)
-      controller.isAppearanceLightNavigationBars = light
-    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setApplicationNightMode", ::setApplicationNightMode)
+
+    AsyncFunction("setNavigationBarStyle", ::setNavigationBarStyle).runOnQueue(Queues.MAIN)
 
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
@@ -90,6 +86,12 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    // False when the content is longer than maxBytes; no copy is left then or after a failure.
+    AsyncFunction("copyContentWithinLimit").Coroutine { uri: String, to: String, maxBytes: Long ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      withContext(Dispatchers.IO) { copyContentWithinLimit(context, uri, to, maxBytes) }
+    }
+
     OnActivityResult { _, (requestCode) ->
       if (requestCode == 7343) {
         filePreviewPromise?.resolve(null)
@@ -128,6 +130,26 @@ class T3NativeControlsModule : Module() {
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
     }
+  }
+
+  private fun setApplicationNightMode(mode: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val manager = appContext.reactContext?.getSystemService(UiModeManager::class.java) ?: return
+    val nightMode = when (mode) {
+      "dark" -> UiModeManager.MODE_NIGHT_YES
+      "light" -> UiModeManager.MODE_NIGHT_NO
+      else -> UiModeManager.MODE_NIGHT_AUTO
+    }
+    manager.setApplicationNightMode(nightMode)
+  }
+
+  // React Native sets this once, at launch, from the system theme rather than the app's.
+  private fun setNavigationBarStyle(light: Boolean) {
+    // Below Android 10, React Native paints the navigation bar color itself.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val window = appContext.currentActivity?.window ?: return
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.isAppearanceLightNavigationBars = light
   }
 
   private fun compressText(text: String): ByteArray {
@@ -182,6 +204,33 @@ internal fun isConsumableLaunchIntent(
       action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
   }
   else -> false
+}
+
+private fun copyContentWithinLimit(
+  context: Context,
+  source: String,
+  targetUri: String,
+  maxBytes: Long
+): Boolean {
+  val target = File(URI(targetUri))
+  var remaining = maxBytes
+  runCatching {
+    val input = context.contentResolver.openInputStream(Uri.parse(source))
+      ?: error("The file is no longer available.")
+    input.use { from ->
+      target.outputStream().use { to ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (remaining >= 0) {
+          val read = from.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
+          if (read < 0) break
+          remaining -= read
+          if (remaining >= 0) to.write(buffer, 0, read)
+        }
+      }
+    }
+  }.onFailure { target.delete() }.getOrThrow()
+  if (remaining < 0) target.delete()
+  return remaining >= 0
 }
 
 // Android 10+ lets apps add their own media without a storage permission.

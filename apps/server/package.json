@@ -1,6 +1,6 @@
 {
   "name": "t3",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -116,6 +116,6 @@
     "vite-plus": "catalog:"
   },
   "engines": {
-    "node": "^22.16 || ^23.11 || >=24.10"
+    "node": "^24.24 || >=26.15"
   }
 }
