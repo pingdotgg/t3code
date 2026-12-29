@@ -260,7 +260,12 @@ export interface ThreadResumeCache {
 function advanceResume(resume: ThreadResumeCache, page: OrchestrationV2ThreadDetailSnapshot) {
   const held = resume.snapshot;
   if (held === undefined || held.state.history.expanded) return;
-  if (held.eventLogId === page.eventLogId && held.sequence >= page.snapshotSequence) return;
+  // As in the store: a copy saved without an id counts as the same log.
+  const sameLog =
+    held.eventLogId === undefined ||
+    page.eventLogId === undefined ||
+    held.eventLogId === page.eventLogId;
+  if (sameLog && held.sequence >= page.snapshotSequence) return;
   resume.snapshot = {
     state: {
       ...held.state,
@@ -2113,14 +2118,19 @@ const make = Effect.gen(function* () {
         resume.snapshot = undefined;
         resume.owner = undefined;
       }
-      const ended = yield* Deferred.make<void>();
-      const syncs = activeSyncs.get(key) ?? new Set();
-      activeSyncs.set(key, syncs.add(ended));
-      yield* Effect.addFinalizer(() => {
-        syncs.delete(ended);
-        if (syncs.size === 0) activeSyncs.delete(key);
-        return Deferred.succeed(ended, undefined);
-      });
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const ended = Deferred.makeUnsafe<void>();
+          activeSyncs.set(key, (activeSyncs.get(key) ?? new Set()).add(ended));
+          return ended;
+        }),
+        (ended) => {
+          const syncs = activeSyncs.get(key);
+          syncs?.delete(ended);
+          if (syncs?.size === 0) activeSyncs.delete(key);
+          return Deferred.succeed(ended, undefined);
+        },
+      );
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
@@ -2200,7 +2210,10 @@ const make = Effect.gen(function* () {
         SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
       if (Option.isNone(historyController) || (yield* RcMap.has(states, key))) return;
-      loadingPages.add(key);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => loadingPages.add(key)),
+        () => Effect.sync(() => loadingPages.delete(key)),
+      );
       // A reader that just left may still be saving the unfinished turn.
       yield* Effect.forEach([...(activeSyncs.get(key) ?? [])], Deferred.await);
       if (!unread()) return;
@@ -2213,7 +2226,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap(
             Effect.fnUntraced(function* (page) {
               const held = resume();
-              if (held?.snapshot === undefined) return;
+              if (held?.snapshot === undefined || !unread()) return;
               // The store refuses a page that another tab already saved; read that copy instead.
               const stored =
                 page ??
@@ -2227,7 +2240,7 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-    }),
+    }, Effect.scoped),
     forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletedAt) {
       const key = threadKey(ref);
       loadingPages.delete(key);
