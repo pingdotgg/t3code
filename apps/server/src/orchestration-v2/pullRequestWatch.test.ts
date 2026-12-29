@@ -681,6 +681,37 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
+  // regression: #68674 a required check that only reports at merge time held the wake forever
+  it("wakes once when all reported checks passed but a required one never reports", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    // The row the GitHub provider adds for a required check missing from the rollup.
+    const unreported: PullRequestCheck = {
+      name: "merge-gate",
+      status: "pending",
+      description: "Waiting for this required check to report a status.",
+      url: null,
+      required: true,
+    };
+    const running = detail({ checks: [required("ci", "pending"), unreported] });
+    const settled = detail({ checks: [required("ci", "success"), unreported] });
+    let now = Date.parse(STARTED);
+    const first = evaluate(watch(), running, noRemarks, now);
+    assert.deepEqual(first.changes, []);
+
+    let state = first.next;
+    let wakes = 0;
+    for (let sweep = 0; sweep < 30; sweep++) {
+      now += 2 * 60_000;
+      const report = evaluate(state, settled, noRemarks, now);
+      if (report.changes.length > 0) wakes++;
+      state = report.next;
+    }
+    assert.strictEqual(wakes, 1);
+  });
+
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",
