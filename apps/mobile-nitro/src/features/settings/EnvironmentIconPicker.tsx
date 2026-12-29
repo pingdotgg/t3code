@@ -76,18 +76,21 @@ function Popover(props: {
     const view = card.current;
     if (view === null) return;
     const still = reducesMotion();
-    if (!closing) {
-      setCard(view, height, 0, still ? 1 : ICON_PICKER.opensFrom);
-      view.animate(ICON_PICKER.openMs / 1000, AnimationCurve.EaseOut, () =>
-        setCard(view, height, 1, 1),
-      );
-      return;
-    }
-    view.animate(ICON_PICKER.closeMs / 1000, AnimationCurve.EaseIn, () =>
-      setCard(view, height, 0, still ? 1 : ICON_PICKER.closesTo),
-    );
-    const timer = setTimeout(() => setDrawn(null), ICON_PICKER.closeMs);
-    return () => clearTimeout(timer);
+    if (!closing) setCard(view, height, 0, still ? 1 : ICON_PICKER.opensFrom);
+    const animator = closing
+      ? view.animate(ICON_PICKER.closeMs / 1000, AnimationCurve.EaseIn, () =>
+          setCard(view, height, 0, still ? 1 : ICON_PICKER.closesTo),
+        )
+      : view.animate(ICON_PICKER.openMs / 1000, AnimationCurve.EaseOut, () =>
+          setCard(view, height, 1, 1),
+        );
+    animator.startAnimation();
+    const timer = closing ? setTimeout(() => setDrawn(null), ICON_PICKER.closeMs) : undefined;
+    return () => {
+      clearTimeout(timer);
+      // Closed while it still opens, both would move the card.
+      animator.stopAnimation(true);
+    };
   }, [closing, setDrawn, height]);
 
   // Back closes the picker first. A page the system already took away can't be kept.
