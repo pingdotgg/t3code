@@ -1,0 +1,47 @@
+name: 斗地主 Windows 安装包
+
+# 手动触发：Actions 页面选择该工作流，点击 Run workflow 即可构建并下载 64 位安装包。
+# 也可推送斗地主目录文件变更时自动构建。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'games/doudizhu-windows/**'
+      - '.github/workflows/doudizhu-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-installer:
+    name: 构建 Windows x64 安装包
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: games/doudizhu-windows/package-lock.json
+
+      - name: 安装依赖
+        working-directory: games/doudizhu-windows
+        run: npm install
+
+      - name: 运行测试
+        working-directory: games/doudizhu-windows
+        run: npm test
+
+      - name: 打包 64 位 Windows 安装程序
+        working-directory: games/doudizhu-windows
+        run: npm run dist:win
+
+      - name: 上传安装包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouDiZhu-Windows-x64-Setup
+          path: games/doudizhu-windows/release/DouDiZhu-Setup-*.exe
+          if-no-files-found: error

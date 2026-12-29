@@ -1,0 +1,59 @@
+{
+  "name": "doudizhu-windows",
+  "version": "1.0.0",
+  "description": "斗地主 Windows 桌面游戏（微软雅黑界面、字体大小可调、64 位安装包）",
+  "author": "DouDiZhu Windows",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/logic.test.mjs",
+    "pack:win": "electron-builder --win --x64 --dir",
+    "dist:win": "electron-builder --win --x64",
+    "dist:win:current": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "44.10.1",
+    "electron-builder": "26.16.1"
+  },
+  "build": {
+    "appId": "com.doudizhu.windows",
+    "productName": "斗地主",
+    "copyright": "Copyright © 2026 DouDiZhu Windows",
+    "artifactName": "DouDiZhu-Setup-${version}-x64.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "electron/**",
+      "package.json"
+    ],
+    "asar": true,
+    "publish": null,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "DouDiZhu-Setup-${version}-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "斗地主",
+      "uninstallDisplayName": "斗地主",
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": ["zh_CN", "en_US"],
+      "language": "2052"
+    }
+  }
+}

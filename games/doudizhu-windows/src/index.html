@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:;" />
+  <title>斗地主</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">斗</div>
+        <div class="brand-text">
+          <h1>斗地主</h1>
+          <p>经典三人场 · 人机对战</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="score-chips" id="scoreChips" title="累计积分"></div>
+
+        <div class="font-control" role="group" aria-label="字体大小调节">
+          <span class="font-control-label">字体大小</span>
+          <button type="button" class="font-btn" id="fontDec" title="减小字体 (Ctrl+-)">A−</button>
+          <input type="range" id="fontRange" min="75" max="175" step="5" value="100"
+                 aria-label="字体大小（75% 到 175%）" />
+          <button type="button" class="font-btn" id="fontInc" title="增大字体 (Ctrl++)">A+</button>
+          <span class="font-value" id="fontValue">100%</span>
+          <div class="font-presets">
+            <button type="button" data-font-scale="0.85">小</button>
+            <button type="button" data-font-scale="1" class="active">中</button>
+            <button type="button" data-font-scale="1.2">大</button>
+            <button type="button" data-font-scale="1.45">特大</button>
+          </div>
+        </div>
+
+        <button type="button" class="tool-btn" id="soundBtn" title="开关音效">🔊 音效</button>
+        <button type="button" class="tool-btn" id="rulesBtn" title="玩法说明">? 规则</button>
+        <button type="button" class="tool-btn primary" id="restartBtn" title="重新开始一局">↻ 新一局</button>
+      </div>
+    </header>
+
+    <!-- 牌桌 -->
+    <main class="scene">
+      <section class="table" id="table" aria-label="斗地主牌桌">
+
+        <!-- 底牌 -->
+        <div class="bottom-area">
+          <div class="bottom-cards-wrap">
+            <span class="area-label">底牌</span>
+            <div class="bottom-cards" id="bottomCards"></div>
+          </div>
+          <div class="multiplier" id="multiplier" title="当前倍数">倍数 ×1</div>
+        </div>
+
+        <!-- 左家 -->
+        <div class="player-panel panel-left" id="panel1">
+          <div class="avatar avatar-left">琳</div>
+          <div class="panel-info">
+            <div class="panel-name">小琳 <span class="seat-hint">左家</span></div>
+            <div class="panel-sub"><span class="role-badge" data-role>农民</span><span class="count-badge" data-count>17 张</span></div>
+          </div>
+          <div class="turn-dot" data-turn></div>
+        </div>
+        <div class="played played-left" id="played1"></div>
+
+        <!-- 右家 -->
+        <div class="player-panel panel-right" id="panel2">
+          <div class="avatar avatar-right">智</div>
+          <div class="panel-info">
+            <div class="panel-name">小智 <span class="seat-hint">右家</span></div>
+            <div class="panel-sub"><span class="role-badge" data-role>农民</span><span class="count-badge" data-count>17 张</span></div>
+          </div>
+          <div class="turn-dot" data-turn></div>
+        </div>
+        <div class="played played-right" id="played2"></div>
+
+        <!-- 中央信息 -->
+        <div class="center-msg">
+          <div class="center-status" id="centerStatus">准备发牌…</div>
+          <div class="center-sub" id="centerSub"></div>
+          <div class="bubble" id="bubble" hidden></div>
+        </div>
+
+        <!-- 叫地主操作 -->
+        <div class="bid-actions" id="bidActions" hidden>
+          <span class="bid-tip" id="bidTip">是否叫地主？</span>
+          <div class="bid-btns">
+            <button type="button" class="btn btn-ghost" id="bidNo">不叫</button>
+            <button type="button" class="btn btn-primary" id="bidYes">叫地主</button>
+          </div>
+        </div>
+
+        <!-- 自己打出的牌 -->
+        <div class="played played-self" id="played0"></div>
+
+        <!-- 操作按钮 -->
+        <div class="action-bar" id="actionBar" hidden>
+          <span class="selection-info" id="selectionInfo"></span>
+          <div class="action-btns">
+            <button type="button" class="btn btn-ghost" id="hintBtn" title="提示 (H)">💡 提示</button>
+            <button type="button" class="btn btn-ghost" id="passBtn" title="不出 (Backspace)">不出</button>
+            <button type="button" class="btn btn-primary" id="playBtn" title="出牌 (Enter)">出牌</button>
+          </div>
+        </div>
+
+        <!-- 自己信息 + 手牌 -->
+        <div class="self-area">
+          <div class="self-panel" id="panel0">
+            <div class="avatar avatar-self">我</div>
+            <div class="panel-info">
+              <div class="panel-name">你 <span class="seat-hint">下家</span></div>
+              <div class="panel-sub"><span class="role-badge" data-role>农民</span><span class="count-badge" data-count>17 张</span></div>
+            </div>
+            <div class="turn-dot" data-turn></div>
+          </div>
+          <div class="hand" id="hand" role="group" aria-label="我的手牌"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span id="statusText">正在发牌…</span>
+      <span class="status-right">快捷键：<kbd>Enter</kbd> 出牌　<kbd>Backspace</kbd> 不出　<kbd>H</kbd> 提示　<kbd>Ctrl +/−</kbd> 调字体</span>
+    </footer>
+  </div>
+
+  <!-- 规则弹窗 -->
+  <div class="modal-mask" id="rulesModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+      <div class="modal-head">
+        <h2 id="rulesTitle">斗地主玩法</h2>
+        <button type="button" class="modal-close" data-close-rules aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <h3>目标</h3>
+        <p>三人对战，先出完手牌的一方获胜。地主一方与两名农民互相对抗。</p>
+        <h3>发牌与叫地主</h3>
+        <p>每人 17 张，留 3 张底牌。玩家依次“叫地主 / 抢地主”，每次抢地主倍数翻倍；无人叫则重新发牌。地主获得底牌并先出牌。</p>
+        <h3>牌型（必须同牌型、等长度才能管上）</h3>
+        <ul>
+          <li><b>单张 / 对子 / 三张</b>：如 5、QQ、AAA</li>
+          <li><b>三带一 / 三带一对</b>：如 AAA + 5、AAA + QQ</li>
+          <li><b>顺子</b>：5 张以上连续单张（3–A，不含 2 和王）</li>
+          <li><b>连对</b>：3 对以上连续对子</li>
+          <li><b>飞机</b>：2 组以上连续三张，可带单张或对子翅膀</li>
+          <li><b>四带二 / 四带两对</b>：如 8888 + 3 + 5</li>
+          <li><b>炸弹</b>：四张相同的牌，可管任意普通牌型；<b>王炸</b>（双王）最大</li>
+        </ul>
+        <h3>计分</h3>
+        <p>基础分 100 分，乘以抢地主倍数、炸弹 / 王炸倍数与春天倍数。地主获胜得 2 份、两名农民各扣 1 份；农民获胜则相反。</p>
+        <h3>界面</h3>
+        <p>点击手牌选中 / 取消；顶部可调节字体大小（75%–175%，自动记住），也可以用 <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>−</kbd> 快捷调节。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 结算弹窗 -->
+  <div class="modal-mask" id="endModal" hidden>
+    <div class="modal modal-end" role="dialog" aria-modal="true" aria-labelledby="endTitle">
+      <div class="end-badge" id="endBadge">🏆</div>
+      <h2 id="endTitle">获胜！</h2>
+      <p class="end-desc" id="endDesc"></p>
+      <div class="end-rows" id="endRows"></div>
+      <div class="end-total" id="endTotal"></div>
+      <button type="button" class="btn btn-primary btn-big" id="againBtn">再来一局</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
