@@ -74,12 +74,26 @@ function deleteTree(target: string) {
   if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
 }
 
+/** Differs once a worktree's HEAD has moved. Reftable keeps HEAD in tables instead of its file. */
+export function readHeadState(adminDir: string) {
+  const fs = unpatchedFs();
+  return ["HEAD", "reftable/tables.list"]
+    .map((name) => NodePath.join(adminDir, name))
+    .map((file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ""))
+    .join(" ");
+}
+
 /**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
  */
-export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  mark: string,
+  serverPid: number,
+  headState?: string,
+) {
   const fs = unpatchedFs();
   // A crashed server does not take this process with it, and its successor may already be undoing
   // the move. Leave the rest to that.
@@ -150,6 +164,11 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     fs.renameSync(from, to);
     for (const link of links) movedLinks.push(link);
   };
+  // A commit made on a detached HEAD since it was saved would go with the worktree.
+  const refuseMovedHead = () => {
+    if (headState !== undefined && readHeadState(NodePath.dirname(mark)) !== headState)
+      throw new Error(`'${worktreePath}' is on another commit or branch now`);
+  };
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
   const asides: string[] = [];
@@ -159,8 +178,11 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       // Nothing has moved yet, so a full disk that has no room for the mark needs none.
       fs.writeFileSync(mark, asides[0]!, { flush: true });
       moveTree(worktreePath, asides[0]!);
+      // Only now can no new Git command start in the worktree.
+      refuseMovedHead();
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+      refuseMovedHead();
       // A full disk has no room for new folders, but renaming what is left as one piece needs none.
       const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
       moveWhole(worktreePath, rest);

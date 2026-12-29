@@ -207,7 +207,7 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
  */
 const removalFailureReason = (output: string) => {
   const refused =
-    /^Error: '(.+)' is (a mount point|on another filesystem|still there after deleting it)$/m.exec(
+    /^Error: '(.+)' is (a mount point|on another filesystem|on another commit or branch now|still there after deleting it)$/m.exec(
       output,
     );
   if (refused) return `'${refused[1]}' is ${refused[2]}`;
@@ -266,6 +266,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  /** From `readHeadState`. The worktree stays if its HEAD has moved since. */
+  readonly headState?: string | undefined;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -469,6 +471,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     worktreePath,
     path.join(adminDir, REMOVAL_MARK),
     String(process.pid),
+    ...(input.headState === undefined ? [] : [input.headState]),
   ]).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.

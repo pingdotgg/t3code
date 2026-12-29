@@ -645,7 +645,10 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        readonly headState?: string | undefined;
+      },
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
@@ -659,10 +662,11 @@ export class GitVcsDriver extends Context.Service<
     /**
      * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
      * can resume there. `branch` is the one it would come back on, so that needs no record.
+     * `removal` passes `headState` on, so that a worktree whose HEAD moved after this stays.
      */
     readonly removeKeepingHead: <A, E, R>(
       input: { readonly path: string; readonly branch: string | null },
-      removal: Effect.Effect<A, E, R>,
+      removal: (headState: string) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | GitCommandError, R>;
     readonly findSavedWorktreeHead: (input: {
       readonly cwd: string;

@@ -248,6 +248,8 @@ export class TaskFolders extends Context.Service<
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
+        /** Whether removal saves what this checkout has checked out, for a resume to bring back. */
+        savesHead: boolean,
       ) => Effect.Effect<{
         readonly keep: string | null;
         readonly force: boolean;
@@ -1055,12 +1057,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    headState?: string,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      headState,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1099,7 +1103,7 @@ const make = Effect.gen(function* () {
       phase: "teardown" | "remove",
     ) {
       const inspection = yield* (
-        input.inspect?.(checkout, phase) ??
+        input.inspect?.(checkout, phase, resumeBranch !== undefined) ??
         Effect.succeed({ keep: null, force: input.force, allowUntracked: false })
       );
       if (inspection.keep !== null || !usesLayout || !input.resumeBranch) return inspection;
@@ -1171,18 +1175,20 @@ const make = Effect.gen(function* () {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
       }
-      const removal = removeCheckout(
-        checkout,
-        force,
-        keepBranchIn.has(checkout.repositoryPath) ||
-          input.deleteBranchIn?.has(checkout.repositoryPath) === false
-          ? undefined
-          : input.deleteBranch,
-        allowUntracked,
-      );
+      const removal = (headState?: string) =>
+        removeCheckout(
+          checkout,
+          force,
+          keepBranchIn.has(checkout.repositoryPath) ||
+            input.deleteBranchIn?.has(checkout.repositoryPath) === false
+            ? undefined
+            : input.deleteBranch,
+          allowUntracked,
+          headState,
+        );
       return yield* (
         resumeBranch === undefined
-          ? removal
+          ? removal()
           : git.removeKeepingHead({ path: checkout.worktreePath, branch: resumeBranch }, removal)
       ).pipe(
         Effect.as(true),

@@ -81,6 +81,7 @@ import {
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
+import { readHeadState } from "./worktreeContentsWorker.ts";
 import {
   linkedAdminDir,
   PAUSED_OPERATION_STATES,
@@ -12473,14 +12474,49 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Runs in the worktree itself: Git can refuse the bare repository behind it, and another
   // repository's worktree at this path must not touch the record of the one it replaced.
   const dropSavedHead = Effect.fnUntraced(function* (worktreePath: string) {
+    const operation = "GitVcsDriver.dropSavedHead";
     const saved = yield* findSavedWorktreeHead({ cwd: worktreePath, path: worktreePath });
-    if (saved !== null) yield* forgetWorktreeHead({ cwd: worktreePath, saved });
+    if (saved === null) return;
+    // The thread moved on from this one, or a later thread on its branch got the folder. The
+    // commit can be on no branch, so keep that under its own name.
+    const unheld = trimAsciiWhitespace(
+      yield* runGitStdout(operation, worktreePath, [
+        "rev-list",
+        "--max-count=1",
+        saved.savedRef,
+        "--not",
+        "HEAD",
+        "--branches",
+        "--remotes",
+      ]),
+    );
+    if (unheld !== "")
+      yield* runGit(operation, worktreePath, [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "update-ref",
+        `refs/t3/removed-worktrees/replaced/${unheld}`,
+        unheld,
+      ]);
+    yield* forgetWorktreeHead({ cwd: worktreePath, saved });
   });
 
   const removeKeepingHead: GitVcsDriver.GitVcsDriver["Service"]["removeKeepingHead"] = Effect.fn(
     "GitVcsDriver.removeKeepingHead",
   )(function* (input, removal) {
     const operation = "GitVcsDriver.removeKeepingHead";
+    const locate = ["rev-parse", "--absolute-git-dir"];
+    const adminDir = (yield* runGitStdout(operation, input.path, locate)).replace(/\r?\n$/, "");
+    // Read before what is saved, so a move in between shows too.
+    const headState = yield* Effect.try({
+      try: () => readHeadState(adminDir),
+      catch: (cause) =>
+        new GitCommandError({
+          ...gitCommandContext({ operation, cwd: input.path, args: locate }),
+          detail: "Could not read what the worktree has checked out.",
+          cause,
+        }),
+    });
     const args = ["symbolic-ref", "--quiet", "HEAD"];
     const head = yield* executeGit(operation, input.path, args, { allowNonZeroExit: true });
     // Exit 1 is a detached HEAD.
@@ -12505,7 +12541,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ]);
     });
     return yield* saveHead.pipe(
-      Effect.andThen(removal),
+      Effect.andThen(removal(headState)),
       // A checkout that stays can move on, and the record would then bring back the wrong thing.
       Effect.onError(() =>
         fileSystem.exists(path.join(input.path, ".git")).pipe(
@@ -12740,6 +12776,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       worktreePath: target,
       force: input.force === true,
       allowUntracked: input.allowUntracked === true,
+      headState: input.headState,
       execute,
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {

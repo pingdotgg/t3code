@@ -10675,6 +10675,54 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.each(gitHasReftable ? ["files", "reftable"] : ["files"])(
+      "keeps a worktree whose HEAD moves while it is removed (%s)",
+      (refs) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* commitInitialRepo(cwd, refs === "reftable" ? ["--ref-format=reftable"] : []);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "late");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["worktree", "add", "--detach", worktreePath]);
+          yield* writeTextFile(worktreePath, "late.txt", "late\n");
+          const remove = (
+            before: Effect.Effect<unknown, GitCommandError, GitVcsDriver.GitVcsDriver>,
+          ) =>
+            driver.removeKeepingHead({ path: worktreePath, branch: "feature/late" }, (headState) =>
+              before.pipe(
+                Effect.andThen(driver.removeWorktree({ cwd, path: worktreePath, headState })),
+              ),
+            );
+
+          const savedRefs = git(cwd, [
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/t3/removed-worktrees/",
+          ]);
+
+          yield* git(worktreePath, ["add", "late.txt"]);
+          const commit = git(worktreePath, ["commit", "-m", "late"]);
+          const committed = yield* Effect.flip(remove(commit));
+          assert.include(committed.detail, "is on another commit or branch now");
+          const late = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+          assert.equal(yield* savedRefs, "");
+
+          yield* Effect.flip(remove(git(worktreePath, ["switch", "-c", "elsewhere", "HEAD~1"])));
+          assert.isTrue(NodeFS.existsSync(worktreePath));
+          const kept = `${late} refs/t3/removed-worktrees/replaced/${late}`;
+          assert.equal(yield* savedRefs, kept);
+
+          yield* git(worktreePath, ["switch", "--detach", late]);
+          yield* remove(Effect.void);
+          assert.isFalse(NodeFS.existsSync(worktreePath));
+          const [saved, ...others] = (yield* savedRefs).split("\n");
+          assert.match(saved!, new RegExp(`^${late} .*/detached$`));
+          assert.deepEqual(others, [kept]);
+        }),
+    );
+
     it.effect("refuses to remove a worktree through a repository that does not own it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
