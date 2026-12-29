@@ -457,6 +457,7 @@ function makeLiveActivityDeliveryRequest(
   apns: Apns.ApnsClient["Service"],
   input: SendLiveActivityDeliveryInput,
   now: DateTime.DateTime,
+  notificationRings: boolean,
 ) {
   const epochSeconds = Math.floor(now.epochMilliseconds / 1_000);
   const base = {
@@ -473,7 +474,8 @@ function makeLiveActivityDeliveryRequest(
           ...base,
           event: deliveryEvent(input.kind),
           state: input.aggregate,
-          alert: input.alert ?? null,
+          alert: notificationRings ? null : (input.alert ?? null),
+          urgent: Boolean(input.alert),
         }),
       };
     case "live_activity_end":
@@ -768,6 +770,7 @@ const make = Effect.gen(function* () {
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
       now,
+      currentTarget.push_token !== null,
     );
     const result = yield* apns
       .sendLiveActivityRequest({
@@ -1108,7 +1111,9 @@ const make = Effect.gen(function* () {
         aggregate: delivery.aggregate,
         alert,
       });
-      if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {
+      // A card's own alert shows no banner on a locked phone and leaves nothing in Notification
+      // Center, so results also go out as a notification. The card is then sent without an alert.
+      if (notification && input.target.push_token) {
         yield* deliveryQueue.enqueuePushNotification({
           userId: input.target.user_id,
           deviceId: input.target.device_id,
