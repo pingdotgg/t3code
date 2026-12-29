@@ -5626,6 +5626,32 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #68807 a recovered bypass check must not fail as a model/setting change
+  it.effect("keeps background shell work when a failed bypass check recovers", () =>
+    Effect.gen(function* () {
+      let checks = 0;
+      const h = yield* makeClaudeHarness({
+        resolveSettings: async () => {
+          checks += 1;
+          if (checks === 1) throw new Error("Cannot resolve managed settings");
+          return { effective: {}, provenance: {}, sources: [] };
+        },
+      });
+      yield* h.startTurn("Request 1");
+      const originalOpts = h.claude.latestOptions();
+      assert.equal(originalOpts?.permissionMode, "auto");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("Request 2");
+      yield* h.finishTurn("Understood.");
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.lengthOf(h.claude.offers(), 2);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("reverting a refused message during background work", () => {
     const reply = "00000000-0000-4000-8000-00000000a001";
     const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>
