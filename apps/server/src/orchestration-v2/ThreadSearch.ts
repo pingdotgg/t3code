@@ -34,7 +34,6 @@ import {
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
-  foldWords,
   rankMessageMatches,
   rankSearchItems,
   messageMatcher,
@@ -182,6 +181,8 @@ const accentedForms = Map.groupBy(
   (char) => foldSearchQuery(char),
 );
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
+const plainLatin = (token: string) =>
+  Array.from(token, (char) => (ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char)).join("");
 const isLatinSubstringToken = (token: string) =>
   Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
 // For ASCII tokens, only text that may hold an accented letter (by UTF-8
@@ -237,15 +238,20 @@ function buildMessageSearch(
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
-  const expression = (phrases: string) => (near === null ? phrases : `NEAR(${phrases}, ${near})`);
-  let match = null;
-  if (indexed) {
-    const phrases = quoted(long);
-    match = expression(phrases);
-    // SQLite keeps strokes such as ø that the message matcher folds to o.
-    const folded = quoted(long.map(foldWords));
-    if (folded !== phrases) match += ` OR ${expression(folded)}`;
-  }
+  // The index keeps strokes such as ø, which the matcher reads as o. Only Latin letters fold:
+  // the matcher also reads "ガ" as "カ", which would find other Japanese words.
+  const match = !indexed
+    ? null
+    : near === null
+      ? long
+          .map((token) => {
+            const forms = new Set([token, plainLatin(token)]);
+            return `(${Array.from(forms, (form) => quoted([form])).join(" OR ")})`;
+          })
+          .join(" AND ")
+      : [...new Set([quoted(long), quoted(long.map(plainLatin))])]
+          .map((phrases) => `NEAR(${phrases}, ${near})`)
+          .join(" OR ");
   return {
     match,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
@@ -260,9 +266,7 @@ function buildMessageSearch(
       // The only ASCII spelling admitted by each Latin GLOB class, ignoring case.
       asciiToken:
         NON_ASCII.test(token) && !token.includes("\0") && isLatinSubstringToken(token)
-          ? Array.from(token, (char) =>
-              ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char,
-            ).join("")
+          ? plainLatin(token)
           : undefined,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
