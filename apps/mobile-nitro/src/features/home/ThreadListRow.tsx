@@ -18,6 +18,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -2205,10 +2206,24 @@ function threadRowMenu(input: {
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
+  const settle: RowMenuAction = {
+    id: "settle",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+    image: "checkmark",
+  };
   if (input.snoozed) {
     return layout({
       ...shared,
-      direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
+      direct: [
+        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        ...(canSettleSnoozedThread({
+          settledOverride: thread.settledOverride,
+          settlementSupported: context.settlementSupported,
+        })
+          ? [settle]
+          : []),
+        ...quickTail,
+      ],
       organize: organizeBase,
       trailing: trailingWithArchive,
     });
@@ -2251,16 +2266,7 @@ function threadRowMenu(input: {
     : [];
   const entries = layout({
     ...shared,
-    direct: [
-      {
-        id: "settle",
-        title: m(msg({ context: "verb, thread action" })`Settle`),
-        image: "checkmark",
-      },
-      ...snooze,
-      ...pin,
-      ...quickTail,
-    ],
+    direct: [settle, ...snooze, ...pin, ...quickTail],
     organize: [...organizeBase, ...reorder],
     trailing: trailingWithArchive,
   });

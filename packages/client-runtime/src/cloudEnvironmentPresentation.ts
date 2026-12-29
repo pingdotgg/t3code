@@ -1,19 +1,18 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
-import {
-  orchestrationProtocolCompatibilityError,
-  type EnvironmentConnectionPhase,
-} from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
-import { mSource, msg } from "gt-react-native";
+import { mSource, msg, type M } from "gt-i18n";
 
-import type { MessageResolver } from "../../i18n/messages";
+import { orchestrationProtocolCompatibilityError } from "./connection/compatibility.ts";
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
+import { errorDisplayMessage } from "./errors/index.ts";
+import { relayOfflineReasonMessage } from "./relay/index.ts";
 
 export interface AvailableCloudEnvironmentPresentation {
   readonly connectionError: string | null;
   readonly connectionErrorTraceId: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly statusText: string;
+  /** The same in a few words, for a list that has the full text behind a tap. */
+  readonly summary: string;
 }
 
 export function availableCloudEnvironmentPresentation(
@@ -23,7 +22,7 @@ export function availableCloudEnvironmentPresentation(
     readonly statusError: string | null;
     readonly statusErrorTraceId: string | null;
   },
-  resolve: MessageResolver = mSource,
+  resolve: M = mSource,
 ): AvailableCloudEnvironmentPresentation {
   const compatibilityError =
     input.status?.descriptor === undefined
@@ -36,6 +35,7 @@ export function availableCloudEnvironmentPresentation(
       connectionErrorTraceId: null,
       connectionState: "unsupported",
       statusText: message,
+      summary: resolve(msg("Client not supported")),
     };
   }
   if (input.status?.status === "online") {
@@ -44,6 +44,7 @@ export function availableCloudEnvironmentPresentation(
       connectionErrorTraceId: null,
       connectionState: "available",
       statusText: resolve(msg("Available · Relay online")),
+      summary: resolve(msg("Not on this device")),
     };
   }
 
@@ -57,6 +58,7 @@ export function availableCloudEnvironmentPresentation(
       connectionErrorTraceId: input.status.traceId ?? null,
       connectionState: "error",
       statusText: connectionError,
+      summary: resolve(msg({ context: "connection status" })`Offline`),
     };
   }
 
@@ -66,6 +68,7 @@ export function availableCloudEnvironmentPresentation(
       connectionErrorTraceId: input.statusErrorTraceId,
       connectionState: "error",
       statusText: input.statusError,
+      summary: resolve(msg("Status unknown")),
     };
   }
 
@@ -76,5 +79,6 @@ export function availableCloudEnvironmentPresentation(
     statusText: input.isStatusPending
       ? resolve(msg("Available · Checking relay status..."))
       : resolve(msg("Available · Relay status unknown")),
+    summary: resolve(msg("Not on this device")),
   };
 }
