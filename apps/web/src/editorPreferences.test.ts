@@ -21,6 +21,10 @@ vi.mock("gt-react", async (importOriginal) => {
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+vi.mock("./state/environments", () => ({
+  readEnvironment: (environmentId: string) =>
+    environmentId === "secondary" ? { label: "Build server" } : null,
+}));
 vi.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),
@@ -91,4 +95,17 @@ it("opens a saved Devin preference", async () => {
     environmentId: secondary,
     input: { cwd: "/work", editor: "devin" },
   });
+});
+
+it.each([
+  [secondary, "Build server"],
+  [primary, "primary"],
+])("names the environment of %s when no editor is available", async (environmentId, name) => {
+  state.allowed.add(environmentId);
+  const result = await useOpenInPreferredEditor(environmentId, [])("/work/readme.md");
+  assert(result._tag === "Failure");
+  expect(Cause.squash(result.cause)).toHaveProperty(
+    "message",
+    `No available editor can open /work/readme.md in environment ${name}.`,
+  );
 });
