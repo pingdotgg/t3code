@@ -37,6 +37,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  codexTrimsRetainedAudio,
   makeCodexPluginSkillsReady,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -5119,9 +5120,54 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        const trimsRetainedAudio = yield* Effect.cached(
+          client.request("config/read", { includeLayers: false }).pipe(
+            Effect.map(({ config }) => codexTrimsRetainedAudio(config)),
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => true),
+          ),
+        );
+
+        /** Decoded size of the clips Codex resends with every turn; stops once over `budget`. */
+        const retainedAudioBytes = Effect.fn("CodexAdapter.retainedAudioBytes")(
+          function* (threadId: string, budget: number) {
+            if (yield* trimsRetainedAudio) return 0;
+            let retained = 0;
+            let cursor: string | null = null;
+            do {
+              const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
+                "thread/turns/list",
+                // The summary view leaves out compactions and steered messages.
+                { threadId, cursor, limit: 20, sortDirection: "desc", itemsView: "full" },
+              );
+              for (const item of page.data.flatMap((turn) => turn.items.toReversed())) {
+                // Compaction drops the audio before it.
+                if (item.type === "contextCompaction") return retained;
+                if (item.type !== "userMessage") continue;
+                for (const part of item.content) {
+                  if (part.type !== "localAudio") continue;
+                  const audio = yield* nativeAudioBytes(
+                    part.path,
+                    attachmentFileExtension(part.path),
+                    codexEncodedAudioBudget,
+                  );
+                  retained += audio?.decoded ?? 0;
+                  if (retained > budget) return retained;
+                }
+              }
+              cursor = page.nextCursor ?? null;
+            } while (cursor !== null);
+            return retained;
+          },
+          // Unknown history still sends the clip; a rejection recovers on the next turn.
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => 0),
+        );
+
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
+          nativeThreadId: string | null | undefined,
         ) {
           yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
@@ -5183,11 +5229,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             decodedAudioBytes += audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
+          const remainingAudioBytes = codexDecodedAudioBudget - decodedAudioBytes;
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
           if (
             oversizedAudio ||
             audioBytes > codexEncodedAudioBudget ||
-            decodedAudioBytes > codexDecodedAudioBudget
+            remainingAudioBytes < 0 ||
+            (decodedAudioBytes > 0 &&
+              nativeThreadId != null &&
+              (yield* retainedAudioBytes(nativeThreadId, remainingAudioBytes)) >
+                remainingAudioBytes)
           ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
@@ -9770,6 +9821,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
+                      threadId,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -10074,6 +10126,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
+                    threadId,
                   )
                 : Effect.succeed([]),
             );
@@ -10638,7 +10691,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model, nativeThreadId),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10648,7 +10701,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(
+                      turnInput.message,
+                      turnInput.modelSelection.model,
+                      nativeThreadId,
+                    )
                   : [],
                 continuesRestartGoal,
               );
@@ -10717,6 +10774,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
+                threadId,
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.

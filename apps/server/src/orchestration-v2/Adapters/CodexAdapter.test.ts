@@ -3501,6 +3501,90 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #68019 only a provider named "OpenAI" drops retained audio to fit Codex's budget
+  it.effect.each([
+    { name: "custom provider", provider: "Gateway", compacted: false, native: 0 },
+    { name: "after a compaction", provider: "Gateway", compacted: true, native: 1 },
+    { name: "OpenAI provider", provider: "OpenAI", compacted: false, native: 1 },
+  ])(
+    "counts audio from earlier turns toward the decoded budget ($name)",
+    ({ provider, compacted, native }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const voiceClip = Effect.fnUntraced(function* (id: string, seconds: number) {
+          const dataBytes = seconds * 16_000 * 2;
+          const clip = {
+            type: "file" as const,
+            id,
+            name: `${id}.wav`,
+            mimeType: "audio/wav",
+            sizeBytes: dataBytes + 44,
+          };
+          const header = Buffer.from(
+            "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+            "hex",
+          );
+          header.writeUInt32LE(dataBytes + 36, 4);
+          header.writeUInt32LE(dataBytes, 40);
+          const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+          yield* fs.writeFile(path, header);
+          yield* fs.truncate(path, dataBytes + 44);
+          return { clip, path };
+        });
+        const earlier = yield* voiceClip("voice-earlier", 1_080);
+        const later = yield* voiceClip("voice-later", 402);
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `codex-retained-audio-${provider}-${compacted}`,
+          attachmentsDir,
+          models: Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: true,
+            },
+          ]),
+          client: {
+            onRequest: (method, _params, _controller, fallback) => {
+              if (method === "config/read") {
+                return Effect.succeed({
+                  config: { model_provider: "hub", model_providers: { hub: { name: provider } } },
+                  origins: {},
+                });
+              }
+              if (method !== "thread/turns/list") return fallback();
+              return Effect.succeed({
+                data: [
+                  {
+                    id: "earlier-turn",
+                    status: "completed",
+                    items: [
+                      {
+                        type: "userMessage",
+                        id: "earlier-message",
+                        content: [{ type: "localAudio", path: earlier.path }],
+                      },
+                      ...(compacted ? [{ type: "contextCompaction", id: "compaction" }] : []),
+                    ],
+                  },
+                ],
+                nextCursor: null,
+              });
+            },
+          },
+        });
+        yield* thread.turn("", { attachments: [later.clip] });
+        const turnStart = controller.requests().find((request) => request.method === "turn/start")
+          ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+        assert.lengthOf(
+          (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+          native,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61812 Codex limits each audio data URL to 50 MiB of base64, not of file bytes
   it.effect("keeps a WAV whose base64 data URL exceeds 50 MiB out of native audio", () =>
     Effect.gen(function* () {

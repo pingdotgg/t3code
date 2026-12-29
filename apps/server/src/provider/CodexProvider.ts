@@ -83,7 +83,10 @@ const CodexRoutingConfig = Schema.Struct({
   model_providers: Schema.optionalKey(
     Schema.Record(
       Schema.String,
-      Schema.Struct({ base_url: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+      Schema.Struct({
+        name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        base_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      }),
     ),
   ),
 });
@@ -110,6 +113,13 @@ function codexRouteBaseUrl(config: unknown): string | null | undefined {
   if (providerId === "openai") return routing.openai_base_url || null;
   const provider = routing.model_providers?.[providerId];
   return provider ? (provider.base_url ?? null) : undefined;
+}
+
+/** Codex drops older audio to fit its limit only for a provider named "OpenAI". */
+export function codexTrimsRetainedAudio(config: unknown): boolean {
+  const routing = Option.getOrUndefined(decodeCodexRoutingConfig(config));
+  const providerId = routing?.model_provider ?? "openai";
+  return providerId === "openai" || routing?.model_providers?.[providerId]?.name === "OpenAI";
 }
 
 function routesToNativeOpenai(config: unknown): boolean {
