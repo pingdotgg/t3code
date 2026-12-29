@@ -78,6 +78,16 @@ function watchForWaylandWithoutOutputs(isDevelopment: boolean): void {
   } catch {}
 }
 
+// Chromium sets NO_AT_BRIDGE=1 here before ready so its own GTK skips the accessibility bridge.
+// GTK reads it once, so by ready the launch value can return for the server and relaunches to inherit.
+function restoreAccessibilityBridgeAfterReady(): void {
+  const launchValue = process.env.NO_AT_BRIDGE;
+  Electron.app.once("ready", () => {
+    if (launchValue === undefined) delete process.env.NO_AT_BRIDGE;
+    else process.env.NO_AT_BRIDGE = launchValue;
+  });
+}
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
@@ -120,6 +130,7 @@ export const make = Effect.gen(function* () {
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
     if (linux !== null) {
+      restoreAccessibilityBridgeAfterReady();
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
