@@ -7,12 +7,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
-import {
-  knownTerminalSessionsFromMetadataResult,
-  resolveThreadArchiveConfirmation,
-  type KnownTerminalSession,
-} from "@t3tools/client-runtime/state/terminal";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -153,60 +148,37 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
-function readThreadTerminalSessions(thread: EnvironmentThreadShell) {
-  if (!readEnvironmentScope(thread.environmentId, AuthTerminalReadScope)) return null;
-  const metadata = appAtomRegistry.get(
-    terminalEnvironment.metadata({ environmentId: thread.environmentId, input: null }),
-  );
-  return knownTerminalSessionsFromMetadataResult(metadata, thread.environmentId, thread.id);
-}
-
-function confirmArchiveThreads(
+async function confirmArchiveThreads(
   m: M,
   threads: ReadonlyArray<EnvironmentThreadShell>,
 ): Promise<boolean> {
-  let unavailable = false;
-  const sessions: KnownTerminalSession[] = [];
-  for (const thread of threads) {
-    const current = readThreadTerminalSessions(thread);
-    if (current === null) unavailable = true;
-    else sessions.push(...current);
-  }
-  const confirmation = resolveThreadArchiveConfirmation({
+  const question = await resolveThreadArchiveQuestion({
+    registry: appAtomRegistry,
+    threads: threads.map(({ environmentId, id }) => ({ environmentId, threadId: id })),
+    metadata: (environmentId) =>
+      readEnvironmentScope(environmentId, AuthTerminalReadScope)
+        ? terminalEnvironment.metadata({ environmentId, input: null })
+        : null,
+    // Mobile has neither setting; these are their defaults.
     settings: { confirmThreadArchive: false, confirmTerminalClose: true },
-    sessions: unavailable ? null : sessions,
+    resolve: m,
   });
-  if (confirmation.kind === "none") return Promise.resolve(true);
-  const question = m(
+  if (question === null) return true;
+  const title = m(
     msg`${plural(
       { count: threads.length },
       {
-        one: part`Archive thread "${{ title: threads[0]!.title }}"?`,
+        "=1": part`Archive thread "${{ title: threads[0]!.title }}"?`,
         other: part`Archive ${{ count: threads.length }} selected threads?`,
       },
     )}`,
   );
-  const message =
-    confirmation.kind === "running-terminals"
-      ? m(
-          msg`This stops running terminal processes and clears their histories: ${{
-            labels: confirmation.sessions
-              .map(
-                ({ target, state }) =>
-                  `"${resolveTerminalSessionLabel(target.terminalId, state.summary, m)}"`,
-              )
-              .join(", "),
-          }}.`,
-        )
-      : confirmation.kind === "terminal-state-unavailable"
-        ? undefined
-        : m(msg("This stops running terminal processes and clears their histories."));
   return new Promise((resolve) => {
     Dialog.confirm({
-      title: question,
-      ...(message === undefined ? {} : { message }),
+      title,
+      ...(question.consequence === null ? {} : { message: question.consequence }),
       confirmText: m(msg("Archive")),
-      destructive: true,
+      destructive: question.destructive,
       onConfirm: () => resolve(true),
       onCancel: () => resolve(false),
     });
@@ -385,7 +357,11 @@ export function useThreadListActions(): {
     threads: ReadonlyArray<EnvironmentThreadShell>,
   ) => Promise<number>;
   readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  /** `onConfirmed` runs once the user agreed, or right away when there is nothing to ask. */
+  readonly archiveThreads: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    onConfirmed?: () => void,
+  ) => Promise<number>;
   readonly confirmDeleteThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
     onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
@@ -415,13 +391,9 @@ export function useThreadListActions(): {
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
-  const bulkArchiveInFlight = useRef(false);
+  const confirmingBulkArchive = useRef(false);
 
-  const archiveThread = async (thread: EnvironmentThreadShell) => {
-    const current = liveThread(thread);
-    if (!checkThreadOperationPermission(m, current, actionFailureTitle(m, "archive"))) return false;
-    return executeAction("archive", current);
-  };
+  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -1642,82 +1614,79 @@ export function useThreadListActions(): {
     return succeededCount;
   };
 
-  const archiveThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
-    if (bulkArchiveInFlight.current) return 0;
-    const threads = deduplicateLiveThreads(inputThreads);
-    if (threads.length === 0) return 0;
-    bulkArchiveInFlight.current = true;
-    return (async () => {
-      const failures: string[] = [];
-      const eligible: EnvironmentThreadShell[] = [];
-      for (const thread of threads) {
-        if (!hasThreadOperationPermission(thread)) {
-          failures.push(m(msg("This connection cannot change threads.")));
-          continue;
-        }
-        if (!threadCanArchive(thread.runtime)) {
-          failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
-          continue;
-        }
-        eligible.push(thread);
-      }
-      if (eligible.length > 0 && !(await confirmArchiveThreads(m, eligible))) return 0;
-      const ready: EnvironmentThreadShell[] = [];
-      for (const thread of eligible) {
-        const current = liveThread(thread);
-        if (!hasThreadOperationPermission(current)) {
-          failures.push(m(msg("This connection cannot change threads.")));
-          continue;
-        }
-        if (!threadCanArchive(current.runtime)) {
-          failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
-          continue;
-        }
-        ready.push(current);
-      }
-      if (ready.length > 0) selectionHaptic();
-      let succeededCount = 0;
-      const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
-      await Promise.all(
-        ready.map(async (thread) => {
-          const key = scopedThreadKey(thread.environmentId, thread.id);
-          const result = await archiveMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id },
-          });
-          if (result._tag === "Failure") {
-            failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));
-            return;
-          }
-          for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-          refreshedEnvironments.add(thread.environmentId);
-          succeededCount += 1;
-        }),
-      );
-      for (const environmentId of refreshedEnvironments) {
-        refreshArchivedThreadsForEnvironment(environmentId);
-      }
-      if (failures.length > 0) {
-        const count = failures.length;
-        Dialog.alert(
-          count === 1
-            ? actionFailureTitle(m, "archive")
-            : m(
-                msg`${plural(
-                  { count },
-                  {
-                    one: part`Could not archive ${{ count }} thread`,
-                    other: part`Could not archive ${{ count }} threads`,
-                  },
-                )}`,
-              ),
-          failures[0]!,
-        );
-      }
-      return succeededCount;
-    })().finally(() => {
-      bulkArchiveInFlight.current = false;
+  const archiveThreads = async (
+    inputThreads: ReadonlyArray<EnvironmentThreadShell>,
+    onConfirmed?: () => void,
+  ) => {
+    if (confirmingBulkArchive.current) return 0;
+    const selected = deduplicateLiveThreads(inputThreads);
+    if (selected.length === 0) return 0;
+    confirmingBulkArchive.current = true;
+    const confirmed = await confirmArchiveThreads(
+      m,
+      selected.filter(
+        (thread) => hasThreadOperationPermission(thread) && threadCanArchive(thread.runtime),
+      ),
+    ).finally(() => {
+      confirmingBulkArchive.current = false;
     });
+    if (!confirmed) return 0;
+    onConfirmed?.();
+    const failures: string[] = [];
+    const eligible: EnvironmentThreadShell[] = [];
+    for (const asked of selected) {
+      const thread = liveThread(asked);
+      if (!hasThreadOperationPermission(thread)) {
+        failures.push(m(msg("This connection cannot change threads.")));
+        continue;
+      }
+      // A thread that was working had no part in the question, so its terminals were not named.
+      if (!threadCanArchive(asked.runtime) || !threadCanArchive(thread.runtime)) {
+        failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
+        continue;
+      }
+      eligible.push(thread);
+    }
+    if (eligible.length > 0) selectionHaptic();
+    let succeededCount = 0;
+    const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
+    await Promise.all(
+      eligible.map(async (thread) => {
+        const key = scopedThreadKey(thread.environmentId, thread.id);
+        const result = await archiveMutation({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id },
+        });
+        if (result._tag === "Failure") {
+          failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));
+          return;
+        }
+        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        refreshedEnvironments.add(thread.environmentId);
+        succeededCount += 1;
+      }),
+    );
+    for (const environmentId of refreshedEnvironments) {
+      refreshArchivedThreadsForEnvironment(environmentId);
+    }
+    if (failures.length > 0) {
+      const count = failures.length;
+      Dialog.alert(
+        count === 1
+          ? actionFailureTitle(m, "archive")
+          : m(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Could not archive ${{ count }} thread`,
+                  other: part`Could not archive ${{ count }} threads`,
+                },
+              )}`,
+            ),
+        failures[0]!,
+      );
+    }
+    return succeededCount;
   };
 
   const confirmDeleteThreads = (

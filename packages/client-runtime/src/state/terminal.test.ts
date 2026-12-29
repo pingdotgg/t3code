@@ -12,6 +12,7 @@ import {
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
+  type TerminalSummary,
 } from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { mSource } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -40,6 +42,7 @@ import {
   createTerminalEnvironmentAtoms,
   createTerminalSession,
   INITIAL_TERMINAL_LIFECYCLE,
+  resolveThreadArchiveQuestion,
   transitionTerminalLifecycle,
   type TerminalLifecycleEvent,
   type TerminalSessionMode,
@@ -1547,3 +1550,50 @@ effectIt.effect(
       expect(cached.lastSequence).toBe(5);
     }),
 );
+
+it("asks before archiving stops a running terminal, waiting for terminals nothing has read yet", async () => {
+  const registry = AtomRegistry.make();
+  const terminals = Atom.make<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>, string>>(
+    AsyncResult.initial(true),
+  );
+  const unreadable = EnvironmentId.make("unreadable");
+  const summary = (thread: string, hasRunningSubprocess: boolean): TerminalSummary => ({
+    threadId: thread,
+    terminalId: "term-1",
+    cwd: "/repo",
+    worktreePath: null,
+    status: "running",
+    pid: 1,
+    exitCode: null,
+    exitSignal: null,
+    hasRunningSubprocess,
+    label: "npm run dev",
+    updatedAt: "2026-04-01T00:00:00.000Z",
+  });
+  const ask = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    resolveThreadArchiveQuestion({
+      registry,
+      threads: environmentIds.map((id) => ({ environmentId: id, threadId })),
+      metadata: (id) => (id === unreadable ? null : terminals),
+      settings: { confirmThreadArchive: false, confirmTerminalClose: true },
+      resolve: mSource,
+    });
+  const running = {
+    consequence: 'This stops running terminal processes and clears their histories: "npm run dev".',
+    destructive: true,
+  };
+
+  const cold = ask([environmentId]);
+  // The live feed stays `waiting` after its first snapshot.
+  registry.set(terminals, AsyncResult.success([summary(threadId, true)], { waiting: true }));
+  expect(await cold).toEqual(running);
+  expect(await ask([environmentId, unreadable])).toEqual(running);
+
+  registry.set(
+    terminals,
+    AsyncResult.success([summary(threadId, false), summary("other", true)], { waiting: true }),
+  );
+  expect(await ask([environmentId])).toBeNull();
+  expect(await ask([environmentId, unreadable])).toEqual({ consequence: null, destructive: true });
+  registry.dispose();
+});

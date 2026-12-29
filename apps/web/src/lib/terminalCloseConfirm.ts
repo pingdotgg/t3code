@@ -1,6 +1,6 @@
+import { resolveThreadArchiveQuestion } from "@t3tools/client-runtime/state/terminal";
 import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { getMessages, msg, plural, part } from "gt-react";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
@@ -8,8 +8,7 @@ import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSett
 import { requestConfirmDialog } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readEnvironmentScope } from "~/state/session";
-import { knownTerminalSessionsAtom } from "~/state/terminalSessions";
-import { resolveThreadArchiveConfirmation } from "@t3tools/client-runtime/state/terminal";
+import { terminalEnvironment } from "~/state/terminal";
 
 const pendingConfirmations = new Map<Window, number>();
 
@@ -70,8 +69,8 @@ export async function confirmTerminalClose(
 
 /** Archiving closes the thread's terminals, so this also stands in for the terminal close question. */
 export async function confirmThreadArchive(
-  { environmentId, threadId }: ScopedThreadRef,
-  title: string,
+  threadRef: ScopedThreadRef,
+  threadTitle: string,
   view: Window,
 ): Promise<boolean> {
   const m = await getMessages();
@@ -82,31 +81,23 @@ export async function confirmThreadArchive(
   } catch {
     // If saved settings cannot be read, keep the destructive confirmation.
   }
-  const sessions =
-    settings.confirmTerminalClose && readEnvironmentScope(environmentId, AuthTerminalReadScope)
-      ? appAtomRegistry.get(knownTerminalSessionsAtom(environmentId, threadId))
-      : null;
-  const question = m(msg`Archive thread "${{ title }}"?`);
-  const confirmation = resolveThreadArchiveConfirmation({ settings, sessions });
-  if (confirmation.kind === "running-terminals") {
-    const labels = confirmation.sessions.map(
-      ({ target, state }) =>
-        `"${resolveTerminalSessionLabel(target.terminalId, state.summary, m)}"`,
-    );
-    const consequence = m(
-      msg`This stops running terminal processes and clears their histories: ${{ labels: labels.join(", ") }}.`,
-    );
-    return (
-      (await requestConfirmDialog(
-        `${question}\n${consequence}`,
-        { variant: "destructive" },
-        view,
-      )) ?? false
-    );
-  }
-  if (confirmation.kind === "terminal-state-unavailable") {
-    return (await requestConfirmDialog(question, { variant: "destructive" }, view)) ?? false;
-  }
-  if (confirmation.kind === "none") return true;
-  return (await requestConfirmDialog(question, undefined, view)) ?? false;
+  const question = await resolveThreadArchiveQuestion({
+    registry: appAtomRegistry,
+    threads: [threadRef],
+    metadata: (environmentId) =>
+      readEnvironmentScope(environmentId, AuthTerminalReadScope)
+        ? terminalEnvironment.metadata({ environmentId, input: null })
+        : null,
+    settings,
+    resolve: m,
+  });
+  if (question === null) return true;
+  const title = m(msg`Archive thread "${{ title: threadTitle }}"?`);
+  return (
+    (await requestConfirmDialog(
+      question.consequence === null ? title : `${title}\n${question.consequence}`,
+      { variant: question.destructive ? "destructive" : "default" },
+      view,
+    )) ?? false
+  );
 }

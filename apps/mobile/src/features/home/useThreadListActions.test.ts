@@ -1,6 +1,6 @@
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
@@ -22,19 +22,13 @@ const state = vi.hoisted(() => ({
   onArchivedRefresh: undefined as (() => void) | undefined,
   scopes: new Map<string, Set<string>>(),
   shells: [] as EnvironmentThreadShell[],
-  terminalMetadata: [] as unknown[],
-  terminalMetadataResult: undefined as unknown,
+  archiveQuestion: null as { consequence: string | null; destructive: boolean } | null,
   requests: [] as {
     action: string;
     environmentId: string;
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
-  dialogs: [] as {
-    title: string;
-    onConfirm: () => void;
-    onCancel?: () => void;
-    message?: string;
-  }[],
+  dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -68,12 +62,7 @@ vi.mock("expo-haptics", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
-  confirm: (dialog: {
-    title: string;
-    onConfirm: () => void;
-    onCancel?: () => void;
-    message?: string;
-  }) => state.dialogs.push(dialog),
+  confirm: (dialog: { onConfirm: () => void; onCancel?: () => void }) => state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
@@ -110,24 +99,22 @@ vi.mock("../../state/atom-registry", async () => {
               ? state.shells
               : atom === "queued-thread-keys" || atom === "pending-sync"
                 ? new Set<string>()
-                : atom === "terminal-metadata"
-                  ? (state.terminalMetadataResult ?? AsyncResult.success(state.terminalMetadata))
-                  : new Map(
-                      [...state.scopes.keys()].map((environmentId) => [
-                        environmentId,
-                        {
-                          environment: {
-                            capabilities: {
-                              threadSettlement: true,
-                              threadSnooze: true,
-                              threadPinning: true,
-                              threadPinReorder: true,
-                              threadTitleRegeneration: true,
-                            },
+                : new Map(
+                    [...state.scopes.keys()].map((environmentId) => [
+                      environmentId,
+                      {
+                        environment: {
+                          capabilities: {
+                            threadSettlement: true,
+                            threadSnooze: true,
+                            threadPinning: true,
+                            threadPinReorder: true,
+                            threadTitleRegeneration: true,
                           },
                         },
-                      ]),
-                    ),
+                      },
+                    ]),
+                  ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -143,8 +130,9 @@ vi.mock("../../state/atom-registry", async () => {
     },
   };
 });
-vi.mock("../../state/terminal", () => ({
-  terminalEnvironment: { metadata: () => "terminal-metadata" },
+vi.mock("../../state/terminal", () => ({ terminalEnvironment: { metadata: () => "terminals" } }));
+vi.mock("@t3tools/client-runtime/state/terminal", () => ({
+  resolveThreadArchiveQuestion: async () => state.archiveQuestion,
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
@@ -261,13 +249,12 @@ beforeEach(() => {
   state.holdingRows = false;
   state.heldReplay = false;
   state.scopes = new Map([
-    [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope, AuthTerminalReadScope])],
+    [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope])],
     [otherEnvironmentId, new Set<string>()],
   ]);
   state.requests = [];
   state.shells = [];
-  state.terminalMetadata = [];
-  state.terminalMetadataResult = undefined;
+  state.archiveQuestion = null;
   state.dialogs = [];
   state.alerts = [];
   state.afterRequest = undefined;
@@ -506,90 +493,30 @@ describe("thread archive guard", () => {
     expect(state.requests).toEqual([]);
   });
 
-  it("confirms through the archive executor before dispatching with a running terminal", async () => {
-    const thread = makeThread();
-    state.terminalMetadata = [
-      {
-        threadId: thread.id,
-        terminalId: "terminal-1",
-        cwd: "/repo",
-        worktreePath: null,
-        status: "running",
-        pid: 123,
-        exitCode: null,
-        exitSignal: null,
-        updatedAt: "2026-12-28T00:00:00.000Z",
-        hasRunningSubprocess: true,
-        label: "Build",
-      },
-    ];
+  it("archives only after the user agrees, and not a run that started meanwhile", async () => {
+    state.archiveQuestion = { consequence: "Stops npm run dev", destructive: true };
+    const actions = useThreadListActions();
+    const answer = async (choice: "onConfirm" | "onCancel", pending: Promise<unknown>) => {
+      await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
+      expect(state.requests).toEqual([]);
+      state.dialogs.pop()![choice]?.();
+      return pending;
+    };
 
-    const pending = useThreadListActions().archiveThread(thread);
+    expect(await answer("onCancel", actions.archiveThread(makeThread()))).toBe(false);
     expect(state.requests).toEqual([]);
-    expect(state.dialogs).toHaveLength(1);
-    state.dialogs[0]!.onConfirm();
 
-    expect(await pending).toBe(true);
-    expect(state.requests).toEqual([
-      expect.objectContaining({ action: "archive", input: { threadId: thread.id } }),
-    ]);
-  });
+    const cancelled = vi.fn();
+    expect(await answer("onCancel", actions.archiveThreads([makeThread()], cancelled))).toBe(0);
+    expect(cancelled).not.toHaveBeenCalled();
 
-  it("does not show a terminal consequence for a clean waiting metadata snapshot", async () => {
-    state.terminalMetadataResult = AsyncResult.waiting(AsyncResult.success([]));
-
-    expect(await useThreadListActions().archiveThread(makeThread())).toBe(true);
-    expect(state.dialogs).toHaveLength(0);
-    expect(state.requests).toEqual([
-      expect.objectContaining({ action: "archive", input: { threadId: "thread" } }),
-    ]);
-  });
-
-  it("shows an unavailable confirmation for initial terminal metadata", async () => {
-    state.terminalMetadataResult = AsyncResult.initial();
-
-    const pending = useThreadListActions().archiveThread(makeThread());
-    expect(state.dialogs).toHaveLength(1);
-    expect(state.dialogs[0]?.message).toBeUndefined();
-    state.dialogs[0]!.onConfirm();
-
-    expect(await pending).toBe(true);
-    expect(state.requests).toEqual([
-      expect.objectContaining({ action: "archive", input: { threadId: "thread" } }),
-    ]);
-  });
-
-  it("asks without claiming terminal processes will stop when metadata is unavailable", async () => {
-    state.terminalMetadataResult = AsyncResult.failure(Cause.fail(new Error("unavailable")));
-
-    const pending = useThreadListActions().archiveThread(makeThread());
-    expect(state.dialogs).toHaveLength(1);
-    expect(state.dialogs[0]?.message).toBeUndefined();
-    state.dialogs[0]!.onConfirm();
-
-    expect(await pending).toBe(true);
-  });
-
-  it("rechecks the live runtime after archive confirmation", async () => {
-    const thread = makeThread();
-    state.terminalMetadata = [
-      {
-        threadId: thread.id,
-        terminalId: "terminal-1",
-        cwd: "/repo",
-        worktreePath: null,
-        status: "running",
-        pid: 123,
-        exitCode: null,
-        exitSignal: null,
-        updatedAt: "2026-12-28T00:00:00.000Z",
-        hasRunningSubprocess: true,
-        label: "Build",
-      },
-    ];
-    const pending = useThreadListActions().archiveThread(thread);
+    const first = makeThread({ id: ThreadId.make("first") });
+    const second = makeThread({ id: ThreadId.make("second") });
+    const confirmed = vi.fn();
+    const pending = actions.archiveThreads([first, second], confirmed);
     state.shells = [
-      makeThread({
+      {
+        ...second,
         runtime: {
           status: "running",
           activeRunId: RunId.make("active-run"),
@@ -598,43 +525,16 @@ describe("thread archive guard", () => {
           lastError: null,
           updatedAt: "2026-09-02T00:00:00.000Z",
         },
-      }),
+      },
     ];
-    state.dialogs[0]!.onConfirm();
-
-    expect(await pending).toBe(false);
-    expect(state.requests).toEqual([]);
-    expect(state.alerts.at(-1)?.title).toBe("Could not archive thread");
+    expect(await answer("onConfirm", pending)).toBe(1);
+    expect(confirmed).toHaveBeenCalledOnce();
+    expect(state.requests.map(({ input }) => input.threadId)).toEqual(["first"]);
+    expect(state.alerts).toHaveLength(1);
   });
 });
 
 describe("bulk thread actions", () => {
-  it("keeps one archive confirmation for duplicate calls and aggregates post-confirmation failures", async () => {
-    const actions = useThreadListActions();
-    const first = makeThread({ id: ThreadId.make("first"), title: "First" });
-    const second = makeThread({
-      id: ThreadId.make("second"),
-      environmentId: otherEnvironmentId,
-      title: "Second",
-    });
-    state.scopes.get(otherEnvironmentId)!.add(AuthOrchestrationOperateScope);
-
-    const pending = actions.archiveThreads([first, second]);
-    expect(state.dialogs).toHaveLength(1);
-    expect(state.dialogs[0]?.title).toBe("Archive 2 selected threads?");
-    expect(await actions.archiveThreads([first, second])).toBe(0);
-    expect(state.alerts).toHaveLength(0);
-
-    state.scopes.get(otherEnvironmentId)!.clear();
-    state.dialogs[0]!.onConfirm();
-
-    expect(await pending).toBe(1);
-    expect(state.requests).toEqual([
-      expect.objectContaining({ action: "archive", input: { threadId: first.id } }),
-    ]);
-    expect(state.alerts).toHaveLength(1);
-  });
-
   it("settles multiple threads with one bulk undo notice and only undoes still-current threads", async () => {
     const actions = useThreadListActions();
     const first = makeThread({

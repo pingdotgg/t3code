@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -15,10 +13,8 @@ import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
-  knownTerminalSessionsFromMetadataResult,
   nextTerminalAttachSeedState,
   readTerminalOutputUpdate,
-  resolveThreadArchiveConfirmation,
   terminalOutputText,
 } from "./terminalSession.ts";
 
@@ -42,56 +38,7 @@ const BASE_SNAPSHOT: TerminalSessionSnapshot = {
   updatedAt: "2026-04-01T00:00:00.000Z",
 };
 
-const ARCHIVE_SETTINGS = { confirmThreadArchive: false, confirmTerminalClose: true } as const;
-
-const knownSession = (hasRunningSubprocess: boolean) => ({
-  target: {
-    environmentId: TARGET.environmentId,
-    threadId: TARGET.threadId,
-    terminalId: TARGET.terminalId,
-  },
-  state: combineTerminalSessionState(
-    { ...BASE_SNAPSHOT, hasRunningSubprocess },
-    EMPTY_TERMINAL_BUFFER_STATE,
-  ),
-});
-
 describe("terminal session reducers", () => {
-  it("treats initial and failed metadata as unavailable", () => {
-    expect(
-      knownTerminalSessionsFromMetadataResult(
-        AsyncResult.initial(),
-        TARGET.environmentId,
-        TARGET.threadId,
-      ),
-    ).toBeNull();
-    expect(
-      knownTerminalSessionsFromMetadataResult(
-        AsyncResult.failure(Cause.fail(new Error("unavailable"))),
-        TARGET.environmentId,
-        TARGET.threadId,
-      ),
-    ).toBeNull();
-  });
-
-  it("requires terminal-aware archive confirmation for running or unavailable sessions", () => {
-    expect(
-      resolveThreadArchiveConfirmation({
-        settings: ARCHIVE_SETTINGS,
-        sessions: [knownSession(true)],
-      }),
-    ).toMatchObject({ kind: "running-terminals" });
-    expect(
-      resolveThreadArchiveConfirmation({ settings: ARCHIVE_SETTINGS, sessions: null }),
-    ).toEqual({ kind: "terminal-state-unavailable" });
-    expect(
-      resolveThreadArchiveConfirmation({
-        settings: ARCHIVE_SETTINGS,
-        sessions: [knownSession(false)],
-      }),
-    ).toEqual({ kind: "none" });
-  });
-
   it.each([
     {
       title: "zero-byte attach budget",

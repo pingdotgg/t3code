@@ -12,13 +12,15 @@ import {
   type TerminalSummary,
   type TerminalWriteInput,
 } from "@t3tools/contracts/terminal";
+import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { msg, type M } from "gt-i18n";
 
 import {
   type AtomCommand,
@@ -324,6 +326,83 @@ export function createTerminalEnvironmentAtoms<R, E>(
     ...atoms,
     createSession: (options: TerminalSessionOptions) => createTerminalSession(atoms, options),
   };
+}
+
+type TerminalMetadataAtom<E> = Atom.Atom<
+  AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>, E>
+>;
+
+/** Null when the terminals cannot be read. */
+const readTerminalSummaries = <E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: TerminalMetadataAtom<E>,
+) =>
+  Effect.scoped(
+    AtomRegistry.mount(registry, atom).pipe(Effect.andThen(AtomRegistry.getResult(registry, atom))),
+  ).pipe(
+    // Only a first read waits: an environment that does not answer must not hold up the question.
+    Effect.timeout("2 seconds"),
+    Effect.catchCause(() => Effect.succeed(null)),
+  );
+
+export interface ThreadArchiveQuestion {
+  /** What archiving stops, or null when no running terminal is known. */
+  readonly consequence: string | null;
+  readonly destructive: boolean;
+}
+
+/**
+ * What to ask before archiving, which closes the threads' terminals; null archives without asking.
+ * Terminals that cannot be read count as possibly running.
+ */
+export async function resolveThreadArchiveQuestion<E>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }>;
+  /** Null when the connection may not read the environment's terminals. */
+  readonly metadata: (environmentId: EnvironmentId) => TerminalMetadataAtom<E> | null;
+  readonly settings: {
+    readonly confirmThreadArchive: boolean;
+    readonly confirmTerminalClose: boolean;
+  };
+  readonly resolve: M;
+}): Promise<ThreadArchiveQuestion | null> {
+  const { registry, threads, metadata, settings, resolve } = input;
+  if (settings.confirmTerminalClose) {
+    const environments = await Promise.all(
+      Array.from(new Set(threads.map((thread) => thread.environmentId)), async (environmentId) => {
+        const atom = metadata(environmentId);
+        const summaries =
+          atom === null ? null : await Effect.runPromise(readTerminalSummaries(registry, atom));
+        const threadIds = new Set<string>(
+          threads
+            .filter((thread) => thread.environmentId === environmentId)
+            .map((thread) => thread.threadId),
+        );
+        return (
+          summaries?.filter(
+            (summary) => summary.hasRunningSubprocess && threadIds.has(summary.threadId),
+          ) ?? null
+        );
+      }),
+    );
+    const running = environments.flatMap((summaries) => summaries ?? []);
+    if (running.length > 0) {
+      const labels = running
+        .map((summary) => `"${resolveTerminalSessionLabel(summary.terminalId, summary, resolve)}"`)
+        .join(", ");
+      return {
+        consequence: resolve(
+          msg`This stops running terminal processes and clears their histories: ${{ labels }}.`,
+        ),
+        destructive: true,
+      };
+    }
+    if (environments.includes(null)) return { consequence: null, destructive: true };
+  }
+  return settings.confirmThreadArchive ? { consequence: null, destructive: false } : null;
 }
 
 export interface TerminalLifecycleState {
