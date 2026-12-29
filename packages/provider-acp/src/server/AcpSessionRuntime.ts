@@ -20,11 +20,7 @@ import * as EffectAcpClient from "effect-acp/client";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpProtocol from "effect-acp/protocol";
-import {
-  backfillLinuxGraphicalSessionEnv,
-  hasGraphicalLinuxSession,
-  LinuxGraphicalSessionEnv,
-} from "@t3tools/shared/linuxGraphicalSessionEnv";
+import { withLinuxGraphicalSessionEnv } from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   trackAgentProcess,
@@ -519,19 +515,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const commandLookupEnv = spawnExtendsEnv(options.spawn)
     ? { ...process.env, ...options.spawn.env }
     : (options.spawn.env ?? {});
-  const graphicalEnv =
-    (yield* HostProcess.Platform) !== "linux" ||
-    hasGraphicalLinuxSession(commandLookupEnv) ||
-    hasGraphicalLinuxSession(yield* HostProcess.Environment)
-      ? {}
-      : yield* yield* LinuxGraphicalSessionEnv;
+  const launchEnv = yield* withLinuxGraphicalSessionEnv(commandLookupEnv);
+  const spawnEnv = launchEnv === commandLookupEnv ? options.spawn.env : launchEnv;
   const agentScope = yield* AgentScope;
   const scopedLaunch = yield* agentScope.wrap({
     command: spawnCommand.command,
     args: spawnCommand.args,
     name: "acp",
     threadId: yield* AgentScopeThreadId,
-    env: commandLookupEnv,
+    env: launchEnv,
   });
   // A shell launch (a Windows .cmd) keeps its command line; its scope can only hold it once it runs.
   const scopedSpawnCommand = spawnCommand.shell ? spawnCommand : { ...scopedLaunch, shell: false };
@@ -539,18 +531,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const scopeUnit = scopedLaunch.unit;
   const stopper = createScopeStopper(agentScope, scopeUnit);
   yield* Scope.addFinalizer(runtimeScope, stopper.stop());
-  const spawnEnv =
-    Object.keys(graphicalEnv).length > 0 || options.spawn.env || scopedLaunch.env
-      ? {
-          ...backfillLinuxGraphicalSessionEnv(options.spawn.env ?? {}, graphicalEnv),
-          ...scopedLaunch.env,
-        }
-      : undefined;
   const child = yield* spawner
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        ...(spawnEnv ? { env: spawnEnv } : {}),
+        ...(spawnEnv || scopedLaunch.env ? { env: { ...spawnEnv, ...scopedLaunch.env } } : {}),
         extendEnv: spawnExtendsEnv(options.spawn),
         shell: scopedSpawnCommand.shell,
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.

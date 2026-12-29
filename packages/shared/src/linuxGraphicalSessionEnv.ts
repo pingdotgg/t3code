@@ -1,9 +1,8 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -14,16 +13,6 @@ const LINUX_GRAPHICAL_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
   "WAYLAND_DISPLAY",
   "XAUTHORITY",
 ]);
-
-const LINUX_GRAPHICAL_SESSION_ENV_ARGS: ReadonlyArray<string> = [
-  "--user",
-  "--json=short",
-  "get-property",
-  "org.freedesktop.systemd1",
-  "/org/freedesktop/systemd1",
-  "org.freedesktop.systemd1.Manager",
-  "Environment",
-];
 
 // The user manager's environment over D-Bus. `systemctl show-environment` would
 // shell-quote values with spaces as $'...', while this JSON carries them raw.
@@ -37,19 +26,14 @@ export function hasGraphicalLinuxSession(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
-/** Fills missing graphical session vars into `env` without overriding defined keys (even `""`). */
-export function backfillLinuxGraphicalSessionEnv(
+// A key set to "" is a deliberate opt-out, so only undefined keys are filled.
+function backfillLinuxGraphicalSessionEnv(
   env: NodeJS.ProcessEnv,
   graphicalEnv: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   let next: NodeJS.ProcessEnv | undefined;
   for (const [key, value] of Object.entries(graphicalEnv)) {
-    if (
-      value === undefined ||
-      value.trim().length === 0 ||
-      !LINUX_GRAPHICAL_SESSION_ENV_KEYS.has(key) ||
-      env[key] !== undefined
-    ) {
+    if (value === undefined || value.trim().length === 0 || env[key] !== undefined) {
       continue;
     }
     next ??= { ...env };
@@ -63,39 +47,31 @@ export const readLinuxGraphicalSessionEnv = Effect.fn("linuxGraphicalSessionEnv.
   function* () {
     const hostEnv = yield* HostProcess.Environment;
     if ((yield* HostProcess.Platform) !== "linux" || hasGraphicalLinuxSession(hostEnv)) {
-      return {} as NodeJS.ProcessEnv;
+      return {};
     }
-    const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
-    if (Option.isNone(spawner)) {
-      return {} as NodeJS.ProcessEnv;
-    }
-    const { stdout, exitCode } = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const child = yield* spawner.value.spawn(
-          ChildProcess.make("busctl", LINUX_GRAPHICAL_SESSION_ENV_ARGS, {
-            stdin: "ignore",
-            stderr: "ignore",
-            forceKillAfter: "1 second",
-          }),
-        );
-        const [output, code] = yield* Effect.all(
-          [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
-          { concurrency: "unbounded" },
-        );
-        return { stdout: output, exitCode: code };
-      }),
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const output = yield* spawner.string(
+      ChildProcess.make(
+        "busctl",
+        [
+          "--user",
+          "--json=short",
+          "get-property",
+          "org.freedesktop.systemd1",
+          "/org/freedesktop/systemd1",
+          "org.freedesktop.systemd1.Manager",
+          "Environment",
+        ],
+        { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
+      ),
     );
-    if (exitCode !== 0) {
-      return {} as NodeJS.ProcessEnv;
-    }
-    const { data } = yield* decodeManagerEnvironment(stdout);
+    const { data } = yield* decodeManagerEnvironment(output);
     return Object.fromEntries(
       data.flatMap((line) => {
         const separator = line.indexOf("=");
         const key = line.slice(0, separator);
-        const value = line.slice(separator + 1);
-        return separator > 0 && LINUX_GRAPHICAL_SESSION_ENV_KEYS.has(key) && value.trim().length > 0
-          ? [[key, value]]
+        return separator > 0 && LINUX_GRAPHICAL_SESSION_ENV_KEYS.has(key)
+          ? [[key, line.slice(separator + 1)]]
           : [];
       }),
     );
@@ -105,24 +81,32 @@ export const readLinuxGraphicalSessionEnv = Effect.fn("linuxGraphicalSessionEnv.
 );
 
 /**
- * Live reader for the Linux systemd user manager's graphical session variables.
- * Defaults to a no-op so unit tests with custom spawners stay hermetic; the server runtime
- * provides `layerLinuxGraphicalSessionEnv`.
+ * Reads the desktop session's display variables at spawn time. Does nothing by default, so tests
+ * with their own spawner stay hermetic; the server provides `layer`.
  */
 export const LinuxGraphicalSessionEnv = Context.Reference<Effect.Effect<NodeJS.ProcessEnv>>(
   "@t3tools/shared/LinuxGraphicalSessionEnv",
-  {
-    defaultValue: () => Effect.succeed({}),
-  },
+  { defaultValue: () => Effect.succeed({}) },
 );
 
-export const layerLinuxGraphicalSessionEnv = Layer.effect(
+export const layer = Layer.effect(
   LinuxGraphicalSessionEnv,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    return readLinuxGraphicalSessionEnv().pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+    const fileSystem = yield* FileSystem.FileSystem;
+    const hasEntry = (directory: string, prefix: string) =>
+      fileSystem.readDirectory(directory).pipe(
+        Effect.map((names) => names.some((name) => name.startsWith(prefix))),
+        Effect.orElseSucceed(() => false),
+      );
+    return Effect.gen(function* () {
+      const runtimeDirectory = (yield* HostProcess.Environment).XDG_RUNTIME_DIR;
+      // Headless servers have no display socket, so their spawns never wait for busctl.
+      const hasDisplaySocket =
+        (yield* hasEntry("/tmp/.X11-unix", "X")) ||
+        (runtimeDirectory ? yield* hasEntry(runtimeDirectory, "wayland-") : false);
+      return hasDisplaySocket ? yield* readLinuxGraphicalSessionEnv() : {};
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   }),
 );
 
@@ -142,6 +126,5 @@ export const withLinuxGraphicalSessionEnv = Effect.fn("linuxGraphicalSessionEnv.
     return env;
   }
   const reader = readSessionEnv ?? (yield* LinuxGraphicalSessionEnv);
-  const graphicalEnv = yield* reader;
-  return backfillLinuxGraphicalSessionEnv(env, graphicalEnv);
+  return backfillLinuxGraphicalSessionEnv(env, yield* reader);
 });
