@@ -85,7 +85,7 @@ const projectKey = scopeProjectKey({
 it.effect("text generation for a project skips a provider the project turned off (#46632)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const picker = HtmlLocator.role("button", { name: "Claude Haiku" });
+    const picker = HtmlLocator.role("button", { name: /: Claude Haiku$/ });
     yield* play.expect(picker).toExist();
     yield* play.click(picker);
     yield* play.expect(HtmlLocator.role("option", { name: "Claude Haiku, Claude" })).toExist();
@@ -158,7 +158,7 @@ it.effect(
       const router = yield* Router.Router;
       const inRow = (id: string, name: string | RegExp) =>
         Locator.inside(Locator.attr("id", id), HtmlLocator.role("button", { name }));
-      yield* play.click(inRow("text-generation-model", "Text generation model"));
+      yield* play.click(inRow("text-generation-model", /^Text generation model/));
       yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "OpenCode" })).toBeAbsent();
       yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
@@ -208,19 +208,19 @@ it.effect(
       const option = (name: string) => HtmlLocator.role("option", { name: `${name}, Codex` });
       const close = play.keydown(HtmlLocator.label("Search models"), "Escape");
 
-      yield* play.click(inRow("default-model", "GPT-5"));
+      yield* play.click(inRow("default-model", "Default model: GPT-5"));
       yield* play.expect(option("GPT-5")).toExist();
       yield* play.expect(option("GPT-5.4")).toHaveCount(0);
       yield* play.expect(option("GPT-5.5")).toHaveCount(0);
       yield* close;
 
-      yield* play.click(inRow("fallback-model", "GPT-5.4"));
+      yield* play.click(inRow("fallback-model", "Fallback model: GPT-5.4"));
       yield* play.expect(option("GPT-5")).toExist();
       yield* play.expect(option("GPT-5.4")).toExist();
       yield* play.expect(option("GPT-5.5")).toHaveCount(0);
       yield* close;
 
-      yield* play.click(inRow("text-generation-model", "GPT-5"));
+      yield* play.click(inRow("text-generation-model", "Text generation model: GPT-5"));
       yield* play.expect(option("GPT-5")).toExist();
       yield* play.expect(option("GPT-5.5")).toHaveCount(0);
     }).pipe(

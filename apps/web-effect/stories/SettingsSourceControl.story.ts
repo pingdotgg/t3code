@@ -113,7 +113,7 @@ it.effect(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
       // The default model is not one Codex lists here, so the switch starts on one it does.
-      yield* play.expect(HtmlLocator.role("button", { name: "GPT-5" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: /: GPT-5$/ })).toExist();
 
       yield* router.push(
         AppRoute.SettingsSection({
@@ -150,7 +150,7 @@ it.effect(
       yield* play.click(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
-      yield* play.expect(HtmlLocator.role("button", { name: "Showcase" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: /: Showcase$/ })).toExist();
       yield* play
         .expect(Locator.text("Model unavailable on Studio.", { exact: false }))
         .toBeAbsent();

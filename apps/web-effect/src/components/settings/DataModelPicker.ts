@@ -829,12 +829,10 @@ export const DataModelPicker = Html.component({
           h.span.class("inline-flex min-w-0").children(
             popover
               .trigger({ element: h.button.attr("type", "button") })
-              // apps/web names the trigger after the model it shows; the row label otherwise.
+              // apps/web: screen readers hear the setting, then the model it is set to.
               .attr(
                 "aria-label",
-                props.triggerLabel === undefined
-                  ? (active?.modelLabel ?? props.label)
-                  : props.label,
+                settingAndChoice(m, props.label, props.triggerLabel ?? active?.modelLabel),
               )
               .class(SETTINGS_PICKER_TRIGGER, "justify-between sm:max-w-56")
               .children(
@@ -1003,3 +1001,7 @@ export const DataModelPicker = Html.component({
     },
   })
   .pipe(Component.provide(Layer.merge(SaveModelFavorites.layer, OpenProviderSettings.layer)));
+
+/** apps/web's settingLabel trigger name: "Default model: GPT-5.4", or the setting alone. */
+const settingAndChoice = (m: M, label: string, chosen: string | undefined) =>
+  chosen === undefined || chosen === "" ? label : m(msg`${{ label }}: ${{ value: chosen }}`);
