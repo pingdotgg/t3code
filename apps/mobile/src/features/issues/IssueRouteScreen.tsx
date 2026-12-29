@@ -39,7 +39,7 @@ import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/lay
 import { closedAgo, openedAgo } from "@t3tools/client-runtime/relative-time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
-import { useVoicePillClearance } from "../voice-input/voicePillClearance";
+import { createVoicePillClearance } from "../voice-input/voicePillClearance";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -540,7 +540,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
-  const reportVoicePillClearance = useVoicePillClearance();
+  const [voicePillClearance] = useState(createVoicePillClearance);
 
   const timeline = detail
     ? [
@@ -819,11 +819,12 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onSubmit={submitComment}
                   onHeightChange={(height) => {
                     setComposerHeight(height);
-                    reportVoicePillClearance({
+                    voicePillClearance.report({
                       height: controlInsets.bottom + height,
                       keyboardOverlap: composerBottomInset,
                     });
                   }}
+                  onScreenFocus={voicePillClearance.show}
                   onFocusChange={setComposerFocused}
                 />
               </View>

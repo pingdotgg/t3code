@@ -32,7 +32,7 @@ import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
-import { useVoicePillClearance } from "../voice-input/voicePillClearance";
+import { createVoicePillClearance } from "../voice-input/voicePillClearance";
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
@@ -97,15 +97,17 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(64);
-  const reportVoicePillClearance = useVoicePillClearance();
+  const [voicePillClearance] = useState(createVoicePillClearance);
   // Replies from "Load more" live only here, outside the activity an edit refreshes. After one
   // is edited, drop the loaded pages so the next load reads the new body instead of the old one.
   const extraEdited = useRef(false);
   useFocusEffect(() => {
-    if (!extraEdited.current) return;
-    extraEdited.current = false;
-    setExtra([]);
-    setCursor(undefined);
+    if (extraEdited.current) {
+      extraEdited.current = false;
+      setExtra([]);
+      setCursor(undefined);
+    }
+    return voicePillClearance.show();
   });
   const operation = async (run: () => Promise<AtomCommandResult<unknown, unknown> | undefined>) => {
     if (pending.current) return;
@@ -321,19 +323,19 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
           <View
             className="absolute inset-x-4 bottom-0 gap-2"
             style={{ paddingBottom: bottomInset }}
+            // The suggestions above the field count too.
+            onLayout={(event) => {
+              const restingInset = Math.max(insets.bottom, 12);
+              voicePillClearance.report({
+                height: event.nativeEvent.layout.height - bottomInset + restingInset,
+                keyboardOverlap: restingInset - KEYBOARD_BOTTOM_INSET,
+              });
+            }}
           >
             <PullRequestCompletionSuggestions completions={completions} />
             <GlassSurface
               chrome="none"
-              onLayout={(event) => {
-                const { height } = event.nativeEvent.layout;
-                const restingInset = Math.max(insets.bottom, 12);
-                setComposerHeight(height);
-                reportVoicePillClearance({
-                  height: height + restingInset,
-                  keyboardOverlap: restingInset - KEYBOARD_BOTTOM_INSET,
-                });
-              }}
+              onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
               className="flex-row items-end gap-1 p-1"
             >
               <TextInput

@@ -25,10 +25,12 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 final class KeyboardInsetHostView: UIView {
   private static let onScreen = NSHashTable<KeyboardInsetHostView>.weakObjects()
 
-  /// Where the highest composer on screen starts, for views hosted over every screen.
-  static func composerTop(in window: UIView) -> CGFloat? {
+  /// Where the highest composer on screen starts, or its centered scroll-to-end button while that
+  /// shows and `clearingScrollToEnd`, for views hosted over every screen.
+  static func composerTop(in window: UIView, clearingScrollToEnd: Bool) -> CGFloat? {
     onScreen.allObjects.compactMap { host -> CGFloat? in
-      guard host.window === window, let line = host.composerLine else { return nil }
+      guard host.window === window, var line = host.composerLine else { return nil }
+      if clearingScrollToEnd, host.scrollToEndShown { line = host.scrollToEnd.frame.minY }
       return host.convert(CGPoint(x: 0, y: line), to: window).y
     }.min()
   }
@@ -341,6 +343,7 @@ final class KeyboardInsetHostView: UIView {
     let show = end - scrollView.contentOffset.y > KeyboardInsetHostView.scrollToEndThreshold
     guard show != scrollToEndShown else { return }
     scrollToEndShown = show
+    VoicePillView.composerMoved()
     if show { scrollToEnd.isHidden = false }
     UIView.animate(withDuration: show ? 0.18 : 0.12) {
       self.scrollToEnd.alpha = show ? 1 : 0

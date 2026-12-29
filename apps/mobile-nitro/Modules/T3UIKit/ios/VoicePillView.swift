@@ -96,7 +96,7 @@ final class VoicePillView: UIVisualEffectView {
   private func lift() {
     guard let host = superview else { return }
     let rest = host.bounds.maxY - host.safeAreaInsets.bottom - VoicePillView.restingGap
-    var covered = KeyboardInsetHostView.composerTop(in: host) ?? host.bounds.maxY
+    var covered = KeyboardInsetHostView.composerTop(in: host, clearingScrollToEnd: expanded) ?? host.bounds.maxY
     if keyboardTracker.frame.height > 0 { covered = min(covered, keyboardTracker.frame.minY) }
     let highest = host.safeAreaInsets.top + VoicePillView.height
     let next = CGAffineTransform(
@@ -320,6 +320,7 @@ final class VoicePillView: UIVisualEffectView {
     let apply = {
       self.collapsedContainer.alpha = self.expanded ? 0 : 1
       self.expandedStack.alpha = self.expanded ? 1 : 0
+      self.lift()
       self.superview?.layoutIfNeeded()
     }
     collapsedContainer.isUserInteractionEnabled = !expanded

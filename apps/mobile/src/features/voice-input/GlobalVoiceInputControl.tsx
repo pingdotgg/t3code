@@ -3,7 +3,12 @@ import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { FadeIn, ReduceMotion, useAnimatedStyle } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
@@ -13,7 +18,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
-import { voicePillClearance } from "./voicePillClearance";
+import { useShownComposerClearance } from "./voicePillClearance";
 
 const PILL_HEIGHT = 36;
 const ERROR_MAX_WIDTH = 280;
@@ -45,7 +50,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
 function EdgeDictationPill() {
   const voice = useGlobalVoiceInput();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -63,12 +68,18 @@ function EdgeDictationPill() {
     Platform.OS === "android"
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
+  const highestBottom = windowHeight - insets.top - PILL_HEIGHT;
   const keyboard = useReanimatedKeyboardAnimation();
+  const composer = useShownComposerClearance();
+  const composerHeight = composer.height + composer.controlRow;
+  const { keyboardOverlap } = composer;
+  const noLift = useSharedValue(0);
+  const lift = composer.lift ?? noLift;
   const bottomStyle = useAnimatedStyle(() => {
     const keyboardHeight = -keyboard.height.value;
-    const { height, keyboardOverlap } = voicePillClearance.value;
-    const covered = keyboardHeight + height - keyboard.progress.value * keyboardOverlap;
-    return { bottom: Math.max(restingBottom, covered + COMPOSER_GAP) };
+    const covered =
+      keyboardHeight + composerHeight + lift.value - keyboard.progress.value * keyboardOverlap;
+    return { bottom: Math.min(highestBottom, Math.max(restingBottom, covered + COMPOSER_GAP)) };
   });
 
   if (isError && voice.state.errorCode === "no-speech") {

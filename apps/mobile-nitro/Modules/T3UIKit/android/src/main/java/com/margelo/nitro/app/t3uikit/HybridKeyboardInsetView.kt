@@ -136,6 +136,7 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
   private fun setScrollToEndVisible(show: Boolean) {
     if (scrollToEndShown == show) return
     scrollToEndShown = show
+    HybridT3UIKit.liftVoicePill()
     scrollToEndButton.animate().cancel()
     if (show) {
       scrollToEndButton.visibility = View.VISIBLE
@@ -227,7 +228,6 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
       }
     }
     composerLinePx = if (coveredPx > 0) height - coveredPx else -1
-    HybridT3UIKit.liftVoicePill()
     // Content placed part-way down keeps that place in the space the composer and keyboard leave.
     val rise = -coveredPx * contentRise
     for (i in 0 until childCount) {
@@ -245,6 +245,7 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
     boundList?.setExtraBottomPaddingPx(listBottom)
 
     positionScrollToEndButton(listBottom)
+    HybridT3UIKit.liftVoicePill()
   }
 
   private fun positionScrollToEndButton(listBottom: Int) {
@@ -335,13 +336,16 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
   companion object {
     private val onScreen = mutableSetOf<KeyboardInsetHostView>()
 
-    /** Where the highest composer on screen starts, for views hosted over every screen. */
+    /**
+     * Where the highest composer on screen starts, or its scroll-to-end button while that shows,
+     * for views hosted over every screen.
+     */
     fun composerTop(decor: View): Int? {
       val at = IntArray(2)
       return onScreen.mapNotNull { host ->
         if (host.composerLinePx < 0 || !host.isShown || host.rootView !== decor.rootView) return@mapNotNull null
         host.getLocationInWindow(at)
-        at[1] + host.composerLinePx
+        at[1] + if (host.scrollToEndShown) host.scrollToEndButton.top else host.composerLinePx
       }.minOrNull()
     }
   }
