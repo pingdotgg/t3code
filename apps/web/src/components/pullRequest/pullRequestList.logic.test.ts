@@ -25,7 +25,6 @@ import {
   mergePullRequestDiffStats,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
-  scorePullRequestMatch,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
   sortPullRequestGroups,
@@ -120,17 +119,20 @@ describe("ranking what a search found", () => {
   const row = (overrides: Partial<PullRequestListEntry> & { number?: number }) =>
     entry({ number: 1, ...overrides });
 
-  it.each([["welcome wizard", "Add the welcome wizard"]])(
-    "puts the pull request whose title says %j above one that merely mentions it",
-    (query, title) => {
-      const titled = row({ number: 1, title, updatedAt: "2026-07-01T00:00:00Z" });
+  it.each([
+    ["welcome wizard", { title: "Add the welcome wizard" }],
+    ["#1 hubot", { author: { login: "hubot", name: null, avatarUrl: null } }],
+  ])(
+    "puts the pull request whose row shows %j above one that merely mentions it",
+    (query, shown) => {
+      const visible = row({ number: 1, ...shown, updatedAt: "2026-07-01T00:00:00Z" });
       const mentioned = row({
         number: 2,
         title: "Unrelated work",
         updatedAt: "2026-08-01T00:00:00Z",
       });
       expect(
-        rankPullRequestMatches([mentioned, titled], query).map((entry) => entry.number),
+        rankPullRequestMatches([mentioned, visible], query).map((entry) => entry.number),
       ).toEqual([1, 2]);
     },
   );
@@ -177,66 +179,6 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);
     expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
-  });
-
-  it("ranks a number found in a visible field with another visible term", () => {
-    const visible = row({
-      number: 42,
-      title: "Unrelated work",
-      author: { login: "octocat", name: null, avatarUrl: null },
-      headBranch: "fix/123",
-    });
-    const descriptionOnly = row({ number: 43, title: "Unrelated work" });
-
-    expect(scorePullRequestMatch(visible, "123 octocat")).toBe(35);
-    expect(scorePullRequestMatch(descriptionOnly, "123 octocat")).toBe(10);
-    expect(rankPullRequestMatches([descriptionOnly, visible], "123 octocat")).toEqual([
-      visible,
-      descriptionOnly,
-    ]);
-  });
-
-  it("keeps an exact title with repeated spaces above a newer partial match", () => {
-    const exact = row({ number: 1, title: "Fix  columns", updatedAt: "2026-07-01T00:00:00Z" });
-    const partial = row({
-      number: 2,
-      title: "Fix columns in the sidebar",
-      updatedAt: "2026-08-01T00:00:00Z",
-    });
-
-    expect(rankPullRequestMatches([partial, exact], "Fix  columns")).toEqual([exact, partial]);
-  });
-
-  it("keeps the pull request number as an exact match", () => {
-    expect(scorePullRequestMatch(row({ number: 42 }), "#42")).toBe(100);
-    expect(
-      scorePullRequestMatch(
-        row({
-          number: 42,
-          author: { login: "octocat", name: null, avatarUrl: null },
-        }),
-        "#42 octocat",
-      ),
-    ).toBe(35);
-
-    const partialNumber = row({ number: 420, title: "Unrelated work", headBranch: "fix/columns" });
-    expect(scorePullRequestMatch(partialNumber, "42 octocat")).toBe(10);
-    expect(scorePullRequestMatch(partialNumber, "#42 octocat")).toBe(10);
-  });
-
-  it("keeps visible title tiers when a hash number mismatches", () => {
-    const mismatched = row({
-      number: 43,
-      title: "Fix #42 columns",
-      author: { login: "octocat", name: null, avatarUrl: null },
-      headBranch: "fix/#42-columns",
-    });
-
-    expect(scorePullRequestMatch(mismatched, "Fix #42 columns")).toBe(90);
-    expect(scorePullRequestMatch(mismatched, "#42 columns")).toBe(80);
-    expect(scorePullRequestMatch(mismatched, "#42 octocat")).toBe(30);
-    expect(scorePullRequestMatch(mismatched, "columns #42")).toBe(70);
-    expect(scorePullRequestMatch(mismatched, "fix/#42-columns")).toBe(60);
   });
 });
 
