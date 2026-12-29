@@ -230,7 +230,7 @@ describe("incomplete compressed transcripts", () => {
     assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
   });
 
-  it("gives up early on an archive zero-filled partway through its first block", async () => {
+  it("takes few reads to fail an archive zero-filled partway through its first block", async () => {
     const filePath = NodePath.join(dir, "archived.jsonl.zst");
     await NodeFSP.writeFile(filePath, second.subarray(0, 1024));
     await NodeFSP.truncate(filePath, 1024 * 1024);
@@ -240,6 +240,26 @@ describe("incomplete compressed transcripts", () => {
 
     assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
     assert.isBelow(read.mock.calls.length, 50);
+  });
+
+  it("reads the usage after a long run of empty blocks", async () => {
+    const line = Buffer.from(claudeLine(1, 5));
+    const lastBlock = Buffer.alloc(3);
+    lastBlock.writeUIntLE(line.length * 8 + 1, 0, 3);
+    const filePath = NodePath.join(dir, "archived.jsonl.zst");
+    await NodeFSP.writeFile(
+      filePath,
+      Buffer.concat([
+        first.subarray(0, 4),
+        Buffer.from([0, 0x38]),
+        Buffer.alloc(300_000),
+        lastBlock,
+        line,
+      ]),
+    );
+
+    const result = await readTranscriptRecords(filePath, TEST_FORMATS.claude);
+    assert.strictEqual(result?.records.length, 1);
   });
 
   it("reads a complete frame of empty content as no usage", async () => {

@@ -296,12 +296,36 @@ const ZSTD_FRAME_MAGIC = 0xfd2fb528;
 const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
 const ZSTD_DICTIONARY_ID_BYTES = [0, 1, 2, 4] as const;
 const ZSTD_HEADER_READ_BYTES = 4 * 1024;
-// Zero-filled bytes parse as empty blocks without end; encoders do not write a long run of them.
-const ZSTD_MAX_EMPTY_BLOCKS = 1024;
+const ZSTD_EMPTY_BLOCKS_BEFORE_SKIP = 1024;
 
 interface ZstdFrame {
   readonly start: number;
   readonly end: number;
+}
+
+/**
+ * Returns the first block header at or after `position` that is not three zero bytes, or the last
+ * boundary before the end of the file. A zero-filled file parses as empty blocks to its end, too
+ * many to walk one by one, but a valid frame may hold a long run of them too.
+ */
+async function skipEmptyZstdBlocks(
+  handle: NodeFSP.FileHandle,
+  position: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const zeros = Buffer.alloc(READ_CHUNK_BYTES);
+  for (;;) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+    const length = bytesRead - (bytesRead % 3);
+    if (length === 0) return position;
+    if (chunk.compare(zeros, 0, length, 0, length) !== 0) {
+      const nonZero = chunk.findIndex((byte) => byte !== 0);
+      return position + nonZero - (nonZero % 3);
+    }
+    position += length;
+  }
 }
 
 /**
@@ -350,10 +374,13 @@ async function readZstdFrames(
         const type = (block >>> 1) & 3;
         if (type === 3) throw new Error("Reserved Zstandard block type.");
         last = (block & 1) === 1;
-        emptyBlocks = block >>> 3 === 0 ? emptyBlocks + 1 : 0;
-        if (emptyBlocks > ZSTD_MAX_EMPTY_BLOCKS) throw new Error("Zero-filled Zstandard archive.");
         // A run-length block stores one byte, whatever size it expands to.
         position += 3 + (type === 1 ? 1 : block >>> 3);
+        emptyBlocks = block === 0 ? emptyBlocks + 1 : 0;
+        if (emptyBlocks === ZSTD_EMPTY_BLOCKS_BEFORE_SKIP) {
+          position = await skipEmptyZstdBlocks(handle, position, signal);
+          emptyBlocks = 0;
+        }
       }
       if ((descriptor & 4) !== 0) position += 4;
       frames.push({ start, end: position });
