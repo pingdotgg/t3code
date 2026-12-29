@@ -13184,5 +13184,10 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Carpeta base",
+  "eff7084a512aa140": ["Añadir proyecto empieza en esta carpeta. Déjalo vacío para usar ", ["path"], "."],
+  "f40146e8bbf3761e": "Ninguna",
+  "3eb70b43b74b6b09": "Personalizadas",
+  "20a81e67862a0c7b": "Instrucciones de títulos"
 }

@@ -12644,5 +12644,10 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Base folder",
+  "eff7084a512aa140": ["Add project starts in this folder. Leave empty to use ", ["path"], "."],
+  "f40146e8bbf3761e": "None",
+  "3eb70b43b74b6b09": "Custom",
+  "20a81e67862a0c7b": "Title instructions"
 }
