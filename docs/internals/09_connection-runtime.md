@@ -8,7 +8,7 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
-  failures use jittered, capped exponential backoff that resets only after a connection stays up;
+  failures use jittered, capped exponential backoff that a short-lived connection does not reset;
   offline and auth failures wait for an explicit wakeup.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
@@ -21,9 +21,16 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
-- Android stops JS timers while the app is in the background (iOS runs them only during its short
-  background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
-  reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
+- On phones, reconnects stop soon after the app goes to the background and resume when it is
+  opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
+  only costs battery and data. A move to a better route still goes through. Work that goes on in
+  the background and needs an environment, such as an unsent message or reading aloud, names it
+  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
+- React Native stops JS timers on Android while the app is in the background, and iOS runs them
+  only until it suspends the app, which without background audio is after a short grace. Pings,
+  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
+  backgrounds is sent from the AppState event, not behind a timer. The Nitro app's timers keep
+  running on Android.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
@@ -33,6 +40,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
   or the sign-out cleanup forgets the record.
+- The same listing drops the T3 Connect route of every saved environment missing from it, and what
+  was learned through that route. Only a list that loaded with the signed-in account's own token
+  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
+  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
+  clears its data like that of the listed ones.
 
 ## HTTP authorization vs. socket lifetime
 
