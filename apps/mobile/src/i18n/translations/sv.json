@@ -2346,6 +2346,7 @@
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
   "38a21c63de1daf72": "Det gick inte att lägga till citatet",
   "ec3d4812e6db0664": "Citatet gör meddelandet för långt för att skickas. Korta ned utkastet eller markera mindre text.",
+  "bd552766bcbbe3b3": "Skrivbordsapp",
   "63fb55da2b0d1aa9": "Redigerar köat meddelande",
   "13f7bdd4cffdd47c": "Modellen är inte tillgänglig. Öppna modellinställningarna.",
   "d718fdf33b5ef28a": "Ditt nästa meddelande startar en ny session. Agenten ser inte tidigare meddelanden i tråden.",
