@@ -111,12 +111,8 @@ private fun Char.isLatinLetter() =
 // ML Kit can omit the separator between utterances. Only repair the boundary,
 // keeping the recognizer's whitespace and scripts without word spaces intact.
 private fun StringBuilder.appendUtterance(utterance: String) {
-  val left = lastOrNull()
-  if (left != null && (left.isLatinLetter() || left in ".!?") &&
-    utterance.firstOrNull()?.isLatinLetter() == true
-  ) {
-    append(' ')
-  }
+  val endsWord = lastOrNull()?.let { it.isLatinLetter() || it in ".!?" } == true
+  if (endsWord && utterance.firstOrNull()?.isLatinLetter() == true) append(' ')
   append(utterance)
 }
 
