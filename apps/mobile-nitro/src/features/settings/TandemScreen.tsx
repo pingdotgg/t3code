@@ -8,6 +8,7 @@ import {
   type TandemModelChoice,
   tandemActorModelOptions,
   tandemPlannerModelOptions,
+  TANDEM_STREAM_FPS_OPTIONS,
   tandemVoiceModePatch,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -264,6 +265,13 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         keyDisabled={locked("desktopControlClickFinderKey")}
         onSave={save}
       />
+      <StreamSection
+        key="stream"
+        label={label}
+        fps={settings.desktopControlStreamFps}
+        disabled={locked("desktopControlStreamFps")}
+        onSave={save}
+      />
     </>
   );
 }
@@ -348,6 +356,49 @@ function TandemMemorySection(props: {
           onPress={() => commit(TANDEM_MEMORY_DEFAULT)}
         />
       ) : null}
+    </GroupedSection>
+  );
+}
+
+function StreamSection(props: {
+  readonly label: string;
+  readonly fps: number;
+  readonly disabled: boolean;
+  readonly onSave: (patch: ServerSettingsPatch) => void;
+}) {
+  const m = useMessages();
+  const title = m(msg("Listening screen stream"));
+  const fpsLabel = (fps: number) => (fps === 0 ? m(msg("Off")) : m(msg`${{ fps }} fps`));
+  return (
+    <GroupedSection
+      title={m(msg`Tandem screen stream on ${{ machine: props.label }}`)}
+      footer={m(
+        msg(
+          "While the pill's mic is on, the changed parts of the active display go to the click finder, so clicks don't wait for an upload. It keeps the last 10 in memory only and erases them when the mic goes off.",
+        ),
+      )}
+    >
+      <ValueRow
+        label={title}
+        value={fpsLabel(props.fps)}
+        chevron="down"
+        disabled={props.disabled}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={`${title}, ${fpsLabel(props.fps)}`}
+            items={TANDEM_STREAM_FPS_OPTIONS.map((fps) => ({
+              id: String(fps),
+              title: fpsLabel(fps),
+              group: "",
+              on: fps === props.fps,
+            }))}
+            onSelect={(id) => {
+              const fps = TANDEM_STREAM_FPS_OPTIONS.find((option) => String(option) === id);
+              if (fps !== undefined) props.onSave({ desktopControlStreamFps: fps });
+            }}
+          />
+        }
+      />
     </GroupedSection>
   );
 }

@@ -897,6 +897,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem click finder api key bearer token secret")],
   },
   {
+    id: "tandem-stream-fps",
+    title: msg("Listening screen stream"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem listening screen stream frames fps mic click finder")],
+  },
+  {
     id: "delete-old-tool-calls",
     title: msg("Delete old tool calls"),
     to: "/settings/labs",
@@ -2125,7 +2133,7 @@ const SETTINGS_SUBSECTIONS = {
   },
   "tandem-click-finder": {
     title: msg("Click finder"),
-    rows: ["tandem-click-finder-url", "tandem-click-finder-key"],
+    rows: ["tandem-click-finder-url", "tandem-click-finder-key", "tandem-stream-fps"],
   },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {

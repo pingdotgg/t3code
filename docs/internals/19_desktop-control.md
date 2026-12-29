@@ -46,16 +46,25 @@ later keeps its notice in the file that holds it.
   for the point, set by `desktopControlClickFinderUrl` and its secret key. The agent plans; Holo
   only grounds, so the agent's provider never changes. A described line is found on the screen as
   the lines before it left it, so a batch runs in runs split at each description. Holo answers
-  0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
-  above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
+  0–1000 per axis on whatever image it gets; above a 2.5× shrink (or on an unchanged retry) it
+  looks again on a fresh streamed sub-tile or a focused 800×600 crop around its first guess. Its
+  server and runbook:
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
 - **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
   pill opens (of the display the pointer is on), and while an agent works with a click finder set,
   the service takes a quiet frame every second and has the click finder read it ahead
   (`truhub_prefetch`). A look within 1.2 s of a frame, with nothing done since, reuses it, and a
   click usually finds its image cached (about 0.4 s instead of 1.1 s). Quiet frames don't touch
-  the pill; they stop when it closes, or 20 s after the
-  agent's last call.
+  the pill; they stop when it closes, or 20 s after the agent's last call.
+- **Listening screen stream.** `desktopControlStreamFps` (Settings → Tandem: Off / 1 fps / 2 fps;
+  on by default at **2 fps** whenever `desktopControlClickFinderUrl` is configured) tells the Mac
+  helper (`FrameStreamer` in `CaptureEngine.swift`) to send changed tiles of the active display
+  only while the pill's mic is on, showing a static display indicator on the pill while active.
+  When no click finder URL is configured, the server pushes `fps = 0` so the helper never starts
+  capturing or streaming. The click finder holds a rolling 10 tiles per machine in RAM only and
+  wipes them via `DELETE /v1/frames` when listening stops; `locate()` prefers a fresh cached tile
+  id before capturing or uploading inline, so read-ahead warms that tile rather than the quiet
+  frame: the model's prefix cache only hits on the same image.
 
 ## Answers on screen
 

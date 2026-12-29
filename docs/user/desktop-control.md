@@ -28,6 +28,14 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
 
+### Stream your screen while you talk
+
+When a click finder is set up, **Settings → Tandem → Listening screen stream** is on by default at **2 fps**, so the click finder already has your screen when the agent wants to click. You can switch it between **Off**, **1 fps**, and **2 fps** there at any time. Without a click finder URL configured, nothing is captured or sent.
+
+- Your Mac sends the active display only while the pill's mic is on, and only the parts that changed. While frames are being sent, the pill shows a small display indicator.
+- The click finder keeps the last 10 pieces for your Mac in memory only. It erases them when the mic goes off, or after 30 seconds without a new one.
+- They are never saved to disk or logged, no person views them, and they are not used for training.
+
 ## Choose how the agent's cursor looks
 
 In **Settings → Tandem**, pick a **Cursor style** and a **Cursor color**. The cards show each style in your chosen color.

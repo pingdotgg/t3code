@@ -7,6 +7,7 @@ import {
   isTandemEnabled,
   tandemActorModelOptions,
   tandemPlannerModelOptions,
+  TANDEM_STREAM_FPS_OPTIONS,
   tandemVoiceModePatch,
   type TandemModelChoice,
 } from "@t3tools/client-runtime/tandem-settings";
@@ -121,6 +122,7 @@ function TandemMacSettings({
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
     settings.desktopControlClickFinderKey !== "";
+  const fpsLabel = (fps: number) => (fps === 0 ? gt`Off` : gt`${{ fps }} fps`);
   const colorLabel = (color: string) => {
     const preset = TANDEM_CURSOR_PRESETS.find((entry) => entry.hex === color.toLowerCase());
     return preset ? tandemCursorColorLabel(preset.name, m) : color;
@@ -353,6 +355,31 @@ function TandemMacSettings({
             />
           ) : null}
         </View>
+      </SettingsSection>
+      <SettingsSection
+        title={title(gt`Screen stream`)}
+        footer={footer(
+          gt`While the pill's mic is on, the changed parts of the active display go to the click finder, so clicks don't wait for an upload. It keeps the last 10 in memory only and erases them when the mic goes off.`,
+          "desktopControlStreamFps",
+        )}
+      >
+        <SettingsSelectRow
+          label={gt`Listening screen stream`}
+          value={fpsLabel(settings.desktopControlStreamFps)}
+          actions={
+            locked("desktopControlStreamFps")
+              ? []
+              : TANDEM_STREAM_FPS_OPTIONS.map((fps) => ({
+                  id: String(fps),
+                  title: fpsLabel(fps),
+                  state: fps === settings.desktopControlStreamFps ? "on" : "off",
+                }))
+          }
+          onSelect={(id) => {
+            const fps = TANDEM_STREAM_FPS_OPTIONS.find((option) => String(option) === id);
+            if (fps !== undefined) void save({ desktopControlStreamFps: fps });
+          }}
+        />
       </SettingsSection>
     </View>
   );

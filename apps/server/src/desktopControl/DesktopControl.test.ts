@@ -7,6 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
@@ -62,13 +63,42 @@ const setup = (options: {
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
   /** Frame payloads returned in turn; unset yields a distinct string per capture. */
   readonly frames?: ReadonlyArray<string>;
+  /** Listening stream events from the helper. */
+  readonly streamEvents?: Queue.Queue<DesktopControl.StreamEvent>;
+  /** Cached tiles held by the fake click finder, and their locateCached answers in turn. */
+  readonly cachedTiles?: ReadonlyArray<ClickFinder.CachedTile>;
+  readonly cachedFound?: ReadonlyArray<{ readonly x: number; readonly y: number } | undefined>;
+  /** Use the real ClickFinder.layer instead of the fake finder. */
+  readonly realFinder?: boolean;
 }) => {
   const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
   const asked: Array<{ readonly width: number; readonly description: string }> = [];
+  const askedCached: Array<{
+    readonly tileId: string;
+    readonly frameId: string;
+    readonly description: string;
+  }> = [];
+  const uploaded: Array<ClickFinder.StreamFrame> = [];
+  const prefetched: Array<string> = [];
+  let streamEnds = 0;
   const answers = [...(options.found ?? [])];
+  const cachedAnswers = [...(options.cachedFound ?? [])];
   const finder = ClickFinder.ClickFinder.of({
-    configured: Effect.succeed(options.found !== undefined),
-    prefetch: () => Effect.void,
+    configured: Effect.succeed(options.found !== undefined || options.cachedTiles !== undefined),
+    prefetch: (source) =>
+      Effect.sync(() => void prefetched.push("data" in source ? source.data : source.frameId)),
+    upload: (frame) => Effect.sync(() => void uploaded.push(frame)),
+    endStream: Effect.sync(() => {
+      streamEnds += 1;
+    }),
+    tiles: (displayId) =>
+      Effect.succeed((options.cachedTiles ?? []).filter((tile) => tile.displayId === displayId)),
+    locateCached: (tile, description) =>
+      Effect.sync(() => {
+        askedCached.push({ tileId: tile.tileId, frameId: tile.frameId, description });
+        const answer = cachedAnswers.shift();
+        return answer === undefined ? Option.none() : Option.some(answer);
+      }),
     locate: (frame, description) =>
       Effect.suspend(() => {
         asked.push({ width: frame.width, description });
@@ -78,6 +108,7 @@ const setup = (options: {
           : Effect.succeed(answer);
       }),
   });
+  const streamedFps: Array<number> = [];
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
   const shell = { run: RunId.make("run-1"), running: true };
@@ -124,6 +155,9 @@ const setup = (options: {
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
     openLauncher: Effect.void,
+    frames:
+      options.streamEvents === undefined ? Stream.never : Stream.fromQueue(options.streamEvents),
+    stream: (fps) => Effect.sync(() => void streamedFps.push(fps)),
     status: (working, text) =>
       Effect.sync(() => void statuses.push({ working, text })).pipe(Effect.andThen(call("status"))),
     reply: (text) => Effect.sync(() => void replies.push(text)),
@@ -185,11 +219,14 @@ const setup = (options: {
             Stream.map((event) => ({ ...event, runId: shell.run })),
           ),
   });
+  const finderLayer = options.realFinder
+    ? ClickFinder.layer
+    : Layer.succeed(ClickFinder.ClickFinder, finder);
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
-    Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
+    Layer.provideMerge(finderLayer),
     Layer.provideMerge(TandemTaskLedger.layer),
     Layer.provideMerge(
       ServerSettingsService.layerTest({
@@ -209,6 +246,11 @@ const setup = (options: {
     pill,
     captures,
     asked,
+    askedCached,
+    uploaded,
+    prefetched,
+    streamEnds: () => streamEnds,
+    streamedFps,
     sentTo,
     launched,
     statuses,
@@ -1327,5 +1369,142 @@ describe("DesktopControl", () => {
         expect(tooLong.message).toContain("shorten");
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect("default 2 fps sends and captures nothing when no click finder URL is configured", () =>
+    Effect.gen(function* () {
+      const streamEvents = yield* Queue.unbounded<DesktopControl.StreamEvent>();
+      const { streamedFps, layer } = setup({ realFinder: true, streamEvents });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        const settings = yield* ServerSettingsService;
+        const finder = yield* ClickFinder.ClickFinder;
+        yield* Effect.yieldNow;
+        const current = yield* settings.getSettings;
+        expect(current.desktopControlStreamFps).toBe(2);
+        expect(current.desktopControlClickFinderUrl).toBe("");
+        expect(yield* finder.configured).toBe(false);
+        // Even though streamFps defaults to 2, helper receives 0 until a click finder URL is set.
+        expect(streamedFps).toEqual([0]);
+
+        // Even if a frame event arrives without a click finder URL, nothing is held or uploaded.
+        yield* Queue.offer(streamEvents, {
+          kind: "frame",
+          frame: {
+            displayId: 1,
+            tileId: "full",
+            frameId: "f-none",
+            rect: { x: 0, y: 0, w: 1728, h: 1117 },
+            width: 1568,
+            height: 1014,
+            capturedAt: 1,
+            jpeg: "AAAA",
+          },
+        });
+        yield* Effect.yieldNow;
+        expect(yield* finder.tiles(1)).toEqual([]);
+
+        // Setting a click finder URL pushes the default 2 fps; clearing it returns to 0.
+        yield* settings.updateSettings({
+          desktopControlClickFinderUrl: "http://127.0.0.1:8091",
+        });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(streamedFps.at(-1)).toBe(2);
+
+        yield* settings.updateSettings({ desktopControlClickFinderUrl: "" });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(streamedFps.at(-1)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "prefers a fresh cached streamed tile in locate without re-capturing, and zooms 800x600 on unchanged retry",
+    () => {
+      const tile: ClickFinder.CachedTile = {
+        displayId: 1,
+        tileId: "full",
+        frameId: "tile-1",
+        rect: { x: 0, y: 0, w: 1728, h: 1117 },
+        width: 1568,
+        height: 1014,
+        capturedAt: 10,
+        takenAt: 500,
+      };
+      const { sent, captures, asked, askedCached, prefetched, layer } = setup({
+        cachedTiles: [tile],
+        cachedFound: [
+          { x: 500, y: 500 },
+          { x: 500, y: 500 },
+        ],
+        found: [{ x: 250, y: 500 }],
+      });
+      return Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const first = yield* desktop.act(
+          { display: 0, commands: 'click "the Send button"' },
+          thread,
+        );
+        // Used the cached streamed tile without capturing or uploading inline.
+        expect(captures).toHaveLength(0);
+        expect(asked).toHaveLength(0);
+        expect(askedCached).toEqual([
+          { tileId: "full", frameId: "tile-1", description: "the Send button" },
+        ]);
+        const firstClick = sent[0]![0]!;
+        expect(firstClick.kind === "click" && firstClick.at).toEqual({ x: 864, y: 558.5 });
+        expect(first.results[0]!.status).toBe("done");
+
+        // Retrying the same target on the unchanged cached tile triggers the 800x600 zoom crop.
+        const retry = yield* desktop.act(
+          { display: 0, commands: 'click "the Send button"' },
+          thread,
+        );
+        expect(captures).toEqual([{ rect: { x: 464, y: 258.5, width: 800, height: 600 } }]);
+        expect(asked).toEqual([{ width: 800, description: "the Send button" }]);
+        expect(retry.results[0]!.status).toBe("done");
+
+        // A look reads ahead the held tile a click would use, not its own screenshot.
+        yield* desktop.observe({ display: 0 }, thread);
+        yield* Effect.yieldNow;
+        expect(prefetched).toEqual(["tile-1"]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "forwards helper stream frames to click finder upload and wipes on stream-stopped",
+    () =>
+      Effect.gen(function* () {
+        const streamEvents = yield* Queue.unbounded<DesktopControl.StreamEvent>();
+        const { uploaded, streamEnds, layer } = setup({
+          found: [{ x: 500, y: 500 }],
+          streamEvents,
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Effect.yieldNow;
+          const frame: ClickFinder.StreamFrame = {
+            displayId: 1,
+            tileId: "full",
+            frameId: "f-1",
+            rect: { x: 0, y: 0, w: 1728, h: 1117 },
+            width: 1568,
+            height: 1014,
+            capturedAt: 42,
+            jpeg: "AAAA",
+          };
+          yield* Queue.offer(streamEvents, { kind: "frame", frame });
+          yield* Effect.yieldNow;
+          expect(uploaded).toEqual([frame]);
+
+          const endsBefore = streamEnds();
+          yield* Queue.offer(streamEvents, { kind: "stopped" });
+          yield* Effect.yieldNow;
+          expect(streamEnds()).toBe(endsBefore + 1);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 });
