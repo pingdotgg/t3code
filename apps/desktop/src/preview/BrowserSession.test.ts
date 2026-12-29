@@ -501,6 +501,179 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("resets clipboard-read and geolocation permissions when cookies are cleared", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      const browserSession = yield* browserSessions.getSession("scope-a");
+      const mockSession = sessions.get(partition);
+      assert.isDefined(mockSession);
+      const requestHandler = mockSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+      const checkHandler = mockSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+      assert.isFunction(requestHandler);
+      assert.isFunction(checkHandler);
+
+      const requestPermission = (permission: "clipboard-read" | "geolocation") =>
+        Effect.callback<boolean>((resume) => {
+          requestHandler(null, permission, (granted: boolean) => resume(Effect.succeed(granted)), {
+            requestingUrl: "https://allowed.test/page",
+            isMainFrame: true,
+          });
+        });
+      const checkPermission = (permission: "clipboard-read" | "geolocation"): boolean =>
+        checkHandler(null, permission, "https://allowed.test", {}) as boolean;
+
+      showMessageBox.mockReset();
+      showMessageBox.mockReturnValue(0);
+
+      assert.isTrue(yield* requestPermission("clipboard-read"));
+      assert.isTrue(yield* requestPermission("geolocation"));
+      assert.isTrue(checkPermission("clipboard-read"));
+      assert.isTrue(checkPermission("geolocation"));
+      assert.strictEqual(showMessageBox.mock.calls.length, 2);
+
+      yield* browserSessions.clearCookies([partition]);
+      assert.isFalse(checkPermission("clipboard-read"));
+      assert.isFalse(checkPermission("geolocation"));
+      assert.isTrue(yield* requestPermission("clipboard-read"));
+      assert.isTrue(yield* requestPermission("geolocation"));
+      assert.strictEqual(showMessageBox.mock.calls.length, 4);
+
+      yield* browserSessions.cookiesCleared(browserSession);
+      assert.isFalse(checkPermission("clipboard-read"));
+      assert.isFalse(checkPermission("geolocation"));
+      assert.isTrue(yield* requestPermission("clipboard-read"));
+      assert.isTrue(yield* requestPermission("geolocation"));
+      assert.strictEqual(showMessageBox.mock.calls.length, 6);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("ignores an in-flight origin permission grant answered after cookies are cleared", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+      const mockSession = sessions.get(partition);
+      assert.isDefined(mockSession);
+      const requestHandler = mockSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+      const checkHandler = mockSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+      assert.isFunction(requestHandler);
+      assert.isFunction(checkHandler);
+
+      const promptShown = yield* Deferred.make<void>();
+      const pendingAnswer = Promise.withResolvers<number>();
+      showMessageBox.mockReset();
+      showMessageBox.mockImplementationOnce(() => {
+        Deferred.doneUnsafe(promptShown, Effect.void);
+        return pendingAnswer.promise;
+      });
+
+      const decision = Deferred.makeUnsafe<boolean>();
+      requestHandler(
+        null,
+        "clipboard-read",
+        (granted: boolean) => Deferred.doneUnsafe(decision, Effect.succeed(granted)),
+        { requestingUrl: "https://allowed.test/page", isMainFrame: true },
+      );
+      yield* Deferred.await(promptShown);
+
+      yield* browserSessions.clearCookies([partition]);
+      pendingAnswer.resolve(0);
+
+      assert.isFalse(yield* Deferred.await(decision));
+      assert.isFalse(checkHandler(null, "clipboard-read", "https://allowed.test", {}) as boolean);
+
+      showMessageBox.mockReturnValueOnce(0);
+      const next = yield* Effect.callback<boolean>((resume) => {
+        requestHandler(
+          null,
+          "clipboard-read",
+          (granted: boolean) => resume(Effect.succeed(granted)),
+          { requestingUrl: "https://allowed.test/page", isMainFrame: true },
+        );
+      });
+      assert.isTrue(next);
+      assert.strictEqual(showMessageBox.mock.calls.length, 2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "aborts an open permission prompt on cross-document navigation, not same-document navigation",
+    () =>
+      Effect.gen(function* () {
+        const browserSessions = yield* BrowserSession.BrowserSession;
+        const partition = yield* browserSessions.getPartition("scope-a");
+        yield* browserSessions.getSession("scope-a");
+        const mockSession = sessions.get(partition);
+        assert.isDefined(mockSession);
+        const requestHandler = mockSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+        const checkHandler = mockSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+        assert.isFunction(requestHandler);
+        assert.isFunction(checkHandler);
+
+        const requester = Object.assign(new NodeEvents.EventEmitter(), {
+          hostWebContents: null,
+          isDestroyed: () => false,
+        });
+
+        const openPrompt = () => {
+          const shown = Deferred.makeUnsafe<AbortSignal | undefined>();
+          const answer = Promise.withResolvers<number>();
+          const decision = Deferred.makeUnsafe<boolean>();
+          showMessageBox.mockImplementationOnce((options) => {
+            Deferred.doneUnsafe(shown, Effect.succeed(options.signal));
+            return answer.promise;
+          });
+          requestHandler(
+            requester,
+            "geolocation",
+            (granted: boolean) => Deferred.doneUnsafe(decision, Effect.succeed(granted)),
+            { requestingUrl: "https://allowed.test/page", isMainFrame: true },
+          );
+          return {
+            signal: Deferred.await(shown),
+            answer,
+            decision: Deferred.await(decision),
+          };
+        };
+
+        showMessageBox.mockReset();
+        const first = openPrompt();
+        const firstSignal = yield* first.signal;
+        assert.isDefined(firstSignal);
+        assert.isFalse(firstSignal.aborted);
+
+        requester.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+        requester.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+        assert.isFalse(firstSignal.aborted);
+
+        requester.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        assert.isTrue(firstSignal.aborted);
+
+        first.answer.resolve(0);
+        assert.isFalse(yield* first.decision);
+        assert.isFalse(
+          checkHandler(requester, "geolocation", "https://allowed.test", {}) as boolean,
+        );
+        assert.strictEqual(requester.listenerCount("did-start-navigation"), 0);
+        assert.strictEqual(requester.listenerCount("destroyed"), 0);
+
+        const second = openPrompt();
+        const secondSignal = yield* second.signal;
+        assert.isDefined(secondSignal);
+        requester.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+        assert.isFalse(secondSignal.aborted);
+
+        second.answer.resolve(0);
+        assert.isTrue(yield* second.decision);
+        assert.isTrue(
+          checkHandler(requester, "geolocation", "https://allowed.test", {}) as boolean,
+        );
+        assert.strictEqual(requester.listenerCount("did-start-navigation"), 0);
+        assert.strictEqual(requester.listenerCount("destroyed"), 0);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("asks once per origin and device before a page uses the camera", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;

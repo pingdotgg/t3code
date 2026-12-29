@@ -237,6 +237,15 @@ interface MediaConsent {
   resets: number;
 }
 
+type OriginPermission = "clipboard-read" | "geolocation";
+
+/** The clipboard and location answers given in one preview Session. */
+interface OriginPermissionConsent {
+  readonly decisions: Readonly<Record<OriginPermission, Map<string, boolean>>>;
+  /** Bumped by each reset, so an answer to an older prompt cannot restore a decision. */
+  resets: number;
+}
+
 export class BrowserSessionPartitionDerivationError extends Schema.TaggedError<BrowserSessionPartitionDerivationError>()(
   "BrowserSessionPartitionDerivationError",
   {
@@ -376,11 +385,20 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     permissionPromptOpen = true;
     const dismiss = new AbortController();
     const abandon = () => dismiss.abort();
+    const navigated = (
+      event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+    ) => {
+      if (event.isMainFrame && !event.isSameDocument) abandon();
+    };
     requester?.once("destroyed", abandon);
+    requester?.on("did-start-navigation", navigated);
     const settle = (answer: boolean | undefined) =>
       Effect.sync(() => {
         permissionPromptOpen = false;
-        requester?.off("destroyed", abandon);
+        if (requester && !requester.isDestroyed()) {
+          requester.off("destroyed", abandon);
+          requester.off("did-start-navigation", navigated);
+        }
         callback(dismiss.signal.aborted || requester?.isDestroyed() ? undefined : answer);
       });
     runFork(
@@ -665,6 +683,15 @@ ${{ url: truncateForPrompt(url) }}`),
     }
   });
 
+  /** Clipboard and location answers by Session; clearing a profile's cookies forgets them too. */
+  const originPermissionsBySession = new WeakMap<Session, OriginPermissionConsent>();
+  const forgetOriginPermissionDecisions = (browserSession: Session): void => {
+    const consent = originPermissionsBySession.get(browserSession);
+    if (consent === undefined) return;
+    consent.resets += 1;
+    for (const decisions of Object.values(consent.decisions)) decisions.clear();
+  };
+
   /** Camera and microphone answers by Session; clearing a profile's cookies forgets them too. */
   const mediaConsentBySession = new WeakMap<Session, MediaConsent>();
   const forgetMediaDecisions = (browserSession: Session): void => {
@@ -727,13 +754,18 @@ ${{ url: truncateForPrompt(url) }}`),
               browserSession.setSpellCheckerLanguages(spellCheckerLanguages);
           }
           // Location and clipboard decisions are remembered separately for each origin.
-          const permissionDecisions = {
-            "clipboard-read": new Map<string, boolean>(),
-            geolocation: new Map<string, boolean>(),
+          const originPermissionConsent: OriginPermissionConsent = {
+            decisions: {
+              "clipboard-read": new Map(),
+              geolocation: new Map(),
+            },
+            resets: 0,
           };
+          originPermissionsBySession.set(browserSession, originPermissionConsent);
+          const permissionDecisions = originPermissionConsent.decisions;
           const confirmOriginPermission = (
             requester: WebContents,
-            permission: keyof typeof permissionDecisions,
+            permission: OriginPermission,
             rawUrl: string | undefined,
             callback: (granted: boolean) => void,
           ): void => {
@@ -749,6 +781,9 @@ ${{ url: truncateForPrompt(url) }}`),
               callback(remembered);
               return;
             }
+            const resetBefore = originPermissionConsent.resets;
+            const isStale = () =>
+              originPermissionConsent.resets !== resetBefore || requester?.isDestroyed() === true;
             promptPermission(
               requester,
               {
@@ -764,6 +799,10 @@ ${{ url: truncateForPrompt(url) }}`),
                       ),
               },
               (answer) => {
+                if (isStale()) {
+                  callback(false);
+                  return;
+                }
                 if (answer !== undefined) decisions.set(origin, answer);
                 callback(answer === true);
               },
@@ -975,7 +1014,10 @@ ${{ url: truncateForPrompt(url) }}`),
     clearCookies: Effect.fn("BrowserSession.clearCookies")(function* (partitions?) {
       const sessions = yield* SynchronizedRef.get(sessionsRef);
       const selected = selectSessions(sessions, partitions);
-      for (const [, browserSession] of selected) forgetMediaDecisions(browserSession);
+      for (const [, browserSession] of selected) {
+        forgetOriginPermissionDecisions(browserSession);
+        forgetMediaDecisions(browserSession);
+      }
       yield* Effect.forEach(
         selected,
         ([partition, browserSession]) =>
@@ -1008,6 +1050,7 @@ ${{ url: truncateForPrompt(url) }}`),
       const sessions = yield* SynchronizedRef.get(sessionsRef);
       for (const [partition, candidate] of sessions) {
         if (candidate !== browserSession) continue;
+        forgetOriginPermissionDecisions(browserSession);
         forgetMediaDecisions(browserSession);
         yield* revokeCertificates(partition, browserSession);
       }
