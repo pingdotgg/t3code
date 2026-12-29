@@ -25,8 +25,7 @@ export function useRestingComposerControlsLayout(
 
     const measurement = measureRestingComposerControls(controls);
     if (!measurement) return;
-    const ownerWindow = currentHost.ownerDocument.defaultView ?? window;
-    const style = ownerWindow.getComputedStyle(currentHost);
+    const style = (currentHost.ownerDocument.defaultView ?? window).getComputedStyle(currentHost);
     const hostWidth =
       currentHost.clientWidth -
       (Number.parseFloat(style.paddingInlineStart) || 0) -
@@ -68,12 +67,11 @@ export function useRestingComposerControlsLayout(
     observeControls();
     const mutations = new MutationObserver(observeControls);
     mutations.observe(controls, { childList: true, subtree: true, characterData: true });
-    const fonts = currentHost.ownerDocument.fonts;
-    fonts?.addEventListener("loadingdone", measure);
+    currentHost.ownerDocument.fonts?.addEventListener("loadingdone", measure);
     return () => {
       stopObserving();
       mutations.disconnect();
-      fonts?.removeEventListener("loadingdone", measure);
+      currentHost.ownerDocument.fonts?.removeEventListener("loadingdone", measure);
     };
   }, [host, controls, useControlsAsHost, measure]);
 

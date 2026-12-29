@@ -1,13 +1,13 @@
 import type { RestingComposerControlsMeasurement } from "../composerFooterLayout";
 
-function computedStyle(element: Element): CSSStyleDeclaration {
+function getComputedStyle(element: Element): CSSStyleDeclaration {
   return (element.ownerDocument.defaultView ?? window).getComputedStyle(element);
 }
 
 function elementOuterWidth(element: HTMLElement): number {
   const width = element.getBoundingClientRect().width;
   if (width === 0) return 0;
-  const style = computedStyle(element);
+  const style = getComputedStyle(element);
   return (
     width +
     (Number.parseFloat(style.marginInlineStart) || 0) +
@@ -16,7 +16,7 @@ function elementOuterWidth(element: HTMLElement): number {
 }
 
 function elementInlineMarginWidth(element: HTMLElement): number {
-  const style = computedStyle(element);
+  const style = getComputedStyle(element);
   return (
     (Number.parseFloat(style.marginInlineStart) || 0) +
     (Number.parseFloat(style.marginInlineEnd) || 0)
@@ -26,12 +26,11 @@ function elementInlineMarginWidth(element: HTMLElement): number {
 function providerModelPickerNaturalWidth(picker: HTMLElement): number {
   const renderedWidth = picker.getBoundingClientRect().width;
   if (renderedWidth === 0) return 0;
-  const style = computedStyle(picker);
+  const style = getComputedStyle(picker);
   const label = picker.querySelector<HTMLElement>('[data-chat-provider-model-picker-label="true"]');
-  const labelStyle = label ? computedStyle(label) : null;
-  const labelIsCollapsed = label?.clientWidth === 0 && labelStyle?.flexGrow === "0";
+  const labelIsCollapsed = label?.clientWidth === 0 && getComputedStyle(label).flexGrow === "0";
   // A label with its own max width, such as a long model name, never grows past it.
-  const labelMaxWidth = labelStyle ? Number.parseFloat(labelStyle.maxWidth) : Number.NaN;
+  const labelMaxWidth = label ? Number.parseFloat(getComputedStyle(label).maxWidth) : Number.NaN;
   const hiddenLabelWidth =
     label && !labelIsCollapsed
       ? Math.max(
@@ -51,7 +50,7 @@ function providerModelPickerNaturalWidth(picker: HTMLElement): number {
 }
 
 function providerModelPickerMinimumWidth(picker: HTMLElement): number {
-  const minWidth = Number.parseFloat(computedStyle(picker).minWidth) || 0;
+  const minWidth = Number.parseFloat(getComputedStyle(picker).minWidth) || 0;
   return minWidth + elementInlineMarginWidth(picker);
 }
 
@@ -60,19 +59,19 @@ function controlBlockWidths(block: HTMLElement): { natural: number; iconOnly: nu
   let natural = elementOuterWidth(block);
   let iconOnly = natural;
   for (const label of block.querySelectorAll<HTMLElement>("[data-composer-control-label]")) {
-    const labelStyle = computedStyle(label);
+    const labelStyle = getComputedStyle(label);
     const inFlow = labelStyle.position !== "absolute";
     // Phone sr-only clipping survives compact styles overriding the label width.
     if (!inFlow && (!compact || labelStyle.clip !== "auto")) continue;
     const labelWidth = label.scrollWidth;
     const renderedWidth = inFlow ? label.getBoundingClientRect().width : 0;
-    const gap = Number.parseFloat(computedStyle(label.parentElement!).columnGap) || 0;
+    const gap = Number.parseFloat(getComputedStyle(label.parentElement!).columnGap) || 0;
     natural += labelWidth - renderedWidth + (inFlow ? 0 : gap);
     iconOnly -= renderedWidth + (inFlow ? gap : 0);
   }
   for (const icon of block.querySelectorAll<HTMLElement>("[data-composer-control-compact-icon]")) {
     const width = elementOuterWidth(icon);
-    const gap = Number.parseFloat(computedStyle(icon.parentElement!).columnGap) || 0;
+    const gap = Number.parseFloat(getComputedStyle(icon.parentElement!).columnGap) || 0;
     natural -= compact ? width + gap : 0;
     iconOnly += compact ? 0 : width + gap;
   }
@@ -83,7 +82,7 @@ function controlBlockWidths(block: HTMLElement): { natural: number; iconOnly: nu
 export function measureRestingComposerControls(
   controls: HTMLElement,
 ): RestingComposerControlsMeasurement | null {
-  const gap = Number.parseFloat(computedStyle(controls).columnGap) || 0;
+  const gap = Number.parseFloat(getComputedStyle(controls).columnGap) || 0;
   const picker = controls.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
   const leadingControl =
     picker ?? controls.querySelector<HTMLElement>('[data-chat-provider-unavailable="true"]');

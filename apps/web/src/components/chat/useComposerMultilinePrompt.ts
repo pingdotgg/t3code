@@ -5,15 +5,14 @@ function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
   const editor = body.querySelector<HTMLElement>('[data-testid="composer-editor"]');
   if (!editor || editor.clientWidth === 0) return null;
 
-  const ownerDocument = body.ownerDocument;
-  const view = ownerDocument.defaultView ?? window;
+  const view = body.ownerDocument.defaultView ?? window;
   const bodyStyle = view.getComputedStyle(body);
   const expandedWidth =
     body.clientWidth -
     Number.parseFloat(bodyStyle.paddingLeft) -
     Number.parseFloat(bodyStyle.paddingRight);
   const lineHeight = Number.parseFloat(view.getComputedStyle(editor).lineHeight);
-  const range = ownerDocument.createRange();
+  const range = body.ownerDocument.createRange();
   range.selectNodeContents(editor);
   const bounds = range.getBoundingClientRect();
 
