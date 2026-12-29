@@ -347,15 +347,13 @@ export function IssuesScreen() {
       loadingMore: false,
     }));
   }
-  const activePages = useRef<{ readonly listKey: string; readonly generation: number } | null>(
-    null,
-  );
+  const activeListKey = useRef<string | null>(null);
   useLayoutEffect(() => {
-    activePages.current = { listKey, generation: pagesState.generation };
+    activeListKey.current = listKey;
     return () => {
-      activePages.current = null;
+      activeListKey.current = null;
     };
-  }, [listKey, pagesState.generation]);
+  }, [listKey]);
   const held = useMemo(
     () => holdIssuePages(list.answers, pagesState.map, listKey),
     [list.answers, pagesState.map, listKey],
@@ -371,27 +369,13 @@ export function IssuesScreen() {
     return { failure: commandError(result) ?? mNow(msg("The next page failed.")) };
   };
   const [rereadPages] = useState(createIssuePageRereader);
+  // A refreshed first page reads the pages "Load more" had reached again, so they show what changed.
   useEffect(() => {
-    const requestListKey = listKey;
-    const requestGeneration = pagesState.generation;
-    const isActive = () =>
-      activePages.current?.listKey === requestListKey &&
-      activePages.current.generation === requestGeneration;
-    rereadPages(
-      held,
-      (environmentId, cursors) =>
-        isActive() ? readPage(environmentId, cursors) : Promise.resolve({ failure: "" }),
-      (environmentId, next) => {
-        if (!isActive()) return;
-        setPagesState((current) =>
-          current.generation === requestGeneration
-            ? {
-                ...current,
-                map: new Map(current.map).set(environmentId, next),
-              }
-            : current,
-        );
-      },
+    rereadPages(held, readPage, (environmentId, next) =>
+      setPagesState((current) => ({
+        ...current,
+        map: new Map(current.map).set(environmentId, next),
+      })),
     );
   });
   const continuable = [...held].filter(
@@ -414,12 +398,7 @@ export function IssuesScreen() {
         result: await readPage(environmentId, page.nextCursors),
       })),
     ).then((loaded) => {
-      if (
-        activePages.current?.listKey !== requestListKey ||
-        activePages.current.generation !== requestGeneration
-      ) {
-        return;
-      }
+      if (activeListKey.current !== requestListKey) return;
       const latestAnswers = appAtomRegistry.get(listAtom).answers;
       setPagesState((current) =>
         current.generation === requestGeneration
