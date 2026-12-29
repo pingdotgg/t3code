@@ -20,7 +20,12 @@ import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
-import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -151,7 +156,7 @@ export function useOpenChangeRequestLink(
           ...(revealUrl === undefined ? {} : { revealUrl }),
           number,
         });
-        // The pull request list keeps its selection in the URL; the Issues page's panel does not.
+        // PR list updates its URL selection; Issues clears any selected issue so Back returns to it.
         if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
           void navigate({
             to: "/pull-requests",
@@ -163,6 +168,23 @@ export function useOpenChangeRequestLink(
             }),
             replace: true,
           });
+        }
+        if (resolvedPanelRef === ISSUES_PANEL_REF && router.state.location.pathname === "/issues") {
+          const cleared = {
+            selectedEnvironmentId: undefined,
+            selectedProjectId: undefined,
+            selectedHost: undefined,
+            tracker: undefined,
+            scope: undefined,
+            key: undefined,
+          };
+          const search = router.state.location.search as Record<string, unknown> | undefined;
+          if (Object.keys(cleared).some((key) => search?.[key] !== undefined))
+            void navigate({
+              from: "/issues",
+              to: "/issues",
+              search: (previous) => ({ ...previous, ...cleared }),
+            });
         }
         return true;
       }

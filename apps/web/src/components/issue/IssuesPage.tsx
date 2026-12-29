@@ -985,6 +985,7 @@ export function IssuesPage() {
                       ...(reference.host === undefined ? {} : { host: reference.host }),
                       environmentId: panelEnvironmentId,
                     });
+                    selectSurfaceInUrl(null);
                   }}
                   onSelectIssue={({ host, ...reference }) =>
                     selectEntry({
