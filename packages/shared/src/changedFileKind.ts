@@ -236,7 +236,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (ROOM_SCHEMA_PATH.test(path)) return "generated";
   if (SQLX_QUERY_PATH.test(path)) return "generated";
-  if (FLUTTER_PLUGIN_PATH.test(path)) return "generated";
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
@@ -246,5 +245,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (UNITY_META_PATH.test(path)) return "generated";
   // After docs, so prose in these folders stays visible when tests are hidden.
   if (INTEGRATION_TEST_PATH.test(path)) return "tests";
+  if (FLUTTER_PLUGIN_PATH.test(path)) return "generated";
   return "code";
 }
