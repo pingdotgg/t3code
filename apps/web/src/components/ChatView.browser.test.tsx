@@ -1815,6 +1815,38 @@ it("folds large logs containing thread links in both focused and redirected past
   expect(editor.element().textContent).not.toContain("retrying build job");
 });
 
+// regression: #68884
+it("the large-paste toast does not recommend a shortcut bound to another command", async () => {
+  const thread = threadWithHistory("large-paste-shortcut-taken", 1);
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      {
+        command: "sidebar.toggle",
+        shortcut: {
+          key: "v",
+          ctrlKey: false,
+          shiftKey: true,
+          altKey: false,
+          metaKey: false,
+          modKey: true,
+        },
+      },
+    ],
+  });
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "x".repeat(32 * 1024));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByText("Large paste attached as pasted-text.txt")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/Use (Ctrl\+Shift\+V|⌘⇧V|⇧⌘V)/);
+});
+
 // ChatView calls this once per render, so its calls count the screen's renders.
 vi.mock(import("~/components/ChatView.logic"), async (original) => {
   const logic = await original();
