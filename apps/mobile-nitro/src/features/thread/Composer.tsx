@@ -1407,7 +1407,11 @@ export const Composer = memo(function Composer(props: {
       const refresh = skillReloadRefresh({
         prompt: sentText,
         environmentId,
-        instanceId: picks.selection?.instanceId,
+        // A loaded thread can have no shell row, and then no pick; it sends with its stored model.
+        instanceId:
+          picks.selection?.instanceId ??
+          appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))?.projection
+            .thread.modelSelection.instanceId,
         cwd,
       });
       if (!refresh) return;
