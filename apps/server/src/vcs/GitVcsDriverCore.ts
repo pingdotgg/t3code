@@ -5826,14 +5826,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
-    filePaths?: readonly string[],
+    selectedPaths?: readonly string[],
     env?: NodeJS.ProcessEnv,
     beforeIndexWrite?: () => void,
   ) {
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
-    if (filePaths && filePaths.length > 0) {
+
+    const stageSelected = Effect.fnUntraced(function* (filePaths: readonly string[]) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       // read-tree and reset drop force-added ignored files, and add -A then refuses them.
@@ -5875,7 +5876,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         const checkConflicts = Effect.forEach(
           chunks,
-          (chunk) => checkCommitConflictMarkers(cwd, env, chunk),
+          (chunk) => checkCommitConflictMarkers(chunk),
           { concurrency: 4, discard: true },
         );
         // The ignored read is the slower one, so commits do not wait for the conflict check.
@@ -5983,7 +5984,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         stagedIgnored = yield* inspectSelectedPaths();
         // A deletion already staged no longer matches git add unless we restore its index entry.
-        beforeIndexWrite?.();
+        if (beforeIndexWrite) {
+          beforeIndexWrite();
+        }
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
         });
@@ -6021,15 +6024,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }
       return { ...selection, filePaths, fromStdin };
-    }
-    yield* checkCommitConflictMarkers(cwd, env);
-    beforeIndexWrite?.();
-    yield* runGit("GitVcsDriver.commit.addAll", cwd, [...config, "add", "-A"], env ? { env } : {});
-  });
+    });
 
-  // read-tree, reset and add can all discard the conflict stages needed to check the markers.
-  const checkCommitConflictMarkers = Effect.fn("GitVcsDriver.commit.checkConflictMarkers")(
-    function* (cwd: string, env?: NodeJS.ProcessEnv, paths: readonly string[] = []) {
+    // read-tree, reset and add can all discard the conflict stages needed to check the markers.
+    const checkCommitConflictMarkers = Effect.fnUntraced(function* (paths: readonly string[] = []) {
       const unmergedPaths = (yield* runGitStdoutWithOptions(
         "GitVcsDriver.commit.unmergedPaths",
         cwd,
@@ -6126,17 +6124,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
           if (addsConflictMarkers(added, [markerSizeOf(index)])) conflicted.push(file);
         }
-        if (conflicted.length > 0) {
-          return yield* new GitCommandError({
-            operation: "GitVcsDriver.commit",
-            command: "git commit",
-            cwd,
-            detail: `Cannot commit with unresolved merge conflicts in ${conflicted.join(", ")}. Resolve them, then commit.`,
-          });
-        }
+        if (conflicted.length === 0) return;
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.commit",
+          command: "git commit",
+          cwd,
+          detail: `Cannot commit with unresolved merge conflicts in ${conflicted.join(", ")}. Resolve them, then commit.`,
+        });
       }
-    },
-  );
+    });
+
+    if (selectedPaths && selectedPaths.length > 0) {
+      return yield* stageSelected(selectedPaths);
+    } else {
+      yield* checkCommitConflictMarkers();
+      if (beforeIndexWrite) {
+        beforeIndexWrite();
+      }
+      yield* runGit(
+        "GitVcsDriver.commit.addAll",
+        cwd,
+        [...config, "add", "-A"],
+        env ? { env } : {},
+      );
+    }
+  });
 
   // Git commits the full index, including staged submodule updates and paths outside cwd.
   const commitDiff = [
