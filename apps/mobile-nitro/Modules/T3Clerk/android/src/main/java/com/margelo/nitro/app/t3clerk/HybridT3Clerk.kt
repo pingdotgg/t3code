@@ -286,7 +286,7 @@ private fun AccountSheet(
     UserProfileView(
       clerkTheme = theme,
       customRows = if (connectPage == null) emptyList() else listOf(
-        UserProfileCustomRow(routeKey = CONNECT_ROUTE, title = "T3 Connect", icon = UserProfileRowIcon.Resource(globe)),
+        UserProfileCustomRow(routeKey = CONNECT_ROUTE, title = "Pipeline Connect", icon = UserProfileRowIcon.Resource(globe)),
       ),
       customDestination = { routeKey -> if (routeKey == CONNECT_ROUTE) HostedPage(connectPage) },
       isDismissible = true,

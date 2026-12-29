@@ -84,7 +84,7 @@ import {
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
-  resolveCodexHomeLayout,
+  resolveCodexInstanceHome,
   withCodexSqliteHome,
 } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
@@ -2271,6 +2271,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   "terminal.resolveProviderInstanceTerminalEnvironment",
 )(function* (input: {
   readonly deriveProviderInstanceConfigMap: typeof deriveProviderInstanceConfigMap;
+  readonly stateDir: string;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly path: Path.Path;
   readonly rawProviderInstanceId: string;
@@ -2297,14 +2298,13 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
         ...input.env,
       });
       const environmentHome = effective.CODEX_HOME?.trim();
-      const layout = yield* resolveCodexHomeLayout(
-        // Only a shadow needs the shared home; a direct terminal keeps an inherited CODEX_HOME as is.
-        !config.value.homePath.trim() && config.value.shadowHomePath.trim() && environmentHome
-          ? { ...config.value, homePath: environmentHome }
-          : config.value,
-      ).pipe(Effect.provideService(Path.Path, input.path));
+      const layout = yield* resolveCodexInstanceHome(config.value, environmentHome, {
+        stateDir: input.stateDir,
+        instanceId: providerInstanceId,
+      }).pipe(Effect.provideService(Path.Path, input.path));
       const sqliteHome = withCodexSqliteHome(layout, effective).CODEX_SQLITE_HOME;
-      if (layout.effectiveHomePath)
+      // A direct terminal inherits a relative CODEX_HOME verbatim from its shell.
+      if (layout.effectiveHomePath && (layout.mode !== "direct" || config.value.homePath.trim()))
         resolved = {
           ...resolved,
           ...(sqliteHome !== effective.CODEX_SQLITE_HOME ? { CODEX_SQLITE_HOME: sqliteHome } : {}),
@@ -2361,6 +2361,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   )((rawProviderInstanceId: string, env: Record<string, string> | undefined) =>
     resolveProviderInstanceTerminalEnvironment({
       deriveProviderInstanceConfigMap: deriveConfigMap,
+      stateDir: config.stateDir,
       serverSettings,
       path,
       rawProviderInstanceId,

@@ -257,7 +257,7 @@ const summaryCommand = Command.make(
 
 const wireMetricsCommand = Command.make("wire-metrics").pipe(
   Command.withDescription(
-    `Measure and compare T3 Code wire bytes (RX + TX) and client wire efficiency.
+    `Measure and compare Pipeline wire bytes (RX + TX) and client wire efficiency.
 
 Examples:
   vp run report:wire run --out /tmp/wire-before.json

@@ -102,7 +102,7 @@ const diagnose = (loss: TransportLoss) => {
     case "replyLost":
       return `The connection to the linked environment dropped before its reply arrived. ${MAY_HAVE_RUN}`;
     case "gateway":
-      return `The linked environment's address answered HTTP ${loss.status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${loss.toolRequestSent ? MAY_HAVE_RUN : NOT_RUN}`;
+      return `The linked environment's address answered HTTP ${loss.status} instead of Pipeline. That is usually a tunnel or proxy in front of it reporting that Pipeline there is down, restarting, or took too long. ${loss.toolRequestSent ? MAY_HAVE_RUN : NOT_RUN}`;
   }
 };
 

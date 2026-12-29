@@ -2,15 +2,15 @@ import type { Messages } from "./en";
 
 export const es: Messages = {
   layout: {
-    defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. La mejor forma de gestionar tus agentes.",
+    defaultTitle: "Pipeline",
+    defaultDescription: "Pipeline. La mejor forma de gestionar tus agentes.",
     socialImageAlt:
-      "T3 Code: la mejor forma de gestionar tus agentes. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
-    homeLabel: "Inicio de T3 Code",
+      "Pipeline: la mejor forma de gestionar tus agentes. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
+    homeLabel: "Inicio de Pipeline",
     docs: "Docs",
     webApp: "App web",
     download: "Descargar",
-    starsLabel: "Dale una estrella a T3 Code en GitHub, {stars} estrellas",
+    starsLabel: "Dale una estrella a Pipeline en GitHub, {stars} estrellas",
     githubStars: "{stars} estrellas en GitHub",
     language: "Idioma",
     mitLicensed: "Licencia MIT",
@@ -21,10 +21,10 @@ export const es: Messages = {
     security: "Seguridad",
   },
   home: {
-    title: "T3 Code | La mejor forma de gestionar tus agentes",
-    description: "T3 Code. La mejor forma de gestionar tus agentes.",
+    title: "Pipeline | La mejor forma de gestionar tus agentes",
+    description: "Pipeline. La mejor forma de gestionar tus agentes.",
     heroTitle: ["La mejor forma", "de gestionar", "tus agentes."],
-    heroSub: "Hecho para tus equipos, tus agentes y {subs}. T3 Code funciona con todo.",
+    heroSub: "Hecho para tus equipos, tus agentes y {subs}. Pipeline funciona con todo.",
     heroSubs: "tus suscripciones",
     downloadForMac: "Descargar para macOS",
     downloadForWindows: "Descargar para Windows",
@@ -35,12 +35,13 @@ export const es: Messages = {
     heroSource: "Roba nuestro código",
     appOfTheYear: "App del año",
     sourceLink: "Roba nuestro código (legalmente)",
-    screenshotAlt: "T3 Code ejecutando subagentes de Claude, Codex, Muse y Gemini en un mismo hilo",
+    screenshotAlt:
+      "Pipeline ejecutando subagentes de Claude, Codex, Muse y Gemini en un mismo hilo",
     endorsementsTitle: "Tolerado por más de {users} desarrolladores",
     harnessTitle: ["Trae tu propia", "suscripción."],
     googleSignIn: "Inicio de sesión con Google",
     browserSignIn: "Inicio de sesión en el navegador",
-    phoneAlt: "T3 Code en un teléfono con hilos de agentes de tres máquinas",
+    phoneAlt: "Pipeline en un teléfono con hilos de agentes de tres máquinas",
     phonesTitle: ["Nuestra app gana premios,", "las suyas siguen cargando"],
     phoneCaptions: {
       threads: "Todos los agentes y máquinas en una sola bandeja.",
@@ -74,11 +75,11 @@ export const es: Messages = {
     ctaTitle: ["Tus agentes merecen algo", "mejor que una terminal."],
   },
   download: {
-    title: "Descarga T3 Code para macOS, Windows y Linux | T3 Code",
+    title: "Descarga Pipeline para macOS, Windows y Linux | Pipeline",
     description:
-      "Descarga la app oficial de escritorio de T3 Code para macOS, Windows o Linux, o consigue las apps para iOS y Android. t3.codes es el único sitio oficial de descarga.",
+      "Descarga la app oficial de escritorio de Pipeline para macOS, Windows o Linux, o consigue las apps para iOS y Android. t3.codes es el único sitio oficial de descarga.",
     breadcrumb: "Descargar",
-    heading: "Descargar T3 Code",
+    heading: "Descargar Pipeline",
     channelLabel: "Canal de versiones",
     stable: "Estable",
     nightly: "Nightly",

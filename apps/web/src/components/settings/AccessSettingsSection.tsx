@@ -111,10 +111,10 @@ export function AccessSettingsSection() {
   const environments = settings.map(({ environment }) => environment);
   const summary = permissionsSummary(environments);
   const descriptions: Record<AccessSettingId, string> = {
-    approval: gt`Devices that sign in to your T3 Connect account wait until someone already connected approves them.`,
-    tunnel: gt`Makes environments available to your other devices through T3 Connect.`,
+    approval: gt`Devices that sign in to your Pipeline Connect account wait until someone already connected approves them.`,
+    tunnel: gt`Makes environments available to your other devices through Pipeline Connect.`,
     preview: gt`Lets other devices open an environment's local servers. Off: browser tabs stream from it instead.`,
-    activity: gt`Sends activity to mobile notifications and Live Activities. Works without T3 Connect.`,
+    activity: gt`Sends activity to mobile notifications and Live Activities. Works without Pipeline Connect.`,
     webhooks: gt`Keeps webhook requests for up to 24 hours while an environment is offline, then delivers them.`,
   };
   return (
@@ -173,7 +173,7 @@ export function AccessSettingsSection() {
             linkFailure === null ? null : (
               <SettingsRow
                 key={environmentId}
-                title={gt`Couldn't check T3 Connect`}
+                title={gt`Couldn't check Pipeline Connect`}
                 description={label}
                 status={
                   <span className="block text-destructive">

@@ -85,7 +85,7 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
  */
 export function providerProcessExitGuidance(output: unknown, reason?: string): string {
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
-    ? "It was denied access to a file or folder (EPERM). On macOS, allow T3 Code under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
+    ? "It was denied access to a file or folder (EPERM). On macOS, allow Pipeline under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : (reason ?? "Check the server logs for the provider's output, then retry the turn.");
 }
 
@@ -279,7 +279,7 @@ function curatedCauseMessages(cause: unknown): {
             ) {
               return {
                 known:
-                  "This agent does not accept the MCP servers T3 Code sends, so T3 Code cannot open a session with it. The agent has to add support for them.",
+                  "This agent does not accept the MCP servers Pipeline sends, so Pipeline cannot open a session with it. The agent has to add support for them.",
                 category: categoryMessage(),
               };
             }
@@ -294,7 +294,7 @@ function curatedCauseMessages(cause: unknown): {
         case "ContextHandoffDeliveryUncertainError":
           return {
             known:
-              "T3 could not confirm whether conversation history reached the provider. Retry the turn to recover the session.",
+              "Pipeline could not confirm whether conversation history reached the provider. Retry the turn to recover the session.",
             category: categoryMessage(),
           };
         case "ProviderAdapterProtocolError": {

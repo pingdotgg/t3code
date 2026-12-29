@@ -12,7 +12,9 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "T3 tool name, `t3` command, or `general`." }),
+  subject: Schema.String.annotate({
+    description: "Pipeline tool name, `pipeline` command, or `general`.",
+  }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -72,7 +74,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in T3 Code under Settings > Maintenance, then try again.";
+  "Agent feedback is off. Turn it on in Pipeline under Settings > Maintenance, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -257,6 +259,7 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
+  const normalized = subject.replace(/^pipeline(?=$| )/, "t3");
+  if (T3_CLI_COMMANDS.includes(normalized)) return subject;
   return resolveT3ToolName(subject, toolNames) ?? "general";
 };

@@ -255,12 +255,12 @@ const T3_MCP_TOOL_DEFINITIONS = {
   pipeline_ref_search: tool(["Find", "Finding", "Found", "Pipeline references"], "thread-list"),
   pipeline_ref_backlinks: tool(["Find", "Finding", "Found", "reference backlinks"], "thread-read"),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
-  t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
-  t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
-  t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
-  t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
-  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
+  create_threads: tool(["Create", "Creating", "Created", "Pipeline threads"], "thread-create"),
+  t3_thread_start: tool(["Start", "Starting", "Started", "a Pipeline thread"], "thread-create"),
+  t3_thread_list: tool(["List", "Listing", "Listed", "Pipeline threads"], "thread-list"),
+  t3_thread_read: tool(["Read", "Reading", "Read", "a Pipeline thread"], "thread-read"),
+  t3_thread_send: tool(["Send", "Sending", "Sent", "to a Pipeline thread"], "thread-send"),
+  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a Pipeline thread"], "thread-wait"),
   t3_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
@@ -270,11 +270,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "background-wait",
   ),
   t3_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Pipeline thread"],
     "thread-interrupt",
   ),
   t3_thread_force_stop: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Pipeline thread"],
     "thread-interrupt",
   ),
   t3_worktree_handoff: tool(
@@ -430,7 +430,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
+  t3_thread_update: tool(
+    ["Update", "Updating", "Updated", "Pipeline thread metadata"],
+    "thread-update",
+  ),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
@@ -494,8 +497,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-  t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
-  tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
+  t3_feedback: tool(["Write", "Writing", "Wrote", "Pipeline feedback"], "feedback"),
+  tool_search: tool(["Search", "Searching", "Searched", "Pipeline tools"], "tool-search"),
 } satisfies Record<string, T3McpToolDefinition>;
 
 /** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */

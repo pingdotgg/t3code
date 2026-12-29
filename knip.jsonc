@@ -61,6 +61,7 @@
       "entry": [
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
+        "src/diff-navigation-worker.ts!",
         // The server reads these scripts as text and embeds them in the CLI bundle.
         "src/**/*.raw.{js,mjs,cjs}!",
         "scripts/cli.ts",

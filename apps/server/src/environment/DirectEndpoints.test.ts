@@ -476,7 +476,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
   );
 });
 
-describe("DirectEndpoints over T3 Connect", () => {
+describe("DirectEndpoints over Pipeline Connect", () => {
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
@@ -522,45 +522,47 @@ describe("DirectEndpoints over T3 Connect", () => {
     return { service, tunnelWanted, listened };
   });
 
-  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
-    Effect.gen(function* () {
-      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-            this: NodeNet.Socket,
-          ) {
-            return this.destroy();
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
-      const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
-      expect(yield* service.resolve()).toEqual([]);
-      expect(yield* Queue.take(listened)).toEqual([]);
+  effectIt.effect(
+    "opens a loopback server to private networks only while Pipeline Connect is on",
+    () =>
+      Effect.gen(function* () {
+        // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+              this: NodeNet.Socket,
+            ) {
+              return this.destroy();
+            }),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
+        expect(yield* service.resolve()).toEqual([]);
+        expect(yield* Queue.take(listened)).toEqual([]);
 
-      // A client that connected before the link hears about each change.
-      const discovery = yield* DirectEndpoints.startDiscovery(service);
-      const seen = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
-      yield* discovery.updates.pipe(
-        Stream.runForEach((endpoints) => Queue.offer(seen, endpoints)),
-        Effect.forkScoped,
-      );
-      expect(yield* Queue.take(seen)).toEqual([]);
-      expect(yield* Queue.take(listened)).toEqual([]);
+        // A client that connected before the link hears about each change.
+        const discovery = yield* DirectEndpoints.startDiscovery(service);
+        const seen = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
+        yield* discovery.updates.pipe(
+          Stream.runForEach((endpoints) => Queue.offer(seen, endpoints)),
+          Effect.forkScoped,
+        );
+        expect(yield* Queue.take(seen)).toEqual([]);
+        expect(yield* Queue.take(listened)).toEqual([]);
 
-      // The listeners open with the link, before any device asks for an address.
-      yield* Queue.offer(tunnelWanted, true);
-      expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
-      expect(yield* Queue.take(seen)).toEqual([
-        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      ]);
-      yield* Queue.take(listened);
+        // The listeners open with the link, before any device asks for an address.
+        yield* Queue.offer(tunnelWanted, true);
+        expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
+        expect(yield* Queue.take(seen)).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        ]);
+        yield* Queue.take(listened);
 
-      yield* Queue.offer(tunnelWanted, false);
-      expect(yield* Queue.take(listened)).toEqual([]);
-      expect(yield* Queue.take(seen)).toEqual([]);
-    }),
+        yield* Queue.offer(tunnelWanted, false);
+        expect(yield* Queue.take(listened)).toEqual([]);
+        expect(yield* Queue.take(seen)).toEqual([]);
+      }),
   );
 
   effectIt.effect.each([

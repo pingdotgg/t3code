@@ -9,7 +9,7 @@ import {
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
-import { type M, mSource, msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -296,15 +296,9 @@ const renderablePatchCache: CachedRenderablePatch[] = [];
 const largePatchesBySource = new WeakMap<object, Map<string, CachedRenderablePatch>>();
 let renderablePatchCacheBytes = 0;
 
-interface FileDiffEntryMeta {
-  readonly fileKey: string;
-  readonly fileVersion: number;
-}
-
 // Templates are indexed by their shared `hunks` array so shallow clones reuse cached hashes without clone-time writes.
 const cachedTemplateByHunks = new WeakMap<FileDiffMetadata["hunks"], FileDiffMetadata>();
-const cachedTemplateMeta = new WeakMap<FileDiffMetadata, FileDiffEntryMeta>();
-const cachedRenamedTemplateMeta = new WeakMap<FileDiffMetadata, Map<string, FileDiffEntryMeta>>();
+const cachedVersions = new WeakMap<FileDiffMetadata, number>();
 
 // Pierre mutates hydrated FileDiffMetadata in place, so hand callers shallow file copies.
 function cloneCachedRenderablePatch(
@@ -451,43 +445,6 @@ export function getRenderablePatch(
   }
 }
 
-/**
- * Several patches as one file list. Each file is named from the folder the patches share, so the
- * same path in two repositories stays two files.
- */
-export function getRenderablePatchSections(
-  sections: ReadonlyArray<{
-    readonly key: string;
-    readonly relativePath: string;
-    readonly diff: string;
-  }>,
-  cacheScope = "diff-panel",
-  options: RenderablePatchOptions = {},
-  m: M = mSource,
-): RenderablePatch | null {
-  const files: FileDiffMetadata[] = [];
-  const sourceFiles: FileDiffMetadata[] = [];
-  for (const section of sections) {
-    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options, m);
-    if (patch === null) continue;
-    if (patch.kind === "raw") {
-      return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
-    }
-    const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
-    const inFolder = (file: FileDiffMetadata): FileDiffMetadata =>
-      prefix === ""
-        ? file
-        : {
-            ...file,
-            name: `${prefix}${file.name}`,
-            ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
-          };
-    files.push(...patch.files.map(inFolder));
-    sourceFiles.push(...patch.sourceFiles.map(inFolder));
-  }
-  return files.length === 0 ? null : { kind: "files", files, sourceFiles };
-}
-
 /** Uses the parser-decoded filename, including Git's quoted and escaped names. */
 export function resolveFileDiffPath(fileDiff: FileDiffMetadata): string {
   return fileDiff.name ?? fileDiff.prevName ?? "";
@@ -611,67 +568,19 @@ function computeFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
   return hash;
 }
 
-// Undefined once Pierre has hydrated the clone in place, since its fields no longer match the template.
-function cachedFileMeta(fileDiff: FileDiffMetadata): FileDiffEntryMeta | undefined {
-  const template = cachedTemplateByHunks.get(fileDiff.hunks);
-  if (!template || !matchesCachedTemplateCore(fileDiff, template)) return undefined;
-  if (fileDiff.name === template.name && fileDiff.prevName === template.prevName) {
-    let meta = cachedTemplateMeta.get(template);
-    if (!meta) {
-      meta = {
-        fileKey: buildFileDiffIdentityKey(template),
-        fileVersion: computeFileDiffContentVersion(template),
-      };
-      cachedTemplateMeta.set(template, meta);
-    }
-    return meta;
-  }
-  const nameKey = `${fileDiff.name.length}:${fileDiff.name}:${fileDiff.prevName === undefined ? "u" : `s:${fileDiff.prevName}`}`;
-  let byName = cachedRenamedTemplateMeta.get(template);
-  if (!byName) {
-    byName = new Map();
-    cachedRenamedTemplateMeta.set(template, byName);
-  }
-  let meta = byName.get(nameKey);
-  if (!meta) {
-    meta = {
-      fileKey: buildFileDiffIdentityKey(fileDiff),
-      fileVersion: computeFileDiffContentVersion(fileDiff),
-    };
-    if (byName.size < 16) {
-      byName.set(nameKey, meta);
-    }
-  }
-  return meta;
-}
-
 export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
-  return cachedFileMeta(fileDiff)?.fileVersion ?? computeFileDiffContentVersion(fileDiff);
-}
-
-const fileEntryCache = new WeakMap<
-  FileDiffMetadata,
-  { fileDiff: FileDiffMetadata; fileKey: string; fileVersion: number }
->();
-
-/** Give repeated blocks independent viewer state without tying identity to patch content. */
-export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
-  const occurrences = new Map<string, number>();
-  return files.map((fileDiff) => {
-    let entry = fileEntryCache.get(fileDiff);
-    if (!entry) {
-      const meta = cachedFileMeta(fileDiff);
-      entry = meta
-        ? { fileDiff, fileKey: meta.fileKey, fileVersion: meta.fileVersion }
-        : {
-            fileDiff,
-            fileKey: buildFileDiffIdentityKey(fileDiff),
-            fileVersion: computeFileDiffContentVersion(fileDiff),
-          };
-      fileEntryCache.set(fileDiff, entry);
-    }
-    const occurrence = occurrences.get(entry.fileKey) ?? 0;
-    occurrences.set(entry.fileKey, occurrence + 1);
-    return occurrence === 0 ? entry : { ...entry, fileKey: `${entry.fileKey}\u0000${occurrence}` };
-  });
+  const template = cachedTemplateByHunks.get(fileDiff.hunks);
+  if (
+    !template ||
+    !matchesCachedTemplateCore(fileDiff, template) ||
+    fileDiff.name !== template.name ||
+    fileDiff.prevName !== template.prevName
+  ) {
+    return computeFileDiffContentVersion(fileDiff);
+  }
+  const cached = cachedVersions.get(template);
+  if (cached !== undefined) return cached;
+  const version = computeFileDiffContentVersion(template);
+  cachedVersions.set(template, version);
+  return version;
 }

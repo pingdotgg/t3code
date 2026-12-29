@@ -17,22 +17,26 @@ export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
-export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
-  const cached = highlighterPromiseCache.get(language);
+export function getSyntaxHighlighterPromise(
+  language: string,
+  theme?: string,
+): Promise<DiffsHighlighter> {
+  const key = theme ? theme + ":" + language : language;
+  const cached = highlighterPromiseCache.get(key);
   if (cached) return cached;
 
   const promise = getSharedHighlighter({
     // Both palettes, so switching appearance never needs a new highlighter.
-    themes: Object.values(DIFF_THEME_NAMES),
+    themes: theme ? [theme] : Object.values(DIFF_THEME_NAMES),
     langs: [language as SupportedLanguages],
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
   }).catch((error) => {
     if (language === "text") {
-      highlighterPromiseCache.delete(language);
+      highlighterPromiseCache.delete(key);
       throw error;
     }
-    return getSyntaxHighlighterPromise("text");
+    return getSyntaxHighlighterPromise("text", theme);
   });
-  highlighterPromiseCache.set(language, promise);
+  highlighterPromiseCache.set(key, promise);
   return promise;
 }

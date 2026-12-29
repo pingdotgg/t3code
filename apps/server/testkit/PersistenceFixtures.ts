@@ -24,6 +24,14 @@ import * as DateTime from "effect/DateTime";
 
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
+export const sharedSessionCapabilities = {
+  ...CodexProviderCapabilities,
+  sessions: {
+    ...CodexProviderCapabilities.sessions,
+    supportsMultipleProviderThreadsPerSession: true,
+  },
+} satisfies OrchestrationV2ProviderSession["capabilities"];
+
 export const TEST_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 export const TEST_PROVIDER_DRIVER = ProviderDriverKind.make("codex");
 export const TEST_MODEL_SELECTION = {

@@ -328,6 +328,23 @@ it.effect("reads an instance turned off machine-wide but enabled for a project",
   }),
 );
 
+it.effect("discovers shared Codex MCP servers with session isolation enabled", () =>
+  Effect.gen(function* () {
+    const names = yield* serverNamesWith(
+      () => ({
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { isolateSessions: true },
+          },
+        },
+      }),
+      { ".codex/config.toml": '[mcp_servers.shared]\ncommand = "echo"\n' },
+    );
+    assert.deepStrictEqual(names, ["shared"]);
+  }),
+);
+
 it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrides", () =>
   Effect.gen(function* () {
     const names = yield* serverNamesWith(

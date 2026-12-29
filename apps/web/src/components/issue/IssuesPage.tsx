@@ -622,7 +622,7 @@ export function IssuesPage() {
     <PullRequestsUnavailableState
       icon={<IssueGlyph.issue />}
       title={gt`Issues unavailable`}
-      error={gt`Update this environment's T3 Code server to browse issues.`}
+      error={gt`Update this environment's Pipeline server to browse issues.`}
     />
   ) : noneAnswered && list.awaitingFirstAnswer ? (
     <PullRequestListGhost ariaLabel={gt`Loading issues`} />
@@ -950,15 +950,13 @@ export function IssuesPage() {
             onAddBrowser={() => undefined}
             onAddBrowserInProfile={() => undefined}
             onAddTerminal={() => undefined}
-            onAddDiff={() => undefined}
-            onAddFiles={() => undefined}
+            onAddCode={() => undefined}
             onAddPullRequest={() => undefined}
             onAddPullRequests={() => undefined}
             onAddDevice={() => undefined}
             browserAvailable={false}
             terminalAvailable={false}
-            diffAvailable={false}
-            filesAvailable={false}
+            codeAvailable={false}
             pullRequestAvailable={false}
             pullRequestsAvailable={false}
             deviceAvailable={false}

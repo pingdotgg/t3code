@@ -61,7 +61,7 @@ it.effect("does not install the relay client when the user declines the managed 
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 connect unlink and status",
+  "pipeline connect unlink and status",
   (it) => {
     const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
       Effect.gen(function* () {
@@ -159,7 +159,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
 
         assert.deepEqual(requests, ["POST /api/connect/unlink"]);
-        assert.include(printed, "T3 Connect is disabled locally.");
+        assert.include(printed, "Pipeline Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
         const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
         assert.include(warnings.join("\n"), command);

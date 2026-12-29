@@ -42,7 +42,7 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
-  const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
+  const signIn = gt`Sign in to ${{ product: "Pipeline Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
@@ -117,7 +117,7 @@ export function WelcomeRouteScreen() {
             className="text-center font-t3-bold"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25, color: colors.foreground }}
           >
-            {gt`Welcome to ${{ product: "T3 Code" }}`}
+            {gt`Welcome to ${{ product: "Pipeline" }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"

@@ -8,8 +8,8 @@ on:
       tag:
         type: string
         required: true
-        default: "v0.1.1"
-        description: "Release tag (e.g. v0.1.1)"
+        default: "v0.2.0"
+        description: "Release tag (e.g. v0.2.0)"
       prerelease:
         type: boolean
         required: false

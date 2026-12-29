@@ -1,6 +1,6 @@
 # Kiro
 
-Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your Kiro account, custom agents, steering, hooks, and MCP config.
+Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in Pipeline with your Kiro account, custom agents, steering, hooks, and MCP config.
 
 ## Set up Kiro
 
@@ -30,4 +30,4 @@ Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your 
 
 ## Limitations
 
-- **Not supported**: T3 Code text generation (titles, commit messages, PR descriptions, branch names). Pick another provider for those in **Settings → Threads → Text generation model**.
+- **Not supported**: Pipeline text generation (titles, commit messages, PR descriptions, branch names). Pick another provider for those in **Settings → Threads → Text generation model**.

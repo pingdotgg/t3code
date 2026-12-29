@@ -95,12 +95,8 @@ const layerBackgroundPolicyAlwaysRun = Layer.succeed(
 );
 
 const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
+  ...CodexDriver.defaultConfig(),
   enabled: false,
-  binaryPath: "codex",
-  homePath: "",
-  shadowHomePath: "",
-  launchArgs: "",
-  customModels: [],
   ...overrides,
 });
 

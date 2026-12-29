@@ -202,9 +202,11 @@ function press(target: Element = document.body) {
 describe("root reopen shortcut", () => {
   it("serializes deliberate presses while a browser restore waits for RPC", async () => {
     setup();
-    useClosedViewStore
-      .getState()
-      .remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "files", id: "files" } });
+    useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: ref,
+      surface: { kind: "diff", id: "diff", target: { folder: "" } },
+    });
     useClosedViewStore.getState().remember({ kind: "browser", threadRef: ref, snapshot });
     let finish!: (value: ReturnType<typeof AsyncResult.success>) => void;
     state.openPreview.mockReturnValue(

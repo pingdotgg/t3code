@@ -5,7 +5,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ReadingTarget } from "@t3tools/contracts/pipelineReadingPath";
+import { isRichPreviewOnlyFilePath } from "@t3tools/client-runtime/file-preview";
+import type { DiffDestination } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -23,7 +24,6 @@ import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
   "diff",
-  "files",
   "file",
   "preview",
   "device",
@@ -31,7 +31,6 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "knowledge",
-  "reading-path",
   "subagents",
   "issue",
   "thread",
@@ -63,12 +62,12 @@ export type RightPanelSurface =
       activeTerminalId: string;
       splitDirection?: "horizontal" | "vertical";
     }
-  | { id: "diff"; kind: "diff" }
   | {
-      id: "files";
-      kind: "files";
-      /** Set when breadcrumbs moved a folder browser up to the workspace root. */
-      folderTrail?: string;
+      id: "diff";
+      kind: "diff";
+      target?: DiffDestination;
+      environmentId?: EnvironmentId;
+      reveal?: number;
     }
   | {
       id: `file:${string}` | `attachment:${string}`;
@@ -78,8 +77,6 @@ export type RightPanelSurface =
       revealRequestId: number;
       tabMode?: "preview";
       attachment?: ChatFileAttachment;
-      /** Deepest workspace path retained for navigating back down after moving up. */
-      folderTrail?: string;
     }
   | {
       id: `pull-request:${string}`;
@@ -97,12 +94,6 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "knowledge"; kind: "knowledge" }
-  | {
-      id: "reading-path";
-      kind: "reading-path";
-      target?: ReadingTarget;
-      environmentId?: EnvironmentId;
-    }
   | { id: "subagents"; kind: "subagents" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
@@ -154,7 +145,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -227,11 +218,7 @@ interface RightPanelStoreState {
       "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
   ) => void;
-  openReadingPath: (
-    ref: ScopedThreadRef,
-    target: ReadingTarget | undefined,
-    environmentId?: EnvironmentId,
-  ) => void;
+  openDiff: (ref: ScopedThreadRef, target: DiffDestination, environmentId?: EnvironmentId) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -254,14 +241,6 @@ interface RightPanelStoreState {
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
   settleFileReveal: (ref: ScopedThreadRef, relativePath: string, revealRequestId: number) => void;
-  /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
-  navigateFolder: (
-    ref: ScopedThreadRef,
-    surfaceId: string,
-    relativePath: string,
-    folderTrail: string,
-    keepSource?: boolean,
-  ) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
@@ -371,14 +350,10 @@ const singletonSurface = (
   switch (kind) {
     case "diff":
       return { id: "diff", kind };
-    case "files":
-      return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "knowledge":
       return { id: "knowledge", kind };
-    case "reading-path":
-      return { id: "reading-path", kind };
     case "subagents":
       return { id: "subagents", kind };
     case "device":
@@ -839,12 +814,44 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
+function workspaceCodeDestination(path: string, line?: number): DiffDestination | null {
+  if (path === "." || /[\\/]$/.test(path)) {
+    const folder = path.replaceAll("\\", "/").replace(/\/+$/, "");
+    return { folder: folder === "." ? "" : folder.replace(/^\.\//, "") };
+  }
+  if (isRichPreviewOnlyFilePath(path)) return null;
+  const revealLine = normalizeRevealLine(line);
+  return {
+    path: normalizeWorkspaceFilePath(path).replace(/^\.\//, ""),
+    ...(revealLine === null ? {} : { line: revealLine }),
+  };
+}
+
+export function decodeLegacyCodeSurface(surface: object) {
+  const { kind, relativePath, attachment, revealLine, folderTrail } = surface as Record<
+    string,
+    unknown
+  >;
+  if (kind === "files") return { id: "diff", kind: "diff", target: { folder: "" } } as const;
+  if (kind !== "file" || attachment !== undefined || typeof relativePath !== "string") return null;
+  const target = workspaceCodeDestination(
+    typeof folderTrail === "string" ? relativePath + "/" : relativePath,
+    typeof revealLine === "number" ? revealLine : undefined,
+  );
+  return target ? ({ id: "diff", kind: "diff", target } as const) : null;
+}
+
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
+  terminalObservationsByThreadKey: Record<string, PanelTerminalObservation>;
 } {
   if (!persistedState || typeof persistedState !== "object") {
-    return { byThreadKey: {}, threadPanelVisibilityByThreadKey: {} };
+    return {
+      byThreadKey: {},
+      threadPanelVisibilityByThreadKey: {},
+      terminalObservationsByThreadKey: {},
+    };
   }
   const byThreadKey =
     "byThreadKey" in persistedState &&
@@ -866,19 +873,22 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const decoded = decodeThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
+                    const code = decodeLegacyCodeSurface(surface);
+                    if (code) {
+                      renamedSurfaceIds.set(surface.id, code.id);
+                      if (
+                        kind === "files" &&
+                        validThreadState.surfaces.some((other) => other?.kind === "diff")
+                      )
+                        return [];
+                      savedIdOf.set(code, surface.id);
+                      return [code];
+                    }
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
-                    }
-                    if (
-                      (surface.kind === "file" || surface.kind === "files") &&
-                      "folderTrail" in surface &&
-                      typeof surface.folderTrail !== "string"
-                    ) {
-                      const { folderTrail: _invalid, ...rest } = surface;
-                      surface = rest;
                     }
                     if (surface.kind === "file") {
                       const revealLine =
@@ -892,7 +902,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         surface.revealRequestId >= 0
                           ? surface.revealRequestId
                           : 0;
-                      const { tabMode, ...rest } = surface;
+                      const {
+                        tabMode,
+                        folderTrail: _legacy,
+                        ...rest
+                      } = surface as FileSurface & { folderTrail?: unknown };
                       return [
                         {
                           ...rest,
@@ -946,6 +960,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "diff") savedIdOf.set(surface, surface.id);
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -981,8 +996,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   })
                 : [];
               const savedActiveSurfaceId = validThreadState?.activeSurfaceId;
-              // A host-less tab and a hosted one for the same pull request now share an id; one
-              // stays, the saved active one when it is among them.
+              // Migrated tabs can share an id. Prefer the saved active destination.
               const surfacesById = new Map<string, RightPanelSurface>();
               for (const surface of migratedSurfaces) {
                 if (
@@ -1067,7 +1081,22 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
           }),
         )
       : {};
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  const observations =
+    "terminalObservationsByThreadKey" in persistedState
+      ? persistedState.terminalObservationsByThreadKey
+      : null;
+  const terminalObservationsByThreadKey =
+    observations && typeof observations === "object"
+      ? Object.fromEntries(
+          Object.entries(observations as Record<string, PanelTerminalObservation>).filter(
+            ([, observation]) =>
+              typeof observation?.snapshotId === "string" &&
+              Array.isArray(observation.ids) &&
+              observation.ids.every((id) => typeof id === "string"),
+          ),
+        )
+      : {};
+  return { byThreadKey, threadPanelVisibilityByThreadKey, terminalObservationsByThreadKey };
 }
 
 // One counter for file tabs and the file dialog: viewers remember handled requests across remounts.
@@ -1202,21 +1231,30 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
             }
-            return upsertSurface(current, singletonSurface(kind));
+            const next = upsertSurface(current, singletonSurface(kind));
+            return kind === "diff"
+              ? {
+                  ...next,
+                  surfaces: next.surfaces.map((entry) =>
+                    entry.kind === "diff" ? singletonSurface("diff") : entry,
+                  ),
+                }
+              : next;
           }),
         ),
-      openReadingPath: (ref, target, environmentId) =>
+      openDiff: (ref, target, environmentId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const surface: RightPanelSurface = {
-              id: "reading-path",
-              kind: "reading-path",
-              ...(target === undefined ? {} : { target }),
+              id: "diff",
+              kind: "diff",
+              target,
+              reveal: (current.surfaces.find((entry) => entry.kind === "diff")?.reveal ?? 0) + 1,
               ...(environmentId === undefined ? {} : { environmentId }),
             };
             const next = upsertSurface(current, surface);
             return {
-              ...next,
+              ...(target.maximize ? { ...next, maximized: true as const } : next),
               surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
             };
           }),
@@ -1408,18 +1446,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept") => {
+        const target = workspaceCodeDestination(requestedPath, line);
+        if (target) return get().openDiff(ref, target);
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            if (requestedPath === ".") {
-              return upsertSurface(current, singletonSurface("files"));
-            }
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
-            );
             const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
+            const existing = current.surfaces.find(
               (surface): surface is FileSurface =>
                 surface.id === surfaceId && surface.kind === "file",
             );
@@ -1430,25 +1464,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               nextFileRevealRequestId(),
               preview ? "preview" : "kept",
             );
-            const previewIndex = preview
-              ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
-              : -1;
+            const previewIndex = preview ? current.surfaces.findIndex(isPreviewFileSurface) : -1;
             return {
               ...current,
               isOpen: true,
               activeSurfaceId: surface.id,
               surfaces: existing
-                ? withoutStandaloneExplorer.map((entry) =>
-                    entry.id === surface.id ? surface : entry,
-                  )
+                ? current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry))
                 : previewIndex < 0
-                  ? [...withoutStandaloneExplorer, surface]
-                  : withoutStandaloneExplorer.map((entry, index) =>
+                  ? [...current.surfaces, surface]
+                  : current.surfaces.map((entry, index) =>
                       index === previewIndex ? surface : entry,
                     ),
             };
           }),
-        ),
+        );
+      },
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));
@@ -1488,43 +1519,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
-            if (index < 0) return current;
-            const trail = folderTrail === relativePath ? {} : { folderTrail };
-            const target: RightPanelSurface =
-              relativePath === ""
-                ? { ...singletonSurface("files"), ...trail }
-                : { ...fileSurface(relativePath, null, 1), ...trail };
-            const source = current.surfaces[index]!;
-            const existing = current.surfaces.some(
-              (surface, i) => i !== index && surface.id === target.id,
-            );
-            const surfaces = current.surfaces.flatMap((surface, i) => {
-              if (i === index) {
-                const kept = keepSource ? [source] : [];
-                return existing ? kept : [...kept, target];
-              }
-              return !existing && target.kind === "file" && surface.kind === "files"
-                ? []
-                : [surface];
-            });
-            return { ...current, isOpen: true, activeSurfaceId: target.id, surfaces };
-          }),
-        ),
       openAttachment: (ref, attachment) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
-            );
-            return upsertSurface(
-              { ...current, surfaces: withoutStandaloneExplorer },
-              attachmentSurface(attachment),
-            );
-          }),
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, attachmentSurface(attachment)),
+          ),
         ),
       openTerminal: (ref, terminalId) =>
         set((state) =>
@@ -1715,9 +1714,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         const state = get();
         const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
           const surfaces = current.surfaces.filter(
-            (surface) =>
-              surface.kind !== "files" &&
-              (surface.kind !== "file" || surface.attachment !== undefined),
+            (surface) => surface.kind !== "file" || surface.attachment !== undefined,
           );
           if (surfaces.length === current.surfaces.length) return current;
           const activeStillExists = surfaces.some(

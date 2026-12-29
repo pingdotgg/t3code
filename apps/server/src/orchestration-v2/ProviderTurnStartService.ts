@@ -430,7 +430,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
-  "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+  "Pipeline could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -2259,7 +2259,14 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      const walkthrough =
+        /阅读链路|阅读链|功能导读|带我读|(?:梳理|讲解|导读).{0,30}(?:调用链|代码链路|分支改动|PR)|reading[ -]chain|walk(?:through| me through).{0,60}(?:PR|branch|code|feature)|(?:PR|branch|code|feature) walkthrough/i.test(
+          userText,
+        );
       const turnContext = [
+        walkthrough
+          ? 'Only for an explicit request in this turn for a PR/branch or feature code walkthrough, inspect the actual checkout and verify each 1-based line. Include one fenced reading-chain JSON block with this shape: {"kind":"pr","slices":[{"label":"Slice A","title":"…","steps":[{"symbol":"name","kind":"function","service":"mounted repository name","path":"repo/relative.ts","line":1,"children":[]}]}]}. Use kind "feature" for existing source without diff. Children are steps. Never add this block to ordinary replies or later turns unless requested again.'
+          : "",
         referencedObjects,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })

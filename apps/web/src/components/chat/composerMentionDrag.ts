@@ -1,5 +1,4 @@
 import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
-import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -11,14 +10,6 @@ const PullRequestDragPayload = Schema.fromJsonString(PullRequestContextMetadata)
 const decodePullRequestPayload = Schema.decodeUnknownOption(PullRequestDragPayload);
 
 export const encodePullRequestDragPayload = Schema.encodeSync(PullRequestDragPayload);
-
-export function composerMentionFromTreePath(treePath: string): string | null {
-  const relativePath = treePath.replace(/\/+$/, "");
-  if (relativePath.length === 0) {
-    return null;
-  }
-  return serializeComposerFileLink(relativePath);
-}
 
 export function dataTransferHasComposerMention(types: ReadonlyArray<string>): boolean {
   return (
@@ -76,8 +67,7 @@ export function makeComposerMentionDragHandlers(
       if (!claim(event)) {
         return;
       }
-      // Tree drags allow only "move"; other drop effects cancel delivery.
-      event.dataTransfer.dropEffect = "move";
+      event.dataTransfer.dropEffect = "copy";
       host.setDragActive(true);
     },
     onDrop(event) {

@@ -279,7 +279,7 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
-    useDiffPanelStore.getState().selectDefaultScope(threadRef);
+    useDiffPanelStore.getState().selectGitScope(threadRef, "branch");
     onDiffPanelOpen?.();
   }, [
     activeLatestRun?.runId,

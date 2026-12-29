@@ -19,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { sharedSessionCapabilities } from "../PersistenceFixtures.ts";
 import type { Calls } from "./Calls.ts";
 import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
@@ -80,11 +80,11 @@ export interface StubTurn {
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
-  ...CodexProviderCapabilities,
+  ...sharedSessionCapabilities,
   ...config.capabilities,
-  sessions: { ...CodexProviderCapabilities.sessions, ...config.capabilities?.sessions },
-  threads: { ...CodexProviderCapabilities.threads, ...config.capabilities?.threads },
-  turns: { ...CodexProviderCapabilities.turns, ...config.capabilities?.turns },
+  sessions: { ...sharedSessionCapabilities.sessions, ...config.capabilities?.sessions },
+  threads: { ...sharedSessionCapabilities.threads, ...config.capabilities?.threads },
+  turns: { ...sharedSessionCapabilities.turns, ...config.capabilities?.turns },
 });
 
 /** A provider whose every operation parks as a pending call until the story answers it. */

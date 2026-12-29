@@ -1,7 +1,4 @@
-import { useGT } from "gt-react";
-import { memo } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { cn } from "~/lib/utils";
 
 let compactFormat: { locale: string | undefined; format: Intl.NumberFormat } | undefined;
 function compactDiffFormat(locale: string | undefined): Intl.NumberFormat {
@@ -36,33 +33,3 @@ export function useDiffTotalFormat(): (count: number) => string {
   return (count) =>
     count < 100_000 ? exact.format(count) : formatCompactDiffCount(count, decimal);
 }
-
-export const DiffStatLabel = memo(function DiffStatLabel(props: {
-  additions: number;
-  deletions: number;
-  className?: string;
-  layout?: "aligned" | "inline";
-}) {
-  const { additions, deletions, className, layout = "aligned" } = props;
-  const gt = useGT();
-  const decimal = compactDiffFormat(useFormattingLocale());
-  return (
-    <span
-      role="group"
-      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
-      className={cn(
-        layout === "inline"
-          ? "inline-flex items-center gap-1 tabular-nums align-middle"
-          : "inline-grid grid-cols-[4ch_4ch] gap-2 text-right tabular-nums align-middle",
-        className,
-      )}
-    >
-      <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
-        +{formatCompactDiffCount(additions, decimal)}
-      </span>
-      <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
-        -{formatCompactDiffCount(deletions, decimal)}
-      </span>
-    </span>
-  );
-});

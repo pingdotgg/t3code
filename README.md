@@ -32,7 +32,7 @@ Extract the CLI archive and run `./pipeline --help`. For the Feishu relay, follo
 | Multi-repo local agents and linked Git worktrees                               | Run Codex, Claude Code, Antigravity, OpenCode, Cursor, or other providers through ACP. Give each task its own branch and checkout.                                                                                                   |
 | Bitwarden Secrets Manager blind proxy and cards                                | Find key names and notes, attach `bws://KEY_NAME` references, and make approved requests with server-side secret substitution.                                                                                                       |
 | Alma-style Crystals, bidirectional reference graph, and 30-minute Scratch tray | Capture temporary material, promote reviewed knowledge to formal Crystals, and navigate links in both directions. 在暂存托盘收集材料，将确认过的知识转为正式结晶，并查看双向引用。                                                   |
-| PR and local-branch Reading Chains                                             | Review a GitHub PR or a local checkout in reading order. Pipeline tracks which hunks you reviewed and flags changes that need another look. 按阅读链评审 PR 和本地分支，变更后的代码块会提示重读。                                   |
+| Diff workbench                                                                 | Review changes in a checkout, peek at the base version, and follow symbol usages. 查看工作树改动，对照原始代码并追踪符号用法。                                                                                                       |
 | Feishu relay and Mac read-only bridge                                          | Answer Feishu Topics from local project evidence, queue questions while the Mac is offline, and turn intake tickets into linked multi-repo threads. Mac 离线时先回执并排队，上线后根据本地项目资料只读答复，也可从工单开启多仓会话。 |
 
 ## Visual Tour / 功能实测界面截图
@@ -73,11 +73,11 @@ An expiring `30m` capture and a permanent `Kept` snippet sit beside the composer
 
 ![Scratch tray 30m countdown and kept snippet beside inline Crystal chip](docs/screenshots/05-scratch-30m-tray.png)
 
-### Reading Path / 阅读链路分支与 PR 评审
+### Diff workbench / 代码评审工作台
 
-The worktree review opens directly on the first AST call-chain slice (`checkout.ts#prepareOrder` → `coupon.ts#computeCouponDiscount`, tested by `checkout.test.ts#verifyCheckout`), tracks read progress, renders a syntax-highlighted diff, and quotes `@miniapp-client · src/checkout.ts:10-12` as an inline chip. 阅读链路默认定位首个跨文件 AST 调用链切片，关联测试与链外变更，渲染语法高亮 Diff 并一键插入代码行引用胶囊。
+Open **Diff** and maximize the panel to switch repositories and browse changed files. Click a change marker to see the base version, or use **+** beside a line to reference it in chat. 打开 **Diff** 并最大化面板，即可切换仓库和浏览变更文件。点击改动标记可对照原始代码，点击行号旁的 **+** 可在聊天中引用该行。
 
-![Reading Path with AST call tree, syntax-highlighted diff, and inline code chip](docs/screenshots/06-reading-path-review.png)
+![Diff workbench showing the base version and a reference to checkout.ts line 7 in chat](docs/screenshots/06-diff-workbench.png)
 
 ### Feishu intake / 飞书薄哨兵与本地只读沙箱桥
 
@@ -114,9 +114,9 @@ The authenticated picker endpoints return metadata. The proxy blocks known echo 
 
 ### Knowledge and Reading Chains · 知识与阅读链
 
-Open **Knowledge** from a thread to use **Crystals**, **Reference graph**, and **Scratch tray**. Type `@crystal:` or `@飞书:` in the composer to find an object and insert a link. Use **Reading path** from a PR or the thread's changes panel to select a PR or local branch, refresh its snapshot, and mark what you reviewed.
+Open **Knowledge** from a thread to use **Crystals**, **Reference graph**, and **Scratch tray**. Type `@crystal:` or `@飞书:` in the composer to find an object and insert a link. Select a step in a reading chain to open the corresponding file and line in **Diff**.
 
-在会话右侧打开 **知识**，即可管理结晶、查看引用图谱，或把临时材料放入 30 分钟暂存托盘。在 PR 或会话变更面板打开 **阅读路径**，选择目标，刷新快照并标记已读。
+在会话右侧打开 **知识**，即可管理结晶、查看引用图谱，或把临时材料放入 30 分钟暂存托盘。点击阅读链中的步骤，可在 **Diff** 中打开对应文件并定位到指定行。
 
 ### Feishu intake · 飞书工单
 

@@ -1,4 +1,4 @@
-# T3 Code on Nitro UI
+# Pipeline on Nitro UI
 
 The mobile client on [Nitro UI](https://github.com/margelo/nitro-ui) `0.6.1`, Margelo's Hermes renderer
 with UIKit/AndroidX hosts. It will supersede `apps/mobile`, so every mobile change lands here too; see

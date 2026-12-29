@@ -241,7 +241,7 @@ export function revokeClientConsequence(
     ? msg("It needs a new pairing link to connect again.")
     : approvalRequired === true
       ? msg("It needs approval to connect again.")
-      : msg("It can sign back in through T3 Connect, because approval is off.");
+      : msg("It can sign back in through Pipeline Connect, because approval is off.");
   return [...scope, resolve(returns)].join(" ");
 }
 

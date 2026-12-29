@@ -252,7 +252,7 @@ export const make = Effect.gen(function* () {
         failure(
           "getPullRequest",
           "failed",
-          "Bitbucket sent a pull request T3 Code could not read.",
+          "Bitbucket sent a pull request Pipeline could not read.",
         ),
       ),
     );

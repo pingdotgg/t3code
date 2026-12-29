@@ -731,7 +731,7 @@ describe("AcpAdapter", () => {
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
       assert.include(promptTexts[1] ?? "", "<runtime_info>");
-      assert.include(promptTexts[1] ?? "", "T3 Code interaction mode: Default");
+      assert.include(promptTexts[1] ?? "", "Pipeline interaction mode: Default");
       assert.equal(watchedSessions.length, 2);
       assert.equal(watchedSessions[0], watchedSessions[1]);
 
@@ -1047,9 +1047,9 @@ describe("AcpAdapter", () => {
 
         const firstDef = yield* runTurn("/src/app.ts crashes on startup.");
         assert.equal(firstDef.textBlockCount, 2);
-        assert.include(firstDef.prompt, "T3 Code interaction mode: Default");
-        assert.notInclude(firstDef.prompt, "## T3 Code browser");
-        assert.include(firstDef.prompt, "T3 Code orchestration");
+        assert.include(firstDef.prompt, "Pipeline interaction mode: Default");
+        assert.notInclude(firstDef.prompt, "## Pipeline browser");
+        assert.include(firstDef.prompt, "Pipeline orchestration");
         assert.include(firstDef.prompt, "<runtime_info>");
         assert.equal(firstDef.configWriteCount, 0);
 
@@ -1060,7 +1060,7 @@ describe("AcpAdapter", () => {
         const firstPlan = yield* runTurn("Plan this change.", {
           runtimePolicy: { interactionMode: "plan" },
         });
-        assert.include(firstPlan.prompt, "T3 Code interaction mode: Plan");
+        assert.include(firstPlan.prompt, "Pipeline interaction mode: Plan");
         assert.deepEqual(firstPlan.modeSets, [planModeId]);
         assert.include(
           (yield* runTurn("Continue planning.", { runtimePolicy: { interactionMode: "plan" } }))
@@ -1071,7 +1071,7 @@ describe("AcpAdapter", () => {
         const restored = yield* runTurn("Implement the change.", {
           runtimePolicy: { interactionMode: "default" },
         });
-        assert.include(restored.prompt, "T3 Code interaction mode: Default");
+        assert.include(restored.prompt, "Pipeline interaction mode: Default");
         assert.deepEqual(restored.modeSets, [buildModeId]);
 
         const switched = yield* runTurn("Switch models.", {
@@ -1087,9 +1087,9 @@ describe("AcpAdapter", () => {
     request: string,
   ) => {
     const text = blocks[0]?.text ?? "";
-    assert.include(text, "T3 Code interaction mode: Default");
-    assert.include(text, "## T3 Code browser");
-    assert.include(text, "T3 Code orchestration");
+    assert.include(text, "Pipeline interaction mode: Default");
+    assert.include(text, "## Pipeline browser");
+    assert.include(text, "Pipeline orchestration");
     assert.include(text, `<user_request>\n${request}\n</user_request>`);
     assert.include(blocks[1]?.text ?? "", "<runtime_info>");
   };
@@ -2591,7 +2591,7 @@ describe("AcpAdapter", () => {
             ),
           Array.from({ length: noticed }, () => ({
             message:
-              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the MCP gateway still work.",
+              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so Pipeline left them out of this session. Local command servers and signed-in servers routed through the MCP gateway still work.",
             level: "warning" as const,
           })),
         );
@@ -2814,9 +2814,9 @@ describe("AcpAdapter", () => {
                 rawInput: { variant: "WebFetch", url: "https://t3.codes" },
                 rawOutput: {
                   type: "WebFetch",
-                  Content: { url: "https://t3.codes", content: "T3 Code page" },
+                  Content: { url: "https://t3.codes", content: "Pipeline page" },
                 },
-                content: [{ type: "content", content: { type: "text", text: "T3 Code page" } }],
+                content: [{ type: "content", content: { type: "text", text: "Pipeline page" } }],
               }),
               u.done("antigravity-shell", {
                 title: "run_command",
@@ -3018,7 +3018,7 @@ describe("AcpAdapter", () => {
         (c) => c.type === "web_search" && c.nativeItemRef?.nativeId?.endsWith("grok-web-fetch"),
       );
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
-        { url: "https://t3.codes", snippet: "T3 Code page" },
+        { url: "https://t3.codes", snippet: "Pipeline page" },
       ]);
       assert.equal(fetchItem?.title, "Fetch: https://t3.codes");
 
@@ -3277,43 +3277,45 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
-    Effect.gen(function* () {
-      const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
-      const acp = yield* openAcpHarness({
-        initialNativeThreadId: "persisted-session",
-        runtime: {
-          sessionId: "persisted-session",
-          // agy 1.6 replays T3's whole prompt envelope as one user_message_chunk on session/load.
-          onStart: Effect.fn("longReplay.onStart")(function* (ctrl) {
-            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
-            const envelope = t3AcpPromptWithInstructions({
-              prompt,
-              state: {
-                interactionMode: "default",
-                hasT3Mcp: false,
-                hasDeviceTools: false,
-                hasBrowserTools: false,
-              },
-            });
-            yield* ctrl.emitSessionUpdate(u.user(envelope), target, { isReplay: true });
-            yield* ctrl.emitSessionUpdate(u.msg("three", "step-1"), target, { isReplay: true });
-            return acpStartResult(target);
-          }),
-          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
-        },
-      });
-      const loaded = yield* acp.harness.session.readThreadSnapshot({
-        providerThread: acp.thread.currentProviderThread(),
-      });
-      assert.deepEqual(
-        loaded.messages.map((m) => `${m.role}:${m.text}`),
-        [`user:${prompt.slice(0, 65_536)}`, "assistant:three"],
-      );
-    }).pipe(Effect.provide(layerTest)),
+  it.effect(
+    "strips Pipeline instructions from a replayed long prompt before the display limit",
+    () =>
+      Effect.gen(function* () {
+        const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
+        const acp = yield* openAcpHarness({
+          initialNativeThreadId: "persisted-session",
+          runtime: {
+            sessionId: "persisted-session",
+            // agy 1.6 replays T3's whole prompt envelope as one user_message_chunk on session/load.
+            onStart: Effect.fn("longReplay.onStart")(function* (ctrl) {
+              const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+              const envelope = t3AcpPromptWithInstructions({
+                prompt,
+                state: {
+                  interactionMode: "default",
+                  hasT3Mcp: false,
+                  hasDeviceTools: false,
+                  hasBrowserTools: false,
+                },
+              });
+              yield* ctrl.emitSessionUpdate(u.user(envelope), target, { isReplay: true });
+              yield* ctrl.emitSessionUpdate(u.msg("three", "step-1"), target, { isReplay: true });
+              return acpStartResult(target);
+            }),
+            onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+          },
+        });
+        const loaded = yield* acp.harness.session.readThreadSnapshot({
+          providerThread: acp.thread.currentProviderThread(),
+        });
+        assert.deepEqual(
+          loaded.messages.map((m) => `${m.role}:${m.text}`),
+          [`user:${prompt.slice(0, 65_536)}`, "assistant:three"],
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("unwraps long T3 prompts replayed in chunks and echoed live", () =>
+  it.effect("unwraps long Pipeline prompts replayed in chunks and echoed live", () =>
     Effect.gen(function* () {
       const state = {
         interactionMode: "default",
@@ -3558,57 +3560,59 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not resend delivered T3 instructions when the native session is reopened", () =>
-    Effect.gen(function* () {
-      const open = (initialNativeThreadId?: string) =>
-        openAcpHarness({
-          ensureThread: initialNativeThreadId === undefined,
-          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
-          runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
+  it.effect(
+    "does not resend delivered Pipeline instructions when the native session is reopened",
+    () =>
+      Effect.gen(function* () {
+        const open = (initialNativeThreadId?: string) =>
+          openAcpHarness({
+            ensureThread: initialNativeThreadId === undefined,
+            ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+            runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
+          });
+        const delivered = yield* Effect.gen(function* () {
+          const acp = yield* open();
+          yield* acp.thread.turn("Say hi");
+          assert.include(promptText(acp.controller().prompts().at(-1)), "<t3_code_instructions>");
+          return acp.thread.currentProviderThread();
+        }).pipe(Effect.scoped);
+
+        const reopened = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+        const providerThread = yield* reopened.harness.session.resumeThread({
+          providerThread: delivered,
+          modelSelection: reopened.modelSelection,
+          runtimePolicy: reopened.runtimePolicy,
         });
-      const delivered = yield* Effect.gen(function* () {
-        const acp = yield* open();
-        yield* acp.thread.turn("Say hi");
-        assert.include(promptText(acp.controller().prompts().at(-1)), "<t3_code_instructions>");
-        return acp.thread.currentProviderThread();
-      }).pipe(Effect.scoped);
+        assert.equal(providerThread.nativeThreadRef?.nativeId, delivered.nativeThreadRef?.nativeId);
+        yield* reopened.harness.session.startTurn(
+          yield* reopened.turnInputFor(providerThread, "Say bye", 2),
+        );
+        yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
+        const prompt = promptText(reopened.controller().prompts().at(-1));
+        assert.include(prompt, "Say bye");
+        assert.notInclude(prompt, "<t3_code_instructions>");
+        assert.notInclude(prompt, "<runtime_info>");
 
-      const reopened = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
-      const providerThread = yield* reopened.harness.session.resumeThread({
-        providerThread: delivered,
-        modelSelection: reopened.modelSelection,
-        runtimePolicy: reopened.runtimePolicy,
-      });
-      assert.equal(providerThread.nativeThreadRef?.nativeId, delivered.nativeThreadRef?.nativeId);
-      yield* reopened.harness.session.startTurn(
-        yield* reopened.turnInputFor(providerThread, "Say bye", 2),
-      );
-      yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
-      const prompt = promptText(reopened.controller().prompts().at(-1));
-      assert.include(prompt, "Say bye");
-      assert.notInclude(prompt, "<t3_code_instructions>");
-      assert.notInclude(prompt, "<runtime_info>");
-
-      // A compaction before the reopened session's first prompt must survive the next reopen too.
-      const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
-      yield* idle.harness.session.resumeThread({
-        providerThread: delivered,
-        modelSelection: idle.modelSelection,
-        runtimePolicy: idle.runtimePolicy,
-      });
-      yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
-      const compacted = yield* idle.harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) => e.sessionScoped === true,
-      );
-      const afterCompaction = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
-      yield* afterCompaction.harness.session.startTurn(
-        yield* afterCompaction.turnInputFor(compacted.providerThread, "Go on", 3),
-      );
-      yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
-      const resent = promptText(afterCompaction.controller().prompts().at(-1));
-      assert.include(resent, "<t3_code_instructions>");
-    }).pipe(Effect.provide(layerTest)),
+        // A compaction before the reopened session's first prompt must survive the next reopen too.
+        const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+        yield* idle.harness.session.resumeThread({
+          providerThread: delivered,
+          modelSelection: idle.modelSelection,
+          runtimePolicy: idle.runtimePolicy,
+        });
+        yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
+        const compacted = yield* idle.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.sessionScoped === true,
+        );
+        const afterCompaction = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+        yield* afterCompaction.harness.session.startTurn(
+          yield* afterCompaction.turnInputFor(compacted.providerThread, "Go on", 3),
+        );
+        yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
+        const resent = promptText(afterCompaction.controller().prompts().at(-1));
+        assert.include(resent, "<t3_code_instructions>");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("[#64835] opening a required session fails instead of starting another one", () =>

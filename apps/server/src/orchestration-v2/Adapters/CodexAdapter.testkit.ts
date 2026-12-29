@@ -23,6 +23,7 @@ import {
 } from "../../../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import * as CodexAdapter from "./CodexAdapter.ts";
+import { sharedSessionCapabilities } from "../../../testkit/PersistenceFixtures.ts";
 import {
   CODEX_DEFAULT_INSTANCE_ID,
   CODEX_DRIVER_KIND,
@@ -134,6 +135,13 @@ export function layer(input: {
     ServerConfig.ServerConfig,
     makeReplayServerConfig(input.transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  // Older transcripts started several threads on one transport. Preserve the recorded handshake boundary.
+  const methods = input.transcript.entries.flatMap((entry) =>
+    entry.type === "expect_outbound" && Predicate.isObject(entry.frame) ? [entry.frame.method] : [],
+  );
+  const shared =
+    methods.filter((method) => method === "initialize").length === 1 &&
+    methods.filter((method) => method === "thread/start").length > 1;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     CodexAdapter.createCodexAdapter({
       instanceId: CODEX_DEFAULT_INSTANCE_ID,
@@ -141,7 +149,26 @@ export function layer(input: {
       environment: [],
       enabled: true,
       config: DEFAULT_CODEX_SETTINGS,
-    }).pipe(Effect.map((adapter) => [adapter])),
+    }).pipe(
+      Effect.map((adapter) => [
+        shared
+          ? ProviderAdapter.ProviderAdapter.of({
+              ...adapter,
+              getCapabilities: () => Effect.succeed(sharedSessionCapabilities),
+              openSession: (input) =>
+                adapter.openSession(input).pipe(
+                  Effect.map((runtime) => ({
+                    ...runtime,
+                    providerSession: {
+                      ...runtime.providerSession,
+                      capabilities: sharedSessionCapabilities,
+                    },
+                  })),
+                ),
+            })
+          : adapter,
+      ]),
+    ),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(

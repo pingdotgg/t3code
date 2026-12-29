@@ -1,10 +1,10 @@
 import { DiffHunksRenderer, hydratePartialDiff, type FileDiffMetadata } from "@pierre/diffs";
 import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it } from "vite-plus/test";
 
-import { createGitDiffFileContentsLoader } from "~/lib/diffFileContents";
+import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { getRenderablePatch } from "~/lib/diffRendering";
 import { excerptLoader } from "./GuideExcerpt.logic";
 
@@ -46,7 +46,7 @@ it("expands an excerpt whose file has another hunk that changes its length", asy
   const excerpt = { path: "file.ts", side: "new", start: 30, end: 30, caption: "" } as const;
   const rows = excerptRows(fileDiffRows(file), excerpt);
   const excerptDiff = parse(rowsToPatch("file.ts", "file.ts", rows));
-  const loadDiffFiles = createGitDiffFileContentsLoader(
+  const loadDiffFiles = createPullRequestDiffFileContentsLoader(
     async () =>
       AsyncResult.success({
         oldContents: `${original.join("\n")}\n`,
@@ -54,10 +54,8 @@ it("expands an excerpt whose file has another hunk that changes its length", asy
       }),
     {
       environmentId: EnvironmentId.make("environment-guide-excerpt-test"),
-      cwd: "/repo",
-      sourceKind: "working-tree",
-      baseRef: null,
-      headRef: null,
+      reference: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
+      commit: null,
       cacheKey: "diff-hash",
     },
   );

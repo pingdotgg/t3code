@@ -304,7 +304,7 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
+      ? m(msg`This app needs a newer version of ${{ product: "Pipeline" }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null
@@ -318,7 +318,7 @@ export function ServerUpdateSection(props: {
   const failure = failureMessage === null ? null : splitMoreInfoLink(failureMessage);
 
   return (
-    <GroupedSection title="T3 Code">
+    <GroupedSection title="Pipeline">
       <TextBlock
         title={
           version === null

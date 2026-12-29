@@ -106,7 +106,7 @@ describe("chat route commands", () => {
       expect(pressMod(key).defaultPrevented).toBe(true);
   });
 
-  it("leaves Find unclaimed on Diff but routes it to Files and Browser on a thread", () => {
+  it("leaves Find unclaimed on Code but routes it to Browser on a thread", () => {
     const { router } = routerAt([
       ...CHAT,
       {
@@ -123,11 +123,8 @@ describe("chat route commands", () => {
     const panel = document.createElement("div");
     panel.setAttribute("data-preview-panel-mode", "inline");
     const tab = document.createElement("button");
-    tab.textContent = "Diff";
-    const files = document.createElement("div");
-    files.setAttribute("data-panel-find-responder", "");
-    files.hidden = true;
-    panel.append(tab, files);
+    tab.textContent = "Code";
+    panel.append(tab);
     document.body.append(panel);
     stack.defer(() => panel.remove());
     tab.focus();
@@ -135,12 +132,6 @@ describe("chat route commands", () => {
     expect(pressMod("f").defaultPrevented).toBe(false);
     expect(actions).toEqual([]);
 
-    tab.textContent = "Files";
-    files.hidden = false;
-    expect(pressMod("f").defaultPrevented).toBe(true);
-    expect(actions.splice(0)).toEqual(["find"]);
-
-    files.hidden = true;
     const browser = document.createElement("div");
     browser.setAttribute("data-preview-view", "");
     browser.tabIndex = 0;

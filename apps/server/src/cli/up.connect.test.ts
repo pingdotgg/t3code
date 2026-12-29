@@ -21,7 +21,7 @@ import { resolveCliAuthConfig } from "./config.ts";
 import { UpConnectHooks, upCommand } from "./up.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 up with T3 Connect",
+  "pipeline up with Pipeline Connect",
   (it) => {
     it.effect("a failed restart after --connect undoes it, then restarts", () =>
       Effect.gen(function* () {

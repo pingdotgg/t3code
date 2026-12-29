@@ -3,9 +3,23 @@ import { msg } from "gt-i18n";
 import { translatableError } from "./errors/translatable.ts";
 import {
   decodeFilePreviewText,
+  filePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
+
+export function isRichPreviewOnlyFilePath(path: string): boolean {
+  switch (filePreviewKind({ name: path })) {
+    case "html":
+    case "markdown":
+    case "mermaid":
+      return false;
+    case "text":
+      return /\.(?:doc|xls|ppt|7z|rar|wasm|exe|pkg|bin|pyc|class|o|so|dylib|dll)$/i.test(path);
+    default:
+      return true;
+  }
+}
 
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,

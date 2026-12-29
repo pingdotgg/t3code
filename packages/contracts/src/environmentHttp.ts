@@ -853,30 +853,25 @@ const readingPathEndpoint = {
 
 class PipelineReadingPathHttpApi extends HttpApiGroup.make("pipelineReadingPath")
   .add(
-    HttpApiEndpoint.get("targets", "/api/pipeline/reading-path/targets", {
+    HttpApiEndpoint.post("workspace", "/api/pipeline/diff/workspace", {
       ...readingPathEndpoint,
-      query: ReadingPath.ReadingTargetsQuery,
-      success: Schema.Array(ReadingPath.ReadingTargetChoice),
+      payload: ReadingPath.WorkspaceRequest,
+      success: ReadingPath.WorkspaceSnapshot,
     }),
-    HttpApiEndpoint.post("load", "/api/pipeline/reading-path/load", {
+    HttpApiEndpoint.post("document", "/api/pipeline/diff/document", {
       ...readingPathEndpoint,
-      payload: ReadingPath.ReadingTarget,
-      success: ReadingPath.ReadingPathSnapshot,
+      payload: ReadingPath.DocumentRequest,
+      success: ReadingPath.WorkbenchDocument,
     }),
-    HttpApiEndpoint.post("refresh", "/api/pipeline/reading-path/refresh", {
+    HttpApiEndpoint.post("inspect", "/api/pipeline/diff/inspect", {
       ...readingPathEndpoint,
-      payload: ReadingPath.ReadingTarget,
-      success: ReadingPath.ReadingPathSnapshot,
+      payload: ReadingPath.InspectRequest,
+      success: ReadingPath.Inspection,
     }),
-    HttpApiEndpoint.post("markRead", "/api/pipeline/reading-path/mark-read", {
+    HttpApiEndpoint.post("search", "/api/pipeline/diff/search", {
       ...readingPathEndpoint,
-      payload: ReadingPath.ReadingMarkInput,
-      success: ReadingPath.ReadMap,
-    }),
-    HttpApiEndpoint.get("file", "/api/pipeline/reading-path/file", {
-      ...readingPathEndpoint,
-      query: ReadingPath.ReadingFileQuery,
-      success: ReadingPath.ReadingRows,
+      payload: ReadingPath.SearchRequest,
+      success: ReadingPath.SearchResults,
     }),
   )
   .middleware(EnvironmentAuthenticatedAuth) {}

@@ -1,4 +1,4 @@
-import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { ReadingPathUnavailable } from "@t3tools/contracts/pipelineReadingPath";
 import * as Effect from "effect/Effect";
@@ -20,11 +20,9 @@ const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
 const handle = Effect.fn("readingPath.handle")(function* <A>(
   endpoint: string,
   request: Effect.Effect<A, ReadingPath.ReadingPathFailure>,
-  write = false,
 ) {
   yield* annotateEnvironmentRequest(endpoint);
   yield* requireEnvironmentScope(AuthFilesystemReadScope);
-  if (write) yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
   yield* noStore;
   return yield* request.pipe(
     Effect.catchTags({
@@ -41,18 +39,17 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const service = yield* ReadingPath.ReadingPathService;
     return handlers
-      .handle("targets", ({ endpoint, query }) =>
-        handle(endpoint.identifier, service.targets(query)),
+      .handle("workspace", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.workspace(payload)),
       )
-      .handle("load", ({ endpoint, payload }) => handle(endpoint.identifier, service.load(payload)))
-      .handle("refresh", ({ endpoint, payload }) =>
-        handle(endpoint.identifier, service.refresh(payload), true),
+      .handle("document", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.document(payload)),
       )
-      .handle("markRead", ({ endpoint, payload }) =>
-        handle(endpoint.identifier, service.markRead(payload), true),
+      .handle("inspect", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.inspect(payload)),
       )
-      .handle("file", ({ endpoint, query }) =>
-        handle(endpoint.identifier, service.fileRows(query)),
+      .handle("search", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.search(payload)),
       );
   }),
 );

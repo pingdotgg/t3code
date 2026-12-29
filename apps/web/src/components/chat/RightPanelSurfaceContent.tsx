@@ -39,7 +39,6 @@ import {
   IssueDetailPanel,
   KnowledgePanel,
   loadPullRequestDetailPanel,
-  ReadingPathPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -81,6 +80,7 @@ interface RightPanelFileProps {
 
 interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
+  readonly maximized?: boolean;
   /** Every open tab of this panel; a kept document leaves when its tab closes. */
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
@@ -113,10 +113,10 @@ interface RightPanelSurfaceContentProps {
     | undefined;
 }
 
-type FilePanelSurface = Extract<RightPanelSurface, { kind: "files" | "file" }>;
+type FilePanelSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
 const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
-  surface.kind === "file" && surface.attachment !== undefined;
+  surface.attachment !== undefined;
 
 /**
  * The selected tab's content, and behind it the file panels of recently selected Office
@@ -140,7 +140,7 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
     const open = props.surfaces.find((candidate) => candidate.id === id);
     return open && isOfficeDocumentSurface(open) ? [open] : [];
   });
-  const activeFile = surface?.kind === "files" || surface?.kind === "file" ? surface : null;
+  const activeFile = surface?.kind === "file" ? surface : null;
   const keptWorkspace = keptSurfaces.filter((candidate) => !isAttachmentSurface(candidate));
   // Workspace file tabs share one panel, which shows the selected one or else the last document.
   const workspaceSurface =
@@ -158,7 +158,7 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   // scroller starts over.
   const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
     .map((panel) => {
-      const attachment = panel.kind === "file" ? panel.attachment : undefined;
+      const attachment = panel.attachment;
       return {
         panel,
         attachment,
@@ -214,7 +214,7 @@ function FilePanel(
   },
 ) {
   const { surface, files, threadRef, shown } = props;
-  const attachment = surface.kind === "file" ? surface.attachment : undefined;
+  const attachment = surface.attachment;
   // A panel nobody sees does not refetch on every workspace change; it catches up when shown.
   const [workspaceMutationId, setWorkspaceMutationId] = useState(props.workspaceMutationId);
   if (shown && workspaceMutationId !== props.workspaceMutationId) {
@@ -231,21 +231,15 @@ function FilePanel(
       keybindings={props.keybindings}
       availableEditors={files.availableEditors}
       openInShortcutEnabled={props.visible && shown}
-      relativePath={surface.kind === "file" ? surface.relativePath : null}
+      relativePath={surface.relativePath}
       {...(attachment ? { attachment } : {})}
       keptDocumentPaths={props.keptDocumentPaths}
-      revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
-      revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
+      revealLine={surface.revealLine}
+      revealRequestId={surface.revealRequestId}
       onOpenFile={files.onOpenFile}
       onAttachFile={files.onAttachFile}
-      onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-        useRightPanelStore
-          .getState()
-          .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
-      }
-      folderTrail={surface.folderTrail}
       onPendingChange={files.onPendingChange}
-      selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+      selectedFilePending={files.pendingSurfaceIds.has(surface.id)}
       workspaceMutationId={shown ? props.workspaceMutationId : workspaceMutationId}
     />
   );
@@ -283,14 +277,19 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         <Suspense fallback={null}>
           <DiffPanel
             key={scopedThreadKey(threadRef)}
-            mode="embedded"
             threadRef={props.serverThreadRef}
-            composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
-            onOpenReadingPath={(target) =>
-              useRightPanelStore.getState().openReadingPath(threadRef, target)
+            projectId={
+              surface.target?.projectId ?? props.files.projectId ?? props.pullRequest.projectId
             }
+            environmentId={surface.environmentId ?? props.environmentId}
+            maximized={props.maximized === true}
+            onRestore={() => useRightPanelStore.getState().setMaximized(threadRef, false)}
+            destination={surface.target}
+            reveal={surface.reveal}
+            onInsert={props.onInsertKnowledgeReference}
+            onOpenFile={props.files.onOpenFile}
           />
         </Suspense>
       );
@@ -301,7 +300,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt`Pull requests unavailable`}
-            error={gt`Update this environment's T3 Code server to browse pull requests.`}
+            error={gt`Update this environment's Pipeline server to browse pull requests.`}
           />
         );
       }
@@ -353,14 +352,10 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             )}
             composerDraftTarget={props.composerDraftTarget}
             onBack={pullRequest.onBack}
-            onOpenReadingPath={(target) =>
+            onOpenDiff={(target) =>
               useRightPanelStore
                 .getState()
-                .openReadingPath(
-                  threadRef,
-                  target,
-                  surface.environmentId as EnvironmentId | undefined,
-                )
+                .openDiff(threadRef, target, surface.environmentId as EnvironmentId | undefined)
             }
           />
         </Suspense>
@@ -373,7 +368,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <PullRequestsUnavailableState
             icon={<IssueGlyph.issue />}
             title={gt`Issues unavailable`}
-            error={gt`Update this environment's T3 Code server to browse issues.`}
+            error={gt`Update this environment's Pipeline server to browse issues.`}
           />
         );
       }
@@ -428,27 +423,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
-    case "reading-path": {
-      const environmentId = surface.environmentId ?? props.environmentId;
-      return (
-        <Suspense fallback={null}>
-          <ReadingPathPanel
-            key={JSON.stringify([scopedThreadKey(threadRef), environmentId, surface.target])}
-            environmentId={environmentId}
-            threadId={
-              environmentId === props.environmentId
-                ? (props.serverThreadRef?.threadId ?? null)
-                : null
-            }
-            projectId={surface.target?.projectId ?? props.files.projectId ?? null}
-            initialTarget={surface.target}
-            workspaceRevision={props.workspaceRevision}
-            visible={visible}
-            onInsert={props.onInsertKnowledgeReference}
-          />
-        </Suspense>
-      );
-    }
     case "pull-requests":
       return (
         <Suspense fallback={null}>
@@ -502,7 +476,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
-    case "files":
     case "file":
       return null;
   }

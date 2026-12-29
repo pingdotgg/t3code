@@ -21,7 +21,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
-import { memo, type ReactNode, Suspense, use } from "react";
+import { memo, type ReactNode, Suspense, use, useState } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -59,7 +59,7 @@ interface V2ItemInspectorProps {
   readonly environmentId: EnvironmentId;
   readonly cwd?: string | undefined;
   readonly workspaceRoot?: string | undefined;
-  readonly onOpenToolDiff?: ((target: ToolCallDiffTarget) => void) | undefined;
+  readonly onOpenToolDiff?: ((target: ToolCallDiffTarget) => boolean) | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
   readonly rowLabel?: string | undefined;
@@ -388,6 +388,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const item = fetched.item;
   const filePaths =
     item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
+  const [preview, setPreview] = useState<boolean>();
+
+  const filePath =
+    item.type === "file_change" ? (filePaths?.filePath ?? item.changes?.[0]?.path) : null;
+  const hasPatch = item.type === "file_change" && Boolean(item.diffStr?.trim());
+  const showDiff = hasPatch && (preview ?? item.status === "failed");
+  const canOpenCode = Boolean(filePath && props.onOpenToolDiff);
+  const canOpenDiff = hasPatch || canOpenCode;
   const showFileChangeCounts =
     item.type === "file_change" && (item.additions !== undefined || item.deletions !== undefined);
   const rowNamesFile =
@@ -462,13 +470,12 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             </ul>
           ) : null}
           {/* Skipped only when the row's label names the file and the panel shows something else. */}
-          {filePaths.filePath &&
-          !(rowNamesFile && (showFileChangeCounts || props.onOpenToolDiff)) ? (
+          {filePaths.filePath && !(rowNamesFile && (showFileChangeCounts || canOpenDiff)) ? (
             <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
               {filePaths.filePath}
             </div>
           ) : null}
-          {showFileChangeCounts || props.onOpenToolDiff ? (
+          {showFileChangeCounts || canOpenDiff ? (
             <div className="flex items-center gap-2">
               {showFileChangeCounts ? (
                 <span
@@ -483,26 +490,29 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                   </span>
                 </span>
               ) : null}
-              {props.onOpenToolDiff ? (
+              {canOpenDiff ? (
                 <Button
                   size="xs"
                   variant="outline"
-                  onClick={() =>
-                    props.onOpenToolDiff?.({
+                  onClick={() => {
+                    if (showDiff) return setPreview(false);
+                    const first = item.diffStr?.match(/^@@ -\d+(?:,\d+)? \+(\d+)/m)?.[1];
+                    const opened = props.onOpenToolDiff?.({
                       threadId: props.projectedItem.sourceThreadId,
                       itemId: props.projectedItem.sourceItemId,
                       revision: turnItemDetailRevision(item),
-                    })
-                  }
+                      filePath: filePath ?? null,
+                      line: first ? Number(first) : undefined,
+                    });
+                    if (!opened && hasPatch) setPreview(true);
+                  }}
                 >
-                  <T>Open diff</T>
+                  {showDiff ? gt`Hide diff` : canOpenCode ? gt`Open code` : gt`Show diff`}
                 </Button>
               ) : null}
             </div>
           ) : null}
-          {item.status === "failed" && item.diffStr?.trim() ? (
-            <StructuredValue value={item.diffStr} />
-          ) : null}
+          {showDiff ? <StructuredValue value={item.diffStr} /> : null}
         </div>
       ) : null}
 

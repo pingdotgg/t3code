@@ -1041,7 +1041,7 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       }),
     );
-    const toggle = screen.getByRole("button", { name: /Feedback for the T3 team/ });
+    const toggle = screen.getByRole("button", { name: /Feedback for the Pipeline team/ });
     toggle.element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
@@ -1682,7 +1682,7 @@ describe("MessagesTimeline citations", () => {
       setTimelineAnchor,
     });
     return (
-      <div className="relative flex h-80 w-[640px] flex-col">
+      <div data-chat-canvas className="relative flex h-80 w-[640px] flex-col">
         <MessagesTimeline
           {...staticProps}
           listRef={listRef}
@@ -2670,7 +2670,7 @@ it("shows an approval's characters that a screen would not draw, and the beginni
   expect(cut!.textContent).not.toContain("Scroll to read");
 });
 
-it("shows T3 Code's push hooks approval as its own question and another server's as before", async () => {
+it("shows Pipeline's push hooks approval as its own question and another server's as before", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();
   const sentence =

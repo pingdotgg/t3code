@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as Bridge from "./bridge.ts";
 
-export const notifyProjectOwner = Effect.fn("FeishuNotifications.projectOwner")(function* (
+const notifyProjectOwner = Effect.fn("FeishuNotifications.projectOwner")(function* (
   bridge: Bridge.FeishuBridge["Service"],
   projectId: ProjectId,
   input: PipelineFeishuNotify,

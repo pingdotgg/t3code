@@ -147,7 +147,7 @@ export function AccessSettingsSection(props: {
             key={environmentId}
             leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
             oneLine
-            title={m(msg("Couldn't check T3 Connect"))}
+            title={m(msg("Couldn't check Pipeline Connect"))}
             note={{
               tone: "muted",
               text: linkFailure.retrying ? m(msg("Checking…")) : label,
@@ -173,7 +173,7 @@ async function explainProblem(problem: ReturnType<typeof tunnelProblems>[number]
 
 async function explainFailure(environmentId: EnvironmentId, error: unknown) {
   const pressed = await showAlert(
-    mNow(msg("Couldn't check T3 Connect")),
+    mNow(msg("Couldn't check Pipeline Connect")),
     errorDisplayMessage(error, mNow) ?? mNow(msg("The environment request failed.")),
     [
       { title: mNow(msg("Close")), style: "cancel" },

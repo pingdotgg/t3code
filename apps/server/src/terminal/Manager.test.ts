@@ -2200,7 +2200,7 @@ it.layer(
     }),
   );
 
-  it.effect("opens pages in T3's browser unless BROWSER is already set", () =>
+  it.effect("opens pages in Pipeline's browser unless BROWSER is already set", () =>
     Effect.gen(function* () {
       const browserCommand = "/home/me/.t3/userdata/bin/t3-browser";
       const parentEnv = { BROWSER: "firefox" };
@@ -2280,14 +2280,14 @@ it.layer(
 
   it.effect.each([
     {
-      name: "drops the npm prefix of the nvm Node that started T3",
+      name: "drops the npm prefix of the nvm Node that started Pipeline",
       platform: "linux" as const,
       execPath: "/home/user/.nvm/versions/node/v22/bin/node",
       prefix: "/home/user/.nvm/versions/node/v22",
       kept: false,
     },
     {
-      name: "drops the npm prefix of the Homebrew Node that started T3",
+      name: "drops the npm prefix of the Homebrew Node that started Pipeline",
       platform: "darwin" as const,
       execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
       prefix: "/opt/homebrew",
@@ -2406,6 +2406,7 @@ it.layer(
         env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
         resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
           TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            stateDir: "/state",
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
@@ -2461,6 +2462,7 @@ it.layer(
       const path = yield* Path.Path;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
+        stateDir: "/state",
         deriveProviderInstanceConfigMap,
         serverSettings,
         path,
@@ -2495,6 +2497,7 @@ it.layer(
         env: host,
         resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
           TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            stateDir: "/state",
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,
@@ -2535,6 +2538,7 @@ it.layer(
         env: host,
         resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
           TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            stateDir: "/state",
             deriveProviderInstanceConfigMap,
             serverSettings,
             path,

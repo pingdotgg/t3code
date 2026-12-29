@@ -1,7 +1,7 @@
 import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "./site";
 
 export const SITE_ORIGIN = "https://t3.codes";
-export const SITE_NAME = "T3 Code";
+export const SITE_NAME = "Pipeline";
 export const SITE_TAGLINE = "The best way to manage your agents";
 
 // The canonical set of official properties. Search engines and AI answer engines read `sameAs`
@@ -24,7 +24,7 @@ export const absoluteUrl = (pathname: string): string => new URL(pathname, SITE_
 export const organizationJsonLd = (): JsonLd => ({
   "@type": "Organization",
   "@id": ORGANIZATION_ID,
-  name: "T3 Tools Inc",
+  name: "Pipeline",
   url: SITE_ORIGIN,
   logo: absoluteUrl("/apple-touch-icon.png"),
   sameAs: ["https://github.com/pingdotgg"],

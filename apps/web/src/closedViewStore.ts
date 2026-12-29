@@ -10,7 +10,11 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
-import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+import {
+  decodeLegacyCodeSurface,
+  decodeThreadSurface,
+  type RightPanelSurface,
+} from "./rightPanelStore";
 
 export type ClosedView =
   | {
@@ -61,7 +65,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   if (!surface || typeof surface.id !== "string") return false;
   switch (surface.kind) {
     case "diff":
-    case "files":
     case "pull-requests":
     case "subagents":
       return surface.id === surface.kind;
@@ -122,12 +125,15 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   }
 };
 
-/** A closed side chat tab saved before its surface became `thread`. */
-const renamedSideChatTab = (entry: unknown): unknown => {
+function migratePanelTab(entry: unknown): unknown {
   const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
-  if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
-  return { ...view, surface: decodeThreadSurface(view.surface) };
-};
+  if (view?.kind !== "panel-tab" || !view.surface) return entry;
+  const surface =
+    view.surface.kind === "side-chat"
+      ? decodeThreadSurface(view.surface)
+      : (decodeLegacyCodeSurface(view.surface) ?? view.surface);
+  return { ...view, surface };
+}
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
@@ -167,13 +173,20 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;
         return {
           entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+            ? entries
+                .map(migratePanelTab)
+                .filter(isClosedViewEntry)
+                .filter(isPersistentView)
+                .filter(
+                  (entry, index, all) =>
+                    all.findIndex((other) => sameTarget(other, entry)) === index,
+                )
             : [],
         };
       },

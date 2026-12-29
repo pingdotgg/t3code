@@ -867,6 +867,14 @@ export const CodexSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    isolateSessions: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({
+        title: "Isolate sessions",
+        description:
+          "Keep Pipeline sessions, memory, and state separate from ~/.codex while sharing sign-in and skills.",
+      }),
+    ),
     launchArgs: CliArgsString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -880,7 +888,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "isolateSessions", "launchArgs"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;

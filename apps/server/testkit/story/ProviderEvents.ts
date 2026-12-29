@@ -691,7 +691,7 @@ export const ProviderEvents = {
   ) =>
     builder(
       threadId,
-      `event stream failed (${input.raisedByT3 === true ? "released by T3" : input.cause})`,
+      `event stream failed (${input.raisedByT3 === true ? "released by Pipeline" : input.cause})`,
       (turn) =>
         Effect.succeed({
           events: [],

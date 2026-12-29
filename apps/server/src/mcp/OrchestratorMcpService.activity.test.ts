@@ -899,7 +899,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             thread: undefined,
             client: {
               sessionId: "laptop",
-              label: "T3 Code · laptop",
+              label: "Pipeline · laptop",
               access: "auto",
               linked: true,
             },

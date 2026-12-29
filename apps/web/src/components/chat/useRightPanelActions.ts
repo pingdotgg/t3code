@@ -1,6 +1,7 @@
 import { useMessages, msg } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
+import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -25,7 +26,6 @@ import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
-  selectThreadRightPanelState,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -57,8 +57,7 @@ interface RightPanelActionsInput {
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
-  /** The thread has a diff to show: a Git folder, or turns that changed tracked repositories. */
-  readonly diffAvailable: boolean;
+  readonly codeAvailable: boolean;
   readonly browserAvailable: boolean;
   readonly canOperatePreview: boolean;
   readonly diffOpen: boolean;
@@ -84,7 +83,7 @@ export function needsDeviceSetup(
 }
 
 /**
- * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
+ * Opening, closing, and arranging the right panel's surfaces: browser, code, previews, pull
  * requests, device, and terminal tabs.
  */
 export function useRightPanelActions(input: RightPanelActionsInput) {
@@ -98,7 +97,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     threadPanelPresentation,
     isServerThread,
     embedded,
-    diffAvailable,
+    codeAvailable,
     browserAvailable,
     canOperatePreview,
     diffOpen,
@@ -119,14 +118,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
-    const { byThreadKey, open, close } = useRightPanelStore.getState();
-    const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
-    // Without a Git diff, only a retained tool-call diff still has something to show.
-    const retainsToolCallDiff =
-      surfaces.some((surface) => surface.kind === "diff") &&
-      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
-        "tool-call";
-    if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
+    const { open, close } = useRightPanelStore.getState();
+    if (!codeAvailable && !diffOpen) return false;
     if (diffOpen) return close(activeThreadRef);
     onDiffPanelOpen?.();
     open(activeThreadRef, "diff");
@@ -160,22 +153,17 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
-  const addDiffSurface = () => {
-    if (!activeThreadRef || !diffAvailable) return;
-    useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
+  const addCodeSurface = () => {
+    if (!activeThreadRef || !codeAvailable) return;
+    useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
-  const addDiffSurfaceStable = useStableCallback(addDiffSurface);
+  const addCodeSurfaceStable = useStableCallback(addCodeSurface);
   const openChangesFromThreadPanel = () => {
-    addDiffSurface();
+    addCodeSurface();
   };
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
-  const addFilesSurface = () => {
-    if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().open(activeThreadRef, "files");
-  };
-  const addFilesSurfaceStable = useStableCallback(addFilesSurface);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -341,10 +329,21 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
-    if (!isServerThread || !activeThreadRef) return;
-    useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
-    useRightPanelStore.getState().open(activeThreadRef, "diff");
+    if (!isServerThread || !activeThreadRef || !activeProject || !target.filePath?.trim())
+      return false;
+    const path = resolveDiffPathForWorkspace({
+      filePath: target.filePath,
+      workspaceRoot: gitCwd ?? activeProjectCwd ?? undefined,
+      repositoryRoot: undefined,
+    });
+    if (!path) return false;
+    useRightPanelStore.getState().openDiff(activeThreadRef, {
+      path,
+      ...(target.line ? { line: target.line } : {}),
+      mode: "review",
+    });
     onDiffPanelOpen?.();
+    return true;
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
@@ -370,8 +369,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
-    addDiffSurfaceStable,
-    addFilesSurfaceStable,
+    addCodeSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,

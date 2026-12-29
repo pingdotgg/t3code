@@ -68,6 +68,7 @@ import {
   GiftIcon,
   CheckIcon,
   ChevronRightIcon,
+  Code2,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -903,13 +904,13 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
-  const previewPanelThreadRef = activeThread
+  const panelThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : activeDraftThread
       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
       : null;
   const activeThreadPreviewOpen = useRightPanelStore(
-    (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
+    (state) => selectActiveRightPanel(state.byThreadKey, panelThreadRef) === "preview",
   );
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
@@ -938,6 +939,7 @@ function OpenCommandPaletteDialog(props: {
     currentProjectId,
   );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
+  const canReadCode = useEnvironmentScope(currentProjectEnvironmentId, AuthFilesystemReadScope);
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
@@ -1599,7 +1601,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
-      description: gt`An agent investigates a T3 Code problem and helps file an issue`,
+      description: gt`An agent investigates a Pipeline problem and helps file an issue`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1859,6 +1861,20 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(...currentThreadActionItems);
 
+  if (panelThreadRef && currentProject && canReadCode) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-code",
+      searchTerms: ["code", "diff", "files", "changes", "workbench"],
+      title: gt`Open code`,
+      icon: <Code2 className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "diff.toggle",
+      run: async () => {
+        useRightPanelStore.getState().open(panelThreadRef, "diff");
+      },
+    });
+  }
+
   actionItems.push({
     kind: "action",
     value: "action:open-file-picker",
@@ -2028,7 +2044,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-    title: gt`Use T3 Code in another app (MCP)`,
+    title: gt`Use Pipeline in another app (MCP)`,
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(

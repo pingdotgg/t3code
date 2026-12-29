@@ -33,7 +33,7 @@ import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { sharedSessionCapabilities } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -58,7 +58,7 @@ const makeSessionAdapter = (options: {
 }): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId: claude,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  getCapabilities: () => Effect.succeed(sharedSessionCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: (openInput) =>
     Effect.gen(function* () {
@@ -77,7 +77,7 @@ const makeSessionAdapter = (options: {
           status: "ready",
           cwd: openInput.runtimePolicy.cwd ?? process.cwd(),
           model: openInput.modelSelection.model,
-          capabilities: CodexProviderCapabilities,
+          capabilities: sharedSessionCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -409,26 +409,28 @@ const withHarness = <A, E>(
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
 
-it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
-  Effect.gen(function* () {
-    // Routed when the session started, or added after it and so not routed yet.
-    for (const unrouted of [false, true]) {
-      yield* withHarness({ enabled: true, unrouted }, ({ service, calls }) =>
-        Effect.gen(function* () {
-          const started = yield* service.start(input);
-          assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
-          yield* service.complete({ ...input, callbackUrl });
-          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-          assert.deepStrictEqual(calls.native, []);
-          assert.strictEqual(calls.released(), 1);
-        }),
-      );
-    }
-  }),
+it.effect(
+  "signs a gateway server in through Pipeline, then reopens the idle agent through it",
+  () =>
+    Effect.gen(function* () {
+      // Routed when the session started, or added after it and so not routed yet.
+      for (const unrouted of [false, true]) {
+        yield* withHarness({ enabled: true, unrouted }, ({ service, calls }) =>
+          Effect.gen(function* () {
+            const started = yield* service.start(input);
+            assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
+            yield* service.complete({ ...input, callbackUrl });
+            assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+            assert.deepStrictEqual(calls.native, []);
+            assert.strictEqual(calls.released(), 1);
+          }),
+        );
+      }
+    }),
 );
 
 it.effect(
-  "keeps the agent's own sign-in when the gateway is off or T3 can't sign the server in",
+  "keeps the agent's own sign-in when the gateway is off or Pipeline can't sign the server in",
   () =>
     Effect.gen(function* () {
       for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
@@ -458,7 +460,7 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
   ),
 );
 
-it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
+it.effect("keeps the active Pipeline sign-in owner when a second start fails", () =>
   withHarness({ enabled: true, untrustedAfterFirst: true }, ({ service, calls }) =>
     Effect.gen(function* () {
       yield* service.start(input);
@@ -471,7 +473,7 @@ it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
   ),
 );
 
-it.effect("never falls back to the agent when T3 refused to trust the sign-in server", () =>
+it.effect("never falls back to the agent when Pipeline refused to trust the sign-in server", () =>
   withHarness({ enabled: true, untrusted: true }, ({ service, calls }) =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(service.start(input));
@@ -731,7 +733,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
   ),
 );
 
-it.effect("signs a server in and out from Settings, and only while T3 can serve it", () =>
+it.effect("signs a server in and out from Settings, and only while Pipeline can serve it", () =>
   Effect.gen(function* () {
     const logs = { server: McpServerName.make("logs") };
     yield* withToolsHarness(true, {}, ({ service, calls }) =>

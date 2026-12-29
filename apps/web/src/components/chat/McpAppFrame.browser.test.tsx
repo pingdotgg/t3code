@@ -190,7 +190,7 @@ describe("McpAppFrame", () => {
     );
   });
 
-  it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
+  it("opens a same-environment thread link in Pipeline instead of a browser tab", async () => {
     const target = "https://app.t3.codes/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(

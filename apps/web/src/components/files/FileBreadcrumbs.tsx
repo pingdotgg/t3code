@@ -22,12 +22,10 @@ import { cn } from "~/lib/utils";
 import { isHostPath } from "@t3tools/shared/path";
 
 import {
-  breadcrumbPathOf,
   type FileBreadcrumb,
   fileBreadcrumbChildren,
   fileBreadcrumbParent,
   fileBreadcrumbs,
-  isListableHostFolder,
 } from "./filePath";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -36,14 +34,10 @@ import { TooltipPath } from "~/components/ui/tooltip";
 interface FileBreadcrumbsProps {
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  /** Navigates to a folder; an empty path is the workspace root. */
-  readonly onNavigateFolder: (relativePath: string) => void;
   readonly onOpenFile: (relativePath: string) => void;
   readonly projectName: string;
   /** Current path; an empty path is the workspace root. */
   readonly relativePath: string;
-  /** Deepest visible path, including descendants retained after navigating up. */
-  readonly trail: string;
   readonly workspaceMutationId: string | null;
 }
 
@@ -283,8 +277,6 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
 
 function FolderBreadcrumb(props: {
   readonly crumb: FileBreadcrumb;
-  /** Whether this crumb is below the current folder. */
-  readonly descendant: boolean;
   readonly onNavigate: (path: string) => void;
   readonly projectName: string;
 }) {
@@ -294,10 +286,7 @@ function FolderBreadcrumb(props: {
         <button
           type="button"
           onClick={() => props.onNavigate(props.crumb.path)}
-          className={cn(
-            "relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-left outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            props.descendant ? "text-muted-foreground/70" : "text-muted-foreground",
-          )}
+          className="relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-left outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring text-muted-foreground"
         />
       }
       label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
@@ -309,19 +298,16 @@ function FolderBreadcrumb(props: {
   );
 }
 
-/** Host paths outside the workspace omit contents menus; the browser already lists their destination. */
 export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
   const hostPath = isHostPath(props.relativePath);
-  const breadcrumbs = fileBreadcrumbs(props.projectName, props.trail);
-  const currentPath = breadcrumbPathOf(props.relativePath);
-  const currentIndex = breadcrumbs.findIndex((crumb) => crumb.path === currentPath);
+  const breadcrumbs = fileBreadcrumbs(props.projectName, props.relativePath);
   const gt = useGT();
 
   return (
     <nav aria-label={gt`File path`} className="flex h-full">
       <ol className="flex items-center">
         {breadcrumbs.map((crumb, index) => {
-          const current = index === currentIndex;
+          const current = index === breadcrumbs.length - 1;
           return (
             <li
               key={crumb.path || "project"}
@@ -338,13 +324,12 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                     pathLabel={crumb.path || props.projectName}
                   />
                 </span>
-              ) : hostPath && !isListableHostFolder(crumb.path) ? (
+              ) : hostPath ? (
                 <BreadcrumbLabel dir="ltr" label={crumb.label} pathLabel={crumb.path} />
               ) : (
                 <FolderBreadcrumb
                   crumb={crumb}
-                  descendant={index > currentIndex}
-                  onNavigate={props.onNavigateFolder}
+                  onNavigate={(path) => props.onOpenFile(path ? path + "/" : ".")}
                   projectName={props.projectName}
                 />
               )}
