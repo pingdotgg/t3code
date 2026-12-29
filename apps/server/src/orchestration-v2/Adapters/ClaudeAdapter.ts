@@ -107,7 +107,6 @@ import type {
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   claudeMcpToolName,
@@ -238,8 +237,8 @@ import {
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
 import {
   claudeLaunchArgDirectories,
-  claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
+  parseClaudeLaunchArgs,
   claudeManagedSettingsPaths,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
@@ -3171,9 +3170,7 @@ export function makeClaudeQueryOptions(input: {
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
     settings: _launchArgSettings,
     ...extraArgs
-  } = input.settings === undefined
-    ? {}
-    : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  } = input.settings === undefined ? {} : parseClaudeLaunchArgs(input.settings.launchArgs).flags;
   // Claude Code overwrites its CLI append text with the SDK's initialize
   // appendSystemPrompt, so launch-argument text has to travel in that value.
   // The CLI puts file text before inline text and trims one trailing newline.
@@ -3381,7 +3378,7 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
   readonly path: Path.Path;
 }) {
   if (input.settings === undefined) return undefined;
-  const flags = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  const flags = parseClaudeLaunchArgs(input.settings.launchArgs).flags;
   // parseCliArgs gives null for a flag with no following value. An explicit
   // `--append-system-prompt ""` is a value the CLI accepts, so it stays.
   if (flags["append-system-prompt"] === null) {
@@ -7533,10 +7530,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
       if (!browserToolsAvailable || instanceEnv("CLAUDE_CODE_ENABLE_CFC") !== undefined)
         return false;
-      const launchArgs = parseCliArgs(
-        adapterOptions.settings.launchArgs,
-        claudeLaunchArgParseOptions,
-      ).flags;
+      const launchArgs = parseClaudeLaunchArgs(adapterOptions.settings.launchArgs).flags;
       if (launchArgs.chrome !== undefined || launchArgs["no-chrome"] !== undefined) return false;
       const host = { platform: hostPlatform, home: hostHome, environment: hostEnvironment };
       if (!(yield* hasClaudeInChromeExtension(host))) return false;

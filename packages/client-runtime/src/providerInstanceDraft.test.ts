@@ -63,4 +63,28 @@ describe("provider instance draft", () => {
     );
     expect([...providerDraftProblems(draft, description)]).toEqual(["config.autoCompactWindow"]);
   });
+
+  it("trims pasted Unicode whitespace in Claude launch arguments when applying a draft", () => {
+    const description = describeSaved({});
+    const pasted = withProviderDraftText(
+      EMPTY_PROVIDER_DRAFT,
+      description.instance,
+      "config.launchArgs",
+      "\u00a0--chrome\u00a0",
+    );
+    expect(applyProviderDraft(pasted, description)).toEqual({
+      driver,
+      config: { launchArgs: "--chrome" },
+    });
+
+    const cleared = withProviderDraftText(
+      EMPTY_PROVIDER_DRAFT,
+      describeSaved({ config: { launchArgs: "--chrome" } }).instance,
+      "config.launchArgs",
+      "\u00a0",
+    );
+    expect(
+      applyProviderDraft(cleared, describeSaved({ config: { launchArgs: "--chrome" } })),
+    ).toEqual({ driver });
+  });
 });

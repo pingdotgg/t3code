@@ -303,7 +303,8 @@ function ProviderSettingsFieldRow({
   const commitText = (text: string) => {
     const clears = field.clearWhenEmpty === "omit" && text.trim().length === 0;
     const invalid = !clears && field.accepts?.(text) === false;
-    setAttempt({ persisted, text, invalid });
+    const normalized = clears ? "" : invalid ? text : (field.normalize?.(text) ?? text);
+    setAttempt({ persisted, text: normalized, invalid });
     if (invalid) save.track();
     else change(nextProviderConfigWithFieldValue(value, field, text));
   };

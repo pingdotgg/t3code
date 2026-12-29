@@ -106,6 +106,38 @@ describe("ProviderSettingsForm helpers", () => {
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
+
+  it("normalizes pasted Unicode whitespace in Claude launch arguments while keeping escaped trailing spaces", () => {
+    const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
+    expect(claude).toBeDefined();
+    const launchArgs = deriveProviderSettingsFields(claude!).find(
+      (field) => field.key === "launchArgs",
+    );
+    expect(launchArgs).toBeDefined();
+
+    expect(nextProviderConfigWithFieldValue({}, launchArgs!, "\u00a0--chrome")).toEqual({
+      launchArgs: "--chrome",
+    });
+    expect(nextProviderConfigWithFieldValue({}, launchArgs!, "--chrome\u00a0")).toEqual({
+      launchArgs: "--chrome",
+    });
+    expect(
+      nextProviderConfigWithFieldValue({}, launchArgs!, "\u00a0--add-dir /tmp/dir\u00a0"),
+    ).toEqual({
+      launchArgs: "--add-dir /tmp/dir",
+    });
+    expect(nextProviderConfigWithFieldValue({}, launchArgs!, "--add-dir /tmp/dir\\ ")).toEqual({
+      launchArgs: "--add-dir /tmp/dir\\ ",
+    });
+    expect(nextProviderConfigWithFieldValue({}, launchArgs!, "--add-dir /tmp/my\u00a0dir")).toEqual(
+      {
+        launchArgs: "--add-dir /tmp/my\u00a0dir",
+      },
+    );
+    expect(
+      nextProviderConfigWithFieldValue({ launchArgs: "--chrome" }, launchArgs!, "\u00a0"),
+    ).toBeUndefined();
+  });
 });
 
 describe("reconcileRowsDraft", () => {
