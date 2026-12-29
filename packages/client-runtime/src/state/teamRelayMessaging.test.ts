@@ -19,6 +19,7 @@ import {
   messagingSections,
   parseConversationKey,
   pingInbox,
+  pingRecipients,
   pushDeviceRegistration,
   reactionToggleAction,
   readCursorAction,
@@ -115,6 +116,33 @@ it("keeps pinned messages unique, excludes muted unread from totals and searches
     "",
     "You: Ann sent the file",
   ]);
+});
+
+it("groups recent people once, skips unjoined and archived rooms and keeps bots separate", () => {
+  const data = {
+    ...overview,
+    people: [
+      ...overview.people,
+      { pubkey: key("d"), displayName: "Bea" },
+      { pubkey: key("e"), displayName: "Ann tablet", sameAs: ANN },
+      { pubkey: key("f"), displayName: "Sync", bot: true as const, botCanJoinChannels: false },
+    ],
+    channels: [
+      ...overview.channels,
+      channel({ groupId: "closed", archived: true }),
+      channel({ groupId: "browse", member: false }),
+    ],
+  };
+  const find = (query: string) => pingRecipients(data, null, 0, query);
+  expect(find("").map((group) => [group.id, group.rows.map((row) => row.title)])).toEqual([
+    ["frequent", ["Ann Lee"]],
+    ["people", ["Bea"]],
+    ["channels", ["general", "random"]],
+    ["bots", ["Ann", "Sync"]],
+  ]);
+  expect(find(" aNN ").map((group) => group.id)).toEqual(["frequent", "bots"]);
+  expect(find("#gen")[0]?.rows[0]?.key).toBe("g:general");
+  expect(find("sync")[0]?.rows[0]?.botLabel).toBe("own");
 });
 
 describe("conversation timeline", () => {

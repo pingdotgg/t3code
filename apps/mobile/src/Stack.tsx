@@ -169,6 +169,7 @@ import { SettingsProjectOverviewRouteScreen } from "./features/settings/Settings
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { NewMessageScreen } from "./features/messaging/MessagingScreen";
 import { MessagingConversationRouteScreen } from "./features/messaging/MessagingConversationScreen";
 import { BotDetailRouteScreen } from "./features/bots/BotDetailRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
@@ -909,6 +910,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
+    NewMessage: createNativeStackScreen({ screen: NewMessageScreen, options: pageRoute() }),
     MessagingConversation: createNativeStackScreen({
       screen: MessagingConversationRouteScreen,
       linking: { path: "messaging/:environmentId/:conversationKey" },

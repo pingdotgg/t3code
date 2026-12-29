@@ -3,7 +3,8 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
   pingInbox,
-  otherPeople,
+  pingRecipients,
+  type PingRecipient,
   type PingRow,
   type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -17,7 +18,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
-import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -30,6 +31,7 @@ import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { FieldRow } from "../settings/controls.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { flipSavedMessage, useMessagingPrefs } from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment, useMessagingEnvironmentId } from "./messagingState.ts";
@@ -49,7 +51,7 @@ export function MessagingScreen() {
   const m = useMessages();
   const environmentId = useMessagingEnvironmentId();
   const [query, setQuery] = useState("");
-  const [picking, setPicking] = useState(false);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   return (
     <>
       <NavigationBar
@@ -61,11 +63,13 @@ export function MessagingScreen() {
               : [
                   {
                     id: "new",
-                    title: picking ? m(msg("Cancel")) : m(msg("New message")),
-                    systemImage: picking ? "xmark" : "square.and.pencil",
+                    title: m(msg("New message")),
+                    systemImage: "square.and.pencil",
                   },
                 ],
-          onSelect: () => setPicking((value) => !value),
+          onSelect: () => {
+            if (environmentId !== null) navigation.navigate("NewMessage", { environmentId });
+          },
         }}
         title={{ text: m(msg({ context: "navigation tab" })`Ping`) }}
       />
@@ -83,12 +87,7 @@ export function MessagingScreen() {
           />
         </ScrollPage>
       ) : (
-        <ConversationList
-          environmentId={environmentId}
-          query={query}
-          picking={picking}
-          close={() => setPicking(false)}
-        />
+        <ConversationList environmentId={environmentId} query={query} />
       )}
     </>
   );
@@ -96,9 +95,7 @@ export function MessagingScreen() {
 
 function ConversationList(props: {
   readonly environmentId: EnvironmentId;
-  readonly picking: boolean;
   readonly query: string;
-  readonly close: () => void;
 }) {
   const { environmentId } = props;
   const m = useMessages();
@@ -111,9 +108,9 @@ function ConversationList(props: {
   const liveResult = useAtomValue(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
-  const { picking, query } = props;
+  const { query } = props;
   const now = useSecondClock(true, (ms) => Math.floor(ms / 30000) * 30000);
-  const [failure, setFailure] = useState<string | null>(null);
+
   const overview = AsyncResult.getOrElse(overviewResult, () => null);
   const live = AsyncResult.getOrElse(liveResult, () => null);
   const open = (conversationKey: string) =>
@@ -132,24 +129,6 @@ function ConversationList(props: {
     ) : null;
   }
 
-  const startDm = async (pubkey: string) => {
-    setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      teamRelayEnvironment.chatAction,
-      { environmentId, input: { _tag: "startDm", people: [pubkey] } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success" && result.value.groupId !== undefined) {
-      props.close();
-      open(`g:${result.value.groupId}`);
-    } else if (result._tag === "Failure") {
-      setFailure(
-        teamRelayFailure(Cause.squash(result.cause)) ?? m(msg("Couldn't start the conversation.")),
-      );
-    }
-  };
-
   const sections = pingInbox(
     overview,
     live,
@@ -161,25 +140,6 @@ function ConversationList(props: {
   );
   return (
     <ScrollPage gap={20} paddingTop={12} paddingBottom={16} paddingHorizontal={16}>
-      {failure === null ? null : (
-        <Text key="failure" fontSize={14} color={theme.danger} numberOfLines={0}>
-          {failure}
-        </Text>
-      )}
-      {picking ? (
-        <GroupedSection key="people" title={m(msg("Send to"))}>
-          {otherPeople(overview).map((person) => (
-            <GroupedRow
-              key={person.pubkey}
-              title={person.displayName}
-              {...(person.bot
-                ? { subtitle: m(msg({ context: "label after a bot's name" })`bot`) }
-                : {})}
-              onPress={() => void startDm(person.pubkey)}
-            />
-          ))}
-        </GroupedSection>
-      ) : null}
       {sections.length === 0 && query.trim() ? (
         <Text color={theme.muted} fontSize={15}>
           {m(msg("No conversations found"))}
@@ -317,5 +277,105 @@ function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOp
         ) : null}
       </View>
     </Pressable>
+  );
+}
+
+export function NewMessageScreen() {
+  const { environmentId } = useRoute().params as DetailRoutes["NewMessage"];
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const [query, setQuery] = useState("");
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const now = useSecondClock(true, (ms) => Math.floor(ms / 30000) * 30000);
+  const result = useAtomValue(teamRelayEnvironment.chatOverview({ environmentId, input: {} }));
+  const overview = AsyncResult.getOrElse(result, () => null);
+  const live = AsyncResult.getOrElse(
+    useAtomValue(teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } })),
+    () => null,
+  );
+  const groups = overview ? pingRecipients(overview, live, now, query) : [];
+  const titles = {
+    frequent: m(msg("Frequent")),
+    people: m(msg("People")),
+    channels: m(msg("Channels")),
+    bots: m(msg("Bots")),
+  };
+  const labels = { own: m(msg("your bot")), team: m(msg("team bot")), bot: m(msg("bot")) };
+  const choose = async (row: PingRecipient) => {
+    if (busy) return;
+    let conversationKey = row.key;
+    if (row.kind === "person") {
+      setBusy(true);
+      setFailure(null);
+      const started = await runAtomCommand(
+        appAtomRegistry,
+        teamRelayEnvironment.chatAction,
+        { environmentId, input: { _tag: "startDm", people: [row.key] } },
+        { reportFailure: false },
+      );
+      setBusy(false);
+      if (started._tag !== "Success" || started.value.groupId === undefined) {
+        setFailure(
+          (started._tag === "Failure" ? teamRelayFailure(Cause.squash(started.cause)) : null) ??
+            m(msg("Couldn't start the conversation.")),
+        );
+        return;
+      }
+      conversationKey = "g:" + started.value.groupId;
+    }
+    if (navigation.isFocused())
+      navigation.replace("MessagingConversation", {
+        environmentId,
+        conversationKey,
+        focusComposer: true,
+      });
+  };
+  const error = failure ?? (result._tag === "Failure" ? formatQueryError(result.cause, m) : null);
+  return (
+    <ScrollPage gap={12} paddingTop={12} paddingHorizontal={16} paddingBottom={16}>
+      <FieldRow
+        key="to"
+        label={m(msg("To"))}
+        autoFocus
+        verbatim
+        defaultValue=""
+        placeholder={m(msg("Type a name, channel, or bot"))}
+        onChange={setQuery}
+      />
+      {error ? (
+        <Text fontSize={14} color={theme.danger} numberOfLines={0}>
+          {error}
+        </Text>
+      ) : null}
+      {groups.map((group) => (
+        <GroupedSection key={group.id} title={titles[group.id]}>
+          {group.rows.map((row) => (
+            <Pressable
+              key={row.key}
+              disabled={busy}
+              onPress={() => void choose(row)}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12 }}
+            >
+              <PingAvatar avatar={row.avatar} channel={row.kind === "channel"} />
+              <Text layout={{ flex: 1 }} fontSize={16} color={theme.foreground} numberOfLines={0}>
+                {row.title + (row.botLabel ? " · " + labels[row.botLabel] : "")}
+              </Text>
+              {row.avatar.online ? (
+                <Text fontSize={12} color={theme.muted}>
+                  {m(msg("Online"))}
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </GroupedSection>
+      ))}
+      {overview && groups.length === 0 ? (
+        <Text fontSize={14} color={theme.muted}>
+          {m(msg("No matches"))}
+        </Text>
+      ) : null}
+    </ScrollPage>
   );
 }

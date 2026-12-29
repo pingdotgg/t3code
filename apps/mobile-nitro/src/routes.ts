@@ -63,7 +63,9 @@ export type AddProjectRoutes = {
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   /** apps/mobile's MessagingConversation; `thread` opens one thread in it. */
+  NewMessage: { readonly environmentId: EnvironmentId };
   MessagingConversation: {
+    readonly focusComposer?: boolean;
     readonly environmentId: EnvironmentId;
     readonly conversationKey: string;
     readonly thread?: string;

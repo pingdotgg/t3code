@@ -47,7 +47,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -108,6 +108,10 @@ export function MessagingConversationScreen() {
   );
 }
 
+function focusOnMount(input: TextInputRef | null) {
+  input?.focus();
+}
+
 function Conversation(props: {
   readonly environmentId: EnvironmentId;
   readonly conversationKey: string;
@@ -116,6 +120,7 @@ function Conversation(props: {
   readonly rootId: string | null;
 }) {
   const { environmentId, conversation, overview, rootId } = props;
+  const { focusComposer } = useRoute().params as DetailRoutes["MessagingConversation"];
   const m = useMessages();
   const theme = useTheme();
   const bottomInset = useBottomInset();
@@ -646,6 +651,7 @@ function Conversation(props: {
                   <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <TextInput
                       key={composerKey}
+                      ref={focusComposer === true ? focusOnMount : null}
                       multiline
                       defaultValue={draft}
                       placeholder={rootId === null ? m(msg("Message")) : m(msg("Reply"))}

@@ -20,6 +20,7 @@ import type {
   TeamRelayChatMessage,
   TeamRelayChatOverview,
 } from "@t3tools/contracts/teamRelayChat";
+import { useRoute, type RouteProp } from "@react-navigation/native";
 import { getDocumentAsync } from "expo-document-picker";
 import { File } from "expo-file-system";
 import { useGT } from "gt-react-native";
@@ -68,6 +69,10 @@ export function MessagingComposer(props: {
   const [alsoToChannel, setAlsoToChannel] = useState(false);
   // Kept across a failed send so the retry reuses it and can't post twice.
   const [operationId, setOperationId] = useState(newClientOperationId);
+  const route =
+    useRoute<
+      RouteProp<{ MessagingConversation: { focusComposer?: boolean } }, "MessagingConversation">
+    >();
   const inputRef = useRef<TextInputInstance>(null);
   const query = mentionQuery(draft);
   const suggestions =
@@ -219,6 +224,7 @@ export function MessagingComposer(props: {
       <View className="flex-row items-end gap-2">
         <TextInput
           ref={inputRef}
+          autoFocus={route.params.focusComposer === true && props.editing === null}
           accessibilityLabel={gt`Message`}
           className="max-h-32 min-h-10 flex-1 rounded-2xl border border-border-subtle px-3 py-2 text-base text-foreground"
           multiline

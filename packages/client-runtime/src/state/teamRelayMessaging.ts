@@ -151,26 +151,94 @@ export function messagingSections(
   return sections.filter((section) => section.rows.length > 0);
 }
 
+export function avatarColorIndex(key: string) {
+  // FNV-1a plus a final mix: hex keys share long runs, which a plain ×31 hash folds together.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index += 1)
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x45d9f3b);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}
+
+export function initialsFor(name: string) {
+  const words = name.trim().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return "?";
+  if (words.length === 1) return [...words[0]!].slice(0, 2).join("").toUpperCase();
+  return `${[...words[0]!][0] ?? ""}${[...words.at(-1)!][0] ?? ""}`.toUpperCase();
+}
+
 function pingAvatar(
   title: string,
   person: TeamRelayChatPerson | undefined,
   statuses: ReturnType<typeof presenceByPerson>,
 ) {
-  const words = title.trim().split(/\s+/u);
-  const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
-    .map((word) => Array.from(word ?? "")[0] ?? "")
-    .join("")
-    .toUpperCase();
-  let color = 0;
-  for (const char of person?.pubkey ?? title) color = (color * 31 + char.charCodeAt(0)) >>> 0;
   return {
-    initials,
-    color,
+    initials: initialsFor(title),
+    color: avatarColorIndex(person?.pubkey ?? title),
     picture: person?.picture,
     bot: person?.bot === true,
     online: !!person && !person.bot && statuses.get(person.pubkey) === "online",
   };
 }
+
+export function pingRecipients(
+  overview: TeamRelayChatOverview,
+  live: TeamRelayLiveState | null,
+  now: number,
+  query: string,
+) {
+  const statuses = presenceByPerson(overview.people, live?.presence, now);
+  const recent = new Map<string, number>();
+  for (const channel of overview.channels) {
+    if (channel.kind !== "dm" || channel.archived || !channel.member) continue;
+    const at = Math.max(channel.lastActivityAt, live?.pings["g:" + channel.groupId] ?? 0);
+    for (const key of channel.members) recent.set(key, Math.max(recent.get(key) ?? 0, at));
+  }
+  const people = otherPeople(overview).map((person) => ({
+    key: person.pubkey,
+    title: person.displayName,
+    avatar: pingAvatar(person.displayName, person, statuses),
+    kind: "person" as const,
+    botLabel: !person.bot
+      ? null
+      : person.botCanJoinChannels === true
+        ? ("team" as const)
+        : person.botCanJoinChannels === false
+          ? ("own" as const)
+          : ("bot" as const),
+    at: recent.get(person.pubkey) ?? 0,
+  }));
+  const byName = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title);
+  const humans = people.filter((p) => !p.avatar.bot).sort((a, b) => b.at - a.at || byName(a, b));
+  const frequent = humans.filter((p) => p.at > 0).slice(0, 5);
+  const channels = overview.channels
+    .filter((c) => c.member && !c.archived && (c.kind === "public" || c.kind === "private"))
+    .map((c) => ({
+      key: "g:" + c.groupId,
+      title: c.name,
+      avatar: pingAvatar(c.name, undefined, statuses),
+      kind: "channel" as const,
+      botLabel: null,
+    }))
+    .sort(byName);
+  const groups = [
+    { id: "frequent", rows: frequent },
+    { id: "people", rows: humans.slice(frequent.length).sort(byName) },
+    { id: "channels", rows: channels },
+    { id: "bots", rows: people.filter((p) => p.avatar.bot).sort(byName) },
+  ] as const;
+  const needle = query.trim().toLowerCase();
+  return groups.flatMap((group) => {
+    const rows = group.rows.filter((row) =>
+      (row.kind === "channel" ? "#" + row.title : row.title).toLowerCase().includes(needle),
+    );
+    return rows.length ? [{ id: group.id, rows }] : [];
+  });
+}
+
+export type PingRecipient = ReturnType<typeof pingRecipients>[number]["rows"][number];
 
 export function pingInbox(
   overview: TeamRelayChatOverview,

@@ -1,6 +1,7 @@
 import {
   pingInbox,
-  otherPeople,
+  pingRecipients,
+  type PingRecipient,
   type PingRow,
   type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -10,14 +11,14 @@ import { usePresenceClock, PRESENCE_DOT_CLASS } from "./MessagingConversationHea
 import { usePlacesButton } from "../layout/workspace/PlacesButton";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, StackActions, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { Image, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput, PLAIN_INPUT_CLASS_NAME } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Notice } from "../../components/ui/Notice";
@@ -95,13 +96,6 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const live = useEnvironmentQuery(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
-  const act = useAtomCommand(teamRelayEnvironment.chatAction, {
-    label: "Messaging",
-    reportFailure: false,
-  });
-  const [picking, setPicking] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
   const open = (conversationKey: string) =>
     navigation.navigate("MessagingConversation", { environmentId, conversationKey });
 
@@ -117,17 +111,6 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   }
   const data = overview.data;
   const sections = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`);
-  const startDm = async (pubkey: string) => {
-    setFailure(null);
-    const result = await act({ environmentId, input: { _tag: "startDm", people: [pubkey] } });
-    if (result._tag === "Success" && result.value.groupId !== undefined) {
-      setPicking(false);
-      open(`g:${result.value.groupId}`);
-    } else {
-      setFailure(chatFailure(result, gt`Couldn't start the conversation.`));
-    }
-  };
-
   return (
     <>
       <AppBar
@@ -136,9 +119,9 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
         search={{ value: query, onChangeText: setQuery, placeholder: gt`Search conversations` }}
         actions={[
           {
-            icon: picking ? "xmark" : "square.and.pencil",
-            accessibilityLabel: picking ? gt`Cancel` : gt`New message`,
-            onPress: () => setPicking((value) => !value),
+            icon: "square.and.pencil",
+            accessibilityLabel: gt`New message`,
+            onPress: () => navigation.navigate("NewMessage", { environmentId }),
           },
         ]}
       />
@@ -147,25 +130,6 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, clearance) + 16 }}
       >
-        {failure === null ? null : <Notice tone="danger" message={failure} />}
-        {picking ? (
-          <View className="pb-3">
-            <Text className="px-5 pb-1 text-xs uppercase text-foreground-muted">{gt`Send to`}</Text>
-            {otherPeople(data).map((person) => (
-              <Pressable
-                key={person.pubkey}
-                accessibilityRole="button"
-                className="border-b border-border-subtle px-5 py-3 active:bg-subtle"
-                onPress={() => void startDm(person.pubkey)}
-              >
-                <Text className="text-base text-foreground">
-                  {person.displayName}
-                  {person.bot ? ` · ${gt({ context: "label after a bot's name" })`bot`}` : ""}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
         {sections.length === 0 && query.trim() ? (
           <EmptyState
             variant="plain"
@@ -342,5 +306,118 @@ function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOp
         </View>
       </View>
     </Pressable>
+  );
+}
+
+export function NewMessageScreen({
+  route,
+}: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
+  const { environmentId } = route.params;
+  const gt = useGT();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const now = usePresenceClock();
+  const [query, setQuery] = useState("");
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const overview = useEnvironmentQuery(
+    teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
+  );
+  const live = useEnvironmentQuery(
+    teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
+  );
+  const act = useAtomCommand(teamRelayEnvironment.chatAction, {
+    label: "Messaging",
+    reportFailure: false,
+  });
+  const groups = overview.data ? pingRecipients(overview.data, live.data, now, query) : [];
+  const titles = {
+    frequent: gt`Frequent`,
+    people: gt`People`,
+    channels: gt`Channels`,
+    bots: gt`Bots`,
+  };
+  const labels = { own: gt`your bot`, team: gt`team bot`, bot: gt`bot` };
+  const choose = async (row: PingRecipient) => {
+    if (busy) return;
+    let conversationKey = row.key;
+    if (row.kind === "person") {
+      setFailure(null);
+      setBusy(true);
+      const result = await act({ environmentId, input: { _tag: "startDm", people: [row.key] } });
+      setBusy(false);
+      if (result._tag !== "Success" || result.value.groupId === undefined) {
+        setFailure(chatFailure(result, gt`Couldn't start the conversation.`));
+        return;
+      }
+      conversationKey = "g:" + result.value.groupId;
+    }
+    if (navigation.isFocused())
+      navigation.dispatch(
+        StackActions.replace("MessagingConversation", {
+          environmentId,
+          conversationKey,
+          focusComposer: true,
+        }),
+      );
+  };
+  const error = failure ?? overview.error;
+  return (
+    <>
+      <AppBar title={gt`New message`} onBack={() => navigation.goBack()} />
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+      >
+        <View className="flex-row items-center gap-3 border-b border-border-subtle px-4 py-3">
+          <Text className="font-t3-medium text-base text-foreground-secondary">{gt`To`}</Text>
+          <AppTextInput
+            autoFocus
+            autoCorrect={false}
+            autoCapitalize="none"
+            accessibilityLabel={gt`To`}
+            placeholder={gt`Type a name, channel, or bot`}
+            value={query}
+            onChangeText={setQuery}
+            className={cn(PLAIN_INPUT_CLASS_NAME, "min-h-10 flex-1")}
+          />
+        </View>
+        {error ? <Notice tone="danger" message={error} /> : null}
+        {groups.map((group) => (
+          <View key={group.id}>
+            <Text className="px-4 pb-1 pt-4 text-xs uppercase text-foreground-muted">
+              {titles[group.id]}
+            </Text>
+            {group.rows.map((row) => (
+              <Pressable
+                key={row.key}
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void choose(row)}
+                className="flex-row items-center gap-3 px-4 py-2 active:bg-row-hover"
+              >
+                <PingAvatar avatar={row.avatar} channel={row.kind === "channel"} />
+                <Text className="flex-1 font-t3-medium text-base">
+                  {row.title}
+                  {row.botLabel ? (
+                    <Text className="text-sm text-foreground-secondary">
+                      {" · " + labels[row.botLabel]}
+                    </Text>
+                  ) : null}
+                </Text>
+                {row.avatar.online ? (
+                  <Text className="text-xs text-foreground-muted">{gt`Online`}</Text>
+                ) : null}
+              </Pressable>
+            ))}
+          </View>
+        ))}
+        {overview.data && groups.length === 0 ? (
+          <Text className="p-5 text-center text-foreground-muted">{gt`No matches`}</Text>
+        ) : null}
+      </ScreenScrollView>
+    </>
   );
 }

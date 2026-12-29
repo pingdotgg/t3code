@@ -1,3 +1,4 @@
+import { avatarColorIndex } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
 import type {
@@ -59,22 +60,10 @@ export const AVATAR_FILLS = [
 /** One fill per person, the same on every device key. */
 export function avatarFill(pubkey: string, people: People) {
   const key = personKey(pubkey, people);
-  // FNV-1a plus a final mix: hex keys share long runs, which a plain ×31 hash folds together.
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < key.length; index += 1)
-    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
-  hash ^= hash >>> 16;
-  hash = Math.imul(hash, 0x45d9f3b);
-  hash ^= hash >>> 16;
-  return AVATAR_FILLS[(hash >>> 0) % AVATAR_FILLS.length]!;
+  return AVATAR_FILLS[avatarColorIndex(key) % AVATAR_FILLS.length]!;
 }
 
-export function initialsFor(name: string) {
-  const words = name.trim().split(/\s+/u).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return [...words[0]!].slice(0, 2).join("").toUpperCase();
-  return `${[...words[0]!][0] ?? ""}${[...words.at(-1)!][0] ?? ""}`.toUpperCase();
-}
+export { initialsFor } from "@t3tools/client-runtime/state/team-relay-messaging";
 
 /**
  * A person's presence dot from the live statuses their servers send (the strongest across
