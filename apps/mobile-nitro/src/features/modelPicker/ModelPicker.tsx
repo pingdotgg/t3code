@@ -94,9 +94,11 @@ export type DraftModelPickerTarget = {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
+  /** The last selection known to be saved; the picker sets it once a pick is made. */
+  readonly savedSelection?: ModelSelection | null;
   /** Absent for a saved model, which carries no permissions. */
   readonly runtimeMode?: RuntimeMode;
-  /** Resolves false when the pick could not be saved, which puts the previous one back. */
+  /** Resolves false when the pick could not be saved, which puts the last saved one back. */
   readonly onSelectModel: (selection: ModelSelection) => void | Promise<boolean>;
   readonly onUpdateRuntimeMode?: (runtimeMode: RuntimeMode) => void;
 };
@@ -813,12 +815,17 @@ function ModelPickerContent() {
     const applySelection = (next: ModelSelection) => {
       if (target === null) return;
       if (isDraftTarget(target)) {
-        const picked = { ...target, selection: next };
-        appAtomRegistry.set(targetAtom, picked);
-        void Promise.resolve(target.onSelectModel(next)).then((saved) => {
-          if (saved === false && appAtomRegistry.get(targetAtom) === picked) {
-            appAtomRegistry.set(targetAtom, target);
-          }
+        const { savedSelection = target.selection, onSelectModel } = target;
+        appAtomRegistry.set(targetAtom, { ...target, selection: next, savedSelection });
+        void Promise.resolve(onSelectModel(next)).then((saved) => {
+          appAtomRegistry.update(targetAtom, (open) => {
+            if (!isDraftTarget(open) || open.onSelectModel !== onSelectModel) return open;
+            if (saved) return { ...open, savedSelection: next };
+            // A newer pick stays; its own save decides what it falls back to.
+            return saved === false && open.selection === next
+              ? { ...open, selection: open.savedSelection ?? null }
+              : open;
+          });
         });
       } else {
         rememberModelPick(target.threadId, next);
@@ -1211,6 +1218,8 @@ export function openModelPicker(ref: ThreadRef): void {
 }
 
 /** Opens the native model sheet for a selection saved elsewhere (a scheduled task, a setting). */
-export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): void {
+export function openModelPickerForDraft(
+  target: Omit<DraftModelPickerTarget, "kind" | "savedSelection">,
+): void {
   presentModelSheet({ ...target, kind: "draft" });
 }
