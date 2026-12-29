@@ -797,7 +797,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     );
   const stack = usePullRequestStack(params, pr);
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
-  const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(target));
   const registry = use(RegistryContext);
   const refresh = async () => {
     await pullRefresh.onRefresh(async (signal) => {
@@ -808,7 +807,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
         { reportFailure: false },
       );
       if (signal.aborted) return;
-      if (guidesEnabled) refreshGuide();
+      if (guidesEnabled) registry.refresh(composerPullRequests.reviewGuide(target));
       stack.refresh();
       refreshActivity();
       filesContent.refresh();

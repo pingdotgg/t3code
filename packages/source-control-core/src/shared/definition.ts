@@ -307,6 +307,8 @@ export interface SourceControlDefinition {
   readonly kind: SourceControlProviderKind;
   readonly label: string;
   readonly pickerLabel: string;
+  /** Tells products of one name apart where a host is chosen or set up; `pickerLabel` ends with it. */
+  readonly edition?: string;
   /** Null for a host without a mark of its own; clients draw a generic change request glyph. */
   readonly icon: SourceControlIcon | null;
   /** Further words settings search finds this host by, besides its label. */
