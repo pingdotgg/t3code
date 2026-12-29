@@ -13,12 +13,19 @@ import type {
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
+export const CHECKPOINT_ELSEWHERE_DETAIL =
+  "This checkpoint was saved in a different worktree, so its files cannot be restored here. Rewind the conversation without reverting files instead.";
 
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
+  /**
+   * Where the turn's own start is saved when `previousCheckpointRef` was captured in another
+   * checkout. When it exists the turn starts there, and the capture removes it.
+   */
+  readonly startCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
@@ -140,6 +147,16 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Whether the checkout at `cwd` captured a checkpoint: linked worktrees share refs, so a moved
+   * thread finds another's. A worktree moved or recreated at its folder is still "here". "unknown"
+   * for one saved before checkpoints named their checkout, unless `capturedIn` gives its folder.
+   */
+  readonly checkpointCheckout?: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    readonly capturedIn?: string;
+  }) => Effect.Effect<"absent" | "here" | "elsewhere" | "unknown", VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).

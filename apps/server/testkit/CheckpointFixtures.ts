@@ -167,6 +167,11 @@ export function checkpointStoreTestLayer(
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
     listAuthoredPaths: () => Effect.succeed(null),
     deleteCheckpointRefs: () => Effect.void,
+    // As a driver that cannot tell checkouts apart: the ref exists or it does not.
+    checkpointCheckout: (input) =>
+      (overrides.hasCheckpointRef?.(input) ?? Effect.succeed(false)).pipe(
+        Effect.map((exists) => (exists ? "unknown" : "absent")),
+      ),
     ...overrides,
   });
 }

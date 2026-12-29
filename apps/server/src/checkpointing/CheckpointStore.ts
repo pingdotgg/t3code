@@ -104,6 +104,11 @@ export class CheckpointStore extends Context.Service<
       input: Omit<RestoreCheckpointInput, "fallbackToHead">,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
+    /** As the driver's `checkpointCheckout`; a driver without one only says whether the ref exists. */
+    readonly checkpointCheckout: (
+      input: Parameters<NonNullable<VcsCheckpointOps["checkpointCheckout"]>>[0],
+    ) => Effect.Effect<"absent" | "here" | "elsewhere" | "unknown", CheckpointStoreError>;
+
     readonly markCheckpointScope: VcsCheckpointOps["markCheckpointScope"];
 
     readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
@@ -196,6 +201,16 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
     return yield* checkpoints.captureHeadCheckpoint(input);
+  });
+
+  const checkpointCheckout: CheckpointStore["Service"]["checkpointCheckout"] = Effect.fn(
+    "CheckpointStore.checkpointCheckout",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    if (checkpoints.checkpointCheckout !== undefined) {
+      return yield* checkpoints.checkpointCheckout(input);
+    }
+    return (yield* checkpoints.hasCheckpointRef(input)) ? "unknown" : "absent";
   });
 
   const hasCheckpointRef: CheckpointStore["Service"]["hasCheckpointRef"] = Effect.fn(
@@ -292,6 +307,7 @@ export const make = Effect.gen(function* () {
     resolveCleanHead,
     captureHeadCheckpoint,
     hasCheckpointRef,
+    checkpointCheckout,
     markCheckpointScope,
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,

@@ -722,3 +722,102 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect(
+  "a thread that moved to another checkout starts its turn there and restores nothing of the other's",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("moved", "/repo/second");
+      const captures = yield* Ref.make<ReadonlyArray<string>>([]);
+      const turnStarts = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+      const askedWith = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+      let checkout: "here" | "elsewhere" | "unknown" = "elsewhere";
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              checkpointCheckout: ({ capturedIn }) =>
+                Ref.update(askedWith, (asked) => [...asked, capturedIn]).pipe(
+                  Effect.as(capturedIn === scope.cwd ? "here" : checkout),
+                ),
+              copyCheckpointRef: () => Effect.succeed(true),
+              captureCheckpoint: ({ checkpointRef, startCheckpointRef }) =>
+                Effect.all([
+                  Ref.update(captures, (all) => [...all, checkpointRef.split("/").at(-1)!]),
+                  Ref.update(turnStarts, (all) => [...all, startCheckpointRef?.split("/").at(-1)]),
+                ]).pipe(Effect.as(null)),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        // The last turn's checkpoint is the other checkout's: it is kept, not reused and not copied.
+        yield* checkpoints.captureBaseline({
+          scope,
+          ordinalWithinScope: 1,
+          sourceOrdinalWithinScope: 0,
+        });
+        const turn = yield* checkpoints.capture({
+          scope,
+          ordinalWithinScope: 2,
+          runId: scope.runId!,
+          nodeId: scope.nodeId,
+          appRunOrdinal: 2,
+          capturedAt: scope.createdAt,
+        });
+        assert.deepEqual(yield* Ref.get(captures), ["2-moved-start", "2"]);
+        assert.deepEqual(yield* Ref.get(turnStarts), [undefined, "2-moved-start"]);
+
+        const validate = (scopeHistory?: ReadonlyArray<CheckpointService.CheckpointScopeFolder>) =>
+          checkpoints
+            .validateRestore({
+              targets: [{ scope, checkpoint: turn }],
+              ...(scopeHistory === undefined ? {} : { scopeHistory }),
+            })
+            .pipe(
+              Effect.result,
+              Effect.map((result) => result._tag),
+            );
+        assert.strictEqual(yield* validate(), "Failure");
+
+        // An older checkpoint names no checkout: the thread's kept history answers for it.
+        checkout = "unknown";
+        const ran = (cwd: string, nodeId = scope.nodeId) => ({
+          scopeId: scope.id,
+          runId: turn.runId,
+          nodeId,
+          cwd,
+        });
+        yield* Ref.set(askedWith, []);
+        assert.strictEqual(yield* validate(), "Success");
+        assert.strictEqual(yield* validate([ran(scope.cwd)]), "Success");
+        assert.strictEqual(yield* validate([ran("/repo/first"), ran(scope.cwd)]), "Failure");
+        assert.strictEqual(
+          yield* validate([
+            { ...ran("/repo/first", NodeId.make("node:other")), runId: RunId.make("run:other") },
+            ran(scope.cwd),
+          ]),
+          "Success",
+        );
+        // History that shows a move but not this checkpoint's run cannot vouch for it.
+        assert.strictEqual(
+          yield* validate([
+            { ...ran("/repo/first", NodeId.make("node:other")), runId: RunId.make("run:other") },
+          ]),
+          "Failure",
+        );
+        assert.deepEqual(yield* Ref.get(askedWith), [
+          undefined,
+          undefined,
+          "/repo/first",
+          scope.cwd,
+          undefined,
+        ]);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);

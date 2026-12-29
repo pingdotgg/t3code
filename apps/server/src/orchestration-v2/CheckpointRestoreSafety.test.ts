@@ -32,6 +32,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { CHECKPOINT_ELSEWHERE_DETAIL } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -39,6 +40,7 @@ import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -253,6 +255,7 @@ const makeRealGitRollbackLayer = (options: {
           projectStoreLayer,
           runtimeLayer,
           checkpointsLayer,
+          EventStore.layer.pipe(Layer.provide(databaseLayer)),
         ),
       ),
       Layer.provide(NodeCrypto.layer),
@@ -1102,6 +1105,7 @@ it.effect(
 it.effect.each([
   { mode: "missing-ref", restoreFiles: true },
   { mode: "index-lock", restoreFiles: true },
+  { mode: "other-worktree", restoreFiles: true },
   { mode: "conversation-only", restoreFiles: false },
 ] as const)(
   "validates restore preconditions before provider rollback, mode=$mode",
@@ -1148,6 +1152,20 @@ it.effect.each([
         if (mode === "missing-ref" || mode === "conversation-only") {
           yield* git("update-ref", "-d", baselineRef);
         }
+        if (mode === "other-worktree") {
+          // Linked worktrees share refs: the thread's ref now names a snapshot taken in another.
+          const other = path.join(worktreesDir, "other");
+          yield* git("worktree", "add", "-b", "other", other);
+          yield* git(
+            "-C",
+            other,
+            "commit",
+            "--allow-empty",
+            "-m",
+            `t3 checkpoint ref=${baselineRef}\n\nT3-Checkout: ${JSON.stringify([other, "other"])}`,
+          );
+          yield* git("update-ref", baselineRef, "refs/heads/other");
+        }
         let indexLockPath: string | undefined;
         if (mode === "index-lock" || mode === "conversation-only") {
           indexLockPath = path.join(repoDir, ".git", "worktrees", "worktree", "index.lock");
@@ -1170,7 +1188,9 @@ it.effect.each([
           CheckpointRollbackService.rollbackFailureClientMessage(error),
           mode === "index-lock"
             ? VcsProcess.GIT_INDEX_LOCKED_DETAIL
-            : CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
+            : mode === "other-worktree"
+              ? CHECKPOINT_ELSEWHERE_DETAIL
+              : CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
         );
         assert.equal(providerRollbackCalls, 0);
         assert.equal(yield* fs.readFileString(readme), "dirty\n");
