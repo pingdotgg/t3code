@@ -8720,7 +8720,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           )
         : Effect.undefined;
 
-    // Deepening a shallow clone or changing replacement refs alters ancestry without moving HEAD.
+    // Deepening a shallow clone or changing grafts/replacement refs alters ancestry without moving HEAD.
     const readHistoryBoundaryDigest = Effect.gen(function* () {
       const [gitCommonDir, replaceRefs] = yield* Effect.all(
         [
@@ -8728,12 +8728,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           executeGit(
             "GitVcsDriver.getReviewCommitGraph.replaceRefs",
             cwd,
-            [
-              ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-              "for-each-ref",
-              "--format=%(objectname) %(refname)",
-              "refs/replace",
-            ],
+            [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "replace", "--list", "--format=long"],
             { allowNonZeroExit: true },
           ),
         ],
@@ -8741,11 +8736,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (replaceRefs.exitCode !== 0) return "unknown";
       const shallowPath = path.join(gitCommonDir, "shallow");
-      const shallow = (yield* fileSystem.exists(shallowPath))
-        ? yield* fileSystem.readFileString(shallowPath)
-        : "";
-      if (shallow === "" && replaceRefs.stdout === "") return "full";
-      return yield* sha256Hex(`${shallow}\0${replaceRefs.stdout}`);
+      const graftsPath = path.join(gitCommonDir, "info", "grafts");
+      const [shallow, grafts] = yield* Effect.all(
+        [
+          fileSystem
+            .exists(shallowPath)
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? fileSystem.readFileString(shallowPath) : Effect.succeed(""),
+              ),
+            ),
+          fileSystem
+            .exists(graftsPath)
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? fileSystem.readFileString(graftsPath) : Effect.succeed(""),
+              ),
+            ),
+        ],
+        { concurrency: 2 },
+      );
+      if (shallow === "" && grafts === "" && replaceRefs.stdout === "") return "full";
+      return yield* sha256Hex(`${shallow}\0${grafts}\0${replaceRefs.stdout}`);
     }).pipe(Effect.orElseSucceed(() => "unknown"));
     const historyBoundaryDigest = yield* readHistoryBoundaryDigest;
     const headSnapshotToken = (sha: string) => `${sha}:${historyBoundaryDigest}`;
