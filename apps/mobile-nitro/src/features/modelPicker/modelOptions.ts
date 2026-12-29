@@ -202,6 +202,19 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
   return [...groups.values()];
 }
 
+export function resolveModelPickerRail(
+  choice: string | null,
+  groups: ReadonlyArray<ProviderGroup>,
+  current: ModelOption | null,
+  favoriteKeys: ReadonlySet<string>,
+): string {
+  if (choice === "favorites") return choice;
+  if (choice !== null && groups.some((group) => group.providerKey === choice)) return choice;
+  return groups.some((group) => group.models.some((model) => favoriteKeys.has(model.key)))
+    ? "favorites"
+    : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites");
+}
+
 /** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
 export function optionDescriptors(option: ModelOption | null, selection: ModelSelection | null) {
   return option?.capabilities

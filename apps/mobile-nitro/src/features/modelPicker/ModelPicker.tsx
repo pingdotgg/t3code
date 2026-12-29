@@ -92,6 +92,7 @@ import {
   groupByProvider,
   type ModelOption,
   optionDescriptors,
+  resolveModelPickerRail,
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
@@ -825,16 +826,7 @@ function ModelPickerContent() {
     ),
   );
   const groups = groupByProvider(options);
-  const validRailChoice =
-    railChoice !== null &&
-    (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
-      ? railChoice
-      : null;
-  const rail: Rail =
-    validRailChoice ??
-    (favoriteKeys.size > 0
-      ? "favorites"
-      : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites"));
+  const rail: Rail = resolveModelPickerRail(railChoice, groups, current, favoriteKeys);
   const searching = query.trim().length > 0;
   const inRail = options.filter(
     (option) =>
@@ -924,6 +916,7 @@ function ModelPickerContent() {
       toggleFavorite: (option) => {
         const settings = config?.settings;
         if (target === null || !settings) return;
+        appAtomRegistry.set(railAtom, rail);
         void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
           environmentId: target.environmentId,
           input: {

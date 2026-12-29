@@ -2,7 +2,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
+import { buildModelOptions, groupByProvider, resolveModelPickerRail } from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -90,5 +90,62 @@ describe("buildModelOptions", () => {
       ["acpRegistry_devin", iconUrl],
       ["codex", null],
     ]);
+  });
+});
+
+describe("resolveModelPickerRail", () => {
+  it("skips the favorites rail when no saved favorite is in the picker options", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          displayName: "Claude",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "sonnet", name: "Sonnet", isCustom: false }],
+        },
+        {
+          instanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "a", name: "a", isCustom: false },
+            { slug: "c", name: "c", isCustom: false },
+          ],
+        },
+      ],
+      settings: {
+        providerInstances: {},
+        projectSettingsOverrides: {},
+        providerModelPreferences: { codex: { hiddenModels: ["c"], modelOrder: [] } },
+      },
+    } as unknown as ServerConfig;
+    const options = buildModelOptions(config, select("a"), null);
+    const groups = groupByProvider(options);
+    const current = options.find((o) => o.key === "codex:a") ?? null;
+
+    expect(
+      resolveModelPickerRail(null, groups, current, new Set(["openrouter:x", "codex:c"])),
+    ).toBe("codex");
+    expect(resolveModelPickerRail(null, groups, null, new Set(["openrouter:x"]))).toBe(
+      "claudeAgent",
+    );
+    expect(resolveModelPickerRail(null, groups, current, new Set(["codex:a"]))).toBe("favorites");
+  });
+
+  it("keeps a pinned rail choice while valid and falls back if a chosen provider disappears", () => {
+    const options = buildModelOptions(makeConfig([]), select("a"), null);
+    const groups = groupByProvider(options);
+    const current = options[0] ?? null;
+
+    expect(resolveModelPickerRail("favorites", groups, current, new Set())).toBe("favorites");
+    expect(resolveModelPickerRail("codex", groups, current, new Set(["codex:a"]))).toBe("codex");
+    expect(resolveModelPickerRail("removed", groups, current, new Set())).toBe("codex");
+    expect(resolveModelPickerRail(null, [], null, new Set())).toBe("favorites");
   });
 });
