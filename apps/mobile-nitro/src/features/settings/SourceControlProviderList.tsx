@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
-import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { sourceControlProviderSummary } from "@t3tools/client-runtime/source-control-clients";
 import {
   hasSourceControlHostSettings,
@@ -19,7 +15,6 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -30,10 +25,9 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
+import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { Mark } from "./SourceControlScreens.tsx";
 
 function useHostRows(targets: ReadonlyArray<SettingsTarget>) {
@@ -144,49 +138,22 @@ function OfferSwitch(props: {
 }) {
   const m = useMessages();
   const { kind, environments } = props;
-  const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
-    null,
-  );
-  const state = scopedSwitch(
-    sourceControlOfferTargets(kind, environments, (id) =>
-      readEnvironmentScope(id, AuthSettingsWriteScope),
-    ),
-    m,
-  );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
-  const save = async (to: ReadonlyArray<SourceControlEnvironment>, on: boolean) => {
-    setPending({ on, busy: true });
-    const outcome = await writeToEnvironments(to, ({ environmentId }) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch: { offeredSourceControlProviders: { [kind]: on } } } },
-        { reportFailure: false },
-      ),
-    );
-    const failure = environmentWriteFailure(outcome, m);
-    setPending(failure === null ? { on, busy: false } : null);
-    if (failure === null) return;
-    const pressed = await showAlert(failure.title, failure.message, [
-      { title: m(msg("Close")), style: "cancel" },
-      { title: m(msg("Try again")) },
-    ]);
-    if (pressed === 1) {
-      await save(
-        outcome.failed.map(({ environment }) => environment),
-        on,
-      );
-    }
-  };
   return (
-    <ScopedToggleRow
+    <ScopedSettingSwitch
       icon="folder.badge.plus"
       title={m(msg("Offer for projects"))}
       description={m(msg("When you add or publish one"))}
-      state={state}
-      pending={pending}
-      onChange={(on) => void save(state.writes(on), on)}
+      targets={sourceControlOfferTargets(kind, environments, (id) =>
+        readEnvironmentScope(id, AuthSettingsWriteScope),
+      )}
+      write={({ environmentId }, on) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId, input: { patch: { offeredSourceControlProviders: { [kind]: on } } } },
+          { reportFailure: false },
+        )
+      }
     />
   );
 }

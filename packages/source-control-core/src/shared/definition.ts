@@ -447,9 +447,10 @@ export interface SourceControlDefinition {
   readonly repositoryKeyFromRemote?: (key: string) => string | null;
   /**
    * For a host with more than one spelling of a repository key: the one every spelling compares
-   * equal under. Null when the key is not this host's.
+   * equal under. Null when the key is not this host's. `known` is set when the caller already knows
+   * this host serves the repository.
    */
-  readonly canonicalRepositoryKey?: (key: string) => string | null;
+  readonly canonicalRepositoryKey?: (key: string, known?: boolean) => string | null;
   /**
    * Null when `url` is not media this host keeps behind a credential. A client cannot load such
    * media itself, so it asks the server, whose driver for this host fetches it.
@@ -777,8 +778,11 @@ export interface SourceControlDefinitionRegistry {
   readonly hostLabelForChangeRequestUrl: (url: string) => string;
   readonly isSameChangeRequest: (left: string, right: string) => boolean;
   readonly changeRequestUrlFromReferenceAutolink: (url: string) => string | null;
-  /** The repository a page URL copied from a browser is in, such as a branch or file view. */
-  readonly repositoryUrlFromPage: (url: string) => string | null;
+  /**
+   * The repository a page URL copied from a browser is in, such as a branch or file view. `kind` is
+   * the host known to serve the URL, for a server whose name does not say.
+   */
+  readonly repositoryUrlFromPage: (url: string, kind?: SourceControlProviderKind) => string | null;
   /**
    * The host a remote is on, from the first definition in recognition order that claims it, or an
    * unknown host. Null when the remote names no host.
@@ -985,12 +989,14 @@ export function makeSourceControlDefinitionRegistry(
       }
       return null;
     },
-    repositoryUrlFromPage: (value) => {
+    repositoryUrlFromPage: (value, kind) => {
       const url = httpUrl(value);
       if (url === null) return null;
       // A recognized host's paths are its own, so another host's any-host route never rewrites them.
       const remote = parseGitRemoteHost(value);
-      const owner = remote === null ? undefined : remoteOwner(remote);
+      const owner =
+        (remote === null ? undefined : remoteOwner(remote)) ??
+        (kind === undefined ? undefined : byKind.get(kind));
       if (owner) return owner.repositoryUrlFromPage?.(url, true) ?? null;
       // Elsewhere a path ending in `.git` is already a clone URL, whatever routes it contains.
       if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;

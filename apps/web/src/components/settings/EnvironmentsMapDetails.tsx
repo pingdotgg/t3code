@@ -802,7 +802,11 @@ function NodeDetails({
                 {" · "}
                 {connectionStatusTitle(environment.connection, m)}
                 {environment.serverConfig
-                  ? ` · ${environment.serverConfig.environment.serverVersion}`
+                  ? ` · ${
+                      environment.connection.phase === "connected"
+                        ? environment.serverConfig.environment.serverVersion
+                        : gt`Last known host version ${{ version: environment.serverConfig.environment.serverVersion }}`
+                    }`
                   : ""}
               </>
             }

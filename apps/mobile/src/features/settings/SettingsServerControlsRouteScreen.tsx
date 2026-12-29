@@ -1,3 +1,5 @@
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -52,7 +54,9 @@ import {
 } from "./components/SourceControlWritingSections";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { useScopedSettings, useSettingsWriter } from "./useSettingsWriter";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
+import { useSettingsWriter } from "./useSettingsWriter";
+import { SettingSwitch } from "./components/SettingSwitch";
 import { InstructionsSheet } from "./InstructionsSheet";
 import {
   managedSettingReason,
@@ -258,7 +262,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const isMixed = (key: keyof ServerSettings) =>
     reference === null || scopedSettingsAreMixed(displayTargets, [key]);
   const writeSettings = useSettingsWriter();
-  const scoped = useScopedSettings();
+  const settingsPage = useScopedSettingsTargets();
+  const mergeMethod = settingsPage.availability(["pullRequestMergeMethod"]);
+  const mergeMethodValue = mergeMethod.targets[0]?.settings.pullRequestMergeMethod ?? null;
+  const mergeMethodMixed = scopedSettingsAreMixed(mergeMethod.targets, ["pullRequestMergeMethod"]);
   const [instructions, setInstructions] = useState<WritingInstructions | null>(null);
   const mergeMethodLabel = (method: ServerSettings["pullRequestMergeMethod"]) =>
     method === null ? gt`Last selected` : m(MERGE_METHODS[method].title);
@@ -581,34 +588,35 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 ) : null}
                 <SourceControlWritingSections
-                  targets={displayTargets}
-                  projectSelected={projectSelected}
-                  disabledFor={disabledFor}
-                  managed={managed}
-                  onChange={write}
+                  disabledFor={(key) => settingsPage.availability([key]).disabled}
+                  lockNote={(...keys) => settingsPage.availability(keys).note}
+                  page={settingsPage}
                   onEditInstructions={setInstructions}
                 />
                 <SettingsSection
+                  separated
                   title={gt`Merging`}
-                  footer={managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge")}
+                  footer={
+                    mergeMethod.note ??
+                    gt`Human co-authors stay. Merge queues and stack merges keep the credits.`
+                  }
                 >
                   <SettingsSelectRow
                     icon={PullRequestGlyph.merged}
                     label={gt({ context: "how a pull request is merged" })`Method`}
                     value={
-                      isMixed("pullRequestMergeMethod")
+                      mergeMethodMixed
                         ? gt({ context: "values differ across targets" })`Mixed`
-                        : mergeMethodLabel(uniform("pullRequestMergeMethod"))
+                        : mergeMethodLabel(mergeMethodValue)
                     }
                     actions={
-                      disabledFor("pullRequestMergeMethod")
+                      mergeMethod.disabled
                         ? []
                         : DEFAULT_MERGE_METHODS.map((method) => ({
                             id: method ?? "last",
                             title: mergeMethodLabel(method),
                             state:
-                              !isMixed("pullRequestMergeMethod") &&
-                              uniform("pullRequestMergeMethod") === method
+                              !mergeMethodMixed && mergeMethodValue === method
                                 ? ("on" as const)
                                 : undefined,
                           }))
@@ -617,47 +625,35 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       const method = DEFAULT_MERGE_METHODS.find(
                         (entry) => (entry ?? "last") === id,
                       );
-                      if (method !== undefined) write({ pullRequestMergeMethod: method });
+                      if (method !== undefined)
+                        void settingsPage.write({ pullRequestMergeMethod: method });
                     }}
                   />
-                  <SettingsSwitchRow
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="removeAgentCreditsOnMerge"
                     icon="person.fill.xmark"
                     label={gt`Remove agent credits`}
-                    details={gt`Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`}
-                    value={uniform("removeAgentCreditsOnMerge")}
-                    disabled={disabledFor("removeAgentCreditsOnMerge")}
-                    onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
+                    description={gt`When merging pull requests`}
                   />
                 </SettingsSection>
-                <SettingsSection
-                  title={gt`Default branch`}
-                  footer={managedSubtitle(
-                    "defaultAutoPull",
-                    gt`Keep the default branch current when there are no local changes.`,
-                  )}
-                >
-                  <SettingsSwitchRow
+                <SettingsSection title={gt`Default branch`}>
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="defaultAutoPull"
                     icon="arrow.down.circle"
                     label={gt`Automatically pull`}
-                    value={uniform("defaultAutoPull")}
-                    disabled={disabledFor("defaultAutoPull")}
-                    onValueChange={(value) => write({ defaultAutoPull: value })}
+                    description={gt`Only without local changes`}
                   />
                 </SettingsSection>
                 {projectSelected ? null : (
-                  <SettingsSection
-                    title={gt`Clones`}
-                    footer={managedSubtitle(
-                      "ghqCloneLayout",
-                      gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
-                    )}
-                  >
-                    <SettingsSwitchRow
+                  <SettingsSection title={gt`Clones`}>
+                    <SettingSwitch
+                      page={settingsPage}
+                      setting="ghqCloneLayout"
                       icon="folder"
                       label={gt`Clone into host folders`}
-                      value={uniform("ghqCloneLayout")}
-                      disabled={disabledFor("ghqCloneLayout")}
-                      onValueChange={(value) => write({ ghqCloneLayout: value })}
+                      description={gt`Like ${{ path: "github.com/owner/repo" }}`}
                     />
                   </SettingsSection>
                 )}
@@ -736,7 +732,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}
-                        icon="server.rack"
+                        icon={
+                          ENVIRONMENT_MACHINE_SYMBOLS[
+                            resolveEnvironmentMachineKind(target.serverConfig)
+                          ]
+                        }
                         label={target.label}
                         value={gt`Server and provider updates`}
                         onPress={() =>
@@ -818,7 +818,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
               : CUSTOM_WRITING_PLACEHOLDER,
           )}
           onSave={(text) =>
-            scoped.save(
+            settingsPage.write(
               instructions === "reviewGuideInstructions"
                 ? { reviewGuideInstructions: text }
                 : { sourceControlWritingStyle: { mode: "custom", customInstructions: text } },

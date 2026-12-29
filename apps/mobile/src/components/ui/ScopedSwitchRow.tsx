@@ -3,7 +3,9 @@ import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matr
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { type AppSymbolName, SymbolView } from "./AppSymbol";
+import { AppActivityIndicator } from "./AppActivityIndicator";
 import * as Dialog from "./Dialog";
 import { ListRowLayout } from "./ListRowLayout";
 import { ThemedSwitch } from "./ThemedSwitch";
@@ -18,20 +20,23 @@ export function ScopedSwitchRow(props: {
    */
   readonly description?: string;
   readonly state: ScopedSwitch<MatrixEnvironment>;
-  /** The value being saved, or saved and not reported back yet. */
-  readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
+  /**
+   * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
+   * a spinner when this takes long.
+   */
+  readonly saving: boolean;
   readonly onChange: (on: boolean) => void;
 }) {
   const gt = useGT();
-  const { label, state, pending } = props;
+  const { label, state, saving } = props;
   const { details } = state;
-  const description = pending?.busy
-    ? gt`Saving…`
-    : ((pending === null ? state.note : null) ?? props.description);
-  const disabled = state.disabled || pending?.busy === true;
+  const description = state.note ?? props.description;
+  const slow = useDelayedStatus(label, saving ? true : null, 500) !== null;
   return (
     <ListRowLayout
-      icon={props.icon}
+      {...(slow && props.icon !== undefined
+        ? { leading: <AppActivityIndicator colorClassName="accent-icon-muted" /> }
+        : { icon: props.icon })}
       label={label}
       description={description}
       oneLine
@@ -53,14 +58,18 @@ export function ScopedSwitchRow(props: {
               />
             </Pressable>
           )}
-          <ThemedSwitch
-            accessibilityLabel={label}
-            accessibilityHint={description}
-            disabled={disabled}
-            style={{ alignSelf: "center" }}
-            value={pending?.on ?? state.value}
-            onValueChange={props.onChange}
-          />
+          <View pointerEvents={saving ? "none" : "auto"}>
+            <ThemedSwitch
+              accessibilityLabel={label}
+              accessibilityHint={description}
+              disabled={state.disabled}
+              style={{ alignSelf: "center" }}
+              value={state.value}
+              onValueChange={(on) => {
+                if (!saving) props.onChange(on);
+              }}
+            />
+          </View>
         </View>
       }
     />

@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -43,23 +44,14 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
-import {
-  ChoiceRow,
-  Note,
-  SETTINGS_SECTION_GAP,
-  SettingsPage,
-  ToggleRow,
-  ValueRow,
-} from "./controls.tsx";
+import { ChoiceMenuRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
-  useSettingsEnvironmentMenu,
+  SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
@@ -75,7 +67,9 @@ import {
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
 import { saveSettingsWrites } from "./saveSettingsWrites.ts";
+import { SettingSwitch } from "./SettingSwitch.tsx";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
 import { IssueTrackerList } from "./IssueTrackerList.tsx";
@@ -217,8 +211,16 @@ const BRANCH_NAMING_MODES: Readonly<
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
-/** Null reuses the method last picked on the device. */
-const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
+/** "last" reuses the method last picked on the device. */
+const MERGE_METHOD_CHOICES: ReadonlyArray<{
+  readonly id: PullRequestMergeMethod | "last";
+  readonly title: string | Msg;
+}> = [
+  { id: "last", title: msg("Last selected") },
+  { id: "merge", title: MERGE_METHOD_LABELS.merge },
+  { id: "squash", title: MERGE_METHOD_LABELS.squash },
+  { id: "rebase", title: MERGE_METHOD_LABELS.rebase },
+];
 
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
@@ -371,24 +373,18 @@ function BranchNamingSettings(props: {
   );
 
   return (
-    <GroupedSection
-      title={
-        props.mode === null
-          ? `${m(msg("Worktree branch naming"))} · ${m(msg("Mixed"))}`
-          : m(msg("Worktree branch naming"))
-      }
-      {...(props.footer === undefined ? {} : { footer: props.footer })}
-    >
-      {BranchNamingMode.literals.map((mode) => (
-        <ChoiceRow
-          key={mode}
-          title={m(BRANCH_NAMING_MODES[mode].title)}
-          description={m(BRANCH_NAMING_MODES[mode].description)}
-          selected={props.mode === mode}
-          disabled={props.disabled.mode}
-          onPress={() => props.onChange({ branchNamingMode: mode })}
-        />
-      ))}
+    <GroupedSection {...(props.footer === undefined ? {} : { footer: props.footer })}>
+      <ChoiceMenuRow
+        label={m(msg("Worktree branch naming"))}
+        options={BranchNamingMode.literals.map((mode) => ({
+          id: mode,
+          ...BRANCH_NAMING_MODES[mode],
+        }))}
+        selected={props.mode}
+        unselected={m(msg("Mixed"))}
+        disabled={props.disabled.mode}
+        onSelect={(branchNamingMode) => props.onChange({ branchNamingMode })}
+      />
       {props.mode === "static" ? (
         <View
           key={`prefix:${props.prefix ?? "mixed"}`}
@@ -471,7 +467,6 @@ export function ServerSettingsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
     useSettingsScopeFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -480,6 +475,7 @@ export function ServerSettingsScreen() {
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
   const targets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
+  const settingsPage = useScopedSettingsTargets();
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
     .join(",");
@@ -562,13 +558,7 @@ export function ServerSettingsScreen() {
     });
   };
 
-  const navBar = (
-    <NavigationBar
-      itemStyle="standard"
-      title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
-      {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-    />
-  );
+  const navBar = <SettingsFilterBar title={m(SERVER_SETTINGS_TITLES[page])} />;
 
   if (reference === null) {
     return (
@@ -610,8 +600,7 @@ export function ServerSettingsScreen() {
     ),
   ];
 
-  const mergeMethodLabel = (method: PullRequestMergeMethod | null) =>
-    method === null ? m(msg("Last selected")) : m(MERGE_METHOD_LABELS[method]);
+  const mergeMethod = settingsPage.availability(["pullRequestMergeMethod"]);
 
   const hasProjectOverrides =
     projectSelected &&
@@ -650,34 +639,29 @@ export function ServerSettingsScreen() {
     const mixed = !pending && (nullable ? isMixed(key) : uniform(key) === null);
     const filtered =
       nullable && projectSelected ? options.filter((o) => o.value !== null) : options;
+    const chosen =
+      nullable && isMixed(key)
+        ? undefined
+        : filtered.find((option) => option.value === uniform(key));
     return (
-      <GroupedSection
-        title={mixed ? `${title} · ${m(msg("Mixed"))}` : title}
-        {...footerOf(managed(key))}
-      >
-        {filtered.map((option) => (
-          <ChoiceRow
-            key={String(option.value)}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
-            disabled={disabledFor(key)}
-            onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
-          />
-        ))}
+      <GroupedSection {...footerOf(managed(key))}>
+        <ChoiceMenuRow
+          label={title}
+          options={filtered.map((option) => ({ ...option, id: String(option.value) }))}
+          selected={chosen === undefined ? null : String(chosen.value)}
+          {...(mixed ? { unselected: m(msg("Mixed")) } : {})}
+          disabled={disabledFor(key)}
+          onSelect={(id) => {
+            const option = filtered.find(({ value }) => String(value) === id);
+            if (option) write({ [key]: option.value } as ServerSettingsPatch);
+          }}
+        />
       </GroupedSection>
     );
   };
 
-  const toggle = (
-    key: BooleanSettingKey,
-    title: string,
-    description?: string,
-    /** What one line can't say, behind an info button. */
-    details?: string,
-  ) => {
-    // Without a description, the section's footer says why the row is locked.
-    const lockedReason = description === undefined ? undefined : managed(key);
+  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+    const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
@@ -686,10 +670,8 @@ export function ServerSettingsScreen() {
     return (
       <ToggleRow
         title={title}
-        {...descriptionOf(lockedReason ?? envOnlyNote)}
-        {...(details === undefined ? {} : { details })}
+        description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
-        mixed={isMixed(key)}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -921,79 +903,59 @@ export function ServerSettingsScreen() {
               />
             ) : null}
             <SourceControlWritingSections
-              targets={displayTargets}
-              projectSelected={projectSelected}
-              disabledFor={disabledFor}
-              managed={managed}
-              onChange={write}
+              disabledFor={(key) => settingsPage.availability([key]).disabled}
+              lockNote={(...keys) => settingsPage.availability(keys).note}
+              page={settingsPage}
             />
             <GroupedSection
+              separated
               title={m(msg("Merging"))}
-              {...footerOf(managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"))}
+              footer={
+                mergeMethod.note ??
+                m(msg("Human co-authors stay. Merge queues and stack merges keep the credits."))
+              }
             >
-              <ValueRow
+              <ChoiceMenuRow
+                icon="arrow.triangle.merge"
                 label={m(msg({ context: "how a pull request is merged" })`Method`)}
-                value={
-                  isMixed("pullRequestMergeMethod")
-                    ? m(msg({ context: "values differ across targets" })`Mixed`)
-                    : mergeMethodLabel(uniform("pullRequestMergeMethod"))
+                options={MERGE_METHOD_CHOICES}
+                selected={
+                  scopedSettingsAreMixed(mergeMethod.targets, ["pullRequestMergeMethod"])
+                    ? null
+                    : (mergeMethod.targets[0]?.settings.pullRequestMergeMethod ?? "last")
                 }
-                chevron="down"
-                disabled={disabledFor("pullRequestMergeMethod")}
-                menu={
-                  <MenuOverlay
-                    items={DEFAULT_MERGE_METHODS.map((method) => ({
-                      id: method ?? "last",
-                      title: mergeMethodLabel(method),
-                      group: "",
-                      on:
-                        !isMixed("pullRequestMergeMethod") &&
-                        uniform("pullRequestMergeMethod") === method,
-                    }))}
-                    onSelect={(id) => {
-                      const method = DEFAULT_MERGE_METHODS.find(
-                        (entry) => (entry ?? "last") === id,
-                      );
-                      if (method !== undefined) write({ pullRequestMergeMethod: method });
-                    }}
-                  />
+                unselected={m(msg({ context: "values differ across targets" })`Mixed`)}
+                disabled={mergeMethod.disabled}
+                onSelect={(id) =>
+                  void settingsPage.write({ pullRequestMergeMethod: id === "last" ? null : id })
                 }
               />
-              {toggle(
-                "removeAgentCreditsOnMerge",
-                m(msg("Remove agent credits")),
-                undefined,
-                m(
-                  msg(
-                    "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
-                  ),
-                ),
-              )}
+              <SettingSwitch
+                page={settingsPage}
+                setting="removeAgentCreditsOnMerge"
+                icon="person.fill.xmark"
+                title={m(msg("Remove agent credits"))}
+                description={m(msg("When merging pull requests"))}
+              />
             </GroupedSection>
-            <GroupedSection
-              title={m(msg("Default branch"))}
-              footer={[
-                m(msg("Keep the default branch current when there are no local changes.")),
-                managed("defaultAutoPull"),
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {toggle("defaultAutoPull", m(msg("Automatically pull")))}
+            <GroupedSection title={m(msg("Default branch"))}>
+              <SettingSwitch
+                page={settingsPage}
+                setting="defaultAutoPull"
+                icon="arrow.down.circle"
+                title={m(msg("Automatically pull"))}
+                description={m(msg("Only without local changes"))}
+              />
             </GroupedSection>
             {projectSelected ? null : (
-              <GroupedSection
-                title={m(msg("Clones"))}
-                footer={[
-                  m(
-                    msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
-                  ),
-                  managed("ghqCloneLayout"),
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-              >
-                {toggle("ghqCloneLayout", m(msg("Clone into host folders")))}
+              <GroupedSection title={m(msg("Clones"))}>
+                <SettingSwitch
+                  page={settingsPage}
+                  setting="ghqCloneLayout"
+                  icon="folder"
+                  title={m(msg("Clone into host folders"))}
+                  description={m(msg`Like ${{ path: "github.com/owner/repo" }}`)}
+                />
               </GroupedSection>
             )}
             {projectSelected ? null : <VersionControlSection environments={selectedTargets} />}
@@ -1047,9 +1009,6 @@ export function ServerSettingsScreen() {
   );
 }
 
-const descriptionOf = (description: string | undefined) =>
-  description === undefined ? {} : { description };
-
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
 function MaintenanceSections(props: {
@@ -1066,6 +1025,7 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const symbolOf = useEnvironmentSymbol();
   const feedback = props.projectSelected
     ? []
     : props.targets.filter(
@@ -1085,7 +1045,7 @@ function MaintenanceSections(props: {
           {props.targets.map((target) => (
             <GroupedRow
               key={target.environmentId}
-              icon="server.rack"
+              icon={symbolOf(target.environmentId)}
               title={target.label}
               detail={m(msg("Server and provider updates"))}
               chevron
@@ -1169,30 +1129,23 @@ function AgentFeedbackSection(props: {
   const mode = environment.serverConfig.settings.agentFeedback.mode;
   return (
     <GroupedSection
-      title={
-        props.single
-          ? m(msg("Agent feedback"))
-          : m(msg`Agent feedback · ${{ label: environment.label }}`)
-      }
+      {...(props.single ? {} : { title: environment.label })}
       {...(managed
         ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
         : {})}
     >
-      {AGENT_FEEDBACK_CHOICES.map((choice) => (
-        <ChoiceRow
-          key={choice.mode}
-          title={m(choice.title)}
-          description={m(choice.description)}
-          selected={mode === choice.mode}
-          disabled={managed || !writable}
-          onPress={() =>
-            void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-              environmentId: environment.environmentId,
-              input: { patch: { agentFeedback: { mode: choice.mode } } },
-            })
-          }
-        />
-      ))}
+      <ChoiceMenuRow
+        label={m(msg("Agent feedback"))}
+        options={AGENT_FEEDBACK_CHOICES.map(({ mode: id, ...choice }) => ({ id, ...choice }))}
+        selected={mode}
+        disabled={managed || !writable}
+        onSelect={(chosen) =>
+          void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+            environmentId: environment.environmentId,
+            input: { patch: { agentFeedback: { mode: chosen } } },
+          })
+        }
+      />
     </GroupedSection>
   );
 }

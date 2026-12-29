@@ -1,11 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
-import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import {
   sourceControlClients,
   sourceControlProviderSummary,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -21,11 +16,9 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
 
 import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachineSymbol";
 import * as Dialog from "../../../components/ui/Dialog";
-import { ScopedSwitchRow } from "../../../components/ui/ScopedSwitchRow";
 import { serverEnvironment } from "../../../state/server";
 import { useEnvironmentsWithScope } from "../../../state/session";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
@@ -33,6 +26,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { MatrixListRow } from "./EnvironmentMatrix";
+import { ScopedSettingSwitch } from "./ScopedSettingSwitch";
 import { SettingsSection } from "./SettingsSection";
 
 function useHostRows(targets: readonly SettingsTarget[]) {
@@ -149,50 +143,21 @@ function OfferSwitch(props: {
   readonly environments: ReadonlyArray<SourceControlEnvironment>;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const { kind, environments } = props;
   const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
-    null,
-  );
-  const state = scopedSwitch(
-    sourceControlOfferTargets(kind, environments, (id) => writable.has(id)),
-    m,
-  );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
-  const save = async (to: ReadonlyArray<SourceControlEnvironment>, on: boolean) => {
-    setPending({ on, busy: true });
-    const outcome = await writeToEnvironments(to, ({ environmentId }) =>
-      updateSettings({
-        environmentId,
-        input: { patch: { offeredSourceControlProviders: { [kind]: on } } },
-      }),
-    );
-    const failure = environmentWriteFailure(outcome, m);
-    setPending(failure === null ? { on, busy: false } : null);
-    if (failure === null) return;
-    Dialog.alert(failure.title, failure.message, [
-      { text: gt`Close`, style: "cancel" },
-      {
-        text: gt`Try again`,
-        onPress: () =>
-          void save(
-            outcome.failed.map(({ environment }) => environment),
-            on,
-          ),
-      },
-    ]);
-  };
   return (
-    <ScopedSwitchRow
+    <ScopedSettingSwitch
       icon="folder.badge.plus"
       label={gt`Offer for projects`}
       description={gt`When you add or publish one`}
-      state={state}
-      pending={pending}
-      onChange={(on) => void save(state.writes(on), on)}
+      targets={sourceControlOfferTargets(kind, environments, (id) => writable.has(id))}
+      write={({ environmentId }, on) =>
+        updateSettings({
+          environmentId,
+          input: { patch: { offeredSourceControlProviders: { [kind]: on } } },
+        })
+      }
     />
   );
 }

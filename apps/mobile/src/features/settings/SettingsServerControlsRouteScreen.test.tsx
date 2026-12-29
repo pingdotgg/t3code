@@ -106,6 +106,7 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 vi.mock("./components/SourceControlWritingSections", () => ({
   SourceControlWritingSections: () => null,
 }));
+vi.mock("./components/SettingSwitch", () => ({ SettingSwitch: () => null }));
 vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("./InstructionsSheet", () => ({ InstructionsSheet: () => null }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));

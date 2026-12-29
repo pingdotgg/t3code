@@ -12,7 +12,7 @@ import {
   type SourceControlWritingStyleMode,
   type SourceControlWritingStyleSettings,
 } from "@t3tools/contracts/settings";
-import { msg } from "gt-i18n";
+import { type M, msg } from "gt-i18n";
 
 export const SOURCE_CONTROL_WRITING_STYLES: Readonly<
   Record<SourceControlWritingStyleMode, { readonly label: string; readonly description: string }>
@@ -96,13 +96,13 @@ export function modelSettingName(
   return findModel(provider, selection.model)?.name ?? selection.model;
 }
 
-/** The first target that can't run a model picked on another one, by its environment's name. */
-export function environmentWithoutModel(
-  targets: readonly ModelTarget[],
+/** The targets that can't run a model picked on another one. */
+export function targetsWithoutModel<Target extends ModelTarget>(
+  targets: readonly Target[],
   providersOf: (environmentId: EnvironmentId) => readonly ServerProvider[] | null,
   setting: SourceControlModelSetting,
   selection: ModelSelection,
-): string | null {
+): readonly Target[] {
   const candidates = targets.map((target) => ({
     target,
     provider: providersOf(target.environment.environmentId)?.find(
@@ -110,17 +110,32 @@ export function environmentWithoutModel(
     ),
   }));
   const driver = candidates.find(({ provider }) => provider !== undefined)?.provider?.driver;
-  const without = candidates.find(
-    ({ target, provider }) =>
-      textGeneratorForSelection(target.settings, selection.instanceId) !== undefined ||
-      provider === undefined ||
-      provider.driver !== driver ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !providerFitsModelSetting(setting, provider) ||
-      !resolveReportedProviderEnabled(target.settings, target.projectId, provider) ||
-      findModel(provider, selection.model) === undefined,
+  return candidates.flatMap(({ target, provider }) =>
+    textGeneratorForSelection(target.settings, selection.instanceId) !== undefined ||
+    provider === undefined ||
+    provider.driver !== driver ||
+    !provider.installed ||
+    provider.auth.status === "unauthenticated" ||
+    provider.availability === "unavailable" ||
+    !providerFitsModelSetting(setting, provider) ||
+    !resolveReportedProviderEnabled(target.settings, target.projectId, provider) ||
+    findModel(provider, selection.model) === undefined
+      ? [target]
+      : [],
   );
-  return without?.target.environment.label ?? null;
 }
+
+/** Which targets keep their model because they can't run the picked one, or null when none does. */
+export const modelKeptNote = (
+  targets: readonly ModelTarget[],
+  lacking: readonly ModelTarget[],
+  resolve: M,
+): string | null => {
+  if (lacking.length === 0) return null;
+  const environments = [...new Set(lacking.map(({ environment }) => environment.label))].join(", ");
+  return resolve(
+    lacking.length === targets.length
+      ? msg`Model unavailable on ${{ environments }}.`
+      : msg`Model unavailable on ${{ environments }}. Kept the existing selection there.`,
+  );
+};

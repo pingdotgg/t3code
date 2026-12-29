@@ -1,13 +1,14 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import {
-  environmentWithoutModel,
+  modelKeptNote,
   providerFitsModelSetting,
   type SourceControlModelSetting,
+  targetsWithoutModel,
 } from "@t3tools/client-runtime/source-control-writing";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -18,16 +19,18 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { useScopedSettings } from "./useSettingsWriter";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 
 /** Picks the model of one setting, for every environment or checkout the Settings filter selects. */
 export function SettingsModelPickerRouteScreen({
   route,
 }: StaticScreenProps<{ readonly setting: SourceControlModelSetting }>) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const { setting } = route.params;
-  const { targets, save } = useScopedSettings();
+  const { availability, write } = useScopedSettingsTargets();
+  const { targets } = availability([setting]);
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
   // Holds an option change until the environments report it, or anything else newer.
@@ -59,21 +62,18 @@ export function SettingsModelPickerRouteScreen({
     target.projectId,
   );
   const pick = (next: ModelSelection) => {
-    const environment = environmentWithoutModel(
+    const lacking = targetsWithoutModel(
       targets,
       (environmentId) => appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)),
       setting,
       next,
     );
-    if (environment !== null) {
-      Dialog.alert(
-        gt`Model not saved`,
-        gt`This model is unavailable on ${{ environment }}. Select that environment to choose its model separately.`,
-      );
-      return;
-    }
+    const note = modelKeptNote(targets, lacking, m);
+    if (note !== null) Dialog.alert(note);
+    const able = targets.filter((candidate) => !lacking.includes(candidate));
+    if (able.length === 0) return;
     setPicked({ selection: next, over: saved, busy: true });
-    void save({ [setting]: next }).then((done) =>
+    void write({ [setting]: next }, able).then((done) =>
       setPicked((now) => (now?.selection !== next ? now : done ? { ...now, busy: false } : null)),
     );
   };
