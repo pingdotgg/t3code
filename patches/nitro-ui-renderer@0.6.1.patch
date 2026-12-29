@@ -826,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d281feb1b 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..22cbd166c1425bd0cd8c5f539b24d27c2775d874 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -1008,7 +1008,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -122,24 +158,38 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -122,24 +158,40 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        : frame.width - contentPadding.left - contentPadding.right
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
@@ -1023,10 +1023,12 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
 -        : CGSize(width: crossAxisSize, height: estimatedItemSize)
 -      if estimate != previousEstimate {
 -        flowLayout.estimatedItemSize = estimate
-+    if crossAxisChanged, crossAxisSize > 0 {
++    if crossAxisChanged, crossAxisSize > 0, !isHorizontal {
 +      if isDecelerating { setContentOffset(contentOffset, animated: false) }
 +      if let place = readingPlace, let frame = rowFrame(of: place.itemId) {
-+        if place.width == crossAxisSize, !restoresReadingPlace { readingPlace?.rowHeight = frame.height }
++        if !restoresReadingPlace, place.settledHeight > 0 {
++          readingPlace?.rowHeight *= frame.height / place.settledHeight
++        }
 +      } else {
 +        readingPlace = currentReadingPlace()
        }
@@ -1058,7 +1060,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +224,475 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +226,488 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1147,7 +1149,12 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
 +      super.layoutSubviews()
 +      passes += 1
 +    }
-+    if passes < 3, !isUpdating { restoresReadingPlace = false }
++    if passes < 3, !isUpdating, restoresReadingPlace {
++      restoresReadingPlace = false
++      if let place = readingPlace, let frame = rowFrame(of: place.itemId) {
++        readingPlace?.settledHeight = frame.height
++      }
++    }
 +    heldRow = refreshedHeldRow() ?? rowToHold()
 +  }
 +
@@ -1208,6 +1215,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
 +    let itemId: String
 +    let width: CGFloat
 +    var rowHeight: CGFloat
++    var settledHeight: CGFloat
 +    let offsetInRow: CGFloat
 +    let holdLineInRow: CGFloat
 +  }
@@ -1223,10 +1231,11 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
 +  }
 +
 +  private func currentReadingPlace() -> ReadingPlace? {
-+    guard !isHorizontal, !isPinnedToEnd, !isTracking, !isReordering, anchorId == nil, let heldRow,
++    guard !isPinnedToEnd, !isTracking, !isReordering, anchorId == nil, let heldRow,
 +      heldPosition() != nil else { return nil }
++    let height = heldRow.end - heldRow.start
 +    return ReadingPlace(
-+      itemId: heldRow.itemId, width: crossAxisSize, rowHeight: heldRow.end - heldRow.start,
++      itemId: heldRow.itemId, width: crossAxisSize, rowHeight: height, settledHeight: height,
 +      offsetInRow: position - heldRow.start - composerInset, holdLineInRow: holdLine - heldRow.start)
 +  }
 +
@@ -1315,7 +1324,13 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
 +      return false
 +    }
 +    guard abs(target - position) > 0.5 else { return false }
-+    if isHorizontal { contentOffset.x = target } else { contentOffset.y = target }
++    if restoresReadingPlace {
++      setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false)
++    } else if isHorizontal {
++      contentOffset.x = target
++    } else {
++      contentOffset.y = target
++    }
 +    return true
 +  }
 +
@@ -1544,7 +1559,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
      layoutIfNeeded()
    }
  
-@@ -205,19 +700,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +715,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1571,7 +1586,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
      }
    }
  
-@@ -227,9 +717,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +732,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1585,7 +1600,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ab01c8c3eda8180d0628be581ca7687d
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +761,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +776,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
