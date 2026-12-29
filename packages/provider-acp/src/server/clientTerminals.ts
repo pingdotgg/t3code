@@ -184,6 +184,9 @@ function mergeEnvironments(
       variables.set(isWindows ? name.toUpperCase() : name, [name, value]);
     }
   }
+  // Client-managed terminals can outlive a provider launch. Neither the host nor
+  // the terminal request can assign its listener to that launch.
+  variables.delete("T3CODE_LISTENER_OWNER");
   return Object.fromEntries(variables.values());
 }
 
