@@ -257,13 +257,18 @@ export function PullRequestMarkdownTextarea({
         }}
         onKeyDown={(event) => {
           // Some IMEs confirm a composition with an Enter that reports keyCode 229 but not isComposing.
-          if (open && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+          if (
+            trigger !== null &&
+            !event.nativeEvent.isComposing &&
+            event.nativeEvent.keyCode !== 229
+          ) {
             const handled = (() => {
-              if (event.key === "Escape") {
+              // Holding Escape after dismissing suggestions must not cancel the surrounding draft.
+              if (event.key === "Escape" && (open || event.repeat)) {
                 setDismissedAt(trigger.rangeStart);
                 return true;
               }
-              if (candidates.length === 0) return false;
+              if (!open || candidates.length === 0) return false;
               const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
               if ((event.key === "ArrowDown" || event.key === "ArrowUp") && plain) {
                 const step = event.key === "ArrowDown" ? 1 : -1;
