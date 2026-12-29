@@ -10542,7 +10542,7 @@
   "fa6f16ce77941aee": ["Tillgänglig. ", { "i": 1, "v": "v" }],
   "982a73f38a37a67d": ["Alla ", { "i": 1, "v": "v" }, "-värdar är avstängda."],
   "e19f66eb35000cb4": [{ "i": 1, "v": "v" }, " är inte autentiserad på den här servern. Logga in eller konfigurera autentiseringsuppgifter med verktyget", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "på servervärden för att aktivera funktioner för ändringsförfrågningar."],
-  "696344e6437b63f0": ["Could not verify ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
+  "696344e6437b63f0": ["Kunde inte verifiera ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
   "64481e76ed30c67f": "Tillgänglig",
   "59045f37c3c67266": "Kommer snart",
   "2f547b15ac52a85e": "Erbjud när ett projekt läggs till eller publiceras",

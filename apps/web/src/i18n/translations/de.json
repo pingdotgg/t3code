@@ -11048,7 +11048,7 @@
   "fa6f16ce77941aee": ["Verfügbar. ", { "i": 1, "v": "v" }],
   "982a73f38a37a67d": ["Jeder ", { "i": 1, "v": "v" }, "-Host ist ausgeschaltet."],
   "e19f66eb35000cb4": [{ "i": 1, "v": "v" }, " ist auf diesem Server nicht authentifiziert. Melde dich an oder konfiguriere Anmeldedaten mit dem Tool", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "auf dem Server-Host, um Funktionen für Änderungsanfragen zu aktivieren."],
-  "696344e6437b63f0": ["Could not verify ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
+  "696344e6437b63f0": [{ "i": 1, "v": "v" }, " konnte nicht verifiziert werden. ", { "i": 2, "v": "v" }],
   "64481e76ed30c67f": "Verfügbar",
   "59045f37c3c67266": "Demnächst",
   "2f547b15ac52a85e": "Beim Hinzufügen oder Veröffentlichen eines Projekts anbieten",

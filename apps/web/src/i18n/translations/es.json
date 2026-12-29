@@ -10801,7 +10801,7 @@
   "fa6f16ce77941aee": ["Disponible. ", { "i": 1, "v": "v" }],
   "982a73f38a37a67d": ["Todos los hosts de ", { "i": 1, "v": "v" }, " están desactivados."],
   "e19f66eb35000cb4": [{ "i": 1, "v": "v" }, " no está autenticado en este servidor. Inicia sesión o configura credenciales con la herramienta", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "en el host del servidor para activar las funciones de solicitudes de cambio."],
-  "696344e6437b63f0": ["Could not verify ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
+  "696344e6437b63f0": ["No se pudo verificar ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
   "64481e76ed30c67f": "Disponible",
   "59045f37c3c67266": "Próximamente",
   "2f547b15ac52a85e": "Ofrecer al añadir o publicar un proyecto",
