@@ -2796,11 +2796,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const followsRemoteHead = (follow: string) =>
     follow !== "never" && follow !== "warn" && !follow.startsWith("warn-if-not-");
 
-  // One `git config` process reads everything the background fetch has to know beforehand.
+  // One `git config` process reads everything the background fetch has to know beforehand. The
+  // remote's own settings matter only to a fetch that carries the default branch check.
   const statusFetchSettings = Effect.fn("GitVcsDriver.statusFetchSettings")(function* (
     cwd: string,
     gitCommonDir: string,
     remoteName: string,
+    headDue: boolean,
   ) {
     const hostEnv = yield* HostProcess.Environment;
     const envKeys = (name: string) =>
@@ -2816,23 +2818,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const operation = "GitVcsDriver.statusFetchSettings";
     const remoteKey = `remote.${remoteName}.`;
     const remotePattern = remoteKey.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const args = [
-      "--git-dir",
-      gitCommonDir,
-      "config",
-      "--includes",
-      "--null",
-      "--show-scope",
-      "--get-regexp",
-      `^(core\\.(sshcommand|bare)|ssh\\.variant|${remotePattern}(fetch|followremotehead))$`,
-    ];
-    const listed = yield* executeGit(operation, cwd, args, {
-      allowNonZeroExit: true,
-      // Only `git config` honors this selector. Fetch reads the normal config stack.
-      env: override("GIT_CONFIG", undefined),
-    });
+    const list = (pattern: string, appendTruncationMarker: boolean) => {
+      const args = [
+        "--git-dir",
+        gitCommonDir,
+        "config",
+        "--includes",
+        "--null",
+        "--show-scope",
+        "--get-regexp",
+        pattern,
+      ];
+      return executeGit(operation, cwd, args, {
+        allowNonZeroExit: true,
+        appendTruncationMarker,
+        // Only `git config` honors this selector. Fetch reads the normal config stack.
+        env: override("GIT_CONFIG", undefined),
+      }).pipe(Effect.map((result) => ({ ...result, args })));
+    };
+    const sshPattern = "^(core\\.sshcommand|ssh\\.variant)$";
+    let listed = yield* list(
+      headDue
+        ? `^(core\\.(sshcommand|bare)|ssh\\.variant|${remotePattern}(fetch|followremotehead))$`
+        : sshPattern,
+      headDue,
+    );
+    // A remote can carry more refspecs than fit the output limit, which must not stop the fetch.
+    const knowsRemote = headDue && !listed.stdoutTruncated;
+    if (headDue && !knowsRemote) listed = yield* list(sshPattern, false);
     const unreadable = new GitCommandError({
-      ...gitCommandContext({ operation, cwd, args }),
+      ...gitCommandContext({ operation, cwd, args: listed.args }),
       detail: "Could not read SSH settings for background Git fetch.",
       exitCode: listed.exitCode,
     });
@@ -2884,10 +2899,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...override("GIT_SSH_COMMAND", command ?? fallback),
         ...override("GIT_SSH_VARIANT", variant ?? "auto"),
       },
-      follow,
+      // Unknown when the remote's settings were not read; the check then asks for it.
+      follow: knowsRemote ? follow : undefined,
       // A fetch says nothing of a default branch it was not told to fetch, as in a single-branch
       // clone. `-c` cannot carry a name with "=".
-      fetchesEveryBranch: fetchesEveryBranch && !remoteName.includes("="),
+      fetchesEveryBranch: knowsRemote && fetchesEveryBranch && !remoteName.includes("="),
       bare,
     };
   });
@@ -2901,7 +2917,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName: string,
       background?: {
         readonly sshEnv: NodeJS.ProcessEnv;
-        readonly follow: string;
+        readonly follow: string | undefined;
         readonly headDue: boolean;
         readonly headUnmoved: boolean;
       },
@@ -3012,17 +3028,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
-        const { sshEnv, follow, fetchesEveryBranch, bare } = yield* statusFetchSettings(
-          fetchCwd,
-          gitCommonDir,
-          remoteName,
-        );
         // Decided once: a check that falls due while the fetch runs would miss what it reports.
         const headRefreshedAt = remoteHeadRefreshedAt.get(`${gitCommonDir}\0${remoteName}`);
         const headDue =
           headRefreshedAt === undefined ||
           (yield* Clock.currentTimeMillis) - headRefreshedAt >=
             Duration.toMillis(REMOTE_HEAD_REFRESH_INTERVAL);
+        const { sshEnv, follow, fetchesEveryBranch, bare } = yield* statusFetchSettings(
+          fetchCwd,
+          gitCommonDir,
+          remoteName,
+          headDue,
+        );
         const refreshEnv = yield* upstreamRefreshEnvironment;
         // We clear inherited GIT_ALTERNATE_OBJECT_DIRECTORIES. Only this file can start
         // an alternates chain, and Git must resolve it again if a nested alternate changes.
@@ -3122,8 +3139,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // fetch names a moved default branch on stdout instead, unless it is `--quiet`. In a
           // bare repository Git 2.48 compares the repository's own HEAD, not `<remote>/HEAD`.
           const reportsHead =
-            headDue &&
             fetchesEveryBranch &&
+            follow !== undefined &&
             followsRemoteHead(follow) &&
             (yield* gitAtLeast(fetchCwd, bare ? 49 : 48));
           const { stdout } = yield* executeGit(
