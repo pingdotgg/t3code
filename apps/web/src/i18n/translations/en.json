@@ -11979,7 +11979,6 @@
   "43f77ac1986763a8": ["You outspent", " ", { "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "of people in T3 Code."],
   "acd2a5f89f5a7877": [{ "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "spent the most."],
   "d7b488b31b528278": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "of your ", { "i": 3, "v": "v" }, " in T3 Code."],
-  "5d1951ee221f5dfd": ["You spent", " ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "in T3 Code in the last 30 days."],
   "baa28638e334e276": [{ "i": 1, "v": "v" }, " more machines"],
   "7b5640e6a06bcb95": [{ "i": 1, "v": "v" }, " in T3 Code"],
   "9e6821a6eabcd002": "T3 Code only",

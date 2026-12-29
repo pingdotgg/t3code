@@ -4,9 +4,9 @@ import * as DateTime from "effect/DateTime";
 import { formatUsageDay } from "./usageFormat.ts";
 import {
   COMPARED_FROM,
+  COMPARED_UNTIL,
   EVERYONE,
   type EveryoneStat,
-  WRAPPED_UNTIL,
   WRAPPED_YEAR,
 } from "./wrappedEveryone.ts";
 import type { WrappedMachines } from "./wrappedMachines.ts";
@@ -175,7 +175,7 @@ export interface WrappedReport {
   };
   /** The share of people who started later, from 0 to 100. */
   readonly startedBeforePercent?: number;
-  /** Most agents working at the same moment in the compared days, ranked or not. */
+  /** Most agents working at the same moment since the comparison period began. */
   readonly peakAgents: number;
   /** That moment, and when each of those agents started and finished. */
   readonly peak?: { readonly at: number; readonly spans: ReadonlyArray<Span> };
@@ -309,7 +309,7 @@ export function startedCurve(): ReadonlyArray<{ readonly day: number; readonly s
   return [
     { day: 0, share: 0 },
     ...Array.from(byDay, ([day, share]) => ({ day, share })).sort((a, b) => a.day - b.day),
-    { day: daysBetween(`${WRAPPED_YEAR}-01-01`, WRAPPED_UNTIL.slice(0, 10)), share: 1 },
+    { day: daysBetween(`${WRAPPED_YEAR}-01-01`, COMPARED_UNTIL.slice(0, 10)), share: 1 },
   ];
 }
 
@@ -734,6 +734,8 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
 
 const MIN_SPEND_USD = 20;
 const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
+const COMPARED_UNTIL_MS = Date.parse(COMPARED_UNTIL);
+const inComparison = (at: number) => at >= COMPARED_FROM_MS && at < COMPARED_UNTIL_MS;
 
 function spendReport(
   items: ReadonlyArray<SpendItem>,
@@ -800,7 +802,7 @@ function spendReport(
   const peakDay = peakDayEntry && peakDayEntry.usd >= 1 ? peakDayEntry : undefined;
 
   const recentUsd = byDay.reduce(
-    (total, { dayMs, usd }) => (dayMs >= COMPARED_FROM_MS ? total + usd : total),
+    (total, { dayMs, usd }) => (inComparison(dayMs) ? total + usd : total),
     0,
   );
   const place = topPercent(recentUsd, EVERYONE.stats.spend);
@@ -890,7 +892,7 @@ export function buildWrappedReport(
   const base: WrappedReport = {
     year: WRAPPED_YEAR,
     comparedFrom: COMPARED_FROM.slice(0, 10),
-    comparedTo: addDays(WRAPPED_UNTIL.slice(0, 10), -1),
+    comparedTo: addDays(COMPARED_UNTIL.slice(0, 10), -1),
     unit,
     since: first?.day ?? null,
     prompts: prompts.length,
@@ -906,8 +908,8 @@ export function buildWrappedReport(
   if (!first || prompts.length < WRAPPED_MIN_PROMPTS) return base;
 
   const periods = splitPeriods(prompts, unit);
-  const comparedFrom = Date.parse(COMPARED_FROM);
-  const compared = all.filter((prompt) => prompt.sentAt >= comparedFrom);
+  const comparedTurns = history.turns.filter(({ endedAt }) => inComparison(endedAt));
+  const compared = all.filter((prompt) => inComparison(prompt.sentAt));
   const startedPercent = topPercent(
     -daysBetween(`${WRAPPED_YEAR}-01-01`, first.day),
     EVERYONE.started.map((day) => -day),
@@ -926,15 +928,17 @@ export function buildWrappedReport(
       topPercent: percent,
     });
   };
-  rank("agentsAtOnce", "agentsAtOnce", peakAgents);
+  const comparedPeak =
+    comparedTurns.length === history.turns.length ? peak : busiestMoment(comparedTurns);
+  rank("agentsAtOnce", "agentsAtOnce", comparedPeak?.spans.length ?? 0);
   rank(
     "tasksHandedOff",
     "handoffs",
-    history.tasks.filter((task) => task.endedAt >= comparedFrom).length,
+    history.tasks.filter((task) => inComparison(task.endedAt)).length,
   );
   const [busiest, second] = Array.from(
     Map.groupBy(
-      prompts.filter((prompt) => prompt.sentAt >= comparedFrom),
+      prompts.filter((prompt) => inComparison(prompt.sentAt)),
       (prompt) => prompt.day,
     ),
   ).sort((a, b) => b[1].length - a[1].length);
@@ -946,7 +950,7 @@ export function buildWrappedReport(
   if (compared.length >= 50) {
     const share = (matches: (prompt: (typeof compared)[number]) => boolean) =>
       compared.filter(matches).length / compared.length;
-    const agentMinutes = history.turns.reduce(
+    const agentMinutes = comparedTurns.reduce(
       (total, turn) => total + Math.min(turn.endedAt - turn.startedAt, DAY_MS) / 60_000,
       0,
     );
@@ -994,7 +998,10 @@ export function buildWrappedReport(
             ),
           }
         : undefined,
-    away: busiestBreak(compared, history.turns),
+    away: busiestBreak(
+      all.filter(({ sentAt }) => sentAt >= COMPARED_FROM_MS),
+      history.turns,
+    ),
     workday: busiestWorkday(runs, dayOf),
     launches: launches(prompts),
     spend: spendReport(history.spend, history.spendByDay, history.spendSince, prompts, dayOf),

@@ -1889,13 +1889,13 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
-    /** A finished year, so a saved answer is never read again. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
       execute: (input, _emit, saved) =>
         Option.isSome(saved) &&
+        saved.value.yearComplete === 1 &&
         saved.value.fromThreads !== 1 &&
         saved.value.namesRetired === 1 &&
         saved.value.countsPaths === 1 &&
@@ -1919,7 +1919,8 @@ export function createServerEnvironmentAtoms<R, E>(
                   );
                   if (Option.isNone(saved)) return rebuilt;
                   const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+                  if (old.fromThreads !== 1 || (old.yearComplete === 1 && old.namesRetired === 1))
+                    return Effect.succeed(old);
                   // Threads that cannot be read now may have been when this year was saved.
                   return rebuilt.pipe(
                     Effect.map((history) => (history.namesRetired === 1 ? history : old)),

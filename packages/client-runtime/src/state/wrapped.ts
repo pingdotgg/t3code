@@ -228,7 +228,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             usage: null,
             hasUnreadAgents: false,
           });
-          return "ready";
+          return isConnected && result.waiting ? "loading" : "ready";
         }
         if (session === null) {
           // A manual retry starts at "connecting". Background backoff can last indefinitely.
@@ -274,7 +274,11 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           options.server.usageSummary({
             environmentId,
             // T3 Code's own spend starts and ends on UTC days, so the rest has to as well.
-            input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
+            input: {
+              sinceDay: utcDay(sinceAt),
+              untilDay: utcDay(Math.min(DateTime.toEpochMillis(DateTime.nowUnsafe()), LAST_AT)),
+              timeZone: "UTC",
+            },
           }),
         );
         if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {

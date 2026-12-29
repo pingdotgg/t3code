@@ -12515,7 +12515,6 @@
   "43f77ac1986763a8": ["Gastaste más que el", " ", { "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "de la gente en T3 Code."],
   "acd2a5f89f5a7877": [{ "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "fue donde más gastaste."],
   "d7b488b31b528278": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "de tus ", { "i": 3, "v": "v" }, " en T3 Code."],
-  "5d1951ee221f5dfd": ["Gastaste", " ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "en T3 Code en los últimos 30 días."],
   "baa28638e334e276": [{ "i": 1, "v": "v" }, " equipos más"],
   "7b5640e6a06bcb95": [{ "i": 1, "v": "v" }, " en T3 Code"],
   "9e6821a6eabcd002": "Solo T3 Code",

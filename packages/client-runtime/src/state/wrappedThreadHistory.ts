@@ -16,6 +16,7 @@ import {
   wrappedFamilyOf,
   wrappedModelName,
 } from "@t3tools/shared/wrappedReport";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -116,6 +117,7 @@ function makeModels(providers: ServerConfig["providers"]) {
  * send parts of a thread.
  */
 export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(function* () {
+  const yearComplete = (yield* Clock.currentTimeMillis) >= UNTIL;
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
@@ -198,6 +200,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
+    ...(yearComplete ? { yearComplete: 1 } : {}),
     ...(isComplete ? { namesRetired: 1 } : {}),
   } satisfies WrappedHistory;
 });

@@ -340,7 +340,7 @@ const make = Effect.gen(function* () {
       cached !== null &&
       cached.key === key &&
       cached.value.spend !== undefined &&
-      (now >= WRAPPED_UNTIL_MS || now - cached.computedAtMs < LIVE_CACHE_TTL_MS)
+      (cached.value.yearComplete === 1 || now - cached.computedAtMs < LIVE_CACHE_TTL_MS)
     ) {
       return cached.value;
     }
@@ -353,6 +353,9 @@ const make = Effect.gen(function* () {
         inflight = entry;
         // Detach so caller interruption cannot stall other concurrent waiters.
         yield* compute(aliases).pipe(
+          Effect.map((history) =>
+            now >= WRAPPED_UNTIL_MS ? { ...history, yearComplete: 1 as const } : history,
+          ),
           Effect.tap((value) =>
             Effect.gen(function* () {
               if (value.spend === undefined) return;

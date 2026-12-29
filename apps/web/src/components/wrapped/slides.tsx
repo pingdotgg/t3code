@@ -1910,13 +1910,11 @@ export function MachinesSlide({ report, vp }: SlideProps) {
             of your <Var>{format.dollars(machines.usd, locale)}</Var> in T3 Code.
           </T>
         ) : (
-          <T>
-            You spent{" "}
-            <b>
-              <Var>{format.dollars(spend.recentUsd, locale)}</Var>
-            </b>{" "}
-            in T3 Code in the last 30 days.
-          </T>
+          <>
+            <b>{format.dollars(spend.recentUsd, locale)}</b>
+            {" · "}
+            <ComparisonDates report={report} />
+          </>
         )
       }
     >
@@ -2958,14 +2956,20 @@ export function RankingSlide({ report, vp }: SlideProps) {
 }
 
 function ComparedDays({ report, vp }: Pick<SlideProps, "report" | "vp">) {
-  const locale = useLocale();
   return (
     <Label vp={vp}>
-      <T>
-        <Var>{format.shortDay(report.comparedFrom, locale)}</Var> to{" "}
-        <Var>{format.shortDay(report.comparedTo, locale)}</Var>
-      </T>
+      <ComparisonDates report={report} />
     </Label>
+  );
+}
+
+function ComparisonDates({ report }: Pick<SlideProps, "report">) {
+  const locale = useLocale();
+  return (
+    <T>
+      <Var>{format.shortDay(report.comparedFrom, locale)}</Var> to{" "}
+      <Var>{format.shortDay(report.comparedTo, locale)}</Var>
+    </T>
   );
 }
 
@@ -2975,7 +2979,9 @@ function ComparedDays({ report, vp }: Pick<SlideProps, "report" | "vp">) {
 export function AgentsSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const { at, spans } = report.peak!;
-  const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
+  const place = report.rankings.find(
+    ({ stat, value }) => stat === "agentsAtOnce" && value === report.peakAgents,
+  );
   const [pointed, setPointed] = useState<number | null>(null);
   // The window holds most runs whole; a long one runs off its edge.
   const reach = (read: (span: (typeof spans)[number]) => number) => {

@@ -46,7 +46,7 @@ export const WrappedHistory = Schema.Struct({
   ),
   /** Thread and settle time. */
   settled: Schema.Array(Schema.Tuple([WrappedIndex, WrappedMillis])),
-  /** Thread, start and end of every provider turn that finished in the compared days. */
+  /** Thread, start and end of every provider turn that finished since the comparison period began. */
   turns: Schema.Array(Schema.Tuple([WrappedIndex, WrappedMillis, WrappedMillis])),
   /** Tasks agents handed to other agents. */
   tasks: Schema.Array(
@@ -86,6 +86,8 @@ export const WrappedHistory = Schema.Struct({
       ),
     }),
   ),
+  /** Only histories read after the full UTC year ended can be reused indefinitely. */
+  yearComplete: Schema.optionalKey(Schema.Literal(1)),
   /** Set by a client that read an older server's threads. The server's own answer replaces it. */
   fromThreads: Schema.optionalKey(Schema.Literal(1)),
   /**

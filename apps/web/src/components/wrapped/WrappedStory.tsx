@@ -69,7 +69,9 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
   const gt = useGT();
   const locale = useLocale();
   const days = report.mainModel?.ranking[0]?.days ?? 0;
-  const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
+  const place = report.rankings.find(
+    ({ stat, value }) => stat === "agentsAtOnce" && value === report.peakAgents,
+  );
   const agents = Math.max(1, report.peakAgents);
   return {
     locale,

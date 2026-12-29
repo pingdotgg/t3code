@@ -13283,7 +13283,6 @@
   "43f77ac1986763a8": ["Wydajesz więcej niż", " ", { "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "osób w T3 Code."],
   "acd2a5f89f5a7877": ["Najwięcej:", " ", { "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "d7b488b31b528278": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "z ", { "i": 3, "v": "v" }, " w T3 Code."],
-  "5d1951ee221f5dfd": ["Ostatnie 30 dni w T3 Code:", " ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "baa28638e334e276": ["Inne komputery: ", { "i": 1, "v": "v" }],
   "7b5640e6a06bcb95": [{ "i": 1, "v": "v" }, " w T3 Code"],
   "9e6821a6eabcd002": "Tylko T3 Code",

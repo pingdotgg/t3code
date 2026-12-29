@@ -1,8 +1,9 @@
-/** The year Wrapped covers, in UTC. The end is the day the numbers below were taken. */
+/** The year Wrapped covers, in UTC. */
 export const WRAPPED_YEAR = 2026;
 export const WRAPPED_FROM = "2026-01-01T00:00:00.000Z";
-export const WRAPPED_UNTIL = "2026-12-22T00:00:00.000Z";
-/** Comparisons with everyone else cover the last 30 days, because the numbers below do. */
+export const WRAPPED_UNTIL = "2027-01-01T00:00:00.000Z";
+/** Comparisons with everyone else cover the 30 days in the analytics snapshot. */
+export const COMPARED_UNTIL = "2026-12-22T00:00:00.000Z";
 export const COMPARED_FROM = "2026-11-22T00:00:00.000Z";
 
 export type EveryoneStat =

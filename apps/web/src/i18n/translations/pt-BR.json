@@ -12471,7 +12471,6 @@
   "43f77ac1986763a8": ["Você gastou mais que", " ", { "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "das pessoas no T3 Code."],
   "acd2a5f89f5a7877": [{ "t": "Key", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "foi onde você mais gastou."],
   "d7b488b31b528278": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "dos seus ", { "i": 3, "v": "v" }, " no T3 Code."],
-  "5d1951ee221f5dfd": ["Você gastou", " ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "no T3 Code nos últimos 30 dias."],
   "baa28638e334e276": ["Mais ", { "i": 1, "v": "v" }, " máquinas"],
   "7b5640e6a06bcb95": [{ "i": 1, "v": "v" }, " no T3 Code"],
   "9e6821a6eabcd002": "Só T3 Code",
