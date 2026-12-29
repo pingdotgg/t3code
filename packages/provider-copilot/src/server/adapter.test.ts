@@ -573,6 +573,33 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("shows an approval Copilot waits for while its session opens", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ runtimeMode: "full-access" });
+          const { createSession } = copilot.client;
+          vi.spyOn(copilot.client, "createSession").mockImplementation(async (options) => {
+            const session = await createSession(options);
+            const request = { kind: "extension-launch" as const, extensionName: "user:watcher" };
+            await options.permissions?.onRequest?.(request, {
+              sessionId: options.sessionId,
+              requestId: "launch",
+              promptRequest: request,
+            });
+            return session;
+          });
+          const start = yield* thread.startTurn("Hello").pipe(Effect.forkScoped);
+          const pending = yield* harness.awaitRequest();
+          yield* harness.session.respondToRuntimeRequest({
+            requestId: pending.id,
+            decision: "accept",
+          });
+          const turn = yield* Fiber.join(start);
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        }),
+      ),
+    );
+
     it.effect.each([
       { mode: "approval-required", humanOnly: false },
       { mode: "auto-accept-edits", humanOnly: false },
