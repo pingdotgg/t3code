@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type MouseEventHandler,
   type PointerEventHandler,
@@ -104,6 +105,8 @@ const formatPendingPrimaryActionLabel = (
 const STOP_PENDING_MAX_MS = 10_000;
 // The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
 const STOP_LANDED_CLICK_GUARD_MS = 500;
+// Stop takes Send's place as soon as the draft clears, so a repeat Send click this soon isn't a Stop.
+const SEND_REPEAT_CLICK_GUARD_MS = 1_000;
 
 const messageActionPillClassName =
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
@@ -131,6 +134,7 @@ function useStopPhase(input: {
   // Only a clicked Stop needs the landed guard; a shortcut leaves no pointer over the swapped-in action.
   const [stopClicked, setStopClicked] = useState(false);
   const [stopRunId, setStopRunId] = useState(runId);
+  const sendClickedAtRef = useRef(-Infinity);
   if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
     setStopPhase(null);
@@ -153,12 +157,17 @@ function useStopPhase(input: {
   }, [stopPhase]);
   const requestStop = (clicked: boolean) => {
     if (!canOperateThread || stopPhase === "pending") return;
+    if (clicked && performance.now() - sendClickedAtRef.current < SEND_REPEAT_CLICK_GUARD_MS)
+      return;
     setStopPhase("pending");
     setStopClicked(clicked);
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  return [stopPhase, requestStop] as const;
+  const noteSendClick = () => {
+    sendClickedAtRef.current = performance.now();
+  };
+  return [stopPhase, requestStop, noteSendClick] as const;
 }
 
 function StopGenerationButton({
@@ -230,15 +239,16 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, noteSendClick] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
     onInterrupt,
     stopRef,
   });
-  const guardLandedClick: MouseEventHandler = (event) => {
+  const guardRepeatClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
+    else noteSendClick();
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -246,7 +256,7 @@ export function CollapsedComposerStopAction({
     isEditingQueuedMessage
   ) {
     return (
-      <span className="contents" onClickCapture={guardLandedClick}>
+      <span className="contents" onClickCapture={guardRepeatClick}>
         {children}
       </span>
     );
@@ -304,7 +314,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, noteSendClick] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -525,6 +535,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
+        noteSendClick();
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
