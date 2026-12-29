@@ -9237,11 +9237,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemStatuses: ["completed"],
       },
     );
+    if (runs.some(claimed)) return true;
     const continued = latestRestartContinuation(runs, cut);
     if (
       continued !== cut &&
-      (claimed(continued) ||
-        (yield* projectionStore.hasRunInterruptRequest(cut.threadId, continued.id)))
+      (yield* projectionStore.hasRunInterruptRequest(cut.threadId, continued.id))
     )
       return true;
     const messageIds = turnItems.flatMap((item) =>
@@ -9260,13 +9260,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runIds,
       includeRestartContinuations: true,
     });
-    for (const answer of answers) {
-      if (answer.outputSchema === undefined || !messageIds.includes(answer.userMessageId)) continue;
-      const latest = latestRestartContinuation(answers, answer);
-      if (
-        claimed(latest) ||
-        (yield* projectionStore.hasRunInterruptRequest(cut.threadId, latest.id))
-      )
+    // Runs are in ordinal order. Follow only turns started by answers, not unrelated
+    // turns that took an answer as a steer.
+    const answerRunIds = new Set<RunId>();
+    for (const run of answers) {
+      const answered = run.outputSchema !== undefined && messageIds.includes(run.userMessageId);
+      const resumed =
+        run.restartContinuationOfRunId !== undefined &&
+        answerRunIds.has(run.restartContinuationOfRunId);
+      if (!answered && !resumed) continue;
+      answerRunIds.add(run.id);
+      if (claimed(run) || (yield* projectionStore.hasRunInterruptRequest(cut.threadId, run.id)))
         return true;
     }
     return false;

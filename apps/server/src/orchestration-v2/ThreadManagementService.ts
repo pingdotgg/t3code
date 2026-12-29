@@ -1479,8 +1479,9 @@ const make = Effect.gen(function* () {
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
     let targetRunId = selectedRun.id;
-    // Set once the wait depends on the answer to a cut run's question.
-    let followsAnswers = false;
+    // Subscriptions are fixed at startup. A continuation can end empty and leave only
+    // the original question's dismissal to wake a named wait.
+    const followsAnswers = input.runId !== undefined && selectedRun.outputSchema !== undefined;
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
@@ -1591,7 +1592,6 @@ const make = Effect.gen(function* () {
               next.output === undefined &&
               next.outputSchema !== undefined))
         ) {
-          followsAnswers = true;
           questionPending = yield* orchestrator
             .recoveredQuestionPending(input.threadId, latest)
             .pipe(Effect.mapError(loadError));
