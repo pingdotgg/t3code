@@ -1,4 +1,5 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import {
   type ComponentProps,
@@ -136,10 +137,13 @@ function VideoActionBar(props: {
   readonly url: string;
   readonly media: UrlMediaInfo;
   readonly dark?: boolean;
+  /** The long-press menu is sharing this video. */
+  readonly sharing?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const [busy, setBusy] = useState<"save" | "share" | null>(null);
+  const [ownBusy, setBusy] = useState<"save" | "share" | null>(null);
+  const busy = ownBusy ?? (props.sharing ? "share" : null);
   const [saved, setSaved] = useState(false);
   const mountedRef = useRef(true);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -295,6 +299,8 @@ function VideoActionBar(props: {
 }
 
 function MaybeMediaMenu(props: {
+  readonly player: NativeVideoPlayerView | null;
+  readonly fill?: boolean;
   readonly url: string;
   readonly media: UrlMediaInfo | undefined;
   readonly videoShare: ComponentProps<typeof MediaMenu>["videoShare"];
@@ -303,7 +309,13 @@ function MaybeMediaMenu(props: {
   return props.media === undefined ? (
     props.children
   ) : (
-    <MediaMenu url={props.url} media={props.media} videoShare={props.videoShare}>
+    <MediaMenu
+      url={props.url}
+      media={props.media}
+      fill={props.fill ?? false}
+      player={props.player}
+      videoShare={props.videoShare}
+    >
       {props.children}
     </MediaMenu>
   );
@@ -322,6 +334,7 @@ export function VideoPreviewScreen() {
 }
 
 interface VideoFilePreviewProps {
+  readonly playerRef?: (player: NativeVideoPlayerView | null) => void;
   readonly url: string | null;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
@@ -356,8 +369,10 @@ function VideoFile(
     // The poster measures first; the player's size must not move a frame that is already placed.
     if (width > 0 && height > 0) setSize((current) => current ?? { width, height });
   }, []);
+  const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
   const [sharing, setSharing] = useState(false);
+  const videoShare = { busy: sharing, onBusyChange: setSharing };
   const radius = props.cornerRadius ?? 12;
 
   if (props.url === null) {
@@ -389,11 +404,7 @@ function VideoFile(
       lone?.height ?? Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
     return (
       // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
-      <MaybeMediaMenu
-        url={props.url}
-        media={props.media}
-        videoShare={{ busy: sharing, onBusyChange: setSharing }}
-      >
+      <MaybeMediaMenu url={props.url} media={props.media} player={player} videoShare={videoShare}>
         <View layout={{ width: "100%" }}>
           {error !== null ? (
             <View
@@ -434,6 +445,7 @@ function VideoFile(
             >
               {playing ? (
                 <VideoPlayerView
+                  playerRef={setPlayer}
                   key={`${props.url}:${attempt}`}
                   url={props.url}
                   autoplay
@@ -506,18 +518,30 @@ function VideoFile(
           />
         </View>
       ) : (
-        <VideoPlayerView
-          key={`${props.url}:${attempt}`}
+        <MaybeMediaMenu
           url={props.url}
-          autoplay={props.autoplay ?? false}
-          showsControls
-          layout={{ flex: 1 }}
-          onReady={() => props.onLoaded?.(true)}
-          onError={(message) => {
-            props.onLoaded?.(false);
-            setError(message || openElsewhereHint(m));
-          }}
-        />
+          media={props.media}
+          player={player}
+          videoShare={videoShare}
+          fill
+        >
+          <VideoPlayerView
+            playerRef={(view) => {
+              setPlayer(view);
+              props.playerRef?.(view);
+            }}
+            key={`${props.url}:${attempt}`}
+            url={props.url}
+            autoplay={props.autoplay ?? false}
+            showsControls
+            layout={{ flex: 1 }}
+            onReady={() => props.onLoaded?.(true)}
+            onError={(message) => {
+              props.onLoaded?.(false);
+              setError(message || openElsewhereHint(m));
+            }}
+          />
+        </MaybeMediaMenu>
       )}
       {props.media ? (
         <View
@@ -528,7 +552,12 @@ function VideoFile(
             paddingRight: insets.right + 16,
           }}
         >
-          <VideoActionBar url={props.url} media={props.media} dark={error === null} />
+          <VideoActionBar
+            url={props.url}
+            media={props.media}
+            dark={error === null}
+            sharing={sharing}
+          />
         </View>
       ) : null}
     </View>

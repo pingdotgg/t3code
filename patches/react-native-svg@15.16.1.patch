@@ -163,6 +163,29 @@ index 8c796236f9f4b58717ac3fbab65e33d11ba032f2..d886e13d2cd1390a396716ecf4a37920
      markerTransform.preRotate(degrees);
  
      boolean useStrokeWidth = "strokeWidth".equals(mMarkerUnits);
+diff --git a/android/src/main/java/com/horcrux/svg/PathParser.java b/android/src/main/java/com/horcrux/svg/PathParser.java
+index 3f3c0ba15b7fed7511bcf66367b59b0735ed4fe6..fac8b86119452efe8f858c83a0810fecbbdf9aa1 100644
+--- a/android/src/main/java/com/horcrux/svg/PathParser.java
++++ b/android/src/main/java/com/horcrux/svg/PathParser.java
+@@ -443,9 +443,17 @@ class PathParser {
+           new RectF((cx - rx) * mScale, (cy - rx) * mScale, (cx + rx) * mScale, (cy + rx) * mScale);
+ 
+       mPath.arcTo(oval, start, sweep);
++      // Markers read a curve's control points for its tangents; an arc's are perpendicular to its
++      // radii.
++      float dir = clockwise ? 1 : -1;
+       elements.add(
+           new PathElement(
+-              ElementType.kCGPathElementAddCurveToPoint, new Point[] {new Point(x, y)}));
++              ElementType.kCGPathElementAddCurveToPoint,
++              new Point[] {
++                new Point(tX - dir * (tY - cy), tY + dir * (tX - cx)),
++                new Point(x + dir * (y - cy), y - dir * (x - cx)),
++                new Point(x, y)
++              }));
+     }
+   }
+ 
 diff --git a/android/src/main/java/com/horcrux/svg/PropHelper.java b/android/src/main/java/com/horcrux/svg/PropHelper.java
 index c56e98e97c71249ffec01b182302d2c2e66d5122..f94541c2dc6785e258d61261af685c43d7d5bc51 100644
 --- a/android/src/main/java/com/horcrux/svg/PropHelper.java
