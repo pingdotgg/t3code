@@ -3,6 +3,7 @@ import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { DraftId } from "../composerDraftStore";
+import { useThreadPopoutStore } from "../threadPopoutStore";
 import { getDesktopSnapShotBridge } from "./desktopSnapShot";
 
 type SnapShotTarget = DraftId | ScopedThreadRef;
@@ -104,14 +105,21 @@ export function setSnapShotAnimationDestination(
   target: HTMLElement,
   source?: SnapShotSource,
 ): void {
-  if (!target.isConnected || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const view = target.ownerDocument.defaultView ?? window;
+  if (!target.isConnected || view.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return;
   }
+  const threadPopoutName =
+    view === window
+      ? undefined
+      : (useThreadPopoutStore.getState().popouts.find((popout) => popout.window === view)?.name ??
+        (view.name || undefined));
+  if (view !== window && !threadPopoutName) return;
   const bridge = getDesktopSnapShotBridge();
   if (!bridge) return;
   const frame = target.getBoundingClientRect();
   if (frame.width <= 0 || frame.height <= 0) return;
-  const style = window.getComputedStyle(target);
+  const style = view.getComputedStyle(target);
   const cornerRadius = Number.parseFloat(style.borderTopLeftRadius);
   const borderWidth = Number.parseFloat(style.borderTopWidth);
   const request = bridge
@@ -127,6 +135,7 @@ export function setSnapShotAnimationDestination(
       borderColor: style.borderTopColor,
       borderWidth: Number.isFinite(borderWidth) ? borderWidth : 0,
       cornerRadius: Number.isFinite(cornerRadius) ? cornerRadius : 0,
+      ...(threadPopoutName ? { threadPopoutName } : {}),
       ...(source
         ? {
             details: {

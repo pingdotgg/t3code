@@ -229,6 +229,7 @@ export const DesktopSnapShotAnimationDestination = Schema.Struct({
   borderColor: Schema.String,
   borderWidth: Schema.Number,
   cornerRadius: Schema.Number,
+  threadPopoutName: Schema.optional(Schema.String),
   details: Schema.optional(
     Schema.Struct({
       appName: SnapShotSource.fields.appName,

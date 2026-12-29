@@ -20,6 +20,7 @@ import type * as Electron from "electron";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import { m } from "../../i18n/messages.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -189,7 +190,7 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.snapShot.setAnimationDestination")(
     function* (destination, event) {
-      const window = yield* ensureTrustedSnapShotSender(event);
+      const main = yield* ensureTrustedSnapShotSender(event);
       if (
         destination.viewportFrame.width <= 0 ||
         destination.viewportFrame.height <= 0 ||
@@ -198,22 +199,27 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
       ) {
         return;
       }
+      const targetWindow =
+        destination.threadPopoutName === undefined
+          ? main
+          : Option.getOrUndefined(
+              yield* (yield* DesktopWindow.DesktopWindow).threadPopout(
+                destination.threadPopoutName,
+              ),
+            );
+      if (!targetWindow || targetWindow.isDestroyed() || targetWindow.webContents.isDestroyed()) {
+        return;
+      }
+      const contentBounds = targetWindow.getContentBounds();
+      const zoomFactor = targetWindow.webContents.getZoomFactor();
       yield* (yield* DesktopSnapShot.DesktopSnapShot).setAnimationDestination(destination.id, {
-        relativeFrame: snapShotRelativeFrame(
-          destination.viewportFrame,
-          window.getContentBounds(),
-          window.webContents.getZoomFactor(),
-        ),
-        frame: snapShotScreenFrame(
-          destination.viewportFrame,
-          window.getContentBounds(),
-          window.webContents.getZoomFactor(),
-        ),
+        relativeFrame: snapShotRelativeFrame(destination.viewportFrame, contentBounds, zoomFactor),
+        frame: snapShotScreenFrame(destination.viewportFrame, contentBounds, zoomFactor),
         backgroundColor: destination.backgroundColor,
         borderColor: destination.borderColor,
-        borderWidth: destination.borderWidth * window.webContents.getZoomFactor(),
-        cornerRadius: destination.cornerRadius * window.webContents.getZoomFactor(),
-        scaleFactor: window.webContents.getZoomFactor(),
+        borderWidth: destination.borderWidth * zoomFactor,
+        cornerRadius: destination.cornerRadius * zoomFactor,
+        scaleFactor: zoomFactor,
         details: destination.details,
       });
     },

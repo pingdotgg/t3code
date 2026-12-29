@@ -467,6 +467,7 @@ async function captureSource({
   hyprlandCapturePaths,
   accessibilityProcessPool,
   regionSnapShotPool,
+  destinationWindow,
   prepareReveal,
   onLinuxFeedback,
 }: {
@@ -482,6 +483,7 @@ async function captureSource({
   hyprlandCapturePaths: HyprlandCapturePaths;
   accessibilityProcessPool: AccessibilityProcessPool;
   regionSnapShotPool: RegionSnapShotPool;
+  destinationWindow: Electron.BrowserWindow | undefined;
   prepareReveal: () => Promise<void>;
   onLinuxFeedback: (feedback: LinuxCaptureFeedback) => void;
 }) {
@@ -489,10 +491,10 @@ async function captureSource({
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
-  const destinationWindow =
-    Electron.BrowserWindow.getFocusedWindow() ??
-    Electron.BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
-  const destinationWindowBounds = destinationWindow?.getBounds();
+  const destinationWindowBounds =
+    destinationWindow && !destinationWindow.isDestroyed()
+      ? destinationWindow.getBounds()
+      : undefined;
   {
     const revealPreparation =
       platform === "win32" ? prepareReveal().catch(() => undefined) : Promise.resolve();
@@ -937,6 +939,7 @@ export const make = Effect.gen(function* () {
       transition.dispose();
       yield* fileSystem.makeDirectory(captureDirectory, { recursive: true });
       yield* emit({ type: "requested", id: id as DesktopSnapShotId });
+      const destinationWindow = Option.getOrUndefined(yield* desktopWindow.focusedAppWindow);
       const snapshot = yield* Effect.tryPromise({
         try: () =>
           captureSource({
@@ -952,6 +955,7 @@ export const make = Effect.gen(function* () {
             hyprlandCapturePaths,
             accessibilityProcessPool,
             regionSnapShotPool,
+            destinationWindow,
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };

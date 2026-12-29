@@ -169,6 +169,8 @@ export class DesktopWindow extends Context.Service<
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    /** The focused main or thread pop-out window, or the main window when unfocused. */
+    readonly focusedAppWindow: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
   }
@@ -1658,6 +1660,17 @@ export const make = Effect.gen(function* () {
       const popout = yield* Effect.sync(() => threadPopouts.get(name));
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
     }),
+    focusedAppWindow: Effect.gen(function* () {
+      const main = yield* electronWindow.main;
+      const focused = yield* Effect.sync(() => Electron.BrowserWindow.getFocusedWindow());
+      if (focused && !focused.isDestroyed()) {
+        if (Option.isSome(main) && focused === main.value) return Option.some(focused);
+        for (const popout of threadPopouts.values()) {
+          if (popout === focused) return Option.some(popout);
+        }
+      }
+      return main;
+    }).pipe(Effect.withSpan("desktop.window.focusedAppWindow")),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
       // A focused OAuth popup must not receive the app's Reload command.
