@@ -3884,6 +3884,49 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #68248 a later turn could not wait on a command an earlier turn left running
+  it.effect("waits on a running command from an earlier turn by its native task ID", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-later-wait-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          onFollowUpPrompt: ({ send }) =>
+            send(u.msg("Waiting on it now.")).pipe(Effect.as(undefined)),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      yield* TestClock.adjust("3 hours");
+
+      yield* agy.thread.startTurn("wait for the command");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Waiting on it now.",
+      );
+      const taskIds = [`${SESSION_ID}/task-2`];
+      assert.deepEqual(
+        (yield* agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds,
+          awaited: true,
+        })).matched,
+        taskIds,
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     { command: "an awaited", awaited: true },
     { command: "a released", awaited: false },
