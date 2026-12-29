@@ -24,7 +24,10 @@ const STARVATION_MILLIS = 30_000;
 const MAX_QUEUED = 4 * MAX_EVENTS;
 
 /** How long snapshots of a thread no client has open wait for others to share their commit. */
-export const GATHER_MILLIS = 250;
+export const gatherMillis = Config.Number("T3CODE_PROVIDER_COMMIT_GATHER_MS").pipe(
+  Config.withDefault(250),
+  Effect.orDie,
+);
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
