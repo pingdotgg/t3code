@@ -4255,6 +4255,65 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
+    it.effect("runs a linked agent's named default model on its saved effort, not on Fast", () =>
+      Effect.gen(function* () {
+        const target = { providerInstanceId: workCodex.instanceId, model: "gpt-6" };
+        const effort = { id: "reasoningEffort", value: "high" };
+        const optionDescriptors = [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select" as const,
+            options: [
+              { id: "medium", label: "Medium", isDefault: true },
+              { id: "high", label: "High" },
+            ],
+          },
+          {
+            id: "serviceTier",
+            label: "Service Tier",
+            type: "select" as const,
+            options: [
+              { id: "default", label: "Standard" },
+              { id: "priority", label: "Fast", isDefault: true },
+            ],
+            currentValue: "priority",
+          },
+        ];
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              undefined,
+              {
+                project: null,
+                environment: {
+                  instanceId: workCodex.instanceId,
+                  model: "gpt-6",
+                  options: [effort],
+                },
+                providers: [
+                  {
+                    ...workCodex,
+                    models: workCodex.models.map((model) => ({
+                      ...model,
+                      capabilities: { optionDescriptors },
+                    })),
+                  },
+                ],
+              },
+            ),
+          ),
+        );
+        const created = yield* mcp.scheduleTask(
+          { ...client, client: { ...client.client!, linked: true } },
+          { projectId, prompt: "Check the build", schedule, target },
+        );
+        assert.deepEqual(created.options, [effort, { id: "serviceTier", value: "default" }]);
+      }),
+    );
+
     it.effect("refuses a model for a task whose runs post in a thread, and lists none", () =>
       Effect.gen(function* () {
         const bound = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(

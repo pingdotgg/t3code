@@ -2512,9 +2512,16 @@ const make = Effect.gen(function* () {
       const { providerInstanceId, model } = target;
       const modelSelection =
         inherited ??
-        (providerInstanceId !== undefined && model !== undefined
-          ? { instanceId: providerInstanceId, model }
-          : yield* projectDefaultModelSelection(project));
+        (yield* projectDefaultModelSelection(project).pipe(
+          // A target naming both needs no default, but takes the options saved with one.
+          Effect.catchIf(
+            (error) => error.code === "invalid_request",
+            (error) =>
+              providerInstanceId !== undefined && model !== undefined
+                ? Effect.succeed<ModelSelection>({ instanceId: providerInstanceId, model })
+                : Effect.fail(error),
+          ),
+        ));
       const resolved = yield* resolveTargetRechecking({
         parent: { thread: { modelSelection, projectId: project.id, runtimeMode } },
         target,
