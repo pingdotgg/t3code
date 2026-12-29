@@ -440,3 +440,38 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
 });
+
+it("shows no Lineage section for a connected thread whose only relationship is a side chat", async () => {
+  setup();
+  const { thread } = makeThreadProjectionFixture();
+  const current = {
+    ...thread,
+    id: threadId,
+    lineage: { ...thread.lineage, rootThreadId: threadId },
+  };
+  state.projection = { ...(state.projection as object), thread: current };
+  state.relatedShells = [
+    {
+      ...current,
+      id: ThreadId.make("side-chat"),
+      title: "Quick question",
+      status: "completed",
+      lineage: {
+        rootThreadId: threadId,
+        parentThreadId: threadId,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    },
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByRole("heading", { name: /^Side chats/ })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: /^Lineage/ })).not.toBeInTheDocument();
+});
