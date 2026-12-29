@@ -39,7 +39,7 @@ jobs:
             'refs/heads/release/mobile-*' 'refs/tags/mobile-ios-release/*' 'refs/tags/mobile-android-release/*')"
           versions="$(sed -nE 's|.*\trefs/heads/release/mobile-([0-9]+(\.[0-9]+){1,2})$|\1|p' <<<"$refs" |
             while read -r version; do
-              if grep -qE "refs/tags/mobile-(ios|android)-release/$version/" <<<"$refs"; then
+              if grep -qF -e "refs/tags/mobile-ios-release/$version/" -e "refs/tags/mobile-android-release/$version/" <<<"$refs"; then
                 echo "$version"
               fi
             done | jq -Rnc '[inputs]')"
@@ -77,15 +77,14 @@ jobs:
 
       - name: Expose pnpm
         run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
           echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
           "$vp_pnpm_bin/pnpm" --version
 
       # Run from a copy: planning checks out other commits.
       - name: Merge main without its native changes
         run: |
-          cp .github/scripts/{mobile-release-sync,set-mobile-version}.cjs "$RUNNER_TEMP/"
+          cp .github/scripts/{mobile-release-sync.cjs,set-mobile-version.cjs,mobile-release-owner.sh} "$RUNNER_TEMP/"
           node "$RUNNER_TEMP/mobile-release-sync.cjs" plan \
             "origin/release/mobile-$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/plan-$VERSION.json"
           {
@@ -140,11 +139,10 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
         run: |
-          refs="$(git ls-remote origin 'refs/heads/release/mobile-*' 'refs/tags/mobile-ios-release/*' 'refs/tags/mobile-android-release/*')"
           platforms=""
           for platform in ios android; do
-            builds="$(sed -n "s|.*refs/tags/mobile-$platform-release/||p" <<<"$refs")"
-            expected="$(sed -n "s|^$VERSION/||p" <<<"$builds")"
+            tags="$(git ls-remote origin "refs/tags/mobile-$platform-release/$VERSION/*")"
+            expected="$(cut -d/ -f5 <<<"$tags")"
             if [ -z "$expected" ]; then
               echo "- $platform: no $VERSION store build" >> "$GITHUB_STEP_SUMMARY"
               continue
@@ -154,11 +152,7 @@ jobs:
               echo "::error::$platform fingerprint is $hash, but the $VERSION store build has $expected."
               exit 1
             fi
-            # Versions without native changes between them share a fingerprint, and an update
-            # reaches them all. The newest branch sends it, so two branches never take turns.
-            owner="$(sed -n "s|/$hash\$||p" <<<"$builds" | while read -r version; do
-              if grep -q "refs/heads/release/mobile-$version\$" <<<"$refs"; then echo "$version"; fi
-            done | sort -V | tail -1)"
+            owner="$("$RUNNER_TEMP/mobile-release-owner.sh" "$platform" "$hash")"
             if [ "$owner" != "$VERSION" ]; then
               echo "- $platform: updated by release/mobile-$owner, which has the same fingerprint" >> "$GITHUB_STEP_SUMMARY"
               continue
@@ -179,8 +173,8 @@ jobs:
             echo "::error::$branch moved during this run. The next run publishes it."
             exit 1
           fi
-          # This workflow only pushes commits it published; any other tip is a new branch
-          # or a manual fix and still needs an OTA. Path list mirrors mobile-eas-production.yml.
+          # This workflow only pushes commits it published; any other tip is a new branch, a
+          # manual fix, or a retry and still needs an OTA. Path list mirrors mobile-eas-production.yml.
           author="$(git log -1 --format=%ae "origin/$branch")"
           # Commits, not a diff: a change and its revert must still replace an update that was
           # published by a run that then failed to push.
@@ -279,15 +273,24 @@ jobs:
       - name: Push
         env:
           VERSIONS: ${{ needs.list.outputs.versions }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           failed=0
           for version in $(jq -r '.[]' <<<"$VERSIONS"); do
             plan="$RUNNER_TEMP/plans/plan-$version.json"
-            if [ ! -f "$plan" ]; then continue; fi
-            # The lease rejects the push if the branch was fixed or deleted during this run.
             branch="refs/heads/release/mobile-$version"
-            if ! tip="$(node .github/scripts/mobile-release-sync.cjs replay "$plan" "$GITHUB_SHA")" ||
-              ! git push --force-with-lease="$branch:$(jq -r .base "$plan")" origin "$tip:$branch"; then
+            if [ -f "$plan" ]; then
+              base="$(jq -r .base "$plan")"
+              tip="$(node .github/scripts/mobile-release-sync.cjs replay "$plan" "$GITHUB_SHA")" || tip=""
+            elif [ "$FORCE" = "true" ] && base="$(git rev-parse --verify --quiet "origin/release/mobile-$version")"; then
+              # A non-bot commit tells the next hourly run to retry when a manual publish fails with no new commits.
+              tip="$(git -c user.name=mobile-release-retry -c user.email=mobile-release-retry@users.noreply.github.com \
+                commit-tree "$base^{tree}" -p "$base" -m "Retry after failed run")"
+            else
+              continue
+            fi
+            # The lease rejects the push if the branch was fixed or deleted during this run.
+            if [ -z "$tip" ] || ! git push --force-with-lease="$branch:$base" origin "$tip:$branch"; then
               failed=1
               echo "::error::Could not update release/mobile-$version."
             fi

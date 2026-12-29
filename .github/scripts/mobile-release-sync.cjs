@@ -36,6 +36,20 @@ function createGit(cwd) {
 
   const treeOf = (commit) => git(["rev-parse", `${commit}^{tree}`]);
 
+  /** Fixed identity and a date from history so replay produces the same SHA. */
+  const commitTree = (tree, parents, date, message) =>
+    git(["commit-tree", tree, ...parents.flatMap((sha) => ["-p", sha]), "-m", message], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: BOT.name,
+        GIT_AUTHOR_EMAIL: BOT.email,
+        GIT_AUTHOR_DATE: date,
+        GIT_COMMITTER_NAME: BOT.name,
+        GIT_COMMITTER_EMAIL: BOT.email,
+        GIT_COMMITTER_DATE: date,
+      },
+    });
+
   return {
     git,
     treeOf,
@@ -49,21 +63,16 @@ function createGit(cwd) {
         return { conflicts: [...new Set(error.stdout.trim().split("\n").slice(1))] };
       }
     },
-    /** Fixed identity and merged commit's date so replay produces the same SHA. */
     commit(tip, sha, tree, skipped) {
       const [date, subject] = git(["log", "-1", "--format=%cI%n%s", sha]).split("\n");
       const message = skipped ? `Leave out ${subject}` : `Merge main through ${subject}`;
-      return git(["commit-tree", tree, "-p", tip, "-p", sha, "-m", message], {
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: BOT.name,
-          GIT_AUTHOR_EMAIL: BOT.email,
-          GIT_AUTHOR_DATE: date,
-          GIT_COMMITTER_NAME: BOT.name,
-          GIT_COMMITTER_EMAIL: BOT.email,
-          GIT_COMMITTER_DATE: date,
-        },
-      });
+      return commitTree(tree, [tip, sha], date, message);
+    },
+    /** Without this, a tip with nothing to merge would be published again every hour. */
+    markPublished(tip) {
+      const [author, date, subject] = git(["log", "-1", "--format=%ae%n%cI%n%s", tip]).split("\n");
+      if (author === BOT.email) return tip;
+      return commitTree(treeOf(tip), [tip], date, `Publish OTA: ${subject}`);
     },
   };
 }
@@ -129,7 +138,7 @@ function plan({ repo, branch, main, fingerprint }) {
     }
     next = last + 1;
   }
-  return { base, tip, steps, stopped };
+  return { base, tip: repo.markPublished(tip), steps, stopped };
 }
 
 /** Treats the plan as untrusted: it can only choose which main commits to merge or leave out. */
@@ -152,6 +161,7 @@ function replay({ repo, main, plan: { base, tip: expected, steps } }) {
     if (conflicts) throw new Error(`${sha} does not merge cleanly.`);
     tip = repo.commit(tip, sha, tree, false);
   }
+  tip = repo.markPublished(tip);
   if (tip !== expected) throw new Error(`Replaying the plan made ${tip}, not ${expected}.`);
   return tip;
 }

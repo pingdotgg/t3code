@@ -80,6 +80,19 @@ test("a conflict stops at that commit, and merging it by hand lets the next run 
   assert.equal(show(second.tip, "b.ts"), "3");
 });
 
+test("a pushed fix with nothing to merge is marked published only once", (t) => {
+  const { repo, run, change, fingerprint, show } = setup(t);
+  change("base", { "native.swift": "1", "a.ts": "1" });
+  run("checkout", "--quiet", "-b", "release");
+  const fix = change("hotfix", { "a.ts": "fixed" });
+
+  const first = plan({ repo, branch: "release", main: "main", fingerprint });
+  assert.notEqual(first.tip, fix);
+  assert.equal(show(first.tip, "a.ts"), "fixed");
+  assert.equal(replay({ repo, main: "main", plan: first }), first.tip);
+  assert.equal(plan({ repo, branch: first.tip, main: "main", fingerprint }).tip, first.tip);
+});
+
 test("replay refuses foreign commits, skipped ranges, or a mismatched tip", (t) => {
   const { repo, run, change, fingerprint } = setup(t);
   change("base", { "native.swift": "1", "a.ts": "1" });
@@ -90,8 +103,10 @@ test("replay refuses foreign commits, skipped ranges, or a mismatched tip", (t) 
   run("checkout", "--quiet", "-b", "other", "release");
   const foreign = change("not on main", { "a.ts": "evil" });
 
-  assert.throws(() =>
-    replay({ repo, main: "main", plan: { ...good, steps: [{ sha: foreign, action: "merge" }] } }),
+  assert.throws(
+    () =>
+      replay({ repo, main: "main", plan: { ...good, steps: [{ sha: foreign, action: "merge" }] } }),
+    /is-ancestor/,
   );
   assert.throws(
     () => replay({ repo, main: "main", plan: { ...good, steps: [{ sha: last, action: "skip" }] } }),

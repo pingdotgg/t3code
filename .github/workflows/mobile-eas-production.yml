@@ -218,14 +218,6 @@ jobs:
             exit 1
           fi
 
-      - name: Find release branch fingerprints
-        if: steps.expo-token.outputs.present == 'true' && (github.event_name == 'push' || inputs.mode == 'update')
-        run: |
-          refs="$(git ls-remote origin 'refs/heads/release/mobile-*' 'refs/tags/mobile-ios-release/*' 'refs/tags/mobile-android-release/*')"
-          sed -nE 's,.*refs/tags/mobile-(ios|android)-release/,\1/,p' <<<"$refs" | while IFS=/ read -r platform version hash; do
-            if grep -q "refs/heads/release/mobile-$version\$" <<<"$refs"; then echo "$platform/$hash"; fi
-          done > "$RUNNER_TEMP/release-fingerprints"
-
       - name: Summarize manual build version
         if: steps.expo-token.outputs.present == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'build'
         working-directory: apps/mobile
@@ -323,8 +315,9 @@ jobs:
           if [ "$PLATFORM" = "all" ]; then platforms="ios android"; else platforms="$PLATFORM"; fi
           for platform in $platforms; do
             hash="$(eas fingerprint:generate --platform "$platform" --environment production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.hash | select(type == "string" and length > 0)')"
-            if grep -qxF "$platform/$hash" "$RUNNER_TEMP/release-fingerprints"; then
-              echo "::error::A release branch updates this $platform fingerprint. Run Mobile Release OTA instead."
+            owner="$("$GITHUB_WORKSPACE/.github/scripts/mobile-release-owner.sh" "$platform" "$hash")"
+            if [ -n "$owner" ]; then
+              echo "::error::release/mobile-$owner updates this $platform fingerprint. Run Mobile Release OTA instead."
               exit 1
             fi
           done
@@ -382,8 +375,10 @@ jobs:
               latest_version="$version"
             fi
 
-            if grep -qxF "$platform/$hash" "$RUNNER_TEMP/release-fingerprints"; then
-              echo ":fast_forward: $platform/$profile: a release branch updates fingerprint \`$hash\`" >> "$GITHUB_STEP_SUMMARY"
+            # Check ownership right before publishing: a release branch can be cut while this runs.
+            owner="$("$GITHUB_WORKSPACE/.github/scripts/mobile-release-owner.sh" "$platform" "$hash")"
+            if [ -n "$owner" ]; then
+              echo ":fast_forward: $platform/$profile: release/mobile-$owner updates fingerprint \`$hash\`" >> "$GITHUB_STEP_SUMMARY"
             elif [ "$finished" -gt 0 ]; then
               if eas update \
                 --channel production \
@@ -574,14 +569,24 @@ jobs:
         run: |
           refs="repos/$GITHUB_REPOSITORY/git"
           branch="release/mobile-$VERSION"
-          create() {
-            if gh api --silent "$refs/ref/$1" 2>/dev/null; then
-              echo "$1 exists."
-            else
-              gh api --silent "$refs/refs" -f "ref=refs/$1" -f "sha=$SHA"
+          exists() { gh api --silent "$refs/ref/$1" 2>/dev/null; }
+          create() { gh api --silent "$refs/refs" -f "ref=refs/$1" -f "sha=$SHA"; }
+          record() {
+            if exists "$1"; then echo "$1 exists."; return; fi
+            if [ "$new" = "false" ]; then
+              # The branch may already count as published before this platform had a build.
+              # A non-bot tip triggers the next OTA run, and pushing it before the tag stops
+              # any in-flight sync because the branch moved.
+              tip="$(gh api "$refs/ref/heads/$branch" --jq .object.sha)"
+              tree="$(gh api "$refs/commits/$tip" --jq .tree.sha)"
+              tip="$(gh api "$refs/commits" -f "message=New store build" -f "tree=$tree" -f "parents[]=$tip" \
+                -f "author[name]=mobile-release-retry" -f "author[email]=mobile-release-retry@users.noreply.github.com" --jq .sha)"
+              gh api --silent -X PATCH "$refs/refs/heads/$branch" -f "sha=$tip"
             fi
+            create "$1"
           }
-          create "heads/$branch"
+          new=false
+          if exists "heads/$branch"; then echo "$branch exists."; else create "heads/$branch"; new=true; fi
           # Reject a build from a different commit than the branch, since that branch may
           # lack this build's native changes. Once the branch advances, reruns match via tags.
           if [ "$GITHUB_REF_NAME" != "$branch" ]; then
@@ -593,8 +598,8 @@ jobs:
               exit 1
             fi
           fi
-          if [ -n "$IOS_FINGERPRINT" ]; then create "tags/mobile-ios-release/$VERSION/$IOS_FINGERPRINT"; fi
-          if [ -n "$ANDROID_FINGERPRINT" ]; then create "tags/mobile-android-release/$VERSION/$ANDROID_FINGERPRINT"; fi
+          if [ -n "$IOS_FINGERPRINT" ]; then record "tags/mobile-ios-release/$VERSION/$IOS_FINGERPRINT"; fi
+          if [ -n "$ANDROID_FINGERPRINT" ]; then record "tags/mobile-android-release/$VERSION/$ANDROID_FINGERPRINT"; fi
           for platform in ios android; do
             if [ "$(gh api "$refs/matching-refs/tags/mobile-$platform-release/$VERSION/" --jq length)" = 0 ]; then
               echo "::warning::$platform has no $VERSION store build, so its users will not get OTAs. Run this workflow from $branch with platform=$platform."
