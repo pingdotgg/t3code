@@ -283,6 +283,7 @@ import {
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_CHROME_KEYCHAIN_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -3323,10 +3324,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(input.mcpServers !== undefined || input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions || browserInstructions
+            ...(input.mcpServers !== undefined
               ? {
                   SubagentStart: [
                     {
@@ -3337,6 +3338,7 @@ export function makeClaudeQueryOptions(input: {
                             ...(deviceInstructions
                               ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
                               : []),
+                            T3_CODE_CHROME_KEYCHAIN_INSTRUCTIONS,
                           ].join("\n\n"),
                         ),
                       ],
