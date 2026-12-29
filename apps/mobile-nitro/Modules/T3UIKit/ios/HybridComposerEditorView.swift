@@ -86,7 +86,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.onSubmit = listener
   }
 
-  func setOnPasteImages(listener: (any Callback<([String], Bool, Bool), Void>)?) throws {
+  func setOnPasteImages(listener: (any Callback<(Double, [String], Bool, Bool), Void>)?) throws {
     view.onPasteImages = listener
   }
 
@@ -203,8 +203,9 @@ enum ComposerPasteStaging {
 final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
-  var onPasteImages: (([String], Bool, Bool) -> Void)?
-  private var pendingImageLoads = 0
+  /// The paste's number, its URLs, whether it is still loading and whether it lost any images.
+  var onPasteImages: ((Double, [String], Bool, Bool) -> Void)?
+  private var lastPaste = 0.0
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
   var textPasteThresholdBytes = 0
@@ -325,7 +326,8 @@ final class ComposerTextView: UITextView {
       let urls = images.compactMap { $0.pngData() }.compactMap {
         Self.writeTemporaryImage($0, fileExtension: "png")
       }
-      onPasteImages?(urls, pendingImageLoads > 0, urls.count != images.count)
+      lastPaste += 1
+      onPasteImages?(lastPaste, urls, false, urls.count != images.count)
       return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
@@ -390,8 +392,9 @@ final class ComposerTextView: UITextView {
 
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
-    pendingImageLoads += 1
-    onPasteImages?([], true, false)
+    lastPaste += 1
+    let paste = lastPaste
+    onPasteImages?(paste, [], true, false)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -446,12 +449,11 @@ final class ComposerTextView: UITextView {
     }
     group.notify(queue: .main) { [weak self] in
       guard let self else { return }
-      self.pendingImageLoads -= 1
       // The editor may have locked for a queued send since it accepted this paste.
       let urls = zip(images, files).compactMap { image, file in
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
-      self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)
+      self.onPasteImages?(paste, urls, false, urls.count != providers.count)
     }
   }
 
@@ -643,7 +645,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
   var onFocusChange: (any Callback<(Bool), Void>)?
   var onSubmit: (any Callback<(Bool), Void>)?
-  var onPasteImages: (any Callback<([String], Bool, Bool), Void>)?
+  var onPasteImages: (any Callback<(Double, [String], Bool, Bool), Void>)?
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
   var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
@@ -672,8 +674,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
         edge.isHidden = true
       }
     }
-    textView.onPasteImages = { [weak self] urls, loading, providerFailed in
-      self?.onPasteImages?.callAndForget(urls, loading, providerFailed)
+    textView.onPasteImages = { [weak self] paste, urls, loading, providerFailed in
+      self?.onPasteImages?.callAndForget(paste, urls, loading, providerFailed)
     }
     textView.onPasteText = { [weak self] text in
       guard let self else { return }

@@ -18,16 +18,21 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it, vi } from "vite-plus/test";
+import { SLOW_ATTACHMENT_NOTICE_MS } from "@t3tools/client-runtime/state/attachments";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   addPastedImages,
   addPastedTextAttachment,
+  beginPasteLoad,
   clearDraftAttachments,
+  draftImportSlowAtom,
   draftImportsPending,
   moveDraftAttachments,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
+  stopWaitingForSlowDraftImports,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -45,6 +50,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  pickMedia,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -52,11 +58,12 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  pickMedia: vi.fn(),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return { importAttachmentFiles };
+    return { importAttachmentFiles, pickMedia };
   }),
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -295,6 +302,138 @@ it("lands a paste still being written in the draft its queued edit moved to", as
   expect(readDraftAttachments("moved-edit")).toEqual([]);
   expect(readDraftAttachments("moved-thread")).toHaveLength(1);
   expect(draftImportsPending("moved-thread")).toBe(false);
+});
+
+const picture = (name: string) => ({
+  path: `composer-attachments/${name}`,
+  name,
+  mimeType: "image/png",
+  sizeBytes: 12,
+  kind: "image",
+  width: 1,
+  height: 1,
+  thumbnailPath: "",
+});
+
+function fakeTimers() {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+it("says nothing about a slow paste once its draft was cancelled, and follows one that moved", () => {
+  const { environmentId } = environment("slow-cancel", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  fakeTimers();
+  const paste = (key: string) => {
+    importAttachmentFiles.mockReturnValueOnce(Promise.withResolvers<unknown>().promise);
+    void addPastedImages({
+      key,
+      environmentId,
+      existingCount: 0,
+      fileURLs: ["file:///tmp/picture.png"],
+      providerFailed: false,
+      onFailure: () => {},
+    });
+  };
+
+  paste("slow-cancel-edit");
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS - 1);
+  clearDraftAttachments("slow-cancel-edit", environmentId);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS);
+  expect(atoms.get(draftImportSlowAtom("slow-cancel-edit"))).toBe(false);
+
+  paste("slow-cancel-edit");
+  moveDraftAttachments("slow-cancel-edit", "slow-cancel-thread", environmentId);
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS);
+  expect(atoms.get(draftImportSlowAtom("slow-cancel-edit"))).toBe(false);
+  expect(atoms.get(draftImportSlowAtom("slow-cancel-thread"))).toBe(true);
+});
+
+it("drops a paste the user stopped waiting for without touching the one pasted after it", async () => {
+  const { environmentId } = environment("slow-stop", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const key = "slow-stop-draft";
+  const slow = draftImportSlowAtom(key);
+  fakeTimers();
+  const paste = (name: string, load?: symbol) =>
+    addPastedImages({
+      key,
+      environmentId,
+      existingCount: 0,
+      fileURLs: [`file:///tmp/${name}`],
+      providerFailed: false,
+      onFailure: () => {},
+      load,
+    });
+
+  // The native editor is still reading the first paste from its provider.
+  const first = beginPasteLoad(key);
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS - 1);
+  expect(atoms.get(slow)).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(atoms.get(slow)).toBe(true);
+  stopWaitingForSlowDraftImports(key);
+  expect(atoms.get(slow)).toBe(false);
+  expect(draftImportsPending(key)).toBe(false);
+
+  const secondCopied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(secondCopied.promise);
+  const second = paste("second.png");
+  importAttachmentFiles.mockResolvedValueOnce({
+    attachments: [picture("first.png")],
+    failedNames: [],
+  });
+  await paste("first.png", first);
+  expect(readDraftAttachments(key)).toEqual([]);
+  expect(draftImportsPending(key)).toBe(true);
+
+  // Doing nothing about the notice changes nothing: a load that outlasts it still attaches.
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS);
+  expect(atoms.get(slow)).toBe(true);
+  secondCopied.resolve({ attachments: [picture("second.png")], failedNames: [] });
+  await second;
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["second.png"]);
+  expect(draftImportsPending(key)).toBe(false);
+  expect(atoms.get(slow)).toBe(false);
+});
+
+it("counts a pick as slow from the accepted selection, not while its picker is open", async () => {
+  const { environmentId } = environment("slow-pick", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const key = "slow-pick-draft";
+  const slow = draftImportSlowAtom(key);
+  fakeTimers();
+  const copied = Promise.withResolvers<unknown>();
+  let accept = () => {};
+  pickMedia.mockImplementationOnce((_options: unknown, onSelectionAccepted: () => void) => {
+    accept = onSelectionAccepted;
+    return copied.promise;
+  });
+  const pick = pickDraftAttachments({
+    key,
+    environmentId,
+    source: "media",
+    readExistingCount: () => 0,
+  });
+
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS * 2);
+  expect(atoms.get(slow)).toBe(false);
+  accept();
+  vi.advanceTimersByTime(SLOW_ATTACHMENT_NOTICE_MS - 1);
+  expect(atoms.get(slow)).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(atoms.get(slow)).toBe(true);
+
+  copied.resolve({ attachments: [picture("photo.png")], failedNames: [] });
+  await pick;
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["photo.png"]);
+  expect(atoms.get(slow)).toBe(false);
 });
 
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {

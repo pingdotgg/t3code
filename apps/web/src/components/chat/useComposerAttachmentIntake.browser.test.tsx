@@ -23,6 +23,7 @@ import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
   getPreparingComposerImages,
+  useSlowPreparingComposerImage,
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import {
@@ -34,6 +35,14 @@ const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/imageCompression")>()),
   prepareImageForAttachment: compression.prepare,
+}));
+const slowWatch = vi.hoisted(() => ({ elapse: () => {} }));
+vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
+  watchSlowAttachment: (onSlow: () => void) => {
+    slowWatch.elapse = onSlow;
+    return () => {};
+  },
 }));
 vi.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
 
@@ -52,6 +61,15 @@ function SendProbe(props: {
 }) {
   const holdSend = useSubmitAfterPreparingImages(props.target, false, "", []);
   useEffect(() => props.ready(holdSend));
+  return null;
+}
+
+function SlowProbe(props: {
+  target: string;
+  ready: (image: ReturnType<typeof useSlowPreparingComposerImage>) => void;
+}) {
+  const image = useSlowPreparingComposerImage(props.target);
+  useEffect(() => props.ready(image));
   return null;
 }
 
@@ -287,6 +305,81 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(visiblePreparing(target)).toHaveLength(0);
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
+});
+
+it("names an image whose read does not end, and goes on with its batch once it is removed", async () => {
+  const target = DraftId.make("intake-stalled-read");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  // A cloud file that is not downloaded: its read neither finishes nor fails.
+  const reading = deferred<void>();
+  compression.prepare
+    .mockReset()
+    .mockImplementationOnce(() => {
+      reading.resolve();
+      return new Promise(() => {});
+    })
+    .mockImplementation(compress);
+  let intake!: Intake;
+  let slowImage: ReturnType<typeof useSlowPreparingComposerImage>;
+  await using _screen = await render(
+    <>
+      <SlowProbe
+        target={target}
+        ready={(value) => {
+          slowImage = value;
+        }}
+      />
+      <Harness
+        input={{
+          activeThreadId: ThreadId.make("thread"),
+          activePendingProgress: null,
+          activePendingIsResponding: false,
+          pendingUserInputs: [],
+          supportsQuestionAttachments: false,
+          isLiteralPendingAnswer: false,
+          projectSelectionRequired: false,
+          questionAttachmentTarget: null,
+          attachmentTargetKey: target,
+          attachmentDraftTarget: target,
+          fileStagingLimit: null,
+          indirectUploadRoute: null,
+          promptRef: { current: "" },
+          composerImagesRef: { current: [] },
+          composerFilesRef: { current: [] },
+          composerEditorRef: { current: null },
+          isRevertingCheckpointRef: { current: false },
+          setThreadError: () => {},
+          countReservedAttachments: () => getPreparingComposerImages(target).length,
+          addComposerImage: (image) => store.addImages(target, [image]),
+          addComposerImagesToDraft: (images) => store.addImages(target, images),
+          addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+          removeComposerImageFromDraft: () => {},
+          insertAttachmentReferences: () => false,
+        }}
+        ready={(value) => {
+          intake = value;
+        }}
+      />
+    </>,
+  );
+
+  const cloud = new File([new Uint8Array(100)], "cloud.png", { type: "image/png" });
+  const paste = intake.addComposerAttachments([cloud, pastedImage(7)]);
+  const [stalled] = getPreparingComposerImages(target);
+  await reading.promise;
+  expect(slowImage).toBeUndefined();
+  await act(async () => slowWatch.elapse());
+  expect(slowImage?.name).toBe("cloud.png");
+
+  await act(async () => {
+    intake.removeComposerImage(stalled!.id);
+    await paste;
+  });
+
+  expect(slowImage).toBeUndefined();
+  expect(getPreparingComposerImages(target)).toHaveLength(0);
+  expect(store.getComposerDraft(target)?.images.map((image) => image.name)).toEqual(["image.png"]);
 });
 
 it("keeps a file whose bytes differ from a held file with the same name, type and size", async () => {

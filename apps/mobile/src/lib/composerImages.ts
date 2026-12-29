@@ -750,6 +750,19 @@ export function isPastedFileUri(uri: string): boolean {
   return pastedFileName(uri) !== null;
 }
 
+/** Deletes the editor's temporary copies of a paste that will not be imported. */
+export async function discardPastedFiles(uris: ReadonlyArray<string>): Promise<void> {
+  const { File } = await import("expo-file-system");
+  for (const uri of uris.filter(isOwnedPastedImageUri)) {
+    try {
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch (error) {
+      console.warn("Failed to remove temporary pasted image", uri, error);
+    }
+  }
+}
+
 export async function convertPastedFilesToAttachments(input: {
   readonly uris: ReadonlyArray<string>;
   /** Undefined when the server takes no file attachments. */

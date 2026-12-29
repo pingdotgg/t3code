@@ -1,4 +1,7 @@
-import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
+import {
+  type AttachmentAddition,
+  watchSlowAttachment,
+} from "@t3tools/client-runtime/state/attachments";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Equal from "effect/Equal";
@@ -86,6 +89,45 @@ export function returnPreparingComposerImagesFromThread(
     return { byTargetKey: next };
   });
   return returning.map(({ id }) => id);
+}
+
+const useSlowPreparingImageStore = create<{ readonly ids: ReadonlySet<string> }>(() => ({
+  ids: new Set(),
+}));
+
+/**
+ * Follows one image while its source is read. A source that is not on disk yet, such as a cloud
+ * file still downloading, can take any length of time: the image is marked slow so the composer
+ * can say so, and `signal` aborts once the image has left every strip, so the read stops holding
+ * the images behind it.
+ */
+export function watchPreparingComposerImage(image: PreparingComposerImage) {
+  const controller = new AbortController();
+  const stopWatchingStrips = usePreparingComposerImageStore.subscribe(({ byTargetKey }) => {
+    if (!Object.values(byTargetKey).some((images) => images.includes(image))) controller.abort();
+  });
+  const stopWatchingSlow = watchSlowAttachment(() =>
+    useSlowPreparingImageStore.setState(({ ids }) => ({ ids: new Set(ids).add(image.id) })),
+  );
+  return {
+    signal: controller.signal,
+    stop: () => {
+      stopWatchingStrips();
+      stopWatchingSlow();
+      if (!useSlowPreparingImageStore.getState().ids.has(image.id)) return;
+      useSlowPreparingImageStore.setState(({ ids }) => {
+        const next = new Set(ids);
+        next.delete(image.id);
+        return { ids: next };
+      });
+    },
+  };
+}
+
+/** The target's first image whose source has been read for long enough to need explaining. */
+export function useSlowPreparingComposerImage(targetKey: string) {
+  const slowIds = useSlowPreparingImageStore((state) => state.ids);
+  return usePreparingComposerImages(targetKey).find((image) => slowIds.has(image.id));
 }
 
 export function usePreparingComposerImages(targetKey: string) {

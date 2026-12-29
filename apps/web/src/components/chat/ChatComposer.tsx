@@ -415,9 +415,11 @@ import {
   invalidatePendingSubmit,
   useComposerSendHeld,
   usePreparingComposerImages,
+  useSlowPreparingComposerImage,
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import { slowComposerImageBannerItem } from "./ComposerSlowImageBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -3988,6 +3990,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       createLocalFileFallbackPathResolver,
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
+  const slowPreparingImage = useSlowPreparingComposerImage(attachmentTargetKey);
+  const shelfItemsWithSlowImage = slowPreparingImage
+    ? [
+        ...shelfItems,
+        slowComposerImageBannerItem(
+          {
+            name: slowPreparingImage.name,
+            onRemove: () => removeComposerImage(slowPreparingImage.id),
+          },
+          m,
+        ),
+      ]
+    : shelfItems;
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
@@ -5181,7 +5196,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
-          <ComposerBannerStack items={shelfItems} />
+          <ComposerBannerStack items={shelfItemsWithSlowImage} />
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>

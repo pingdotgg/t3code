@@ -79,9 +79,13 @@ export interface ComposerEditorProps {
     }) => { value: string; selection: ComposerEditorSelection } | undefined;
   };
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
-  readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
-  /** iOS: change in pasted images still loading natively, +n on paste and -n once they settle. */
-  readonly onPasteImagesPending?: (delta: number) => void;
+  /** `batch` names the paste `onPasteImagesPending` reported, when these images came from one. */
+  readonly onPasteImages?: (uris: ReadonlyArray<string>, batch?: number) => void;
+  /**
+   * iOS: change in pasted images still loading natively, +n on paste and -n once they settle.
+   * `batch` names that paste, so a late event of one paste is never counted against another.
+   */
+  readonly onPasteImagesPending?: (delta: number, batch: number) => void;
   readonly onContextPress?: (reference: {
     readonly source: string;
     readonly start: number;

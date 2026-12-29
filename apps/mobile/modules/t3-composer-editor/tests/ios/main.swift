@@ -288,7 +288,7 @@ private let pasteEditor = ComposerTextView()
 private let pasteProvider = ImmediateImageProvider(image: image)
 private var pastedImages: [[String]] = []
 pasteEditor.text = "Keep this draft"
-pasteEditor.onPasteImages = { pastedImages.append($0) }
+pasteEditor.onPasteImages = { urls, _ in pastedImages.append(urls) }
 pasteEditor.paste(itemProviders: [pasteProvider])
 
 for readOnly in [true, false] {
@@ -323,7 +323,7 @@ gifProvider.registerDataRepresentation(forTypeIdentifier: UTType.gif.identifier,
   return nil
 }
 private let gifEditor = ComposerTextView()
-gifEditor.onPasteImages = { urls in
+gifEditor.onPasteImages = { urls, _ in
   let files = urls.compactMap(URL.init(string:))
   let contents = files.compactMap { try? Data(contentsOf: $0) }
   files.forEach { try? FileManager.default.removeItem(at: $0) }
@@ -342,8 +342,12 @@ deferredProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identi
   return nil
 }
 private var pendingDeltas: [Int] = []
+private var pendingBatches: [Int] = []
 private let deferredEditor = ComposerTextView()
-deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
+deferredEditor.onPasteImagesPending = { delta, batch in
+  pendingDeltas.append(delta)
+  pendingBatches.append(batch)
+}
 
 // Inline provider completion places the attachment callback before this main-queue check.
 DispatchQueue.main.async {
@@ -361,10 +365,12 @@ DispatchQueue.main.async {
         "The attachment must contain the pasted image's pixels")
   check(pasteEditor.text == "Keep this draft", "Image paste must preserve the draft text")
   print("Composer provider-paste checks passed")
-  deferredEditor.onPasteImages = { urls in
+  deferredEditor.onPasteImages = { urls, batch in
     urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
     DispatchQueue.main.async {
       check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
+      check(pendingBatches.count == 2 && pendingBatches[0] == pendingBatches[1] && batch == pendingBatches[0],
+            "A paste's images and both of its counts must name the same batch: \(pendingBatches)")
       print("Composer paste-preparation checks passed")
       check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
       gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])

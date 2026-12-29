@@ -71,6 +71,7 @@ import {
   joinPreparedImagesToDraft,
   movedPreparingImageThread,
   removePreparingComposerImages,
+  watchPreparingComposerImage,
 } from "./preparingComposerImages";
 
 export interface LocalFilePathFallbackEntry {
@@ -580,11 +581,28 @@ export function useComposerAttachmentIntake(input: {
         )
       )
         continue;
-      // A rejection must still reach the cleanup below: a leaked
-      // placeholder would block sending from this draft for good.
-      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-        resize: readResizeImageAttachments(),
-      }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+      const watch = watchPreparingComposerImage(image);
+      const prepare = async () => {
+        // A rejection must still reach the cleanup below: a leaked
+        // placeholder would block sending from this draft for good.
+        const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+          resize: readResizeImageAttachments(),
+          signal: watch.signal,
+        }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+        if (!prepared.ok) return prepared;
+        await inheritComposerImageThumbnail(file, prepared.file);
+        await readComposerImageBytes(prepared.file);
+        return prepared;
+      };
+      // The read of a source that is not on disk yet may never end. Removing its tile lets the
+      // rest of the batch go on; the abandoned read finishes or not in the background.
+      const result = await Promise.race([
+        prepare(),
+        new Promise<null>((resolve) =>
+          watch.signal.addEventListener("abort", () => resolve(null), { once: true }),
+        ),
+      ]).finally(watch.stop);
+      if (!result) continue;
       if (!result.ok) {
         compressionErrors.set(
           id,
@@ -594,8 +612,6 @@ export function useComposerAttachmentIntake(input: {
         );
         continue;
       }
-      await inheritComposerImageThumbnail(file, result.file);
-      await readComposerImageBytes(result.file);
       rememberComposerImageSource(file, result.file);
       compressed.push({ id, file: result.file });
     }

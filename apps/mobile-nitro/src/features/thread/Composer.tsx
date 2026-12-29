@@ -107,13 +107,17 @@ import {
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
+  beginPasteLoad,
+  cancelPasteLoad,
   type DraftAttachment,
+  draftImportSlowAtom,
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
   readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
+  stopWaitingForSlowDraftImports,
   takeDraftAttachments,
   trackDraftImport,
   uploadAttachmentsForSend,
@@ -486,6 +490,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly action?: { readonly title: string; readonly onPress: () => void };
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -498,7 +503,7 @@ function ComposerNotice(props: {
         alignItems: "center",
         gap: 8,
         paddingLeft: 16,
-        paddingRight: props.onDismiss ? 4 : 16,
+        paddingRight: props.onDismiss || props.action ? 4 : 16,
       }}
     >
       <Icon name={props.icon} size={12} color={color} />
@@ -507,11 +512,21 @@ function ComposerNotice(props: {
           {props.text}
         </Text>
         {props.detail ? (
-          <Text fontSize={11} color={theme.tertiary} numberOfLines={2}>
+          <Text fontSize={11} color={theme.tertiary} numberOfLines={props.action ? 4 : 2}>
             {props.detail}
           </Text>
         ) : null}
       </View>
+      {props.action ? (
+        <Pressable
+          onPress={props.action.onPress}
+          layout={{ minHeight: 32, justifyContent: "center", paddingLeft: 8, paddingRight: 12 }}
+        >
+          <Text fontSize={12} fontWeight="medium" color={theme.primaryText}>
+            {props.action.title}
+          </Text>
+        </Pressable>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -945,14 +960,13 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
-  const [loadingPaste, setLoadingPaste] = useState(false);
-  const loadingPasteRef = useRef(false);
-  const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
+  // Pastes the native editor is still reading, by its paste number.
+  const pasteLoads = useRef<Map<number, symbol>>(null);
+  const importsPending = useDraftImportsPending(draftKey);
+  const importSlow = useAtomValue(draftImportSlowAtom(draftKey));
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
-    !loadingPasteRef.current &&
-    !draftImportsPending(draftKey) &&
-    readDraftAttachments(draftKey) === attachments;
+    !draftImportsPending(draftKey) && readDraftAttachments(draftKey) === attachments;
   const uploadStatuses = useAttachmentUploadStatuses();
   const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -2077,6 +2091,21 @@ export const Composer = memo(function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
+      {importSlow ? (
+        <ComposerNotice
+          icon="clock"
+          text={m(msg("Still loading an attachment"))}
+          detail={m(
+            msg(
+              "It may still be downloading from cloud storage. Keep waiting, or stop waiting to carry on without it.",
+            ),
+          )}
+          action={{
+            title: m(msg("Stop waiting")),
+            onPress: () => stopWaitingForSlowDraftImports(draftKey),
+          }}
+        />
+      ) : null}
       {dictation.state.error !== null ? (
         dictation.state.errorCode === "no-speech" ? (
           <ComposerNotice icon="mic" text={dictation.state.error} />
@@ -2163,6 +2192,9 @@ export const Composer = memo(function Composer(props: {
                   return () => {
                     if (editor.current === handle) editor.current = null;
                     props.onFocusChange?.(false);
+                    // A detached editor reports no more: the pastes it was reading never arrive.
+                    for (const load of pasteLoads.current?.values() ?? []) cancelPasteLoad(load);
+                    pasteLoads.current = null;
                   };
                 }}
                 onChange={(state) => {
@@ -2196,7 +2228,14 @@ export const Composer = memo(function Composer(props: {
                       : undefined,
                   )
                 }
-                onPasteImages={(fileURLs, loading, providerFailed) => {
+                onPasteImages={(paste, fileURLs, loading, providerFailed) => {
+                  const loads = (pasteLoads.current ??= new Map());
+                  if (loading) {
+                    loads.set(paste, beginPasteLoad(draftKey));
+                    return;
+                  }
+                  const load = loads.get(paste);
+                  loads.delete(paste);
                   if (
                     (editable || dictation.sendQueued) &&
                     (fileURLs.length > 0 || providerFailed)
@@ -2208,10 +2247,11 @@ export const Composer = memo(function Composer(props: {
                       fileURLs,
                       providerFailed,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                      load,
                     });
+                  } else if (load !== undefined) {
+                    cancelPasteLoad(load);
                   }
-                  loadingPasteRef.current = loading;
-                  setLoadingPaste(loading);
                 }}
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}

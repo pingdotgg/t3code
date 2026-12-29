@@ -580,6 +580,8 @@ const heicPreparations = new WeakMap<
     resize: boolean;
     image: Promise<CompressImageFileResult>;
     thumbnail: Promise<string | null>;
+    /** Gives up this conversion's turn in the queue, for an image nobody waits for anymore. */
+    release: () => void;
   }
 >();
 // Preparing tiles share full-size decodes, so keep only one HEIC bitmap alive at a time.
@@ -592,14 +594,30 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
+  let releaseTurn!: () => void;
+  const released = new Promise<void>((resolve) => {
+    releaseTurn = resolve;
+  });
   const image = heicPreparationQueue
     .then(() => convertHeicImage(file, resolveThumbnail, resize))
     .finally(() => resolveThumbnail(null));
-  heicPreparationQueue = image.then(
-    () => undefined,
-    () => undefined,
-  );
-  const preparation = { resize, image, thumbnail };
+  // The read of a source that is not on disk yet may never end, and would hold every later HEIC.
+  heicPreparationQueue = Promise.race([
+    image.then(
+      () => undefined,
+      () => undefined,
+    ),
+    released,
+  ]);
+  const preparation = {
+    resize,
+    image,
+    thumbnail,
+    release: () => {
+      releaseTurn();
+      if (heicPreparations.get(file) === preparation) heicPreparations.delete(file);
+    },
+  };
   heicPreparations.set(file, preparation);
   return preparation;
 }
@@ -676,11 +694,17 @@ async function convertHeicImage(
 export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
-  options?: { resize?: boolean },
+  options?: {
+    resize?: boolean;
+    /** Aborted when the image is no longer wanted, so work queued behind it can start. */
+    signal?: AbortSignal;
+  },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
   if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
-  const prepared = await prepareHeicImage(file, resize).image;
+  const preparation = prepareHeicImage(file, resize);
+  options?.signal?.addEventListener("abort", preparation.release, { once: true });
+  const prepared = await preparation.image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {
     preferredMimeType: "image/jpeg",

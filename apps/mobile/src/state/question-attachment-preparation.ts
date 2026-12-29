@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
+import { publishSlowAttachmentLoads, watchAttachmentLoad } from "./slowAttachmentLoads";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
@@ -25,19 +26,46 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
   const addition = beginAttachmentAddition();
   let destination: string | null = key;
   let threadOperation: ReturnType<typeof startComposerDraftOperation> | undefined;
+  let endSlowWatch: (() => void) | undefined;
   const resolve = (threadKey: string | null) => {
     destination = waitingForSelection ? null : threadKey;
-    if (destination !== null) threadOperation = startComposerDraftOperation(destination);
+    if (destination === null) {
+      endSlowWatch?.();
+      return;
+    }
+    threadOperation = startComposerDraftOperation(destination);
+    threadOperation.signal.addEventListener("abort", () => endSlowWatch?.(), { once: true });
+    publishSlowAttachmentLoads();
   };
   const pending = imagePreparations.get(key) ?? new Set();
   pending.add(resolve);
   imagePreparations.set(key, pending);
   changeQuestionAttachmentPreparation(key, 1);
   const currentDestination = () => (threadOperation?.signal.aborted ? null : destination);
+  const finish = () => {
+    endSlowWatch?.();
+    endAttachmentAddition(addition);
+    threadOperation?.finish();
+    if (imagePreparations.get(key) !== pending || !pending.delete(resolve)) return;
+    if (pending.size === 0) imagePreparations.delete(key);
+    changeQuestionAttachmentPreparation(key, -1);
+  };
+  const watch = () => {
+    endSlowWatch ??= watchAttachmentLoad(
+      () => destination ?? key,
+      () => {
+        // Whatever the load still produces is released by `complete`.
+        destination = null;
+        finish();
+      },
+    );
+  };
+  if (!waitingForSelection) watch();
   return {
     acceptSelection: () => {
       if (destination !== key) return false;
       waitingForSelection = false;
+      watch();
       return true;
     },
     destination: currentDestination,
@@ -56,13 +84,7 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
           : appendUnsentQuestionAttachments(target, result.attachments, { addition });
       return { error: result.error, rejected };
     },
-    finish: () => {
-      endAttachmentAddition(addition);
-      threadOperation?.finish();
-      if (imagePreparations.get(key) !== pending || !pending.delete(resolve)) return;
-      if (pending.size === 0) imagePreparations.delete(key);
-      changeQuestionAttachmentPreparation(key, -1);
-    },
+    finish,
   };
 }
 

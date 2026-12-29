@@ -131,7 +131,9 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
   readonly onSubmit?: (alternate: boolean) => void;
+  /** See ComposerEditorView.nitro.ts: a paste still being read reports `loading` first. */
   readonly onPasteImages?: (
+    paste: number,
     urls: ReadonlyArray<string>,
     loading: boolean,
     providerFailed: boolean,
@@ -166,8 +168,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
     });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
-    view.setOnPasteImages((urls, loading, providerFailed) =>
-      handlers.current.onPasteImages?.(urls, loading, providerFailed),
+    view.setOnPasteImages((paste, urls, loading, providerFailed) =>
+      handlers.current.onPasteImages?.(paste, urls, loading, providerFailed),
     );
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));

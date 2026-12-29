@@ -1149,7 +1149,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+  override fun pickMedia(
+    options: AttachmentPickerOptions,
+    onSelectionAccepted: Callback<() -> Unit>,
+  ): Promise<AttachmentPickResult> =
     Promise.async {
       val limit = options.selectionLimit.toInt().coerceAtLeast(1)
       val mediaType = if (options.includeVideos) {
@@ -1187,6 +1190,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
+      // A cloud provider can take any length of time to supply the bytes copied below.
+      onSelectionAccepted.callAndForget()
       withContext(Dispatchers.IO) {
         AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
       }
@@ -1253,7 +1258,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
-  override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+  override fun pickDocuments(
+    options: AttachmentPickerOptions,
+    onSelectionAccepted: Callback<() -> Unit>,
+  ): Promise<AttachmentPickResult> =
     Promise.async {
       val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
         mainHandler.post {
@@ -1274,6 +1282,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
+      onSelectionAccepted.callAndForget()
       withContext(Dispatchers.IO) {
         AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = false)
       }

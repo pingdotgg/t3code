@@ -114,6 +114,7 @@ import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
 import {
   composerStripAttachments,
+  discardPastedFiles,
   type DraftComposerFileAttachment,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
@@ -139,6 +140,7 @@ import {
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
+import { SlowAttachmentNotice } from "./SlowAttachmentNotice";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
@@ -687,6 +689,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     readResetGeneration,
     blocked: voiceInput.blocksSubmission,
     onPasteImages: props.onNativePasteImages,
+    onDiscardImages: (uris) => void discardPastedFiles(uris),
     onSubmit: (followUp) => {
       if (canSend) void handleSend(followUp);
     },
@@ -1095,6 +1098,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         >
           {showsCommandMenu ? dictationError : null}
           {showAttachmentStrip ? editingAttachments : null}
+          <SlowAttachmentNotice draftKey={composerDraftKey} />
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView
@@ -1225,9 +1229,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     rememberComposerDraftSelection(composerDraftKey, accepted, caret);
                     composerMenu.onSelectionChange(caret);
                   }}
-                  onPasteImages={(uris) => {
+                  onPasteImages={(uris, batch) => {
                     if (isEditorLocked) return;
-                    void nativePasteSubmit.pasteImages(uris);
+                    void nativePasteSubmit.pasteImages(uris, batch);
                   }}
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onPasteText={(paste) => {

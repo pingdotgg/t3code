@@ -4,6 +4,8 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 
+import { publishSlowAttachmentLoads, watchAttachmentLoad } from "./slowAttachmentLoads";
+
 interface ComposerDraftOperation {
   readonly controller: AbortController;
   draftKey: string;
@@ -52,9 +54,12 @@ export function startComposerDraftOperation(draftKey: string): {
     importsAttachments: false,
   };
   addOperation(operation);
+  const { signal } = operation.controller;
+  let endSlowWatch: (() => void) | undefined;
   return {
-    signal: operation.controller.signal,
+    signal,
     finish: () => {
+      endSlowWatch?.();
       endAttachmentAddition(addition);
       removeOperation(operation);
     },
@@ -62,6 +67,15 @@ export function startComposerDraftOperation(draftKey: string): {
     draftKey: () => operation.draftKey,
     startAttachmentImport: () => {
       operation.importsAttachments = true;
+      if (endSlowWatch || signal.aborted) return;
+      endSlowWatch = watchAttachmentLoad(
+        () => operation.draftKey,
+        () => {
+          operation.controller.abort();
+          removeOperation(operation);
+        },
+      );
+      signal.addEventListener("abort", endSlowWatch, { once: true });
     },
   };
 }
@@ -80,6 +94,7 @@ export function moveComposerAttachmentImports(from: string, to: string): void {
     operation.draftKey = to;
     addOperation(operation);
   }
+  publishSlowAttachmentLoads();
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {

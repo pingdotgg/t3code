@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3uikit
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +10,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -37,6 +40,7 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.util.UUID
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -181,7 +185,7 @@ private constructor(
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
   private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
-  private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
+  private var onPasteImages: Callback<(paste: Double, urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
@@ -202,8 +206,8 @@ private constructor(
     editor.onLargeTextPaste = { pastedText ->
       onPasteText?.callAndForget(pastedText, readDocument())
     }
-    editor.onImagePaste = { urls, providerFailed ->
-      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
+    editor.onImagePaste = { paste, urls, loading, providerFailed ->
+      onPasteImages?.callAndForget(paste.toDouble(), urls.toTypedArray(), loading, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -342,7 +346,7 @@ private constructor(
   }
 
   override fun setOnPasteImages(
-    listener: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
+    listener: Callback<(paste: Double, urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
   ) {
     onPasteImages = listener
     editor.hasImagePasteHandler = listener != null
@@ -480,7 +484,13 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
+  /** The paste's number, its URLs, whether it is still being read and whether it lost any images. */
+  var onImagePaste: ((Int, List<String>, Boolean, Boolean) -> Unit)? = null
+  private var lastPaste = 0
+  // What each paste still being read arrived in. Its read permission for the pasted URIs can end
+  // once nothing holds it.
+  private val pasteGrants = HashMap<Int, Any>()
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -501,7 +511,7 @@ class ComposerEditText(context: Context) : EditText(context) {
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
       val clip = payload.clip
-      if (pasteImages(clip)) return@setOnReceiveContentListener null
+      if (pasteImages(clip, payload)) return@setOnReceiveContentListener null
       if (hasTextPasteHandler) {
         val text = (0 until clip.itemCount)
           .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
@@ -663,7 +673,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
-        if (pasteImages(clip)) return true
+        if (pasteImages(clip, clip)) return true
         if (hasTextPasteHandler) {
           val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
           if (shouldInterceptLargeTextPaste(pasted)) {
@@ -689,32 +699,51 @@ class ComposerEditText(context: Context) : EditText(context) {
     return false
   }
 
-  private fun pasteImages(clip: ClipData): Boolean {
+  /**
+   * Reads the clip's images off the UI thread: a cloud provider can name a type at once and then
+   * take any length of time to supply the bytes. `grant` is what the paste arrived in.
+   */
+  private fun pasteImages(clip: ClipData, grant: Any): Boolean {
     if (!hasImagePasteHandler) return false
-    val urls = ArrayList<String>()
-    var failed = false
-    for (i in 0 until clip.itemCount) {
-      val uri = clip.getItemAt(i).uri ?: continue
-      val mime = context.contentResolver.getType(uri) ?: continue
-      if (!mime.startsWith("image/")) continue
-      val url = copyImageUriToTempFile(uri, mime)
-      if (url == null) failed = true else urls.add(url)
+    val resolver = context.contentResolver
+    val images = (0 until clip.itemCount).mapNotNull { index ->
+      val uri = clip.getItemAt(index).uri ?: return@mapNotNull null
+      val mime = resolver.getType(uri) ?: return@mapNotNull null
+      if (mime.startsWith("image/")) uri to mime else null
     }
-    if (urls.isEmpty() && !failed) return false
-    onImagePaste?.invoke(urls, failed)
+    if (images.isEmpty()) return false
+    val paste = ++lastPaste
+    pasteGrants[paste] = grant
+    onImagePaste?.invoke(paste, emptyList(), true, false)
+    val dir = File(context.cacheDir, "t3code/pasted-images")
+    // One thread a paste: a read that never returns must not hold up the pastes after it.
+    thread(isDaemon = true, name = "t3-composer-paste") {
+      val urls = images.mapNotNull { (uri, mime) -> copyImageUriToTempFile(resolver, dir, uri, mime) }
+      // Not View.post: a detached view queues its runnables until it is attached again.
+      mainHandler.post {
+        pasteGrants.remove(paste)
+        if (hasImagePasteHandler) {
+          onImagePaste?.invoke(paste, urls, false, urls.size != images.size)
+        } else {
+          // The composer went away while this paste was read, so nothing will import its files.
+          urls.forEach { url -> Uri.parse(url).path?.let { File(it).delete() } }
+        }
+      }
+    }
     return true
   }
 
-  private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {
+  private fun copyImageUriToTempFile(resolver: ContentResolver, dir: File, uri: Uri, mime: String): String? {
+    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+    val dest = File(dir, "paste-${UUID.randomUUID()}.$ext")
     return try {
-      val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-      val dir = File(context.cacheDir, "t3code/pasted-images").apply { mkdirs() }
-      val dest = File(dir, "paste-${UUID.randomUUID()}.$ext")
-      context.contentResolver.openInputStream(uri)?.use { input ->
+      dir.mkdirs()
+      resolver.openInputStream(uri)?.use { input ->
         dest.outputStream().use { output -> input.copyTo(output) }
       } ?: return null
       Uri.fromFile(dest).toString()
     } catch (_: Throwable) {
+      dest.delete()
       null
     }
   }

@@ -240,6 +240,21 @@ describe("HEIC attachment preparation", () => {
     expect(result.ok && result.file.lastModified).toBe(123);
     expect(result.ok && result.recompressed).toBe(true);
   });
+
+  it("converts a later HEIC once an abandoned one that never finishes reading gives up its turn", async () => {
+    stubCanvasPipeline(() => 4);
+    // A cloud file that is not downloaded: its read neither finishes nor fails.
+    const stalled = makeHeicFile({ name: "cloud.heic" });
+    stalled.slice = () => ({ arrayBuffer: () => new Promise(() => {}) }) as unknown as Blob;
+    const abandoned = new AbortController();
+    void prepareImageForAttachment(stalled, 1024, { signal: abandoned.signal });
+    const later = prepareImageForAttachment(makeHeicFile({ name: "local.heic" }), 1024);
+
+    abandoned.abort();
+
+    const result = await later;
+    expect(result.ok && result.file.name).toBe("local.jpg");
+  });
 });
 
 describe("attachment max edge", () => {

@@ -19,6 +19,7 @@ import {
   insertInAddedOrder,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
+  watchSlowAttachment,
 } from "@t3tools/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -100,12 +101,71 @@ interface PendingImport {
   readonly movedTo?: EnvironmentId;
   /** What it brings in; "other" work edits the draft it started in and never leaves it. */
   readonly kind: "paste" | "pick" | "other";
+  /** Its content was accepted and is still loading after the slow attachment delay. */
+  readonly slow?: true;
 }
 // A canceled edit and its replacement can use the same key while native copies are still running.
 const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom.keepAlive);
 const draftImportsPendingAtom = Atom.family((key: string) =>
   Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
 );
+/** Whether the draft waits on an attachment that has been loading long enough to say so. */
+export const draftImportSlowAtom = Atom.family((key: string) =>
+  Atom.map(pendingImportsAtom, (imports) =>
+    imports.some((pending) => pending.key === key && pending.slow === true),
+  ),
+);
+const slowImportWatches = new Map<symbol, () => void>();
+
+/** Every change to the pending imports, so one that leaves them by any route stops its watch. */
+function updatePendingImports(
+  update: (imports: ReadonlyArray<PendingImport>) => ReadonlyArray<PendingImport>,
+): void {
+  const imports = update(appAtomRegistry.get(pendingImportsAtom));
+  for (const [id, stop] of slowImportWatches) {
+    if (imports.some((pending) => pending.id === id)) continue;
+    stop();
+    slowImportWatches.delete(id);
+  }
+  appAtomRegistry.set(pendingImportsAtom, imports);
+}
+
+/** Starts the slow attachment delay for an import whose content the user has accepted. */
+function watchSlowImport(id: symbol): void {
+  const pending = appAtomRegistry.get(pendingImportsAtom).find((other) => other.id === id);
+  if (pending === undefined || pending.slow === true || slowImportWatches.has(id)) return;
+  slowImportWatches.set(
+    id,
+    watchSlowAttachment(() => {
+      slowImportWatches.delete(id);
+      updatePendingImports((imports) =>
+        imports.map((other) => (other.id === id ? { ...other, slow: true } : other)),
+      );
+    }),
+  );
+}
+
+/**
+ * A paste the native editor is still reading. {@linkcode addPastedImages} takes it over as its
+ * `load` once the files arrive; a paste that ends without them is cancelled.
+ */
+export function beginPasteLoad(key: string): symbol {
+  const id = Symbol();
+  updatePendingImports((imports) => [...imports, { id, key, kind: "paste" }]);
+  watchSlowImport(id);
+  return id;
+}
+
+export function cancelPasteLoad(id: symbol): void {
+  updatePendingImports((imports) => imports.filter((pending) => pending.id !== id));
+}
+
+/** Drops the draft's slow imports: they stop holding its send, and what they load is discarded. */
+export function stopWaitingForSlowDraftImports(key: string): void {
+  updatePendingImports((imports) =>
+    imports.filter((pending) => pending.key !== key || pending.slow !== true),
+  );
+}
 
 /** The draft an import's result belongs in now; null once that draft was discarded. */
 interface ImportTarget<Input extends { readonly environmentId?: EnvironmentId }> {
@@ -117,7 +177,12 @@ interface ImportTarget<Input extends { readonly environmentId?: EnvironmentId }>
 
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<
-  Input extends { readonly key: string; readonly environmentId?: EnvironmentId },
+  Input extends {
+    readonly key: string;
+    readonly environmentId?: EnvironmentId;
+    /** From {@linkcode beginPasteLoad}; null results once that load was stopped or cancelled. */
+    readonly load?: symbol | undefined;
+  },
   Result,
 >(
   kind: PendingImport["kind"],
@@ -125,16 +190,19 @@ function trackImport<
     input: Input,
     readTarget: () => ImportTarget<Input> | null,
     addition: AttachmentAddition,
+    /** A picker reports that the user chose something, which is when a pick becomes a load. */
+    onAccepted: () => void,
   ) => Promise<Result>,
 ) {
   return async (input: Input) => {
-    const id = Symbol();
+    const id = input.load ?? Symbol();
     // What joins a draft while this import runs was added after it, so it goes behind it.
     const addition = beginAttachmentAddition();
-    appAtomRegistry.update(pendingImportsAtom, (imports) => [
-      ...imports,
-      { id, key: input.key, kind },
-    ]);
+    if (input.load === undefined) {
+      updatePendingImports((imports) => [...imports, { id, key: input.key, kind }]);
+    }
+    // An open picker with nothing chosen is not a load yet.
+    if (kind === "paste") watchSlowImport(id);
     try {
       return await run(
         input,
@@ -149,25 +217,22 @@ function trackImport<
               };
         },
         addition,
+        () => watchSlowImport(id),
       );
     } finally {
       endAttachmentAddition(addition);
-      appAtomRegistry.update(pendingImportsAtom, (imports) =>
-        imports.filter((other) => other.id !== id),
-      );
+      updatePendingImports((imports) => imports.filter((other) => other.id !== id));
     }
   };
 }
 
 function cancelDraftImports(key: string): void {
-  appAtomRegistry.update(pendingImportsAtom, (imports) =>
-    imports.filter((pending) => pending.key !== key),
-  );
+  updatePendingImports((imports) => imports.filter((pending) => pending.key !== key));
 }
 
 /** Sends attachments still being imported into `from` to `to`, and cancels its other work. */
 export function moveDraftImports(from: string, to: string, environmentId: EnvironmentId): void {
-  appAtomRegistry.update(pendingImportsAtom, (imports) =>
+  updatePendingImports((imports) =>
     imports.flatMap((pending) =>
       pending.key !== from
         ? [pending]
@@ -784,6 +849,7 @@ async function importPastedImages(
     readonly fileURLs: ReadonlyArray<string>;
     readonly providerFailed: boolean;
     readonly onFailure: () => void;
+    readonly load?: symbol | undefined;
   },
   readTarget: () => ImportTarget<typeof input> | null,
   addition: AttachmentAddition,
@@ -795,6 +861,8 @@ async function importPastedImages(
     ? mNow(msg("Could not attach file"))
     : mNow(msg("Could not paste images"));
   const fail = (message: string) => {
+    // A paste stopped while the editor read it is imported only so its files are released.
+    if (readTarget() === null) return;
     // Cancel the held send before trackImport releases the draft.
     input.onFailure();
     void showAlert(title, message);
@@ -1005,6 +1073,7 @@ async function importPickedAttachments(
   },
   readTarget: () => ImportTarget<typeof input> | null,
   addition: AttachmentAddition,
+  onAccepted: () => void,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -1034,10 +1103,10 @@ async function importPickedAttachments(
   try {
     result =
       source === "media"
-        ? await picker.pickMedia(options)
+        ? await picker.pickMedia(options, onAccepted)
         : source === "camera"
           ? await picker.takePhoto(options)
-          : await picker.pickDocuments(options);
+          : await picker.pickDocuments(options, onAccepted);
   } catch (error) {
     if (!readTarget()) return;
     if (source === "camera") return showCameraError(title, error);

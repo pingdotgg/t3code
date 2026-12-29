@@ -121,9 +121,13 @@ private final class ComposerTextView: UITextView {
     "undo:",
   ])
 
-  var onPasteImages: (([String]) -> Void)?
+  /// The batch is nil for images the pasteboard already held, which were never reported as loading.
+  var onPasteImages: (([String], Int?) -> Void)?
   /// Change in how many pasted images are still loading: +n when a paste is accepted, -n once it settles.
-  var onPasteImagesPending: ((Int) -> Void)?
+  /// The batch names that paste in both calls and in its images, so JS can stop waiting for one paste
+  /// without miscounting another.
+  var onPasteImagesPending: ((Int, Int) -> Void)?
+  private static var lastImagePasteBatch = 0
   var imagePasteGeneration = 0
   var onPasteContext: (([String: String]) -> Void)?
   var onPasteText: ((String, NSRange) -> Void)?
@@ -291,7 +295,7 @@ private final class ComposerTextView: UITextView {
     if !images.isEmpty {
       let urls = images.compactMap(Self.writeTemporaryImage)
       if !urls.isEmpty {
-        onPasteImages?(urls)
+        onPasteImages?(urls, nil)
         return
       }
     }
@@ -355,7 +359,9 @@ private final class ComposerTextView: UITextView {
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let generation = imagePasteGeneration
-    onPasteImagesPending?(providers.count)
+    Self.lastImagePasteBatch += 1
+    let batch = Self.lastImagePasteBatch
+    onPasteImagesPending?(providers.count, batch)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -412,7 +418,7 @@ private final class ComposerTextView: UITextView {
         discardFiles()
         return
       }
-      defer { self.onPasteImagesPending?(-providers.count) }
+      defer { self.onPasteImagesPending?(-providers.count, batch) }
       guard !self.isReadOnly else {
         discardFiles()
         return
@@ -421,7 +427,7 @@ private final class ComposerTextView: UITextView {
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
       if !urls.isEmpty {
-        self.onPasteImages?(urls)
+        self.onPasteImages?(urls, batch)
       }
     }
   }
@@ -709,13 +715,19 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
         edge.isHidden = true
       }
     }
-    textView.onPasteImages = { [weak self] urls in
+    textView.onPasteImages = { [weak self] urls, batch in
       guard let self else { return }
-      self.onComposerPasteImages(["uris": urls, "resetGeneration": self.resetGeneration])
+      var payload: [String: Any] = ["uris": urls, "resetGeneration": self.resetGeneration]
+      if let batch { payload["batch"] = batch }
+      self.onComposerPasteImages(payload)
     }
-    textView.onPasteImagesPending = { [weak self] delta in
+    textView.onPasteImagesPending = { [weak self] delta, batch in
       guard let self else { return }
-      self.onComposerPasteImagesPending(["delta": delta, "resetGeneration": self.resetGeneration])
+      self.onComposerPasteImagesPending([
+        "delta": delta,
+        "batch": batch,
+        "resetGeneration": self.resetGeneration,
+      ])
     }
     textView.onPasteContext = { [weak self] context in
       guard let self else { return }

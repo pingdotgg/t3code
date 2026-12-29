@@ -91,11 +91,15 @@ export declare class ComposerEditorView extends View {
   /** Hardware keyboard submit; `alternate` for the other follow-up mode's shortcut. */
   setOnSubmit(listener: ((alternate: boolean) => void) | undefined): void;
   /**
-   * Temporary image URLs, whether more are loading and whether this batch lost any images. On iOS
-   * a document copied in another app arrives here too, staged as `<uuid>-<name>`.
+   * Pasted images as temporary URLs. A paste whose content still has to be read reports twice
+   * under one `paste` number: first `loading` with no URLs, then what it read and whether it lost
+   * any images. On iOS a document copied in another app arrives here too, staged as
+   * `<uuid>-<name>`.
    */
   setOnPasteImages(
-    listener: ((urls: string[], loading: boolean, providerFailed: boolean) => void) | undefined,
+    listener:
+      | ((paste: number, urls: string[], loading: boolean, providerFailed: boolean) => void)
+      | undefined,
   ): void;
   /** A long paste that was kept out of the draft, with the draft and selection it would replace. */
   setOnPasteText(listener: ((text: string, state: ComposerEditorState) => void) | undefined): void;

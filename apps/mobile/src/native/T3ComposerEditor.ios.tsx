@@ -59,11 +59,13 @@ type NativeEditorEvent = NativeSyntheticEvent<{
 
 type NativePasteImagesEvent = NativeSyntheticEvent<{
   readonly uris: ReadonlyArray<string>;
+  readonly batch?: number;
   readonly resetGeneration?: number;
 }>;
 
 type NativePasteImagesPendingEvent = NativeSyntheticEvent<{
   readonly delta: number;
+  readonly batch: number;
   readonly resetGeneration?: number;
 }>;
 
@@ -244,12 +246,12 @@ export function ComposerEditor({
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
-  const pendingProviders = useRef(0);
+  const pendingProviders = useRef(new Map<number, number>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replaced native view cannot send its final image provider count
   useLayoutEffect(
     () => () => {
-      if (pendingProviders.current > 0) onPasteImagesPending?.(-pendingProviders.current);
-      pendingProviders.current = 0;
+      for (const [batch, count] of pendingProviders.current) onPasteImagesPending?.(-count, batch);
+      pendingProviders.current.clear();
     },
     [onPasteImagesPending],
   );
@@ -411,7 +413,7 @@ export function ComposerEditor({
           nativeEvent.resetGeneration !== readResetGeneration()
         )
           return;
-        onPasteImages?.(nativeEvent.uris);
+        onPasteImages?.(nativeEvent.uris, nativeEvent.batch);
       }}
       onComposerPasteImagesPending={({ nativeEvent }) => {
         if (
@@ -419,9 +421,10 @@ export function ComposerEditor({
           nativeEvent.resetGeneration !== readResetGeneration()
         )
           return;
-        const delta = Math.max(-pendingProviders.current, nativeEvent.delta);
-        pendingProviders.current += delta;
-        if (delta) onPasteImagesPending?.(delta);
+        const { delta, batch } = nativeEvent;
+        if (delta > 0) pendingProviders.current.set(batch, delta);
+        else if (!pendingProviders.current.delete(batch)) return;
+        onPasteImagesPending?.(delta, batch);
       }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
       onComposerPasteContext={(event) => {

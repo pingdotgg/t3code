@@ -94,6 +94,18 @@ export function useComposerAttachmentActions(props: {
     const operation = startComposerDraftOperation(key);
     return work(operation).finally(operation.finish);
   };
+  // The composer holds its send until a paste settles, so one the user stopped waiting for (or
+  // whose draft was discarded) settles at once. Its work still ends, and releases what it made.
+  const withPasteOperation = (
+    key: string,
+    work: (operation: ComposerDraftOperationHandle) => Promise<boolean>,
+  ) =>
+    new Promise<boolean>((resolve, reject) => {
+      withDraftOperation(key, (operation) => {
+        operation.signal.addEventListener("abort", () => resolve(false), { once: true });
+        return work(operation);
+      }).then(resolve, reject);
+    });
   const importOnSelection = (operation: ComposerDraftOperationHandle) => () => {
     operation.startAttachmentImport();
     return true;
@@ -123,11 +135,10 @@ export function useComposerAttachmentActions(props: {
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
       });
-      report(
-        m(msg("Could not attach photo or video")),
-        result.error,
-        await append(key, operation, result.attachments, insertion),
-      );
+      const rejected = await append(key, operation, result.attachments, insertion);
+      // A pick the user stopped waiting for was dropped on purpose; its late problems are not news.
+      if (!operation.signal.aborted)
+        report(m(msg("Could not attach photo or video")), result.error, rejected);
     });
   };
   const onPickDraftFiles = async () => {
@@ -149,11 +160,9 @@ export function useComposerAttachmentActions(props: {
         maxBytes,
         resizeImages: await loadResizeImageAttachments(),
       });
-      report(
-        m(msg("Could not attach file")),
-        result.error,
-        await append(key, operation, result.files, insertion),
-      );
+      const rejected = await append(key, operation, result.files, insertion);
+      if (!operation.signal.aborted)
+        report(m(msg("Could not attach file")), result.error, rejected);
     });
   };
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
@@ -165,7 +174,7 @@ export function useComposerAttachmentActions(props: {
       ? m(msg("Could not attach file"))
       : m(msg("Could not paste images"));
     const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    return withDraftOperation(key, async (operation) => {
+    return withPasteOperation(key, async (operation) => {
       const { signal } = operation;
       operation.startAttachmentImport();
       try {
@@ -180,13 +189,14 @@ export function useComposerAttachmentActions(props: {
         const attachments = [...images.attachments, ...files.attachments];
         const problems = [images.error, files.error].filter((problem) => problem !== null);
         const rejected = await append(key, operation, attachments, insertion);
-        report(failureTitle, problems.join("\n\n"), rejected);
         if (signal.aborted) return false;
+        report(failureTitle, problems.join("\n\n"), rejected);
         if (problems.length > 0) return false;
         if (rejected > 0) return false;
         return attachments.length > 0;
       } catch (error) {
-        Dialog.alert(failureTitle, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
+        if (!signal.aborted)
+          Dialog.alert(failureTitle, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
         return false;
       }
     });
@@ -251,7 +261,7 @@ export function useComposerAttachmentActions(props: {
       ...getComposerDraftSnapshot(key).attachments.map((attachment) => attachment.name),
     ]);
     names.add(name);
-    return withDraftOperation(key, async (operation) => {
+    return withPasteOperation(key, async (operation) => {
       const { signal } = operation;
       operation.startAttachmentImport();
       try {
@@ -265,14 +275,15 @@ export function useComposerAttachmentActions(props: {
           ...paste.selection,
         });
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
-        report(m(msg("Could not attach pasted text")), null, rejected);
         if (signal.aborted) return false;
+        report(m(msg("Could not attach pasted text")), null, rejected);
         return rejected === 0;
       } catch (error) {
-        Dialog.alert(
-          m(msg("Could not attach pasted text")),
-          errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-        );
+        if (!signal.aborted)
+          Dialog.alert(
+            m(msg("Could not attach pasted text")),
+            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+          );
         return false;
       }
     }).finally(() => names.delete(name));
