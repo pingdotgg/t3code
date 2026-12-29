@@ -311,46 +311,47 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
-  const writePlannerStep = (
-    index: number,
-    options?: { readonly status?: number; readonly withToolCall?: boolean },
-  ) =>
+  const field = (n: number, body: Uint8Array) => {
+    const varint = (v: number) => {
+      const bytes: number[] = [];
+      let rem = v;
+      do {
+        let b = rem & 0x7f;
+        rem >>>= 7;
+        if (rem > 0) b |= 0x80;
+        bytes.push(b);
+      } while (rem > 0);
+      return Buffer.from(bytes);
+    };
+    return Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+  };
+  const writeStep = (index: number, type: number, status: number, payload: Uint8Array) =>
     Effect.sync(() => {
-      const varint = (v: number) => {
-        const bytes: number[] = [];
-        let rem = v;
-        do {
-          let b = rem & 0x7f;
-          rem >>>= 7;
-          if (rem > 0) b |= 0x80;
-          bytes.push(b);
-        } while (rem > 0);
-        return Buffer.from(bytes);
-      };
-      const field = (n: number, body: Uint8Array) =>
-        Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
-      const body = options?.withToolCall
-        ? Buffer.concat([
-            field(1, Buffer.from("Running tool.")),
-            field(7, field(1, Buffer.from("call_1"))),
-          ])
-        : field(1, Buffer.from("Recovered reply."));
       const db = new NodeSqlite.DatabaseSync(dbPath);
       try {
         db.exec(
           "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
         );
-        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(
-          index,
-          15,
-          options?.status ?? 3,
-          0,
-          field(20, body),
-        );
+        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(index, type, status, 0, payload);
       } finally {
         db.close();
       }
     });
+  const writePlannerStep = (
+    index: number,
+    options?: { readonly status?: number; readonly withToolCall?: boolean },
+  ) => {
+    const body = options?.withToolCall
+      ? Buffer.concat([
+          field(1, Buffer.from("Running tool.")),
+          field(7, field(1, Buffer.from("call_1"))),
+        ])
+      : field(1, Buffer.from("Recovered reply."));
+    return writeStep(index, 15, options?.status ?? 3, field(20, body));
+  };
+  /** agy 1.6.4's `run_command` step: metadata{4: tool call{1: id}}; its task id is `task-<index>`. */
+  const writeCommandStep = (index: number, toolCallId: string) =>
+    writeStep(index, 132, 6, field(5, field(4, field(1, Buffer.from(toolCallId)))));
   return {
     dir,
     dbPath,
@@ -363,6 +364,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     seedSwarmWorker,
     appendStep,
     writePlannerStep,
+    writeCommandStep,
   };
 });
 
@@ -3914,6 +3916,8 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       yield* TestClock.adjust("11 seconds");
       assert.equal((yield* turn1.awaitTerminal()).status, "completed");
       yield* TestClock.adjust("3 hours");
+      yield* profile.writeCommandStep(1, "call_finished");
+      yield* profile.writeCommandStep(2, agy.command.toolCallId);
 
       const turn2 = yield* agy.thread.startTurn("wait for the command");
       yield* agy.harness.awaitEventOf(
@@ -3924,7 +3928,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.deepEqual(
         (yield* agy.harness.session.awaitBackgroundTasks!({
           providerThread: agy.thread.currentProviderThread(),
-          taskIds,
+          taskIds: [`${SESSION_ID}/task-1`, ...taskIds],
           awaited: true,
         })).matched,
         taskIds,
@@ -3942,9 +3946,9 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   );
 
   it.effect.each([
-    { wait: "a wait does not revive a released command", released: true },
-    { wait: "a release does not drop an awaited command", released: false },
-  ])("from a later turn, $wait", ({ released }) =>
+    { last: "waits again on", awaited: true },
+    { last: "releases", awaited: false },
+  ])("from a later turn, $last only the released command it names", ({ awaited }) =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-later-stale-");
       const endFollowUp = yield* Deferred.make<void>();
@@ -3974,19 +3978,24 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         "turn_item.updated",
         (e) => e.turnItem.type === "assistant_message",
       );
-      if (released) assert.deepEqual(yield* wait("task-1", false), ["task-1"]);
+      assert.deepEqual(yield* wait("task-2", false), ["task-2"]);
       yield* profile.writePlannerStep(0, { status: 3 });
       yield* agy.send(AGY_USAGE);
       yield* TestClock.adjust("11 seconds");
       assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+      yield* profile.writeCommandStep(1, "call_finished");
+      yield* profile.writeCommandStep(2, agy.command.toolCallId);
 
       const turn2 = yield* agy.thread.startTurn("turn 2");
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "On it.",
       );
-      // Names a command that already finished.
-      assert.deepEqual(yield* wait("task-2", released), []);
+      assert.deepEqual(yield* wait("task-1", true), []);
+      assert.deepEqual(yield* wait("task-2", true), ["task-2"]);
+      assert.deepEqual(yield* wait("task-1", false), []);
+      if (!awaited) assert.deepEqual(yield* wait("task-2", false), ["task-2"]);
       yield* Deferred.succeed(endFollowUp, undefined);
       yield* TestClock.adjust("11 seconds");
       assert.equal((yield* turn2.awaitTerminal()).status, "completed");
@@ -3994,7 +4003,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         ?.providerThread.pendingBackgroundTasks;
       assert.deepEqual(
         (pending ?? []).map((task) => task.taskId),
-        released ? [] : [agy.command.toolCallId],
+        awaited ? [agy.command.toolCallId] : [],
       );
     }).pipe(Effect.provide(layerSession)),
   );
