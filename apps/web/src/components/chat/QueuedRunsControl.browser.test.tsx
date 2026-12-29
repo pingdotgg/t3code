@@ -98,10 +98,8 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useShownImageAssetUrls: ((
-    _environmentId: never,
-    resources: ReadonlyArray<{ attachmentId: string }>,
-  ) => resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
+  useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
+    resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
 
 import "~/index.css";

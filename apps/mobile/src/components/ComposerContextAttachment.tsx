@@ -18,8 +18,8 @@ import {
 } from "../lib/localAttachmentPreview";
 import { downloadAndShareAttachment } from "../lib/attachmentDownload";
 import { assetImageSource } from "../lib/assetImageSource";
-import { useAttachmentImageState } from "../lib/useAttachmentImageState";
-import { useRefreshAssetUrl } from "../state/assets";
+import { useAttachmentImageUri } from "../lib/attachmentImage";
+import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
 import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
@@ -44,9 +44,11 @@ export function ComposerContextAttachment(props: {
     : undefined;
   const inlineUri = composerAttachmentInlineUri(attachment);
   const remoteEnvironmentId = local || inlineUri ? null : (props.environmentId ?? null);
-  const { state: asset, uri: remoteUri } = useAttachmentImageState(remoteEnvironmentId, resource, {
-    diskCache: record.kind === "image",
-  });
+  const asset = useAssetUrlState(remoteEnvironmentId, resource);
+  const imageUri = useAttachmentImageUri(
+    remoteEnvironmentId,
+    record.kind === "image" ? resource : null,
+  );
   const refresh = useRefreshAssetUrl(remoteEnvironmentId, resource);
   const localPreview = useLocalAttachmentPreview(local ?? null);
   const error = localPreview.error ? gt`The local file is unavailable. Attach it again.` : null;
@@ -59,7 +61,7 @@ export function ComposerContextAttachment(props: {
     if (!sheetOpen) shareRequest.current?.abort();
     return () => shareRequest.current?.abort();
   }, [sheetOpen]);
-  const uri = local ? localPreview.uri : (inlineUri ?? remoteUri);
+  const uri = local ? localPreview.uri : (inlineUri ?? imageUri);
   const share = async () => {
     if (shareRequest.current) return;
     setSharing(true);

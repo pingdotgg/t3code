@@ -58,11 +58,7 @@ import {
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
-import {
-  useAssetUrlRefresh,
-  useAssetUrlState,
-  useShownImageAssetUrls,
-} from "../../assets/assetUrls";
+import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
@@ -724,7 +720,7 @@ function UserTimelineRow({
   const senderRef =
     sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
   const resources = selectMessageImageResources(row.message.attachments);
-  const previewUrls = useShownImageAssetUrls(ctx.activeThreadEnvironmentId, resources);
+  const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
   const previewUrlsById = new Map(
     resources.flatMap((resource, index) => {

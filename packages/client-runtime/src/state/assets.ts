@@ -130,6 +130,34 @@ export function isAssetUrlRefused(
 }
 
 /**
+ * What a client may do with its stored copy of an attachment image that has no URL to show.
+ * Looking one up reads the disk, so that waits until the host is known to be away: a thread
+ * opened while connected or connecting never pays for it. A copy already found stays through
+ * the reconnect, until the host answers.
+ */
+export function storedImageUse(
+  state: Pick<AssetUrlState, "_tag">,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+): "look-up" | "keep" | "none" {
+  if (state._tag === "Success") return "none";
+  switch (connectionPhase) {
+    case "connected":
+      return state._tag === "Failure" ? "none" : "keep";
+    case "connecting":
+      return "keep";
+    // Idle before the first dial, where only a failed query says that the host is away.
+    case "available":
+    case undefined:
+      return state._tag === "Failure" ? "look-up" : "keep";
+    case "offline":
+    case "reconnecting":
+    case "error":
+    case "unsupported":
+      return "look-up";
+  }
+}
+
+/**
  * The URL an image keeps showing. A dropped connection clears the route and fails the query, so
  * only an answer from the host replaces or removes it: the image on screen is already loaded.
  */

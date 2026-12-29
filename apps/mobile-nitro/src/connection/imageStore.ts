@@ -58,7 +58,7 @@ export function createImageStore(files: ImageStoreBackend) {
   };
 
   return {
-    /** The stored file of `key` on disk, or undefined when absent or invalid. */
+    /** The stored file of `key`, or undefined without one. */
     read: (environmentId: EnvironmentId, key: string): Promise<ArrayBuffer | undefined> =>
       read(environmentId, files.fileName(key)),
     /**

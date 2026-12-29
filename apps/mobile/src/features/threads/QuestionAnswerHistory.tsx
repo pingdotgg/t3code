@@ -6,7 +6,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
+import { useAttachmentImageUri } from "../../lib/attachmentImage";
 import { useAssetUrl } from "../../state/assets";
 
 function AnswerFile(props: {
@@ -15,15 +15,15 @@ function AnswerFile(props: {
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
   const isImage = props.attachment.type === "image";
-  const remoteUrl = useAssetUrl(props.environmentId, resource);
-  const { uri: imageUri } = useAttachmentImageState(props.environmentId, isImage ? resource : null);
+  const url = useAssetUrl(props.environmentId, resource);
+  const imageUri = useAttachmentImageUri(props.environmentId, isImage ? resource : null);
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={props.attachment.name}
-      disabled={!remoteUrl}
+      disabled={!url}
       onPress={() => {
-        if (remoteUrl) void tryOpenExternalUrl(remoteUrl);
+        if (url) void tryOpenExternalUrl(url);
       }}
       className="gap-1"
     >

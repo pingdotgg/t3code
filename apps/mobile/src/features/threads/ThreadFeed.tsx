@@ -206,7 +206,7 @@ import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
+import { useAttachmentImageUri } from "../../lib/attachmentImage";
 import {
   filePreviewSourceIdentifier,
   remoteAttachmentImageSource,
@@ -776,7 +776,7 @@ function MessageAttachmentImage(props: {
   const previewSource = remoteAttachmentImageSource(props.environmentId, props.attachmentId, props);
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
-  const { uri } = useAttachmentImageState(props.environmentId, resource);
+  const uri = useAttachmentImageUri(props.environmentId, resource);
   const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
   const retriedImage = useRef(false);
   const { handoff } = props;

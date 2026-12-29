@@ -108,88 +108,57 @@ export function useAssetUrlRefresh(
   };
 }
 
+/**
+ * The URLs of images shown in place, null until each resolves. As in
+ * {@link useShownImageAssetUrlState}, one stays through a dropped connection.
+ */
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,
 ): ReadonlyArray<string | null> {
   const preparedConnection = usePreparedConnection(environmentId);
-  const { canReadFiles } = useFilesystemReadAccess(environmentId);
-  const allowedResources = canReadFiles
-    ? resources
-    : resources.filter((resource) => !isFileResource(resource));
+  const httpBaseUrl =
+    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const allowedResources = resources.filter(
+    (resource) => blockedAssetUrlState(resource, fileAccess) === null,
+  );
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
       resources: allowedResources,
     }),
   );
-  if (preparedConnection._tag === "None") return resources.map(() => null);
-  const urls: Array<string | null> = [];
-  let resultIndex = 0;
-  for (const resource of resources) {
-    if (!canReadFiles && isFileResource(resource)) {
-      urls.push(null);
-      continue;
-    }
-    const result = results[resultIndex];
-    resultIndex += 1;
-    urls.push(
-      result && AsyncResult.isSuccess(result)
-        ? resolveAssetUrl(preparedConnection.value.httpBaseUrl, result.value.relativeUrl)
-        : null,
-    );
-  }
-  return urls;
-}
-
-/** Image attachment URLs stay through a dropped connection and clear when the host refuses them. */
-export function useShownImageAssetUrls(
-  environmentId: EnvironmentId,
-  resources: ReadonlyArray<Extract<AssetResource, { readonly _tag: "attachment" }>>,
-): ReadonlyArray<string | null> {
-  const preparedConnection = usePreparedConnection(environmentId);
-  const results = useAtomValue(assetEnvironment.createUrls({ environmentId, resources }));
-  const hasFailure = results.some(
-    (result) => result !== undefined && AsyncResult.isFailure(result),
-  );
   const connectionPhase = useAtomValue(
-    hasFailure
+    results.some(AsyncResult.isFailure)
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
-  const [retained, setRetained] = useState<ReadonlyMap<string, ShownAssetUrl>>(() => new Map());
-  const next = new Map<string, ShownAssetUrl>();
+  const [shownByKey, setShownByKey] = useState<ReadonlyMap<string, ShownAssetUrl>>(new Map());
+  const nextByKey = new Map<string, ShownAssetUrl>();
+  let resultIndex = 0;
   const urls: Array<string | null> = [];
-  for (const [index, resource] of resources.entries()) {
-    const result = results[index];
-    const state = assetUrlStateFromResult(
-      result ?? AsyncResult.initial(),
-      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
-    );
+  for (const resource of resources) {
+    const blocked = blockedAssetUrlState(resource, fileAccess);
+    const result = blocked === null ? results[resultIndex] : undefined;
+    if (blocked === null) resultIndex += 1;
+    const state =
+      blocked ?? (result ? assetUrlStateFromResult(result, httpBaseUrl) : { _tag: "Loading" });
     const key = JSON.stringify([environmentId, resource]);
     const shown = retainShownAssetUrl(
-      retained.get(key) ?? null,
+      shownByKey.get(key) ?? null,
       key,
       state,
       isAssetUrlRefused(state, connectionPhase, result?.waiting === true),
     );
-    if (shown !== null) next.set(key, shown);
-    urls.push(state._tag === "Success" ? state.url : (shown?.state.url ?? null));
+    if (shown !== null) nextByKey.set(key, shown);
+    urls.push(shown?.state.url ?? null);
   }
   if (
-    next.size !== retained.size ||
-    [...next].some(([key, value]) => retained.get(key) !== value)
+    nextByKey.size !== shownByKey.size ||
+    [...nextByKey].some(([key, shown]) => shownByKey.get(key) !== shown)
   ) {
-    setRetained(next);
+    setShownByKey(nextByKey);
   }
   return urls;
-}
-
-function isFileResource(resource: AssetResource): boolean {
-  return (
-    resource._tag === "workspace-file" ||
-    resource._tag === "media-file" ||
-    resource._tag === "draft-workspace-file" ||
-    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
-  );
 }

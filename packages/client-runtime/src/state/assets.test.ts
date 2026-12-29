@@ -36,6 +36,7 @@ import {
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
+  storedImageUse,
 } from "./assets.ts";
 
 describe("project favicon URLs", () => {
@@ -541,5 +542,18 @@ describe("retainShownAssetUrl", () => {
       retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, "offline", false)),
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
+  });
+});
+
+describe("storedImageUse", () => {
+  it("reads the disk only while the host is away, and drops the copy once it refuses", () => {
+    const loading = { _tag: "Loading" } as const;
+    const failure = { _tag: "Failure" } as const;
+    for (const phase of ["offline", "reconnecting", "error"] as const) {
+      expect(storedImageUse(failure, phase)).toBe("look-up");
+    }
+    expect(storedImageUse(loading, "connecting")).toBe("keep");
+    expect(storedImageUse(loading, "connected")).toBe("keep");
+    expect(storedImageUse(failure, "connected")).toBe("none");
   });
 });

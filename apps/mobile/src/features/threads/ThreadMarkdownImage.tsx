@@ -22,6 +22,7 @@ import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useImageAssetUrlState } from "../../state/assets";
+import { useStoredAttachmentImageUri } from "../../lib/attachmentImage";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -333,6 +334,7 @@ export function ThreadMarkdownImage(props: {
     props.resource,
     props.resource._tag === "media-file" ? workspaceMutationId : undefined,
   );
+  const storedUri = useStoredAttachmentImageUri(props.environmentId, props.resource, assetUrl);
   const resourceKey =
     props.resource._tag === "attachment"
       ? `attachment:${props.resource.attachmentId}`
@@ -348,11 +350,13 @@ export function ThreadMarkdownImage(props: {
 
   return (
     <ThreadMarkdownImageView
-      uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : null}
+      uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : storedUri}
       cacheKey={
         assetUrl._tag === "Success"
           ? assetImageCacheKey(props.environmentId, props.resource, assetUrl.fileRevision)
-          : undefined
+          : storedUri === null
+            ? undefined
+            : assetImageCacheKey(props.environmentId, props.resource)
       }
       sourceKey={sourceKey}
       galleryIdentifier={filePreviewSourceIdentifier({
@@ -360,7 +364,7 @@ export function ThreadMarkdownImage(props: {
         environmentId: props.environmentId,
         resource: props.resource,
       })}
-      unavailable={assetUrl._tag === "Failure"}
+      unavailable={assetUrl._tag === "Failure" && storedUri === null}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
           ? gt`This connection cannot read host files. Pair again with a new link to view it.`

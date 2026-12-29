@@ -49,7 +49,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
+import { useAttachmentImageUri } from "../../lib/attachmentImage";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
@@ -598,7 +598,7 @@ function QueueAttachmentThumbnail(props: {
   readonly onPress: () => void;
 }) {
   const resource = queueAttachmentResource(props.attachment);
-  const { uri: url } = useAttachmentImageState(props.environmentId, resource);
+  const url = useAttachmentImageUri(props.environmentId, resource);
   const gt = useGT();
   return (
     // Its own press target, so tapping an image previews it instead of editing the message.
