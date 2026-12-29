@@ -66,6 +66,7 @@ const environmentsWithScopeAtom = createEnvironmentsWithScopeAtom(
   environmentSession.sessionStateAtom,
 );
 
+/** The environments where this session holds `scope`, once each host has answered. */
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
   scope: AuthEnvironmentScope,
