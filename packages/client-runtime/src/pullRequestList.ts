@@ -292,13 +292,28 @@ function pullRequestListEntryRepositoryKey(
   );
 }
 
-type PullRequestMatchFields = Pick<
-  PullRequestListEntry,
-  "number" | "title" | "headBranch" | "author" | "repository"
->;
+/** A row and the later page that first brought it, so a page can load without moving the rows above. */
+export type PagedPullRequestListEntry = PullRequestListEntry & { readonly page?: number };
+
+export function mergePullRequestListEntries(
+  previous: ReadonlyArray<PagedPullRequestListEntry>,
+  incoming: ReadonlyArray<PullRequestListEntry>,
+  page = 0,
+): ReadonlyArray<PagedPullRequestListEntry> {
+  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
+  for (const entry of incoming) {
+    const key = pullRequestListKey(entry);
+    const held = entries.get(key);
+    if (!held) entries.set(key, page === 0 ? entry : { ...entry, page });
+    else if ((entry.observedAt ?? 0) >= (held.observedAt ?? 0)) {
+      entries.set(key, held.page === undefined ? entry : { ...entry, page: held.page });
+    }
+  }
+  return sortByUpdatedAtDesc([...entries.values()]);
+}
 
 /** Host search also matches bodies and commits absent from visible row fields. */
-export function scorePullRequestMatch(entry: PullRequestMatchFields, query: string): number {
+export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
   const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
@@ -315,19 +330,27 @@ export function scorePullRequestMatch(entry: PullRequestMatchFields, query: stri
   if (author.includes(needle)) return 50;
   const repository = foldPullRequestCompletionSearch(entry.repository);
   if (repository.includes(needle)) return 40;
+  if (terms.length < 2) return 10;
   const row = `${title}\n${branch}\n${author}\n${repository}`;
   const isOwnNumber = (term: string) => term === `${entry.number}` || term === `#${entry.number}`;
+  const missing = terms.filter((term) => !isOwnNumber(term) && !row.includes(term));
+  // Mobile's local search also matches the base branch and labels.
+  const rest =
+    missing.length === 0
+      ? ""
+      : foldPullRequestCompletionSearch(
+          `${entry.baseBranch}\n${entry.labels.map((label) => label.name).join("\n")}`,
+        );
   // The numbered pull request goes above others that only mention its number.
-  if (terms.length > 1 && terms.every((term) => isOwnNumber(term) || row.includes(term))) {
-    return terms.some(isOwnNumber) ? 36 : 35;
-  }
+  if (missing.every((term) => rest.includes(term))) return terms.some(isOwnNumber) ? 36 : 35;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }
 
-export function rankPullRequestMatches<
-  Entry extends PullRequestMatchFields & Pick<PullRequestListEntry, "updatedAt">,
->(entries: ReadonlyArray<Entry>, query: string): ReadonlyArray<Entry> {
+export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+  query: string,
+): ReadonlyArray<Entry> {
   if (query.trim().length === 0) return entries;
   return entries
     .map((entry) => ({
@@ -340,7 +363,7 @@ export function rankPullRequestMatches<
 }
 
 export function filterPullRequestList<
-  Entry extends PullRequestListEntry & { environmentId?: string },
+  Entry extends PagedPullRequestListEntry & { environmentId?: string },
 >(
   entries: readonly Entry[],
   controls: PullRequestListControls,
@@ -419,8 +442,19 @@ export function filterPullRequestList<
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
   }
   if (unique.size < 2) return [...unique.values()];
-  if (words.length > 0 && controls.sort === "updated") {
-    return rankPullRequestMatches([...unique.values()], parsed.text);
+  // One ordinary word keeps the date order, so most searches score nothing.
+  const ranked = words.length > 1 || /^#?\d+$/u.test(words[0] ?? "");
+  if (ranked && controls.sort === "updated") {
+    const pages = new Map<number, Entry[]>();
+    for (const entry of unique.values()) {
+      const page = entry.page ?? 0;
+      const rows = pages.get(page);
+      if (rows) rows.push(entry);
+      else pages.set(page, [entry]);
+    }
+    return [...pages]
+      .sort(([left], [right]) => left - right)
+      .flatMap(([, rows]) => rankPullRequestMatches(rows, parsed.text));
   }
   const sortByCreated = controls.sort === "created";
   const direction = controls.sort === "oldest" ? 1 : -1;

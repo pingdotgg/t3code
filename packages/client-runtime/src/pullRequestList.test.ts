@@ -6,6 +6,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  mergePullRequestListEntries,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -68,20 +69,22 @@ describe("filterPullRequestList", () => {
 
   it("puts the pull request a search names above a newer one that only mentions it", () => {
     const named = {
-      ...entry(1, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"),
+      ...entry(1, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", ["urgent"]),
       title: "Update docs",
     };
     const mention = {
-      ...entry(2, "2026-01-02T00:00:00Z", "2026-02-02T00:00:00Z"),
+      ...entry(2, "2026-01-02T00:00:00Z", "2026-02-02T00:00:00Z", ["urgent"]),
       title: "Follow-up to #1",
     };
-    const found = filterPullRequestList(
-      [mention, named],
-      DEFAULT_PR_LIST_CONTROLS,
-      {},
-      "#1 feature",
-      new Set(["github.com"]),
-    );
-    expect(found.map((pullRequest) => pullRequest.number)).toEqual([1, 2]);
+    const search = (rows: ReadonlyArray<PullRequestListEntry>, query: string) =>
+      filterPullRequestList(rows, DEFAULT_PR_LIST_CONTROLS, {}, query, new Set(["github.com"])).map(
+        (pullRequest) => pullRequest.number,
+      );
+    expect(search([mention, named], "#1 feature")).toEqual([1, 2]);
+    expect(search([mention, named], "#1 urgent")).toEqual([1, 2]);
+    // A later page goes below the rows already on screen.
+    expect(search(mergePullRequestListEntries([mention], [mention, named], 1), "#1")).toEqual([
+      2, 1,
+    ]);
   });
 });

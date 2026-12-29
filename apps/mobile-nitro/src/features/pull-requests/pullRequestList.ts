@@ -1,6 +1,8 @@
 import {
+  mergePullRequestListEntries,
   pullRequestListKey,
   sortByUpdatedAtDesc,
+  type PagedPullRequestListEntry,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -22,7 +24,7 @@ export { pullRequestListKey };
 export const PR_LIST_PAGE_SIZE = 30;
 const PR_LIST_MAX_LIMIT = 500;
 
-export type EnvironmentPullRequestListEntry = PullRequestListEntry & {
+export type EnvironmentPullRequestListEntry = PagedPullRequestListEntry & {
   readonly environmentId: EnvironmentId;
 };
 
@@ -140,29 +142,15 @@ export function withShownPullRequestStats(
   return changed ? next : entries;
 }
 
-export function mergePullRequestListEntries(
-  previous: ReadonlyArray<PullRequestListEntry>,
-  incoming: ReadonlyArray<PullRequestListEntry>,
-): ReadonlyArray<PullRequestListEntry> {
-  const entries = new Map<string, PullRequestListEntry>();
-  for (const entry of previous) {
-    entries.set(pullRequestListKey(entry), entry);
-  }
-  for (const entry of incoming) {
-    const key = pullRequestListKey(entry);
-    const held = entries.get(key);
-    if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
-  }
-  return sortByUpdatedAtDesc([...entries.values()]);
-}
-
 export interface PullRequestListPages {
   readonly head: PullRequestListResult;
-  readonly entries: ReadonlyArray<PullRequestListEntry>;
+  readonly entries: ReadonlyArray<PagedPullRequestListEntry>;
   readonly nextCursors: PullRequestListResult["nextCursors"];
   readonly truncated: boolean;
   readonly limit: number;
   readonly continued: boolean;
+  /** How many pages were loaded after the head. */
+  readonly page: number;
 }
 
 export function pullRequestListHead(
@@ -179,6 +167,7 @@ export function pullRequestListHead(
         truncated: head.truncated,
         limit: PR_LIST_PAGE_SIZE,
         continued: false,
+        page: 0,
       };
 }
 
@@ -228,11 +217,12 @@ export function appendPullRequestListPage(
 ): PullRequestListPages {
   return {
     ...previous,
-    entries: mergePullRequestListEntries(previous.entries, page.entries),
+    entries: mergePullRequestListEntries(previous.entries, page.entries, previous.page + 1),
     nextCursors: page.nextCursors,
     truncated: page.truncated,
     limit: input.limit ?? PR_LIST_PAGE_SIZE,
     continued: true,
+    page: previous.page + 1,
   };
 }
 
