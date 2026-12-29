@@ -4298,6 +4298,9 @@
   "8d962e28492f3fd6": [["minutes"], " Min."],
   "410d2dafa1c24692": [["hours"], " Std."],
   "82e06f1c9780e8ed": [["days"], " T."],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["Zurückgestellt, noch ", ["remaining"]] }]],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["Zurückgestellt, noch ", ["remaining"]] }]],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["Zurückgestellt, noch ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -7150,7 +7153,6 @@
   "4ae5ac137a95b084": "Ziel konnte nicht aktualisiert werden",
   "8464aaadfb90bbfd": "Hintergrundarbeit stoppen",
   "21e816caa15266ba": "Zurückgestellt",
-  "c92b6506debbe40f": ["Zurückgestellt, noch ", ["time"]],
   "26eefc67379c4b39": "Erledigt",
   "a94e98bb5f6ae323": "Aus dem Zurückstellen geweckt",
   "4a837115df4980bb": "Wird geweckt...",
