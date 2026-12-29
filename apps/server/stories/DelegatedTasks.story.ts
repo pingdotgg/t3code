@@ -693,6 +693,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
       Story.turnStarts(thread, /ask for a color/),
       askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
       Story.reconcile("startup"),
       Story.turnStarts(thread, /./),
       Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
@@ -701,6 +702,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.projection(thread, (p) => {
         assert.lengthOf(p.runs, 3);
         assert.deepEqual(p.runs[2]?.outputSchema, outputSchema);
+      }),
+      // If the next answer misses that same turn, its follow-up owes the result.
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
       }),
     );
   });

@@ -1583,24 +1583,31 @@ const make = Effect.gen(function* () {
         const next = follows(latest)
           ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
           : undefined;
-        if (next !== undefined && !followed.has(next.id)) {
-          followed.add(next.id);
-          latest = next;
-          continue;
+        // A continuation can finish empty while the original question is still open.
+        if (
+          wasCutOwingOutput(latest) &&
+          (next === undefined ||
+            (next.status === "completed" &&
+              next.output === undefined &&
+              next.outputSchema !== undefined))
+        ) {
+          followsAnswers = true;
+          questionPending = yield* orchestrator
+            .recoveredQuestionPending(input.threadId, latest)
+            .pipe(Effect.mapError(loadError));
+          const answered = yield* readAnswerRuns(latest);
+          if (answered !== undefined && !followed.has(answered.answer.id)) {
+            questionPending = false;
+            chain = answered.runs;
+            latest = answered.answer;
+            followed.add(latest.id);
+            continue;
+          }
+          if (questionPending) break;
         }
-        if (!wasCutOwingOutput(latest)) break;
-        // The answer to its open question starts the run that gives the result. Checked before
-        // looking for that run, so an answer committed in between is still found.
-        followsAnswers = true;
-        questionPending = yield* orchestrator
-          .recoveredQuestionPending(input.threadId, latest)
-          .pipe(Effect.mapError(loadError));
-        const answered = yield* readAnswerRuns(latest);
-        if (answered === undefined || followed.has(answered.answer.id)) break;
-        questionPending = false;
-        chain = answered.runs;
-        latest = answered.answer;
-        followed.add(latest.id);
+        if (next === undefined || followed.has(next.id)) break;
+        followed.add(next.id);
+        latest = next;
       }
       if (questionPending) watchRunInterrupt(latest);
       if (input.runId !== undefined && owesOutput(latest)) {

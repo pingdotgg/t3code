@@ -1000,6 +1000,13 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
     yield* TestClock.adjust(15_000);
     expect(yield* Fiber.join(unanswered)).toMatchObject({ timedOut: true, run: { id: cut.id } });
 
+    // The restart continued the turn, but the agent still needed the user's answer.
+    const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+      ordinal: 2,
+      restartContinuationOfRunId: cut.id,
+      outputSchema: { type: "object" },
+    });
+    yield* sink.write({ events: [runEvent("continued", "run.created", continuation)] });
     const waiter = yield* wait.pipe(Effect.forkChild);
     yield* TestClock.adjust(0);
     yield* orchestrator.dispatch({
