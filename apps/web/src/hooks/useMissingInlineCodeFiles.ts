@@ -10,6 +10,10 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentScope } from "../state/session";
 import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
 
+function parseMissingFiles(key: string): ReadonlySet<string> {
+  return new Set(JSON.parse(key) as string[]);
+}
+
 /**
  * The inline code that names files the environment does not have. It takes ChatMarkdown's file link
  * key, not the maps made from it: a hook reading those stops React Compiler from caching them.
@@ -42,5 +46,9 @@ export function useMissingInlineCodeFiles(input: {
     ),
   );
   const checkpoints = useThreadCheckpointSummaries(missing.size > 0 ? (threadRef ?? null) : null);
-  return withoutChangedFiles(missing, checkpoints, { cwd, homeDirectory, windowsDrivePaths });
+  // A template literal marks the key as a string, so React Compiler keeps one set while it is equal.
+  // Without it, each path a streamed reply adds would render every block again.
+  // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
+  const key = `${JSON.stringify([...withoutChangedFiles(missing, checkpoints, { cwd, homeDirectory, windowsDrivePaths })])}`;
+  return parseMissingFiles(key);
 }
