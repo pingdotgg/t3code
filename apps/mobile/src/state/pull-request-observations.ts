@@ -21,7 +21,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { environmentShell } from "./shell";
 import { rememberBounded } from "./thread-pr-presentation";
@@ -143,7 +143,7 @@ export function withKnownPullRequestDrafts<Entry extends PullRequestListEntry>(
 
 /**
  * What a pull request screen shows, the `seed` it opened with and then its `detail`, with the
- * draft flag of a newer saved link or host answer, until the user changes that flag here.
+ * draft flag of a newer saved link or host answer, except while the user is changing that flag.
  */
 export function useNewerPullRequestDraft<
   Seed extends PullRequestListEntry | PullRequestSummary | null | undefined,
@@ -166,21 +166,8 @@ export function useNewerPullRequestDraft<
     ),
   );
   const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const pending = edits.findLast((edit) => edit.isDraft !== undefined)?.isDraft;
-  const [changed, setChanged] = useState<{ readonly url: string; readonly isDraft: boolean }>();
-  if (
-    url !== undefined &&
-    pending !== undefined &&
-    (changed?.url !== url || changed.isDraft !== pending)
-  ) {
-    setChanged({ url, isDraft: pending });
-  }
-  // From the click on, `known` must not undo the user's change. A refused change is no longer shown.
-  const keepsChange =
-    changed !== undefined &&
-    changed.url === url &&
-    (pending !== undefined || (detail ?? seed)?.isDraft === changed.isDraft);
-  const newest = keepsChange ? undefined : known;
+  // What is shown carries a change in flight. Once the host accepts it, `known` holds it too.
+  const newest = edits.some((edit) => edit.isDraft !== undefined) ? undefined : known;
   return {
     seed: useMemo(() => seed && withNewerPullRequestDraft(seed, newest), [seed, newest]),
     detail: useMemo(() => detail && withNewerPullRequestDraft(detail, newest), [detail, newest]),
