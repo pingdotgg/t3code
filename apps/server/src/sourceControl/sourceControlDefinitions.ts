@@ -7,71 +7,76 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-// A separator, a comment, or a whole shell word with its quoted pieces, so punctuation and line
-// breaks inside an option's text do not end the command. An unclosed quote runs to the end. `#19`
-// alone is a word, since agents write it for the pull request.
-const SHELL_TOKEN =
-  /[;&|\n]|#(?!\d+(?:[\s;&|]|$))[^\n]*|(?:\\(?:\r\n|[\s\S])|\$'(?:\\[\s\S]|[^'\\])*'?|"(?:\\[\s\S]|[^"\\])*"?|'[^']*'?|[^\s"'\\;&|])+/gu;
-const SHELL_QUOTE =
-  /\\(?:\r?\n|([\s\S]))|\$'((?:\\[\s\S]|[^'\\])*)'?|"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?/gu;
-const unquote = (word: string) =>
-  word.replace(
-    SHELL_QUOTE,
-    (_, escaped?: string, ansi?: string, double?: string, single?: string) =>
-      escaped ??
-      ansi?.replace(/\\(['\\])/gu, "$1") ??
-      double?.replace(/\\([\\"$`])/gu, "$1") ??
-      single ??
-      "",
-  );
+// A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
+// leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
+// unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the
+// wrapper's closing quote in `-lc "gh pr merge 19" > "log"` still ends the word `19`.
+const SHELL_WORD =
+  /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)/gu;
+// Quoted option text, also as `\"...\"` in a wrapper's script, or a line continuation. A quote opens
+// only after a space or `=`, so a wrapper's closing quote opens none. Text with a `$(` can nest
+// quotes and is not read.
+const QUOTED_TEXT =
+  /(?<=[\s=])(?:"(?:\\[\s\S]|\$(?!\()|[^"\\$])*"|\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'(?:\\''[^']*')*|\\"(?:(?!\\"|\$\()[\s\S])*\\")|(\\\r?\n)/gu;
+// The command up to its first separator outside such text.
+const SHELL_ARGS = new RegExp(`(?:${QUOTED_TEXT.source}|[^;&|\\n])*`, "uy");
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
 const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
+// Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
+// `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
+const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
+
+/** Every host's merge and close takes one change request, so any later one is option text. */
+function namedChangeRequest(args: string): string | undefined {
+  let end = -1;
+  for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(SHELL_WORD)) {
+    // The tail of a word such as `"Fix for "19` is not a whole word.
+    const continues = index === end;
+    end = index + fragment.length;
+    if (continues) continue;
+    // A comment ends the command.
+    if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) return undefined;
+    const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
+    const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
+    if (number !== undefined || url !== undefined) return number ?? url;
+  }
+  return undefined;
+}
 
 /**
  * The change request numbers a merge or close command names, or "any" when one names none, as a
  * bare `gh pr merge` on the checked-out branch or `gh stack merge` does.
  */
-export function changeRequestsClosedBy(command: string): ReadonlySet<number> | "any" {
-  const tokens = Array.from(command.matchAll(SHELL_TOKEN), ({ 0: text, index }) => ({
-    text,
-    index,
-    end: index + text.length,
-  }));
+export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" {
+  const [, script] = SHELL_WRAPPER.exec(input) ?? [];
+  const command =
+    script === undefined
+      ? input
+      : Array.from(
+          script.matchAll(SHELL_WORD),
+          ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
+        ).join("");
   const named = new Set<number>();
-  // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
-  // `"gh pr merge --body \"it's done"'!"'`, so a match inside a word is read from what the shell
-  // gets. A set, so text that mentions many commands is read once.
-  const scripts = new Set<string>();
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
-      const matchEnd = match.index + match[0].length;
-      const around = tokens.find(({ index, end }) => index <= match.index && end >= matchEnd);
-      if (around !== undefined) {
-        // A comment runs nothing.
-        if (!around.text.startsWith("#")) scripts.add(unquote(around.text));
-        continue;
-      }
-      // Every host's merge and close takes one change request, so any later one is option text.
-      let target: string | undefined;
-      for (const { text, index } of tokens) {
-        // From the match's start, since Azure's match runs through `--id` to `--status`.
-        if (index < match.index) continue;
-        if (/^(?:[;&|\n]|#(?!\d+$))/u.test(text)) break;
-        const [, number, url] = NAMED_CHANGE_REQUEST.exec(unquote(text)) ?? [];
-        target = number ?? url;
-        if (target !== undefined) break;
+      // From the match's start, since Azure's match runs through `--id` to `--status`.
+      let target = namedChangeRequest(command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "");
+      if (target === undefined) {
+        // That end can be inside an option's text, with the number after it.
+        SHELL_ARGS.lastIndex = match.index;
+        const args = SHELL_ARGS.exec(command)?.[0] ?? "";
+        target = namedChangeRequest(
+          args.replace(QUOTED_TEXT, (text, continuation?: string) =>
+            continuation !== undefined ? "" : /[;&|\n]/u.test(text) ? "_" : text,
+          ),
+        );
       }
       if (target === undefined) return "any";
       named.add(Number(target));
     }
   }
-  for (const script of scripts) {
-    const closed = changeRequestsClosedBy(script);
-    if (closed === "any") return "any";
-    for (const number of closed) named.add(number);
-  }
-  return named;
+  return named.size === 0 ? "any" : named;
 }

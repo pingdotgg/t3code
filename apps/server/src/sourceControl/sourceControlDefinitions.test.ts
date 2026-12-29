@@ -46,7 +46,12 @@ it.each([
   ["gh pr merge \\\n  --squash \\\n  42", [42]],
   [`cd x && /bin/zsh -lc "gh pr merge --body \\"Fix A; fix B\\" 42" > "merge.log"`, [42]],
   [`cd x && /bin/zsh -lc "gh pr merge --squash" && echo "x 99"`, "any"],
-  ["# don't gh pr merge yet\ngh pr merge --subject 'Fix 1' 42", [42]],
+  [
+    "cat > b.md <<'EOF'\nIt doesn't.\nEOF\ngh pr merge --subject 'fix: it' --body-file b.md 42",
+    [42],
+  ],
+  ['gh pr merge "42">merge.log', [42]],
+  ["gh pr merge --body $'https://github.com/o/r/pull/19' 42", [42]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);
