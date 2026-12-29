@@ -13,7 +13,7 @@ import * as NodeZlib from "node:zlib";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as SecretRequest from "@t3tools/contracts/secretRequest";
 import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpTaskRole,
+  orchestratorMcpOutsideLaunchNext,
   orchestratorMcpQuestionBlocksSend,
   orchestratorMcpQueueSendNext,
   orchestratorMcpReadOnlySubagentSend,
@@ -424,7 +425,8 @@ export const McpToolUseCase = Schema.Struct({
   rule: Schema.optional(Schema.String),
   privacy: Schema.optional(Schema.Literals(["commit-safe", "private"])),
   setup: Schema.Struct({
-    role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
+    /** `outside-client`: a harness on its own, with T3 as an MCP server and none of T3's text. */
+    role: Schema.Literals(["top", "delegated-child", "native-subagent", "outside-client"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
@@ -655,6 +657,14 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // T3 does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
+// T3 does not offer these to a client outside a thread.
+const hiddenFromOutsideClients = new Set(
+  [
+    McpInvocationContext.hiddenFromOutsideClients,
+    McpInvocationContext.hiddenWithoutBackgroundWait,
+    McpInvocationContext.linkedCallersOnly,
+  ].flatMap((predicate) => [...enabledWhen(predicate)]),
+);
 const defaultAgentFeedback = DEFAULT_SERVER_SETTINGS.agentFeedback.mode;
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
@@ -675,6 +685,7 @@ const forArm = (value: string, arm: Arm | undefined) =>
   arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleT3Tools = (options: {
   readonly subagent?: boolean;
+  readonly outsideClient?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: AgentFeedbackMode;
   readonly arm?: Arm;
@@ -685,7 +696,8 @@ const visibleT3Tools = (options: {
       ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
         !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
-      !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
+      !(options.subagent === true && hiddenFromSubagents.has(tool.name)) &&
+      !(options.outsideClient === true && hiddenFromOutsideClients.has(tool.name)),
   );
 
 /**
@@ -810,6 +822,8 @@ export const buildBase = (
     readonly forge?: boolean;
     /** A native subagent starts from its task: T3 appends nothing to its system prompt. */
     readonly nativeSubagent?: boolean;
+    /** The harness runs outside T3, which appends nothing to its system prompt. */
+    readonly outsideClient?: boolean;
     /** false: the thread has no agent device access, so T3's text leaves devices out. */
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
@@ -840,12 +854,13 @@ export const buildBase = (
     .toSorted()
     .join("\n");
   const { model } = options;
-  const append = options.nativeSubagent
-    ? ""
-    : forArm(
-        t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
-        options.arm,
-      );
+  const append =
+    options.nativeSubagent || options.outsideClient
+      ? ""
+      : forArm(
+          t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
+          options.arm,
+        );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -909,6 +924,8 @@ const buildCodexBase = (
     readonly keepUserInstructions: boolean;
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
+    /** The harness runs outside T3, which adds no context to it. */
+    readonly outsideClient?: boolean;
     readonly forge?: boolean;
     /** false: the thread has no agent device access, so T3's text leaves devices out. */
     readonly deviceAccess?: boolean;
@@ -963,7 +980,7 @@ const buildCodexBase = (
     },
   );
   input.push(
-    ...Object.entries(context).map(([key, entry]) =>
+    ...Object.entries(options.outsideClient ? {} : context).map(([key, entry]) =>
       message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),
     ),
   );
@@ -2170,6 +2187,29 @@ const withQueueSendNext = (name: string, input: unknown, value: unknown): unknow
       }
     : value;
 
+/** T3's `next` on a run that a client outside a thread launches. */
+const withOutsideLaunchNext = (
+  sample: Sample,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+  value: unknown,
+): unknown =>
+  sample.testCase.setup.role === "outside-client" &&
+  name === "t3_thread_launch" &&
+  isRecord(value) &&
+  typeof value.runId === "string"
+    ? {
+        ...value,
+        next: orchestratorMcpOutsideLaunchNext({
+          ...(typeof input.environmentId === "string"
+            ? { environmentId: EnvironmentId.make(input.environmentId) }
+            : {}),
+          threadId: ThreadId.make(valueText(value.threadId)),
+          runId: RunId.make(value.runId),
+        }),
+      }
+    : value;
+
 /** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
 const withProductFields = (
   name: string,
@@ -2871,7 +2911,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
                       ? sample.sidebarRowLayout
                       : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
                 }
-              : withQueueSendNext(name, input, mock),
+              : withOutsideLaunchNext(sample, name, input, withQueueSendNext(name, input, mock)),
             testCase.setup.role === "delegated-child",
             testCase.setup.linkedSender?.receiverLabel,
           ),
@@ -2913,7 +2953,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ? capabilities(sample, value)
         : withProductFields(
             name,
-            withQueueSendNext(name, input, value),
+            withOutsideLaunchNext(sample, name, input, withQueueSendNext(name, input, value)),
             testCase.setup.role === "delegated-child",
             testCase.setup.linkedSender?.receiverLabel,
           ),
@@ -3875,6 +3915,7 @@ const main = Effect.gen(function* () {
               keepUserInstructions,
               effort: flags.effort,
               subagent: role === "delegated-child",
+              outsideClient: role === "outside-client",
               forge,
               deviceAccess,
               browserAccess,
@@ -3889,6 +3930,7 @@ const main = Effect.gen(function* () {
               model: flags.model,
               keepUserInstructions,
               subagent: role === "delegated-child",
+              outsideClient: role === "outside-client",
               nativeSubagent: role === "native-subagent",
               forge,
               deviceAccess,
