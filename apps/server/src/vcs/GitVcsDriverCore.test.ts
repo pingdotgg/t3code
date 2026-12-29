@@ -340,6 +340,38 @@ describe("Git output collection", () => {
     ),
   );
 
+  it.effect("keeps GBK names that end a word and does not read Windows-1252 as Chinese", () =>
+    Effect.gen(function* () {
+      const execute = (stdout: Buffer) =>
+        makeDriver({ stdout }).pipe(
+          Effect.flatMap((driver) =>
+            driver.execute({ operation: "test.legacyText", cwd: "/repo", args: ["status", "-z"] }),
+          ),
+          Effect.map((result) => result.stdout),
+        );
+      // GBK `? file錯.txt`, whose only non-ASCII bytes also read as Windows-1252 `åe`.
+      assert.equal(
+        yield* execute(Buffer.from("3f2066696c65e5652e74787400", "hex")),
+        "? file錯.txt\0",
+      );
+      const header = "diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n@@ -0,0 +1 @@\n";
+      assert.equal(
+        yield* execute(Buffer.from(`${header}+// mutex\xe6\x69\n`, "latin1")),
+        `${header}+// mutex鎖\n`,
+      );
+      assert.equal(
+        yield* execute(Buffer.from(`${header}+// Hauptstraße, Müller 20°C\n`, "latin1")),
+        `${header}+// Hauptstra\uFFFDe, M\uFFFDller 20\uFFFDC\n`,
+      );
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("caps output without line callbacks", () =>
     Effect.gen(function* () {
       const driver = yield* makeDriver({ stderr: "é雪\rdone" });

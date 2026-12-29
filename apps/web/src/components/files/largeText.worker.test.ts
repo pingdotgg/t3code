@@ -171,6 +171,17 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
   }
 });
 
+it("does not show Windows-1252 text as Chinese", async () => {
+  vi.stubGlobal("fetch", async () => new Response(Buffer.from("Straße, Müller\n", "latin1")));
+  try {
+    await expect(openWorker({ src: "/latin.txt", delimiter: null })).rejects.toThrow(
+      "text-not-utf8",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("pages plain text with a BOM, lone CRs and control bytes the same way as splitting it whole", async () => {
   const lines = `${"a\rb\nc\r\nd\te\n".repeat(PREVIEW_PAGE_ROWS)}last`;
   try {
