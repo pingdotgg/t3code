@@ -192,7 +192,11 @@ type NewTaskFlowContextValue = {
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   /** `group` is the group a new draft's thread joins; an existing draft keeps its own. */
+  /** The shown project is a suggestion the user has not confirmed by choosing one. */
+  readonly projectSuggested: boolean;
   readonly setProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
+  /** Gives the draft a project to hold its text until the user chooses one. */
+  readonly suggestProject: (project: EnvironmentProject) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
@@ -616,7 +620,13 @@ export function NewTaskFlowProvider(
       draftKey: carryDraftContentTo(project, undefined, group),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
+      projectSuggested: false,
     });
+  };
+
+  const suggestProject = (project: EnvironmentProject) => {
+    setProject(project);
+    updateFlow({ projectSuggested: true });
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
@@ -635,6 +645,7 @@ export function NewTaskFlowProvider(
       draftKey,
       environmentId,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
+      projectSuggested: false,
     });
     const base =
       match && draftKey !== null
@@ -1019,7 +1030,9 @@ export function NewTaskFlowProvider(
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,
+    projectSuggested: flowState.projectSuggested,
     setProject,
+    suggestProject,
     getSelectedProjectKey: () => {
       const { draftKey, projectKey } = readFlow();
       const stamp = draftKey === null ? undefined : getComposerDraftSnapshot(draftKey).project;

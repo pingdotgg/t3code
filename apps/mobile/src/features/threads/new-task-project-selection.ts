@@ -19,6 +19,8 @@ type ProjectRef = { readonly environmentId: string; readonly projectId: string }
 type DraftProjectSelectionResolution =
   | { readonly kind: "preserve" }
   | { readonly kind: "select"; readonly project: EnvironmentProject }
+  /** Nobody chose this project; it only gives the draft somewhere to keep its text. */
+  | { readonly kind: "suggest"; readonly project: EnvironmentProject }
   | { readonly kind: "pick" }
   | { readonly kind: "dismiss" };
 
@@ -188,8 +190,6 @@ export function resolveDraftProjectSelection(
     readonly lastProject?: ProjectRef | undefined;
     /** The project the draft displays, which may be a fallback nobody chose. */
     readonly shownProject?: EnvironmentProject | null | undefined;
-    /** Whether a draft in this project can take everything that was shared. */
-    readonly acceptsShare: (project: EnvironmentProject) => boolean;
   },
 ): DraftProjectSelectionResolution {
   const hasExplicitProjectSelection =
@@ -200,6 +200,7 @@ export function resolveDraftProjectSelection(
   if (hasExplicitProjectSelection) {
     return { kind: "preserve" };
   }
+  // A share draft holds content the user sent here, so cancelling the picker must not drop it.
   if (draft.pickerClosed && selectedProjectKey === null && draft.incomingShareId === undefined) {
     return { kind: "dismiss" };
   }
@@ -220,19 +221,18 @@ export function resolveDraftProjectSelection(
     return { kind: "select", project: last };
   }
   const [firstScope] = projectScopes;
-  if (!firstScope || (projectScopes.length > 1 && !draft.pickerClosed)) {
+  if (firstScope && projectScopes.length === 1) {
+    return { kind: "select", project: firstScope.representative };
+  }
+  if (!firstScope || !draft.pickerClosed) {
     return { kind: "pick" };
   }
-  // The first picker opens only once, and without a project the draft cannot hold the share.
+  // The first picker opens only once, and without a project the draft cannot hold anything.
   const shown =
-    projectScopes.length > 1 && draft.shownProject && isPickableProjectMember(draft.shownProject)
+    draft.shownProject && isPickableProjectMember(draft.shownProject)
       ? draft.shownProject
       : firstScope.representative;
-  // Importing uses up the inbox copy, so a project nobody chose must not drop part of it.
-  if (draft.pickerClosed && !draft.acceptsShare(shown)) {
-    return { kind: "dismiss" };
-  }
-  return { kind: "select", project: shown };
+  return { kind: "suggest", project: shown };
 }
 
 /** The live copy of the thread list's filtered project a new thread starts in: the remembered one if it is a copy. */

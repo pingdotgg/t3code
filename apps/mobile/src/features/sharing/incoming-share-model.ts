@@ -200,14 +200,6 @@ export function selectIncomingShareAttachmentsForServer(
   };
 }
 
-/** False when the server would drop one of the share's files, or its limits are not known yet. */
-export function serverAcceptsWholeShare(
-  input: Parameters<typeof selectIncomingShareAttachmentsForServer>[0],
-): boolean {
-  const selected = selectIncomingShareAttachmentsForServer(input);
-  return selected.status === "ready" && selected.attachments.length === input.attachments.length;
-}
-
 function sharedText(payloads: ReadonlyArray<SharePayload>): string {
   const seen = new Set<string>();
   const values: string[] = [];

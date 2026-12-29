@@ -144,7 +144,7 @@ describe("resolveEnvironmentProjectMatch", () => {
 
 describe("resolveDraftProjectSelection", () => {
   const projects = [makeProject("t3code"), makeProject("t3code-2")];
-  const draft = { incomingShareId: undefined, pickerClosed: false, acceptsShare: () => true };
+  const draft = { incomingShareId: undefined, pickerClosed: false };
 
   it("selects the only logical project for shared content", () => {
     expect(
@@ -164,17 +164,17 @@ describe("resolveDraftProjectSelection", () => {
     ).toEqual({ kind: "dismiss" });
   });
 
-  it("keeps shared content in an open project when the first picker closes without a choice", () => {
+  it("suggests an open project for shared content when the first picker closes without a choice", () => {
     const archived = { ...makeProject("archived"), archivedAt: "2026-07-02T00:00:00.000Z" };
     const resolve = (shownProject: EnvironmentProject) =>
       resolveDraftProjectSelection(
         null,
         [archived, ...projects],
         projects.map((project) => makeScope([project])),
-        { ...draft, incomingShareId: "share", pickerClosed: true, shownProject },
+        { incomingShareId: "share", pickerClosed: true, shownProject },
       );
-    expect(resolve(projects[1]!)).toEqual({ kind: "select", project: projects[1] });
-    expect(resolve(archived)).toEqual({ kind: "select", project: projects[0] });
+    expect(resolve(projects[1]!)).toEqual({ kind: "suggest", project: projects[1] });
+    expect(resolve(archived)).toEqual({ kind: "suggest", project: projects[0] });
   });
 
   it("keeps the draft when the picker closes after a choice", () => {
