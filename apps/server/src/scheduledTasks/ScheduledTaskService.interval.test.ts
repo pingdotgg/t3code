@@ -399,6 +399,89 @@ it.effect("a one-time task skipped by its gate script says why it no longer runs
   }),
 );
 
+it.effect("a one-time gate skip replaces an older run's pending result", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const gateStarted = yield* Deferred.make<void>();
+    const finishGate = yield* Deferred.make<void>();
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const gatedLayer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+      scheduler: {
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      },
+      processRunner: {
+        run: () =>
+          Deferred.succeed(gateStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishGate)),
+            Effect.as(processRunOutput(1)),
+          ),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          gateScript: "test -f ready",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+        }),
+      );
+      yield* sql`
+        UPDATE scheduled_tasks
+        SET last_run_at = '2026-11-01T08:00:30.000Z',
+            last_run_status = 'succeeded',
+            last_run_error = NULL,
+            pending_outcome_thread_id = 'thread-old',
+            pending_outcome_message_id = 'message-old'
+        WHERE task_id = ${task.id}
+      `;
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:01:10.000Z"));
+      const polled = yield* Effect.flatten(Ref.get(runDueWork)).pipe(Effect.forkChild);
+      yield* Deferred.await(gateStarted);
+      // The earlier outcome watch settles during the gate. Like the real watch, it changes only
+      // the outcome columns, not updated_at or last_run_at.
+      yield* sql`
+        UPDATE scheduled_tasks
+        SET last_run_status = 'failed', last_run_error = 'Earlier run failed.'
+        WHERE task_id = ${task.id}
+      `;
+      yield* Deferred.succeed(finishGate, undefined);
+      yield* Fiber.join(polled);
+      const [skipped] = (yield* service.list()).tasks;
+      expect(skipped).toMatchObject({
+        nextRunAt: null,
+        lastRunStatus: "failed",
+        lastRunError: "The gate script did not pass; the one-time run was skipped.",
+      });
+      const [row] = yield* sql<{
+        readonly pending_outcome_thread_id: string | null;
+        readonly pending_outcome_message_id: string | null;
+      }>`
+        SELECT pending_outcome_thread_id, pending_outcome_message_id
+        FROM scheduled_tasks
+        WHERE task_id = ${task.id}
+      `;
+      expect(row).toEqual({
+        pending_outcome_thread_id: null,
+        pending_outcome_message_id: null,
+      });
+    }).pipe(Effect.provide(gatedLayer));
+  }),
+);
+
 it.effect.each([
   { worktreePath: "/worktree", expected: "/worktree" },
   { worktreePath: null, expected: "/project" },
