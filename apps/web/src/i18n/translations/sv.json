@@ -7468,7 +7468,7 @@
   "e9b143ff56fcc911": [["failed"], " misslyckades"],
   "65188586054eb059": [["failed"], " av ", ["total"], " misslyckas"],
   "6ec90227c1607200": "Alla kontroller godkända",
-  "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
+  "60da053abc3c4c8d": [["passed"], " av ", ["total"], " ", ["passed", "plural", { "one": "godkänd", "other": "godkända" }]],
   "e8e00a75a64613fd": ["öppnade den här ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }]],
   "3979ff2f2d666a00": "Kontrollera att grenen fortfarande finns och inte är utcheckad någon annanstans och försök sedan igen.",
   "458fa3d4db5c5285": ["Hastighetsgränsen för ", ["providerName"], " har nåtts"],
