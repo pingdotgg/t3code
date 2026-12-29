@@ -51,6 +51,7 @@ function PopoverPopup({
   collisionAvoidance,
   tooltipStyle = false,
   instant = false,
+  initialTransform,
   keepMounted = false,
   anchor,
   touchBackdrop = false,
@@ -65,6 +66,8 @@ function PopoverPopup({
   collisionAvoidance?: PopoverPrimitive.Positioner.Props["collisionAvoidance"];
   tooltipStyle?: boolean;
   instant?: boolean;
+  /** An already measured, collision-free placement until the positioner takes over. */
+  initialTransform?: string | null;
   keepMounted?: PopoverPrimitive.Portal.Props["keepMounted"];
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
   width?: keyof typeof popoverPopupWidthClassName;
@@ -92,6 +95,7 @@ function PopoverPopup({
         collisionPadding={variant === "panel" ? 0 : undefined}
         className={cn(
           "h-(--positioner-height) max-h-(--available-height) w-(--positioner-width) max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
+          instant && keepMounted && "aria-[hidden=true]:[&_svg:not([tabindex])]:visible",
           // Kept-mounted positioners first paint at the window origin, so a transform transition slides them in from there.
           !keepMounted && !instant && "transition-transform data-instant:transition-none",
           // A panel opened as a popover joins the popover tier (50), so a resized preview
@@ -101,7 +105,28 @@ function PopoverPopup({
             : "z-[130]",
         )}
         data-slot="popover-positioner"
-        render={renderClosingPositioner}
+        render={(positioner, state) => {
+          if (!instant || !keepMounted || !positioner.hidden)
+            return renderClosingPositioner(positioner, state);
+          // Keep the closed popup measurable. Visibility removes tab stops and the outer
+          // opacity hides even SVGs, whose visibility changes force a fresh layout in Chromium.
+          return renderClosingPositioner(
+            {
+              ...positioner,
+              hidden: false,
+              "aria-hidden": initialTransform ? undefined : true,
+              style: initialTransform
+                ? {
+                    ...positioner.style,
+                    transform: initialTransform,
+                    opacity: 1,
+                    pointerEvents: "auto",
+                  }
+                : { ...positioner.style, visibility: "hidden", opacity: 0 },
+            },
+            state,
+          );
+        }}
         side={side}
         sideOffset={sideOffset}
       >

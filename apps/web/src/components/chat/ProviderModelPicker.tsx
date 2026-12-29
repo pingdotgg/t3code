@@ -5,7 +5,6 @@ import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
-  Activity,
   createContext,
   memo,
   startTransition,
@@ -13,9 +12,11 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { OpenPopupRegistration } from "../ui/open-popups";
@@ -38,6 +39,33 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { BackgroundThreadContext } from "./backgroundThread";
+
+const preparedDocuments = new WeakSet<Document>();
+const PICKER_OFFSET = 4;
+
+// Only anticipate the unshifted position. Base UI handles viewport edges and small windows.
+function preparedTransform(trigger: HTMLElement, popup: HTMLElement, align: "start" | "end") {
+  const { width, height } = popup.getBoundingClientRect();
+  const anchor = trigger.getBoundingClientRect();
+  const { clientWidth, clientHeight } = trigger.ownerDocument.documentElement;
+  const right = (align === "end") !== (getComputedStyle(popup).direction === "rtl");
+  const x = right ? anchor.right - width : anchor.left;
+  const y = anchor.top - height - PICKER_OFFSET;
+  const padding = 5;
+  if (
+    !width ||
+    !height ||
+    x < padding ||
+    y < padding ||
+    x + width > clientWidth - padding ||
+    y + height > clientHeight - padding
+  )
+    return null;
+  const scale = trigger.ownerDocument.defaultView?.devicePixelRatio ?? 1;
+  const snap = (value: number) => Math.round(value * scale) / scale;
+  return `translate(${snap(x)}px, ${snap(y)}px)`;
+}
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -170,6 +198,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const [initialTransform, setInitialTransform] = useState<string | null>(null);
+  if (initialTransform && !isMenuOpen) setInitialTransform(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the prepared search now and let Base UI track the anchor after the first paint
+  useLayoutEffect(() => {
+    if (!initialTransform) return;
+    const view = triggerRef.current?.ownerDocument.defaultView ?? window;
+    searchInputRef.current?.focus({ preventScroll: true });
+    // A second input can beat the frame. Install the popup’s focus guards and dismissal
+    // handlers before that event reaches the document.
+    const finishOpening = () => flushSync(() => setInitialTransform(null));
+    view.addEventListener("keydown", finishOpening, true);
+    view.addEventListener("pointerdown", finishOpening, true);
+    const frame = view.requestAnimationFrame(() => setInitialTransform(null));
+    return () => {
+      view.cancelAnimationFrame(frame);
+      view.removeEventListener("keydown", finishOpening, true);
+      view.removeEventListener("pointerdown", finishOpening, true);
+    };
+  }, [initialTransform]);
   const [preparation, setPreparation] = useState<
     | "idle"
     | "done"
@@ -209,17 +256,27 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       setPreparation({ instanceId, model, options, environmentId, lockedProvider }),
     );
   };
+  const background = useContext(BackgroundThreadContext);
   const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "done";
   const prepareWhileIdle = useEffectEvent(() => {
     if (canPrepare && preparation === "idle") preparePicker();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a mouse can cross from the editor to a press without hovering over the trigger for a frame
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- spend idle time once on the first visible composer, then only on mouse approach
   useEffect(() => {
     const trigger = triggerRef.current;
     const form = trigger?.form;
     const view = form?.ownerDocument.defaultView;
     if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
+    const doc = trigger.ownerDocument;
     let idle: number | undefined;
+    if (!background && !isCoarsePointer && !preparedDocuments.has(doc)) {
+      idle = view.requestIdleCallback(() => {
+        if (preparedDocuments.has(doc) || !trigger.checkVisibility({ visibilityProperty: true }))
+          return;
+        preparedDocuments.add(doc);
+        prepareWhileIdle();
+      });
+    }
     const leave = () => {
       if (idle !== undefined) view.cancelIdleCallback(idle);
       setPreparation("idle");
@@ -227,7 +284,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     const enter = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || event.buttons !== 0) return;
       if (isElementOfAnyWindow(event.target) && trigger.contains(event.target)) return;
-      idle = view.requestIdleCallback(() => prepareWhileIdle());
+      if (idle === undefined) idle = view.requestIdleCallback(() => prepareWhileIdle());
       form.addEventListener("pointerleave", leave, { once: true });
     };
     form.addEventListener("pointerover", enter, { once: true });
@@ -236,7 +293,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       form.removeEventListener("pointerover", enter);
       form.removeEventListener("pointerleave", leave);
     };
-  }, [canPrepare]);
+  }, [canPrepare, background, isCoarsePointer]);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -393,6 +450,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
+      preparing={preparing}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       // Reading the workspace refresh atom can start a scan even before effects mount.
@@ -444,7 +502,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   return (
     <Popover
-      open={isMenuOpen}
+      open={isMenuOpen && !initialTransform}
       onOpenChange={(open) => {
         if (props.disabled) {
           setIsMenuOpen(false);
@@ -487,6 +545,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           event.currentTarget.setPointerCapture(event.pointerId);
           // Let the search field take focus without an intervening focus on the trigger.
           event.preventDefault();
+          if (preparing && !isCoarsePointer && popupRef.current && searchInputRef.current) {
+            setInitialTransform(
+              preparedTransform(event.currentTarget, popupRef.current, props.popupAlign ?? "start"),
+            );
+          }
           setIsMenuOpen(true);
         }}
         onClick={(event) => {
@@ -623,11 +686,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         padding="none"
         keepMounted={docked && (preparing || isMenuOpen)}
         instant={docked}
+        initialTransform={initialTransform}
+        sideOffset={PICKER_OFFSET}
         touchBackdrop
       >
         {props.effortColumn ? (
-          // Hidden Activity builds the first list without mounting the picker’s keyboard listeners.
-          <Activity mode={preparing ? "hidden" : "visible"}>
+          <>
             {isMenuOpen && <OpenPopupRegistration />}
             <DockedPickerContext value={{ modelLabel: triggerTitle }}>
               <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
@@ -657,7 +721,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 {props.footer}
               </div>
             </DockedPickerContext>
-          </Activity>
+          </>
         ) : (
           picker
         )}

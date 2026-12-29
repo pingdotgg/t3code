@@ -1881,6 +1881,11 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     await userEvent.hover(target);
     await expect.element(search).toBeInTheDocument();
     await expect.element(search).not.toBeVisible();
+    const positioner = search.element().closest('[data-slot="popover-positioner"]');
+    expect(positioner?.getAttribute("aria-hidden")).toBe("true");
+    for (const control of positioner!.querySelectorAll<HTMLElement>("button,input,[tabindex]")) {
+      if (control.tabIndex >= 0) expect(getComputedStyle(control).visibility).toBe("hidden");
+    }
     expect(isModelPickerOpen()).toBe(false);
     expect(document.activeElement).toBe(beforeFocus);
     expect(document.body.style.overflow).toBe(beforeOverflow);
