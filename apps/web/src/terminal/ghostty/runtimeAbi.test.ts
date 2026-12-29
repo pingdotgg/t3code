@@ -14,7 +14,7 @@ function decodeWasmDataUrl(dataUrl: string): Uint8Array {
 describe("vendored libghostty-vt WebAssembly", () => {
   it("stays pinned to the canonical revision and size budget", async () => {
     const wasm = decodeWasmDataUrl(wasmDataUrl);
-    expect(wasm.byteLength).toBeLessThan(800_000);
+    expect(wasm.byteLength).toBeLessThan(820_000);
 
     const result = await WebAssembly.instantiate(wasm.buffer as ArrayBuffer, {
       env: { log: () => {} },

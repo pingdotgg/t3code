@@ -103,15 +103,16 @@ log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
   # The pinned revision rides along as semver build metadata so the artifact
   # identifies its own provenance through ghostty_build_info(); mobile's
   # VERSION file stays the single source of truth for the pin.
-  # The web terminal never calls the snapshot, search, or color C APIs;
-  # dropping them keeps the download inside the runtime ABI test budget.
+  # The web terminal never calls the snapshot, search, or color C APIs, and its
+  # renderer draws no glyphs registered through the glyph protocol; dropping
+  # them keeps the download inside the runtime ABI test budget.
   "${GHOSTTY_ZIG}" build \
     -Demit-lib-vt \
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
     -Dstrip=true \
-    -Dvt-features=-snapshot,-search,-color \
-    -Dlib-version-string="1.0.2+${GHOSTTY_REVISION}" \
+    -Dvt-features=-snapshot,-search,-color,-glyph-protocol \
+    -Dlib-version-string="1.1.0+${GHOSTTY_REVISION}" \
     -p "${build_root}"
 )
 
