@@ -53,6 +53,7 @@ export const makeFakeDpopSigner = (thumbprint = "thumbprint-1"): FakeDpopSigner 
   let counter = 0;
   const service = ManagedRelay.ManagedRelayDpopSigner.of({
     thumbprint: Effect.succeed(thumbprint),
+    pairingThumbprint: Effect.succeed(thumbprint),
     createProof: (input) =>
       Effect.sync(() => {
         const proof = `dpop-proof-${++counter}:${input.method}:${new URL(input.url).pathname}`;

@@ -48,6 +48,7 @@ vi.mock("../../connection/runtime", async () => {
         rpc.layerRemoteHttpClient((input, init) => globalThis.fetch(input, init)),
         Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
           thumbprint: Effect.succeed("thumbprint"),
+          pairingThumbprint: Effect.succeed("thumbprint"),
           createProof: () => Effect.succeed("proof"),
         }),
         Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {

@@ -231,6 +231,7 @@ export const make = Effect.gen(function* () {
       attachmentUploads: true,
       accessTokenRenewal: true,
       sessionKeyPairing: true,
+      pairingKeyBinding: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,

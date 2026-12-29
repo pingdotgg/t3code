@@ -306,13 +306,26 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
           msg("Update T3 Code on this environment to pair directly."),
         );
       }
-      return yield* executeConnectedEnvironmentHttpRequest({
+      // This session's key may be on another phone too, so the code goes to the pairing key where
+      // the host can bind it.
+      const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+      const pairingKey =
+        prepared.descriptor?.capabilities.pairingKeyBinding === true && Option.isSome(signer)
+          ? yield* signer.value.pairingThumbprint.pipe(Effect.option)
+          : Option.none<string>();
+      const code = yield* executeConnectedEnvironmentHttpRequest({
         group: "auth",
         method: "POST",
         url: (urls) => urls.pairingCredential(),
         timeoutMs: DIRECT_PAIRING_REQUEST_TIMEOUT_MS,
         request: ({ client, headers }) =>
-          client.pairingCredential({ headers, payload: { bindToSessionKey: true } }),
+          client.pairingCredential({
+            headers,
+            payload: {
+              bindToSessionKey: true,
+              ...(Option.isSome(pairingKey) ? { bindToKeyThumbprint: pairingKey.value } : {}),
+            },
+          }),
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -324,6 +337,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
             }),
         ),
       );
+      return { ...code, codeBoundToSessionKey: Option.isNone(pairingKey) };
     });
     const issued = yield* registry.run(input.environmentId, mintCode).pipe(
       Effect.catchTags({
@@ -351,7 +365,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
         pairingCode: issued.credential,
         expectedEnvironmentId: input.environmentId,
       },
-      { codeBoundToSessionKey: true },
+      { codeBoundToSessionKey: issued.codeBoundToSessionKey },
     ).pipe(Effect.tapError(() => revokeUnusedCode));
     if (paired.credential._tag !== "DpopConnectionCredential") {
       return yield* directPairingError(msg("This device could not sign the pairing request."));

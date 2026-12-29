@@ -368,6 +368,8 @@ export class ManagedRelayDpopSigner extends Context.Service<
   ManagedRelayDpopSigner,
   {
     readonly thumbprint: Effect.Effect<string, ManagedRelayDpopKeyLoadError>;
+    /** The key a `newPairing` proof is signed with. */
+    readonly pairingThumbprint: Effect.Effect<string, ManagedRelayDpopKeyLoadError>;
     readonly createProof: (
       input: ManagedRelayDpopProofInput,
     ) => Effect.Effect<string, ManagedRelayDpopProofCreationError>;

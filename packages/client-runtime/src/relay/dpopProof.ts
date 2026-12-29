@@ -118,6 +118,7 @@ export const layerSigner = <E, R>(options: {
         },
       );
       const loadKey = Cache.get(keyCache, "session");
+      const loadPairingKey = Effect.andThen(loadKey, Cache.get(keyCache, "pairing"));
       return ManagedRelayDpopSigner.of({
         thumbprint: loadKey.pipe(
           Effect.map((loaded) => loaded.thumbprint),
@@ -126,13 +127,16 @@ export const layerSigner = <E, R>(options: {
           ),
           Effect.withSpan("managedRelayDpopSigner.loadThumbprint"),
         ),
+        pairingThumbprint: loadPairingKey.pipe(
+          Effect.map((loaded) => loaded.thumbprint),
+          Effect.mapError(
+            (cause) => new ManagedRelayDpopKeyLoadError({ keyStore: options.keyStore, cause }),
+          ),
+        ),
         createProof: Effect.fn("managedRelayDpopSigner.createProof")(function* (input) {
           const creationError = (cause: unknown) =>
             new ManagedRelayDpopProofCreationError({ method: input.method, url: input.url, cause });
-          const loaded = yield* loadKey.pipe(
-            Effect.andThen((session) =>
-              input.newPairing === true ? Cache.get(keyCache, "pairing") : Effect.succeed(session),
-            ),
+          const loaded = yield* (input.newPairing === true ? loadPairingKey : loadKey).pipe(
             Effect.mapError(creationError),
           );
           const token = input.boundToken ?? input.accessToken;

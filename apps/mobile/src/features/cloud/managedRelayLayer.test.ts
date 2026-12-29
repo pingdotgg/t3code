@@ -79,6 +79,7 @@ describe("managed relay DPoP signer", () => {
         const second = jwkOf(yield* signer.createProof({ method: "POST", url, newPairing: true }));
         assert.notDeepEqual(first, older.publicJwk);
         assert.deepEqual(second, first);
+        assert.equal(yield* signer.pairingThumbprint, yield* DpopProof.thumbprint(first));
         const accessToken = tokenFor(yield* DpopProof.thumbprint(first));
         assert.deepEqual(
           jwkOf(yield* signer.createProof({ method: "GET", url, accessToken })),

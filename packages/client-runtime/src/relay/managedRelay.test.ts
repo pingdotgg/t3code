@@ -20,6 +20,7 @@ function layerManagedRelayTest(
     ManagedRelay.ManagedRelayDpopSigner,
     ManagedRelay.ManagedRelayDpopSigner.of({
       thumbprint: Effect.succeed("client-thumbprint"),
+      pairingThumbprint: Effect.succeed("client-thumbprint"),
       createProof: (input: ManagedRelay.ManagedRelayDpopProofInput) =>
         Effect.succeed(`proof:${input.url}`),
     }),

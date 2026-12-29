@@ -545,12 +545,14 @@ export const layer = HttpApiBuilder.group(
             }
             const bindToSessionKey =
               args.payload.purpose !== "peer-link" && args.payload.bindToSessionKey === true;
+            const bindToKeyThumbprint =
+              args.payload.purpose !== "peer-link" ? args.payload.bindToKeyThumbprint : undefined;
             if (bindToSessionKey && !session.proofKeyThumbprint) {
               return yield* failEnvironmentInvalidRequest("session_key_required");
             }
             return yield* serverAuth.issuePairingCredential(
               args.payload,
-              bindToSessionKey ? session.proofKeyThumbprint : undefined,
+              bindToKeyThumbprint ?? (bindToSessionKey ? session.proofKeyThumbprint : undefined),
               session.sessionId,
             );
           },

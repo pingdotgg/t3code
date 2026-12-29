@@ -244,6 +244,28 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
           expect(badProof.status).toBe(401);
           expect(badProof.headers.get("www-authenticate")).toBe("DPoP");
           expect(written).toEqual([]);
+
+          const mintedForKey = await environment.handler(
+            new Request("http://127.0.0.1/api/auth/pairing-token", {
+              method: "POST",
+              headers: {
+                host: "127.0.0.1",
+                authorization: `Bearer ${DEV_TOKEN}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ bindToKeyThumbprint: key.thumbprint }),
+            }),
+            requestContext,
+          );
+          expect(mintedForKey.status).toBe(200);
+          const { credential } = (await mintedForKey.json()) as { credential: string };
+          const redeem = (redeemer: typeof key) =>
+            environment.handler(
+              tokenRequest(credential, redeemer.sign({ method: "POST", url, token: "", iat })),
+              requestContext,
+            );
+          expect((await redeem(makeDpopKey())).status).toBe(401);
+          expect((await redeem(key)).status).toBe(200);
         }),
       (environment) => Effect.promise(() => environment.dispose()),
     );
