@@ -2,6 +2,8 @@
 import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { worktreeSnapshots } from "./worktreeSnapshots.ts";
+
 // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
 const unpatchedFs = () =>
   (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
@@ -83,10 +85,12 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
+  const snapshots = worktreeSnapshots(fs, (folder) => refuseMountPoints(fs, folder));
+  // Where each Btrfs subvolume snapshot that moved as one is now.
+  const movedWhole = new Set<string>();
   let movingBack = false;
   let leftAside = 0;
-  const moveTree = (from: string, to: string) => {
-    const { mode } = fs.statSync(from);
+  const moveTree = (from: string, to: string, { mode, dev } = fs.lstatSync(from)) => {
     // Moving back, a directory that was never removed is already there and keeps its mode.
     const created = fs.mkdirSync(to, { recursive: true }) !== undefined;
     const leftAsideBefore = leftAside;
@@ -98,9 +102,16 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       const source = NodePath.join(from, entry.name);
       const target = NodePath.join(to, entry.name);
       const existing = movingBack ? fs.lstatSync(target, { throwIfNoEntry: false }) : undefined;
+      const folder = entry.isDirectory() ? fs.lstatSync(source) : undefined;
       // Only a real directory is entered: a link in its place can lead outside the worktree.
-      if (existing && !(entry.isDirectory() && existing.isDirectory())) leftAside++;
-      else if (entry.isDirectory()) moveTree(source, target);
+      // A snapshot that moved whole cannot be merged into a newer folder of the same name.
+      if (existing && (movedWhole.has(source) || !(entry.isDirectory() && existing.isDirectory())))
+        leftAside++;
+      else if (movedWhole.has(source) || (folder && snapshots.isSnapshot(source, folder, dev))) {
+        if (!movedWhole.has(source)) refuseMountPoints(fs, source);
+        fs.renameSync(source, target);
+        movedWhole.add(target);
+      } else if (folder?.isDirectory()) moveTree(source, target, folder);
       else {
         fs.renameSync(source, target);
         if (entry.isSymbolicLink()) movedLinks.push(target);
@@ -133,6 +144,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
   const asides: string[] = [];
+  let unmarked = false;
   try {
     try {
       asides.push(fs.mkdtempSync(prefix));
@@ -141,14 +153,31 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       moveTree(worktreePath, asides[0]!);
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+      // A snapshot already moved out cannot join what is left, so everything goes back.
+      if (movedWhole.size > 0) throw cause;
       const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
       moveWhole(rest);
       asides.push(rest);
     }
+    // Delete snapshots first, while everything else can still go back.
+    snapshots.remove(movedWhole, () => {
+      // A partly deleted snapshot must not come back, so stop undo from here on.
+      fs.rmSync(mark, { force: true });
+      unmarked = true;
+    });
   } catch (cause) {
+    if (snapshots.isStuck()) throw cause;
     const aside = asides[0];
     if (aside === undefined) throw cause;
     movingBack = true;
+    // Nothing was deleted after all, so a stopped rollback can still be finished by `undoStoppedRemoval`.
+    if (unmarked) {
+      try {
+        fs.writeFileSync(mark, aside, { flush: true });
+      } catch {
+        // A full disk takes no note, and the files still go back.
+      }
+    }
     try {
       // First, because the mark is only found through it.
       const gitFile = NodePath.join(aside, ".git");
