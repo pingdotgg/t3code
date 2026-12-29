@@ -94,17 +94,11 @@ function placeIn(view: Window, event: PointerEvent) {
   return { x, y };
 }
 
-/** Whether a window is at an event's place, in front or behind. */
-function isAt(view: Window, event: PointerEvent): boolean {
-  const place = placeIn(view, event);
-  return place !== null && view.document.elementFromPoint(place.x, place.y) !== null;
-}
-
 /**
  * The pop-out a drag seems to be over, and its place there. The newest comes first, because it's usually
  * in front. A drop can't rely on this: only the system knows which window is really there.
  */
-function popoutAt(event: PointerEvent) {
+export function popoutAt(event: PointerEvent) {
   // The press raised this window above the pop-outs. A touch can't drop on one: it ends on release.
   if (event.pointerType === "touch" || document.elementFromPoint(event.x, event.y)) return null;
   for (const { window: view } of useThreadPopoutStore.getState().popouts.toReversed()) {
@@ -112,15 +106,6 @@ function popoutAt(event: PointerEvent) {
     if (place && view.document.elementFromPoint(place.x, place.y)) return { view, ...place };
   }
   return null;
-}
-
-/** Whether a drag is over a pop-out, or outside this window while a pop-out could be anywhere. */
-export function mayBeOverPopout(event: PointerEvent): boolean {
-  if (popoutAt(event)) return true;
-  if (event.pointerType === "touch" || document.elementFromPoint(event.x, event.y)) return false;
-  return useThreadPopoutStore
-    .getState()
-    .popouts.some(({ window: view }) => !view.document.hidden && isUnplaced(view));
 }
 
 export function moveThreadContextDrag(
@@ -154,45 +139,30 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
   if (dropOn(findDropTarget(window, release), threads)) return true;
-  // This window held the pointer until now. Next, the window really under it hears it move, even at
-  // rest. On Windows that can take 60 ms. The first one to hear it decides, so a covered composer
-  // gets nothing.
-  const { promise, resolve } = Promise.withResolvers<HTMLElement | null>();
-  const signal = AbortSignal.timeout(250);
-  // This window only counts if you let go over it. A busy page can hear the pointer come back here
-  // before the pop-out hears it. Capturing leaves out the release itself, which can be a move, too.
-  if (document.elementFromPoint(release.x, release.y)) {
-    document.addEventListener("pointermove", () => resolve(null), { signal, capture: true });
-  }
-  const popouts = useThreadPopoutStore.getState().popouts.map((popout) => popout.window);
-  for (const view of popouts) {
-    const place = placeIn(view, release);
-    const target = place && findDropTarget(view, place);
-    // On X11 the page can handle that move before the release. Then the composer is already hovered.
-    // On Windows a covered one can stay hovered, so this is for Linux only. A pop-out is in quirks
-    // mode, where a plain :hover only matches links.
-    const hovered = target?.matches(`[${DROP_TARGET_ATTRIBUTE}]:hover`);
-    if (hovered && navigator.platform.startsWith("Linux")) resolve(target);
+  // Next, the window really under the pointer hears it, even at rest. Only a pop-out that hears it
+  // where you let go counts: any other was behind a window, or the pointer came in later. Windows
+  // can take 60 ms, and a moving pointer is some px on by then. A composer's margin is wider than 8.
+  const heard = new AbortController();
+  const signal = AbortSignal.any([heard.signal, AbortSignal.timeout(250)]);
+  let dropped = false;
+  for (const { window: view, lastMove } of useThreadPopoutStore.getState().popouts) {
+    if (isUnplaced(view)) continue;
     const hear = (move: PointerEvent) => {
-      if (!place) {
-        // Only time tells whether you let go over this window. Wayland reports the pointer to it
-        // within 1 ms of the release then, also if the page hears that late. Later, it came in.
-        const first = move.getCoalescedEvents()[0] ?? move;
-        const sinceRelease = performance.now() - release.timeStamp;
-        const sinceFirst = view.performance.now() - first.timeStamp;
-        return resolve(sinceRelease - sinceFirst < 10 ? findDropTarget(view, first) : null);
-      }
-      // If the pointer has left another window that was there at the release, that one may have been
-      // in front. A window at both places was not, or it would have heard this move.
-      const maybeCovered = [window, ...popouts].some(
-        (other) => other !== view && isAt(other, release) && !isAt(other, move),
+      const there = [...move.getCoalescedEvents(), move].find(
+        ({ screenX, screenY }) =>
+          Math.hypot(screenX - release.screenX, screenY - release.screenY) <= 8,
       );
-      resolve(maybeCovered ? null : target);
+      if (!there || heard.signal.aborted) return;
+      heard.abort();
+      dropped = dropOn(findDropTarget(view, there), threads);
     };
     view.document.addEventListener("pointermove", hear, { signal });
+    // The page can handle that move before the release.
+    const last = lastMove.current;
+    const lastAge = last ? view.performance.now() - last.timeStamp : Infinity;
+    if (last && lastAge <= performance.now() - release.timeStamp + 1) hear(last);
   }
-  void promise.then((target) => dropOn(target, threads));
-  return false;
+  return dropped;
 }
 
 export function threadContextDropTargetProps() {
