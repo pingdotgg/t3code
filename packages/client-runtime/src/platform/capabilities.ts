@@ -70,6 +70,8 @@ export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {
     readonly metadata: AuthClientPresentationMetadata;
+    /** Set where another device may hold this one's key, to tell the two apart. */
+    readonly deviceId?: Effect.Effect<Option.Option<string>>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/ClientPresentation") {}
 

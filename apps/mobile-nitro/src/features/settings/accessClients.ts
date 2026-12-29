@@ -62,7 +62,7 @@ export function useAccessClients(everywhere = false) {
     everywhere || selectedIds === null
       ? all
       : all.filter(({ environmentId }) => selectedIds.has(environmentId));
-  const deviceKeys = useAtomValue(authEnvironment.deviceKeysAtom);
+  const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const minuteMs = useNowMinuteMs();
   // Reads 0 while the page is covered or no link is counting down.
   const secondMs = useSecondClock(useIsFocused() && hasOpenAccessLinks(environments));
@@ -70,9 +70,9 @@ export function useAccessClients(everywhere = false) {
   useForgetEndedPairingLinks(nowMs);
   return {
     environments,
-    deviceKeys,
+    deviceKey,
     nowMs,
-    rows: buildAccessClientRows(environments, deviceKeys, nowMs, m),
+    rows: buildAccessClientRows(environments, deviceKey, nowMs, m),
   };
 }
 
@@ -118,11 +118,11 @@ export async function runDeviceRevoke(
 ): Promise<void> {
   const outcome = await revokeDevice(revocation, environments, {
     ...revokeChecks,
-    revoke: (environmentId, proofKeyThumbprint) =>
+    revoke: (environmentId, device) =>
       runAtomCommand(
         appAtomRegistry,
         authEnvironment.revokeConnectDevice,
-        { environmentId, input: { proofKeyThumbprint } },
+        { environmentId, input: device },
         { reportFailure: false },
       ),
   });

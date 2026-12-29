@@ -107,7 +107,7 @@ function useAccessClients(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const { environments: known } = useEnvironments();
   const reported = useAtomValue(accessEnvironmentsAtom);
-  const deviceKeys = useAtomValue(authEnvironment.deviceKeysAtom);
+  const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   // Two machines can share a name; the picker tells them apart the same way.
   const inScope =
@@ -124,9 +124,9 @@ function useAccessClients(environmentId: EnvironmentId | null) {
   });
   return {
     environments,
-    deviceKeys,
+    deviceKey,
     nowMs,
-    rows: buildAccessClientRows(environments, deviceKeys, nowMs, m),
+    rows: buildAccessClientRows(environments, deviceKey, nowMs, m),
   };
 }
 
@@ -156,7 +156,7 @@ export function AccessClientsSettings(props: {
   }
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
-  const revocable = otherClientsTargets(environments, access.deviceKeys);
+  const revocable = otherClientsTargets(environments, access.deviceKey);
   const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
   const single = props.environmentId;
   const unread = environments.filter(({ failure }) => failure !== null);
@@ -570,7 +570,7 @@ function ClientDetails(props: {
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const broadcasting = useBroadcastModeEnabled();
-  const { environments, deviceKeys, nowMs, rows } = props.access;
+  const { environments, deviceKey, nowMs, rows } = props.access;
   const listed = rows.find(({ key }) => key === props.clientKey);
   const [seen, setSeen] = useState(listed);
   const row = withUnansweredPlaces(listed, seen, environments);
@@ -617,7 +617,7 @@ function ClientDetails(props: {
   const signsBackIn = row.places.some(
     ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
   );
-  const revocation = deviceRevocation(row, environments, deviceKeys);
+  const revocation = deviceRevocation(row, environments, deviceKey);
   const note = clientPageNote(row, revocation, m);
   const revokeOn = (device: DeviceRevocation, targets: ReadonlyArray<AccessEnvironment>) => {
     // What the confirmation names is what gets written, whatever arrives while it is open.
@@ -635,7 +635,7 @@ function ClientDetails(props: {
   const revokeSession = (place: AccessPlace) => {
     setStep({
       step: {
-        ...sessionRevocationCopy(place, deviceKeys, formatDate, m),
+        ...sessionRevocationCopy(place, deviceKey, formatDate, m),
         ...offerApproval([place.environment], isConnectClientSession(place.sessions[0]!), m),
         confirm: gt`Revoke`,
         failed: false,

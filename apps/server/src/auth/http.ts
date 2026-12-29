@@ -545,14 +545,12 @@ export const layer = HttpApiBuilder.group(
             }
             const bindToSessionKey =
               args.payload.purpose !== "peer-link" && args.payload.bindToSessionKey === true;
-            const bindToKeyThumbprint =
-              args.payload.purpose !== "peer-link" ? args.payload.bindToKeyThumbprint : undefined;
             if (bindToSessionKey && !session.proofKeyThumbprint) {
               return yield* failEnvironmentInvalidRequest("session_key_required");
             }
             return yield* serverAuth.issuePairingCredential(
               args.payload,
-              bindToKeyThumbprint ?? (bindToSessionKey ? session.proofKeyThumbprint : undefined),
+              bindToSessionKey ? session.proofKeyThumbprint : undefined,
               session.sessionId,
             );
           },
@@ -627,7 +625,10 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
             yield* requireEnvironmentScope(AuthAccessWriteScope);
-            const revoked = yield* serverAuth.revokeConnectDevice(args.payload.proofKeyThumbprint);
+            const revoked = yield* serverAuth.revokeConnectDevice(
+              args.payload.proofKeyThumbprint,
+              args.payload.deviceId,
+            );
             return { revoked };
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>

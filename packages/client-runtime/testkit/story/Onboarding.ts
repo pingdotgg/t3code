@@ -199,15 +199,6 @@ export const Onboarding = {
     );
   },
 
-  /** Which pairings so far were with an environment this device had before. */
-  expectPairings(expected: ReadonlyArray<"first" | "again">): StoryStep {
-    return expectStep(`pairings were ${expected.join(", ")}`, (state) =>
-      Effect.sync(() => {
-        expect(state.dpopSigner.proofs.flatMap(({ pairing }) => pairing ?? [])).toEqual(expected);
-      }),
-    );
-  },
-
   rememberRelayGeneration(ref: HostRef, as: string): StoryStep {
     return doStep(`remember relayGeneration '${as}' for ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {

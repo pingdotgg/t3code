@@ -33,30 +33,21 @@ vi.mock(import("./SettingsScopeContext"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 vi.mock("../../connection/runtime", async () => {
-  const [
-    { ManagedRelay },
-    rpc,
-    { RemoteEnvironmentAuthorization },
-    { Atom },
-    Effect,
-    Layer,
-    Stream,
-  ] = await Promise.all([
-    import("@t3tools/client-runtime/relay"),
-    import("@t3tools/client-runtime/rpc"),
-    import("@t3tools/client-runtime/authorization"),
-    import("effect/reactivity"),
-    import("effect/Effect"),
-    import("effect/Layer"),
-    import("effect/Stream"),
-  ]);
+  const [{ ManagedRelay }, rpc, { RemoteEnvironmentAuthorization }, { Atom }, Effect, Layer] =
+    await Promise.all([
+      import("@t3tools/client-runtime/relay"),
+      import("@t3tools/client-runtime/rpc"),
+      import("@t3tools/client-runtime/authorization"),
+      import("effect/reactivity"),
+      import("effect/Effect"),
+      import("effect/Layer"),
+    ]);
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.mergeAll(
         rpc.layerRemoteHttpClient((input, init) => globalThis.fetch(input, init)),
         Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
           thumbprint: Effect.succeed("thumbprint"),
-          deviceKeys: Stream.succeed(["thumbprint"] as const),
           createProof: () => Effect.succeed("proof"),
         }),
         Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {

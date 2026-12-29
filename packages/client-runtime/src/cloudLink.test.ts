@@ -42,7 +42,6 @@ const layerDpopSigner = Layer.succeed(
   ManagedRelay.ManagedRelayDpopSigner,
   ManagedRelay.ManagedRelayDpopSigner.of({
     thumbprint: Effect.succeed("thumbprint"),
-    deviceKeys: Stream.succeed(["thumbprint"]),
     createProof,
   }),
 );

@@ -26,11 +26,12 @@ model.
   Clients therefore use a shared key only to group rows: a revoke goes to the environments the
   user confirmed by name and to no other. Revoking a session bound to a key ends every session of
   that key on that environment; one without a key ends alone.
-- **An iPhone can have two device keys.** Older versions saved a key iOS could copy to a new
-  phone, and nothing on the phone tells a copy from the original. T3 Connect keeps that key for
-  good, because hosts approve devices by it. Pairing again with an environment the phone had
-  before creates a second key for pairings. Other clients then see two devices, so a first pairing
-  never creates one.
+- **Two iPhones can hold one device key.** Older mobile versions let iOS copy it to a new phone, and
+  the key cannot be replaced safely: T3 Connect approvals and sessions are bound to it, and a copy
+  looks like the original. iOS clients therefore name their device (`deviceId`) when they connect.
+  Where sessions of one key name several devices, each is listed and revoked alone. The name is the
+  client's own claim, so it only narrows a key's sessions and never joins two keys. A T3 Connect
+  approval stays per key, so revoking one of the phones ends it for both.
 - **DPoP binding.** Browser cookies, bearer tokens, and DPoP tokens share the scoped session model.
   DPoP binds tokens to a client proof key; an invalid proof must fail rather than fall back to
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows

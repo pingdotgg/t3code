@@ -1471,6 +1471,13 @@ function shouldUseBoundedThreadSnapshot(input: {
   return input.acceptBoundedSnapshot === true;
 }
 
+const MAX_CLIENT_DEVICE_ID_LENGTH = 128;
+
+function readClientDeviceId(url: URL): string | undefined {
+  const deviceId = url.searchParams.get("deviceId")?.trim() ?? "";
+  return deviceId !== "" && deviceId.length <= MAX_CLIENT_DEVICE_ID_LENGTH ? deviceId : undefined;
+}
+
 // Keep telemetry per socket; several client types can connect simultaneously.
 function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) {
   const url = requestUrl(request);
@@ -5289,7 +5296,7 @@ export const makeWsRoute = <E, R>(
         ),
       );
       return yield* Effect.acquireUseRelease(
-        sessions.markConnected(session.sessionId),
+        sessions.markConnected(session.sessionId, readClientDeviceId(url.value)),
         () =>
           Effect.raceFirst(
             framedRpcWebSocketHttpEffect,

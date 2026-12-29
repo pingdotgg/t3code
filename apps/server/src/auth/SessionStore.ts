@@ -483,11 +483,22 @@ export class SessionStore extends Context.Service<
     readonly proofKeyThumbprintOf: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<Option.Option<string>, SessionCredentialInternalError>;
-    /** Revokes every session bound to this DPoP key, so a device it belongs to is cut off now. */
+    /** The device a key-bound session belongs to. */
+    readonly deviceOf: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<Option.Option<AuthSessions.AuthSessionDevice>, ProofKeySessionsError>;
+    /**
+     * Revokes every session bound to this DPoP key, so a device it belongs to is cut off now. With
+     * a `deviceId`, only those that name that device, or that name none for null.
+     */
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
+      deviceId?: string | null,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
-    readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    readonly markConnected: (
+      sessionId: AuthSessionId,
+      deviceId?: string,
+    ) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
 >()("t3/auth/SessionStore") {}
@@ -541,6 +552,7 @@ function toClientMetadata(record: {
   readonly deviceType: AuthClientMetadata["deviceType"];
   readonly os: string | null;
   readonly browser: string | null;
+  readonly deviceId?: string | null;
 }): AuthClientMetadata {
   return {
     ...(record.label ? { label: record.label } : {}),
@@ -549,6 +561,7 @@ function toClientMetadata(record: {
     deviceType: record.deviceType,
     ...(record.os ? { os: record.os } : {}),
     ...(record.browser ? { browser: record.browser } : {}),
+    ...(record.deviceId ? { deviceId: record.deviceId } : {}),
   };
 }
 
@@ -653,7 +666,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
+  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId, deviceId) =>
     Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
       const wasDisconnected = !next.has(sessionId);
@@ -667,6 +680,7 @@ const make = Effect.gen(function* () {
                 authSessions.setLastConnectedAt({
                   sessionId,
                   lastConnectedAt,
+                  ...(deviceId === undefined ? {} : { deviceId }),
                 }),
               ),
             )
@@ -1240,12 +1254,21 @@ const make = Effect.gen(function* () {
       .getProofKeyThumbprint({ sessionId })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "lookup", cause })));
 
+  const deviceOf: SessionStore["Service"]["deviceOf"] = (sessionId) =>
+    authSessions
+      .getDevice({ sessionId })
+      .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "lookup", cause })));
+
   const revokeByProofKey: SessionStore["Service"]["revokeByProofKey"] = Effect.fn(
     "SessionStore.revokeByProofKey",
-  )(function* (proofKeyThumbprint) {
+  )(function* (proofKeyThumbprint, deviceId) {
     const revokedAt = yield* DateTime.now;
     const revokedSessionIds = yield* authSessions
-      .revokeByProofKey({ proofKeyThumbprint, revokedAt })
+      .revokeByProofKey({
+        proofKeyThumbprint,
+        revokedAt,
+        ...(deviceId === undefined ? {} : { deviceId }),
+      })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
     yield* Ref.update(connectedSessionsRef, (current) => {
       const next = new Map(current);
@@ -1389,6 +1412,7 @@ const make = Effect.gen(function* () {
     revoke,
     revokeAllExcept,
     proofKeyThumbprintOf,
+    deviceOf,
     revokeByProofKey,
     markConnected,
     markDisconnected,

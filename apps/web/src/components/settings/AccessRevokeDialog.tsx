@@ -114,11 +114,11 @@ export const deviceRevokeRun =
   async () => {
     const outcome = await revokeDevice(revocation, environments, {
       ...revokeChecks,
-      revoke: (environmentId, proofKeyThumbprint) =>
+      revoke: (environmentId, device) =>
         runAtomCommand(
           appAtomRegistry,
           authEnvironment.revokeConnectDevice,
-          { environmentId, input: { proofKeyThumbprint } },
+          { environmentId, input: device },
           { reportFailure: false },
         ),
     });

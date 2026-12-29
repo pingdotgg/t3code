@@ -356,6 +356,8 @@ export const AuthClientMetadata = Schema.Struct({
   deviceType: AuthClientMetadataDeviceType,
   os: Schema.optionalKey(TrimmedNonEmptyString),
   browser: Schema.optionalKey(TrimmedNonEmptyString),
+  /** What the client last called its device. Tells devices apart that hold the same key. */
+  deviceId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 
@@ -401,7 +403,8 @@ export const AuthClientSession = Schema.Struct({
   current: Schema.Boolean,
   /**
    * The device key the session is bound to, which `AuthConnectDevice` names too. Revoking a session
-   * that has one ends every session of that key. Absent without a key, and from older servers.
+   * that has one ends every session of that key, or of that key on one device when its sessions
+   * name several (`client.deviceId`). Absent without a key, and from older servers.
    */
   proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
@@ -508,6 +511,11 @@ export type AuthApproveConnectDeviceResult = typeof AuthApproveConnectDeviceResu
 
 export const AuthRevokeConnectDeviceInput = Schema.Struct({
   proofKeyThumbprint: TrimmedNonEmptyString,
+  /**
+   * Ends only the key's sessions that name this device, or that name none for null. The key's
+   * T3 Connect approval ends either way. Older servers ignore it and end every session.
+   */
+  deviceId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type AuthRevokeConnectDeviceInput = typeof AuthRevokeConnectDeviceInput.Type;
 
@@ -531,11 +539,6 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
      * read off a plain-HTTP network is useless to anyone else. Hosts advertise `sessionKeyPairing`.
      */
     bindToSessionKey: Schema.optionalKey(Schema.Literal(true)),
-    /**
-     * Binds the code to this key instead, for a device that pairs with another key than the
-     * requesting session's. Hosts advertise `pairingKeyBinding`.
-     */
-    bindToKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     ...pairingCredentialFields,

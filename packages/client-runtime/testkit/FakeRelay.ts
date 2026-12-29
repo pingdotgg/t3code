@@ -14,7 +14,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -41,7 +40,6 @@ export interface RecordedDpopProof {
   readonly method: string;
   readonly url: string;
   readonly accessToken: string | undefined;
-  readonly pairing?: "first" | "again";
 }
 
 export interface FakeDpopSigner {
@@ -55,7 +53,6 @@ export const makeFakeDpopSigner = (thumbprint = "thumbprint-1"): FakeDpopSigner 
   let counter = 0;
   const service = ManagedRelay.ManagedRelayDpopSigner.of({
     thumbprint: Effect.succeed(thumbprint),
-    deviceKeys: Stream.succeed([thumbprint]),
     createProof: (input) =>
       Effect.sync(() => {
         const proof = `dpop-proof-${++counter}:${input.method}:${new URL(input.url).pathname}`;
@@ -64,7 +61,6 @@ export const makeFakeDpopSigner = (thumbprint = "thumbprint-1"): FakeDpopSigner 
           method: input.method,
           url: input.url,
           accessToken: input.accessToken,
-          ...(input.pairing === undefined ? {} : { pairing: input.pairing }),
         });
         return proof;
       }),

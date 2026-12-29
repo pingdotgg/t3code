@@ -87,8 +87,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - **Connect sessions never renew on the host.** They last at most an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its
-  Connect session it asks for a pairing code bound to a DPoP key it names (`bindToKeyThumbprint`),
-  or to that session's own on older hosts (`bindToSessionKey`), so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
+  Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
+  so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
 - **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole

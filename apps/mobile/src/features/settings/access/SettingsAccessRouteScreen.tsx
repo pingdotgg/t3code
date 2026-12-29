@@ -1,5 +1,4 @@
 import { CommonActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import type { DeviceKeys } from "@t3tools/client-runtime/environment-access";
 import {
   type AccessClientRow,
   accessColumns,
@@ -107,7 +106,7 @@ export function SettingsAccessRouteScreen({
               onPress={() => pushSettingsPage(navigation, "SettingsAccessPermissions")}
             />
           </AccessSettingsSection>
-          <RevokeOthers environments={environments} deviceKeys={access.deviceKeys} />
+          <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
     </AccessPage>
@@ -242,12 +241,12 @@ function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvi
 
 function RevokeOthers(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
-  readonly deviceKeys: DeviceKeys | null;
+  readonly deviceKey: string | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [busy, setBusy] = useState(false);
-  const targets = otherClientsTargets(props.environments, props.deviceKeys);
+  const targets = otherClientsTargets(props.environments, props.deviceKey);
   if (targets.length === 0 && !busy) return null;
   return (
     <SettingsSection>

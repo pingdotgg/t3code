@@ -28,6 +28,7 @@ export const AuthSessionClientMetadataRecord = Schema.Struct({
   deviceType: AuthClientMetadataDeviceType,
   os: Schema.NullOr(Schema.String),
   browser: Schema.NullOr(Schema.String),
+  deviceId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type AuthSessionClientMetadataRecord = typeof AuthSessionClientMetadataRecord.Type;
 
@@ -99,6 +100,8 @@ export type RevokeOtherAuthSessionsInput = typeof RevokeOtherAuthSessionsInput.T
 
 export const RevokeAuthSessionsByProofKeyInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
+  /** Only the sessions that name this device, or that name none for null. All when absent. */
+  deviceId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   revokedAt: Schema.DateTimeUtcFromString,
 });
 export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProofKeyInput.Type;
@@ -106,8 +109,16 @@ export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProof
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
   lastConnectedAt: Schema.DateTimeUtcFromString,
+  deviceId: Schema.optionalKey(Schema.String),
 });
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
+
+const AuthSessionDevice = Schema.Struct({
+  proofKeyThumbprint: Schema.String,
+  deviceId: Schema.NullOr(Schema.String),
+  keyDevices: Schema.Number,
+});
+export type AuthSessionDevice = typeof AuthSessionDevice.Type;
 
 export class AuthSessionRepository extends Context.Service<
   AuthSessionRepository,
@@ -143,6 +154,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly getProofKeyThumbprint: (
       input: GetAuthSessionByIdInput,
     ) => Effect.Effect<Option.Option<string>, AuthSessionRepositoryError>;
+    /** The key a session is bound to, and whether live sessions of that key name several devices. */
+    readonly getDevice: (
+      input: GetAuthSessionByIdInput,
+    ) => Effect.Effect<Option.Option<AuthSessionDevice>, AuthSessionRepositoryError>;
     readonly revokeByProofKey: (
       input: RevokeAuthSessionsByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
@@ -160,6 +175,7 @@ const AuthSessionDbRow = Schema.Struct({
   clientDeviceType: Schema.Literals(["desktop", "mobile", "tablet", "bot", "unknown"]),
   clientOs: Schema.NullOr(Schema.String),
   clientBrowser: Schema.NullOr(Schema.String),
+  clientDeviceId: Schema.NullOr(Schema.String),
   issuedAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -178,6 +194,7 @@ const AuthSessionRawDbRow = Schema.Struct({
   clientDeviceType: Schema.Unknown,
   clientOs: Schema.Unknown,
   clientBrowser: Schema.Unknown,
+  clientDeviceId: Schema.Unknown,
   issuedAt: Schema.Unknown,
   expiresAt: Schema.Unknown,
   lastConnectedAt: Schema.Unknown,
@@ -200,6 +217,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
       deviceType: row.clientDeviceType,
       os: row.clientOs,
       browser: row.clientBrowser,
+      deviceId: row.clientDeviceId,
     },
     issuedAt: row.issuedAt,
     expiresAt: row.expiresAt,
@@ -287,6 +305,7 @@ export const make = Effect.gen(function* () {
           client_device_type AS "clientDeviceType",
           client_os AS "clientOs",
           client_browser AS "clientBrowser",
+          client_device_id AS "clientDeviceId",
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
@@ -332,6 +351,7 @@ export const make = Effect.gen(function* () {
           client_device_type AS "clientDeviceType",
           client_os AS "clientOs",
           client_browser AS "clientBrowser",
+          client_device_id AS "clientDeviceId",
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
@@ -346,10 +366,11 @@ export const make = Effect.gen(function* () {
 
   const setLastConnectedAtRow = SqlSchema.void({
     Request: SetAuthSessionLastConnectedAtInput,
-    execute: ({ sessionId, lastConnectedAt }) =>
+    execute: ({ sessionId, lastConnectedAt, deviceId }) =>
       sql`
         UPDATE auth_sessions
-        SET last_connected_at = ${lastConnectedAt}
+        SET last_connected_at = ${lastConnectedAt},
+            client_device_id = COALESCE(${deviceId ?? null}, client_device_id)
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
       `,
@@ -395,15 +416,36 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const deviceRows = SqlSchema.findAll({
+    Request: GetAuthSessionByIdInput,
+    Result: AuthSessionDevice,
+    execute: ({ sessionId }) =>
+      sql`
+        SELECT
+          target.proof_key_thumbprint AS "proofKeyThumbprint",
+          target.client_device_id AS "deviceId",
+          (
+            SELECT COUNT(DISTINCT other.client_device_id)
+            FROM auth_sessions other
+            WHERE other.proof_key_thumbprint = target.proof_key_thumbprint
+              AND other.revoked_at IS NULL
+          ) AS "keyDevices"
+        FROM auth_sessions target
+        WHERE target.session_id = ${sessionId}
+          AND target.proof_key_thumbprint IS NOT NULL
+      `,
+  });
+
   const revokeByProofKeyRows = SqlSchema.findAll({
     Request: RevokeAuthSessionsByProofKeyInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ proofKeyThumbprint, revokedAt }) =>
+    execute: ({ proofKeyThumbprint, deviceId, revokedAt }) =>
       sql`
         UPDATE auth_sessions
         SET revoked_at = ${revokedAt}
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
           AND revoked_at IS NULL
+          ${deviceId === undefined ? sql`` : sql`AND client_device_id IS ${deviceId}`}
         RETURNING session_id AS "sessionId"
       `,
   });
@@ -581,6 +623,19 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => Option.fromNullishOr(rows[0]?.proofKeyThumbprint)),
     );
 
+  const getDevice: AuthSessionRepository["Service"]["getDevice"] = (input) =>
+    deviceRows(input).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.getDevice:query",
+          "AuthSessionRepository.getDevice:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => Option.fromNullishOr(rows[0])),
+    );
+
   const revokeByProofKey: AuthSessionRepository["Service"]["revokeByProofKey"] = (input) =>
     revokeByProofKeyRows(input).pipe(
       Effect.mapError(
@@ -603,6 +658,7 @@ export const make = Effect.gen(function* () {
     revokeAllExcept,
     setLastConnectedAt,
     getProofKeyThumbprint,
+    getDevice,
     revokeByProofKey,
   } satisfies AuthSessionRepository["Service"];
 });

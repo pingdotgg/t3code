@@ -11,7 +11,6 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -146,25 +145,9 @@ function differentMachineError(label: string) {
   });
 }
 
-/**
- * Whether this device already paired with the environment at this address, or removed it. Only then
- * may a pairing change this device's key: a new key makes it a second client to other devices.
- */
-const pairedBefore = Effect.fnUntraced(function* (target: BearerConnectionTarget) {
-  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const { environmentId } = target;
-  const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
-  if (saved === undefined) return yield* registry.wasRemoved(environmentId);
-  return connectionRoutes(saved).some(
-    (candidate) =>
-      connectionRouteId(candidate.target) === connectionRouteId(target) &&
-      !signsInThroughConnect(candidate),
-  );
-});
-
 const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
-)(function* (input: PairingConnectionInput, direct?: { readonly codeBoundToSessionKey: boolean }) {
+)(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
@@ -211,12 +194,6 @@ const preparePairingRegistration = Effect.fn(
           .createProof({
             method: "POST",
             url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
-            ...(direct?.codeBoundToSessionKey === true
-              ? {}
-              : {
-                  pairing:
-                    direct === undefined && (yield* pairedBefore(route.target)) ? "again" : "first",
-                }),
           })
           .pipe(Effect.option)
       : Option.none<string>();
@@ -328,29 +305,13 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
           msg("Update T3 Code on this environment to pair directly."),
         );
       }
-      // A device with a separate key for pairings has the code bound to it, where the host can.
-      const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-      const pairingKey =
-        prepared.descriptor?.capabilities.pairingKeyBinding === true && Option.isSome(signer)
-          ? yield* signer.value.deviceKeys.pipe(
-              Stream.runHead,
-              Effect.map(Option.flatMap(([, pairing]) => Option.fromUndefinedOr(pairing))),
-              Effect.orElseSucceed(() => Option.none<string>()),
-            )
-          : Option.none<string>();
-      const code = yield* executeConnectedEnvironmentHttpRequest({
+      return yield* executeConnectedEnvironmentHttpRequest({
         group: "auth",
         method: "POST",
         url: (urls) => urls.pairingCredential(),
         timeoutMs: DIRECT_PAIRING_REQUEST_TIMEOUT_MS,
         request: ({ client, headers }) =>
-          client.pairingCredential({
-            headers,
-            payload: {
-              bindToSessionKey: true,
-              ...(Option.isSome(pairingKey) ? { bindToKeyThumbprint: pairingKey.value } : {}),
-            },
-          }),
+          client.pairingCredential({ headers, payload: { bindToSessionKey: true } }),
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -362,7 +323,6 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
             }),
         ),
       );
-      return { ...code, codeBoundToSessionKey: Option.isNone(pairingKey) };
     });
     const issued = yield* registry.run(input.environmentId, mintCode).pipe(
       Effect.catchTags({
@@ -384,14 +344,11 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       )
       .pipe(Effect.ignore);
     // The code is redeemed only after the address answers as this environment.
-    const paired = yield* preparePairingRegistration(
-      {
-        host: learned.httpBaseUrl,
-        pairingCode: issued.credential,
-        expectedEnvironmentId: input.environmentId,
-      },
-      { codeBoundToSessionKey: issued.codeBoundToSessionKey },
-    ).pipe(Effect.tapError(() => revokeUnusedCode));
+    const paired = yield* preparePairingRegistration({
+      host: learned.httpBaseUrl,
+      pairingCode: issued.credential,
+      expectedEnvironmentId: input.environmentId,
+    }).pipe(Effect.tapError(() => revokeUnusedCode));
     if (paired.credential._tag !== "DpopConnectionCredential") {
       return yield* directPairingError(msg("This device could not sign the pairing request."));
     }

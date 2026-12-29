@@ -335,6 +335,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                 }),
             ),
           ),
+        deviceId: presentation.deviceId,
         clientMetadata: presentation.metadata,
         connectionMethod: directEndpoint === undefined ? "relay" : "direct",
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
@@ -653,7 +654,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           .createProof({
             method: "POST",
             url: environmentEndpointUrl(connection.httpBaseUrl, "/oauth/token"),
-            boundToken: current.accessToken,
           })
           .pipe(
             Effect.mapError(
@@ -714,6 +714,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                   proofError(msg("Could not create the websocket authorization proof.")),
                 ),
               ),
+          deviceId: presentation.deviceId,
           clientMetadata: presentation.metadata,
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);

@@ -3,6 +3,7 @@ import {
   AuthAccessWriteScope,
   type AuthAccessStreamEvent,
   type AuthConnectDevice,
+  type AuthRevokeConnectDeviceInput,
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   type AuthClientMetadata,
@@ -26,8 +27,6 @@ import {
   type AccessClientSession,
   type AccessPairingLink,
   canRevokeOtherClients,
-  type DeviceKeys,
-  ownKeysOn,
   clientSessionName,
   type EnvironmentAccessLists,
   environmentAccessLists,
@@ -173,6 +172,8 @@ export interface AccessPlace {
 interface Client {
   /** Null for a session the environment names no key for. */
   readonly proofKey: string | null;
+  /** See `AccessClientRow.deviceId`. */
+  readonly deviceId?: string | null;
   readonly self: boolean;
   readonly place: AccessPlace;
 }
@@ -185,56 +186,84 @@ const lastConnectedMs = (session: AccessClientSession) =>
       : Date.parse(session.lastConnectedAt);
 
 /**
- * An environment's clients. Sessions are one client only when they share a device key.
- * `deviceKeys` are this device's own, see `ownKeysOn`.
+ * An environment's clients. Sessions are one client only when they share a device key. `deviceKey`
+ * is this device's own; an environment's word for which key this device has is never taken.
+ * `sharedKeys` are held by several devices, which `client.deviceId` tells apart.
  */
 function environmentClients(
   environment: AccessEnvironment,
-  deviceKeys: DeviceKeys | null,
+  deviceKey: string | null,
+  sharedKeys: ReadonlySet<string>,
 ): Client[] {
   const { lists } = environment;
   if (lists === null) return [];
-  const ownKeys = ownKeysOn(lists, deviceKeys);
   const own: AccessClientSession[] = [];
   const byKey = new Map<string, AccessClientSession[]>();
   const clients: Client[] = [];
+  const ownId = lists.clientSessions.find(({ current }) => current)?.client.deviceId;
+  const others = new Map<string, { readonly key: string; readonly deviceId: string | null }>();
   for (const session of lists.clientSessions) {
     const key = session.proofKeyThumbprint;
-    if (session.current || (key !== undefined && ownKeys.includes(key))) own.push(session);
-    else if (key === undefined) {
+    const deviceId = session.client.deviceId ?? null;
+    const otherDevice = deviceId !== null && ownId !== undefined && deviceId !== ownId;
+    if (session.current || (key !== undefined && key === deviceKey && !otherDevice)) {
+      own.push(session);
+    } else if (key === undefined) {
       clients.push({
         proofKey: null,
         self: false,
         place: { environment, sessions: [session], approved: null },
       });
-    } else byKey.set(key, [...(byKey.get(key) ?? []), session]);
+    } else {
+      const shared = sharedKeys.has(key) || key === deviceKey;
+      const device = shared ? `${key}:${deviceId ?? ""}` : key;
+      if (shared) others.set(device, { key, deviceId });
+      byKey.set(device, [...(byKey.get(device) ?? []), session]);
+    }
   }
   const approvals = new Map(
     lists.connectDevices?.map((device) => [device.proofKeyThumbprint, device]),
   );
-  const ownApproval = ownKeys.map((key) => approvals.get(key)).find((device) => device);
+  const ownApproval = deviceKey === null ? undefined : approvals.get(deviceKey);
   const recent = (sessions: ReadonlyArray<AccessClientSession>) =>
     [...sessions].sort((left, right) => lastConnectedMs(right) - lastConnectedMs(left) || 0);
   if (own.length > 0 || ownApproval !== undefined) {
     clients.push({
-      proofKey: ownKeys[0] ?? null,
+      proofKey: deviceKey,
       self: true,
       place: { environment, sessions: recent(own), approved: ownApproval ?? null },
     });
   }
-  for (const key of new Set([...byKey.keys(), ...approvals.keys()])) {
-    if (ownKeys.includes(key)) continue;
+  const splitKeys = new Set([...others.values()].map(({ key }) => key));
+  for (const device of new Set([...byKey.keys(), ...approvals.keys()])) {
+    if (device === deviceKey || splitKeys.has(device)) continue;
+    const { key, deviceId } = others.get(device) ?? { key: device };
     clients.push({
       proofKey: key,
+      ...(deviceId === undefined ? {} : { deviceId }),
       self: false,
       place: {
         environment,
-        sessions: recent(byKey.get(key) ?? []),
+        sessions: recent(byKey.get(device) ?? []),
         approved: approvals.get(key) ?? null,
       },
     });
   }
   return clients;
+}
+
+/** Keys whose sessions name more than one device, as after iOS copied a key to a new phone. */
+function keysOnSeveralDevices(environments: ReadonlyArray<AccessEnvironment>): ReadonlySet<string> {
+  const devices = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const { proofKeyThumbprint: key, client } of environments.flatMap(
+    ({ lists }) => lists?.clientSessions ?? [],
+  )) {
+    if (key === undefined || client.deviceId === undefined) continue;
+    if ((devices.get(key) ?? client.deviceId) !== client.deviceId) shared.add(key);
+    devices.set(key, client.deviceId);
+  }
+  return shared;
 }
 
 /** When a client last connected to a place, on this device's clock so that places compare. */
@@ -415,6 +444,11 @@ export interface AccessClientRow extends MatrixRow {
   /** The icon of a row that is another machine linked to these, see `linkedMachineName`. */
   readonly machine: AccessEnvironment["machine"] | null;
   readonly proofKey: string | null;
+  /**
+   * Which of the devices that hold `proofKey` this is, null for sessions that name none. Absent
+   * when only one device is known to hold it.
+   */
+  readonly deviceId?: string | null;
   readonly places: ReadonlyArray<AccessPlace>;
   /** The second line where the row has no columns. */
   readonly note: { readonly tone: "warning" | "muted"; readonly text: string } | null;
@@ -439,7 +473,7 @@ export const deviceRowKey = (proofKeyThumbprint: string) => `device:${proofKeyTh
  */
 export function buildAccessClientRows(
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKeys: DeviceKeys | null,
+  deviceKey: string | null,
   nowMs: number,
   resolve: M,
 ): AccessClientRow[] {
@@ -447,7 +481,9 @@ export function buildAccessClientRows(
   const single = columns.length === 1;
   const groups = new Map<
     string,
-    Pick<AccessClientRow, "key" | "kind" | "proofKey"> & { readonly places: AccessPlace[] }
+    Pick<AccessClientRow, "key" | "kind" | "proofKey" | "deviceId"> & {
+      readonly places: AccessPlace[];
+    }
   >();
   const requests: AccessClientRow[] = [];
   const links: AccessClientRow[] = [];
@@ -463,15 +499,28 @@ export function buildAccessClientRows(
       ]),
     );
 
+  const sharedKeys = keysOnSeveralDevices(columns);
   for (const environment of columns) {
-    for (const { proofKey, self, place } of environmentClients(environment, deviceKeys)) {
+    for (const { proofKey, deviceId, self, place } of environmentClients(
+      environment,
+      deviceKey,
+      sharedKeys,
+    )) {
       const kind = self ? "self" : proofKey === null ? "sessions" : "device";
       const key = self
         ? "self"
         : proofKey === null
           ? `sessions:${lookAlikeKey(place.sessions[0]!)}`
-          : deviceRowKey(proofKey);
-      const group = groups.get(key) ?? { key, kind, proofKey, places: [] };
+          : deviceId === undefined
+            ? deviceRowKey(proofKey)
+            : `${deviceRowKey(proofKey)}:${deviceId ?? ""}`;
+      const group = groups.get(key) ?? {
+        key,
+        kind,
+        proofKey,
+        ...(deviceId === undefined ? {} : { deviceId }),
+        places: [],
+      };
       group.places.push(place);
       groups.set(key, group);
     }
@@ -522,7 +571,8 @@ export function buildAccessClientRows(
     }
   }
 
-  const rows = [...groups.values()].map(({ key, kind, proofKey, places }): AccessClientRow => {
+  const rows = [...groups.values()].map((group): AccessClientRow => {
+    const { key, kind, proofKey, places } = group;
     const best = latestPlace(places);
     const linked = linkedMachine(kind, places);
     const limited =
@@ -576,6 +626,7 @@ export function buildAccessClientRows(
           ? null
           : (environments.find(({ label }) => label === linked)?.machine ?? "server"),
       proofKey,
+      ...(group.deviceId === undefined ? {} : { deviceId: group.deviceId }),
       places,
       states: statesOf((environment) => {
         const here = places.filter((place) => place.environment === environment);
@@ -760,6 +811,7 @@ const labels = (environments: ReadonlyArray<MatrixEnvironment>) =>
 /** Where a device can be revoked from here. Empty when nothing can be. */
 export interface DeviceRevocation {
   readonly proofKey: string;
+  readonly deviceId?: string | null;
   readonly name: string;
   /** The only environments a confirmed revoke writes to. */
   readonly targets: ReadonlyArray<AccessEnvironment>;
@@ -778,17 +830,22 @@ export interface DeviceRevocation {
 export function deviceRevocation(
   row: AccessClientRow,
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKeys: DeviceKeys | null,
+  deviceKey: string | null,
 ): DeviceRevocation | null {
-  const { kind, proofKey } = row;
-  if (kind !== "device" || proofKey === null || deviceKeys === null) return null;
-  const isSelf = ({ lists }: AccessEnvironment) => ownKeysOn(lists, deviceKeys).includes(proofKey);
+  if (
+    row.kind !== "device" ||
+    row.proofKey === null ||
+    deviceKey === null ||
+    (row.proofKey === deviceKey && row.deviceId == null)
+  ) {
+    return null;
+  }
   const holders = row.places
     .filter((place) => !isUnanswered(place))
     .map(({ environment }) => environment);
-  if (holders.some(isSelf)) return null;
   return {
-    proofKey,
+    proofKey: row.proofKey,
+    ...(row.deviceId === undefined ? {} : { deviceId: row.deviceId }),
     name: row.name,
     targets: holders.filter(({ canWrite }) => canWrite),
     locked: holders.filter(({ canWrite }) => !canWrite),
@@ -801,14 +858,14 @@ export function deviceRevocation(
  * is left alone.
  */
 export const revokeDevice = (
-  { proofKey, targets }: DeviceRevocation,
+  { proofKey, deviceId, targets }: DeviceRevocation,
   environments: ReadonlyArray<AccessEnvironment>,
   commands: {
     readonly isConnected: (environmentId: EnvironmentId) => boolean;
     readonly canWrite: (environmentId: EnvironmentId) => boolean;
     readonly revoke: (
       environmentId: EnvironmentId,
-      proofKeyThumbprint: string,
+      device: AuthRevokeConnectDeviceInput,
     ) => Promise<AtomCommandResult<unknown, unknown>>;
   },
 ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> =>
@@ -816,7 +873,14 @@ export const revokeDevice = (
     environments.filter(({ environmentId }) =>
       targets.some((target) => target.environmentId === environmentId),
     ),
-    { ...commands, revoke: (environmentId) => commands.revoke(environmentId, proofKey) },
+    {
+      ...commands,
+      revoke: (environmentId) =>
+        commands.revoke(environmentId, {
+          proofKeyThumbprint: proofKey,
+          ...(deviceId === undefined ? {} : { deviceId }),
+        }),
+    },
   );
 
 const notConnected = (environment: string) => msg`${{ environment }} isn't connected.`;
@@ -915,7 +979,7 @@ function writeFailure(
 /** Shown before one session is revoked. */
 export function sessionRevocationCopy(
   { environment, sessions }: AccessPlace,
-  deviceKeys: DeviceKeys | null,
+  deviceKey: string | null,
   formatDate: (iso: string) => string,
   resolve: M,
 ): { readonly title: string; readonly message: string } {
@@ -929,12 +993,7 @@ export function sessionRevocationCopy(
       address === undefined
         ? resolve(msg`${{ name }}, paired ${{ date: paired }}.`)
         : resolve(msg`${{ name }} at ${{ address }}, paired ${{ date: paired }}.`),
-      revokeClientConsequence(
-        session,
-        ownKeysOn(environment.lists, deviceKeys)[0] ?? null,
-        environment.approvalRequired,
-        resolve,
-      ),
+      revokeClientConsequence(session, deviceKey, environment.approvalRequired, resolve),
     ].join("\n\n"),
   };
 }
@@ -1047,15 +1106,14 @@ export function clientPermissions(
 /** The environments where "revoke others" has something to revoke and this client may do it. */
 export const otherClientsTargets = (
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKeys: DeviceKeys | null,
+  deviceKey: string | null,
 ) =>
   environments.filter(
     ({ online, canWrite, read, lists }) =>
       online &&
       canWrite &&
       read !== "pending" &&
-      (canRevokeOtherClients(lists, ownKeysOn(lists, deviceKeys)[0] ?? null) ||
-        (lists?.pairingLinks.length ?? 0) > 0),
+      (canRevokeOtherClients(lists, deviceKey) || (lists?.pairingLinks.length ?? 0) > 0),
   );
 
 /** Where "sign out all other clients" applies, for the line under it. */

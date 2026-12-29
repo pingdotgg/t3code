@@ -18,7 +18,6 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import type { DeviceKeys } from "../environmentAccess.ts";
 import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
 import { subscribe } from "../rpc/client.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
@@ -108,19 +107,18 @@ export function createAuthEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
   return {
-    /** This client's device keys, which environments know it by; null while unknown. */
-    deviceKeysAtom: runtime
+    /** This client's device key, which an environment knows it by; null while unknown. */
+    deviceKeyAtom: runtime
       .atom(
-        Stream.unwrap(
-          Effect.serviceOption(ManagedRelayDpopSigner).pipe(
-            Effect.map(
-              Option.match({
-                onNone: (): Stream.Stream<DeviceKeys | null, unknown> => Stream.succeed(null),
-                onSome: (signer) => signer.deviceKeys,
-              }),
-            ),
+        Effect.serviceOption(ManagedRelayDpopSigner).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.succeed(null),
+              onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
+            }),
           ),
-        ).pipe(Stream.catchCause(() => Stream.succeed(null))),
+          Effect.orElseSucceed(() => null),
+        ),
       )
       .pipe(Atom.map((result) => AsyncResult.getOrElse(result, () => null))),
     createPairingCredential: createEnvironmentCommand(runtime, {

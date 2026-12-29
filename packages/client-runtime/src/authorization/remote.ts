@@ -11,6 +11,7 @@ import type { ClientConnectionMethod } from "@t3tools/contracts/baseSchemas";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -365,8 +366,11 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   }) => Effect.Effect<string, E>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly connectionMethod?: ClientConnectionMethod;
+  readonly deviceId?: Effect.Effect<Option.Option<string>> | undefined;
   readonly timeoutMs?: number;
 }) {
+  // Read beside the ticket request, so that connecting does not wait for it.
+  const readingDeviceId = yield* Effect.forkChild(input.deviceId ?? Effect.succeedNone);
   const ticketProof = yield* input.createProof({
     method: "POST",
     url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
@@ -394,6 +398,8 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   });
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
   url.searchParams.set("dpop", upgradeProof);
+  const deviceId = yield* Fiber.join(readingDeviceId);
+  if (Option.isSome(deviceId)) url.searchParams.set("deviceId", deviceId.value);
   yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
   return url.toString();
 });

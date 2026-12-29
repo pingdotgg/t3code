@@ -14,9 +14,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as Application from "expo-application";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
@@ -69,6 +70,12 @@ const layerWakeups = Wakeups.layer({
     { concurrency: "unbounded" },
   ),
 });
+
+// Older versions saved a device key that iOS could copy to a new phone. This id stays behind, so
+// environments can tell the two phones apart.
+const vendorDeviceId = Effect.promise(() =>
+  Application.getIosIdForVendorAsync().catch(() => null),
+).pipe(Effect.map(Option.fromNullishOr));
 
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
@@ -138,6 +145,7 @@ const layerCapabilities = Layer.effectContext(
         ClientCapabilities.ClientPresentation,
         ClientCapabilities.ClientPresentation.of({
           metadata: authClientMetadata(Constants.expoConfig?.version),
+          ...(Platform.OS === "ios" ? { deviceId: vendorDeviceId } : {}),
         }),
       ),
       Context.add(

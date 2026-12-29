@@ -610,6 +610,7 @@ export class EnvironmentAuth extends Context.Service<
     /** Stops trusting a device key and ends the sessions it holds. */
     readonly revokeConnectDevice: (
       proofKeyThumbprint: string,
+      deviceId?: string | null,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly issuePairingCredential: {
       (
@@ -1441,13 +1442,13 @@ export const make = Effect.gen(function* () {
 
   const revokeConnectDevice: EnvironmentAuth["Service"]["revokeConnectDevice"] = Effect.fn(
     "EnvironmentAuth.revokeConnectDevice",
-  )(function* (proofKeyThumbprint) {
+  )(function* (proofKeyThumbprint, deviceId) {
     return yield* Effect.gen(function* () {
       const removed = yield* bootstrapCredentials
         .revokeConnectDevice(proofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
       const revokedSessions = yield* sessions
-        .revokeByProofKey(proofKeyThumbprint)
+        .revokeByProofKey(proofKeyThumbprint, deviceId)
         .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
       return removed || revokedSessions > 0;
     }).pipe(connectTrustLock.withPermits(1));
@@ -1577,18 +1578,19 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listClientSessions"),
     );
 
-  const proofKeyOf = (sessionId: AuthSessionId) =>
+  const deviceOf = (sessionId: AuthSessionId) =>
     sessions
-      .proofKeyThumbprintOf(sessionId)
+      .deviceOf(sessionId)
       .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
 
   const revokeClient: EnvironmentAuth["Service"]["revokeClient"] = Effect.fn(
     "EnvironmentAuth.revokeClient",
   )(function* (sessionId) {
     // A T3 Connect device would otherwise mint itself a new session right away.
-    return yield* Option.match(yield* proofKeyOf(sessionId), {
+    return yield* Option.match(yield* deviceOf(sessionId), {
       onNone: () => revokeSession(sessionId),
-      onSome: revokeConnectDevice,
+      onSome: ({ proofKeyThumbprint, deviceId, keyDevices }) =>
+        revokeConnectDevice(proofKeyThumbprint, keyDevices > 1 ? deviceId : undefined),
     });
   });
 
@@ -1598,11 +1600,15 @@ export const make = Effect.gen(function* () {
     if (currentSessionId === targetSessionId) {
       return yield* new ServerAuthForbiddenOperationError({});
     }
-    const targetProofKey = Option.getOrUndefined(yield* proofKeyOf(targetSessionId));
+    const target = Option.getOrUndefined(yield* deviceOf(targetSessionId));
+    const current = Option.getOrUndefined(yield* deviceOf(currentSessionId));
     // Revoking the caller's own device would cut off the caller too.
     if (
-      targetProofKey !== undefined &&
-      Option.getOrUndefined(yield* proofKeyOf(currentSessionId)) === targetProofKey
+      target !== undefined &&
+      current?.proofKeyThumbprint === target.proofKeyThumbprint &&
+      (target.deviceId === null ||
+        current.deviceId === null ||
+        target.deviceId === current.deviceId)
     ) {
       return yield* revokeSession(targetSessionId);
     }

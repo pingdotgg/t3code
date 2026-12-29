@@ -89,14 +89,14 @@ export function AccessClientScreen() {
 function Client({
   row,
   environments,
-  deviceKeys,
+  deviceKey,
   nowMs,
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   /** The place being revoked, or "all". */
   const [busy, setBusy] = useState<string | null>(null);
-  const revocation = deviceRevocation(row, environments, deviceKeys);
+  const revocation = deviceRevocation(row, environments, deviceKey);
 
   const run = async (id: string, work: () => Promise<void>) => {
     setBusy(id);
@@ -121,7 +121,7 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     const confirmed = await confirmAlert({
-      ...sessionRevocationCopy(place, deviceKeys, formatDate, m),
+      ...sessionRevocationCopy(place, deviceKey, formatDate, m),
       confirmTitle: m(msg("Revoke")),
       destructive: true,
     });

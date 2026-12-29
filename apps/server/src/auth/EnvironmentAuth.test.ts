@@ -477,6 +477,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect("revokes one of two phones that hold the same key", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const admin = yield* serverAuth.issueSession({ label: "Owner" });
+        const { thumbprint } = makeDpopKey();
+        const pair = Effect.fnUntraced(function* (deviceId?: string) {
+          const { sessionId } = yield* sessions.issue({ proofKeyThumbprint: thumbprint });
+          yield* sessions.markConnected(sessionId, deviceId);
+          return sessionId;
+        });
+        const left = serverAuth
+          .listClientSessions(admin.sessionId)
+          .pipe(
+            Effect.map((listed) =>
+              listed.flatMap(({ sessionId, current }) => (current ? [] : [sessionId])),
+            ),
+          );
+
+        // One phone is known to hold the key, so its sessions end together, named or not.
+        const first = yield* pair("phone-a");
+        yield* pair();
+        expect(yield* serverAuth.revokeClientSession(admin.sessionId, first)).toBe(true);
+        expect(yield* left).toEqual([]);
+
+        const phoneA = yield* pair("phone-a");
+        yield* pair("phone-a");
+        const phoneB = yield* pair("phone-b");
+        expect(yield* serverAuth.revokeClientSession(phoneB, phoneA)).toBe(true);
+        expect(yield* left).toEqual([phoneB]);
+        yield* pair("phone-a");
+        expect(yield* serverAuth.revokeConnectDevice(thumbprint, "phone-a")).toBe(true);
+        expect(yield* left).toEqual([phoneB]);
+        // Clients from before `deviceId` still cut off the whole key.
+        expect(yield* serverAuth.revokeConnectDevice(thumbprint)).toBe(true);
+        expect(yield* left).toEqual([]);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
