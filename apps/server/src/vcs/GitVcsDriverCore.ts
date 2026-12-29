@@ -6341,10 +6341,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (!(yield* addSelected(filePaths, isNulFailure))) {
         const others = yield* leaveOutNulFiles(cwd, filePaths, env);
         yield* addSelected(others);
-        // git commit --only refuses a path that Git does not know. With no other path, it is to
-        // find nothing to commit, so keep what was selected.
-        if (others.length > 0) {
-          return { ...commitPathspecs(others, fromStdin), filePaths: others, fromStdin };
+        // git commit --only refuses a path that Git does not know, such as a folder with only a NUL
+        // file. It never adds untracked files, so other folders stay whole and keep deletions that
+        // are already staged. With nothing left, the original selection finds nothing to commit.
+        const known = [...others, ...stagedIgnored.keys()];
+        const kept = filePaths.filter((filePath) =>
+          filePath.endsWith("/")
+            ? known.some((file) => file.startsWith(filePath))
+            : !isNulFile(filePath, hostPlatform),
+        );
+        if (kept.length > 0) {
+          return { ...commitPathspecs(kept, fromStdin), filePaths: kept, fromStdin };
         }
       }
       return { ...selection, filePaths, fromStdin };

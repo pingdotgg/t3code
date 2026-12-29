@@ -10857,6 +10857,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const path = yield* Path.Path;
           const driver = yield* GitVcsDriver.GitVcsDriver;
           const cwd = path.join(root, "packages", "app");
+          yield* writeTextFile(root, "packages/lib/ignored.ts", "tracked\n");
+          yield* git(root, ["add", "."]);
+          yield* git(root, ["commit", "-m", "Add a file that is ignored later"]);
+          yield* writeTextFile(root, ".git/info/exclude", "ignored.ts\n");
+          yield* fileSystem.remove(path.join(root, "packages/lib/ignored.ts"));
           yield* writeTextFile(root, "README.md", "changed\n");
           yield* writeTextFile(root, "packages/app/a.ts", "a\n");
           yield* writeTextFile(root, "packages/lib/b.ts", "b\n");
@@ -10872,14 +10877,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isFalse(preview.sources[0]?.truncated);
           assert.deepEqual(
             preview.sources[0]?.files?.map((file) => file.path),
-            ["README.md", "packages/app/a.ts", "packages/lib/b.ts"],
+            ["README.md", "packages/app/a.ts", "packages/lib/b.ts", "packages/lib/ignored.ts"],
           );
 
           const committed = git(root, ["show", "--pretty=", "--name-only", "HEAD"]);
           yield* driver.commit(cwd, "Add packages", "", {
             stage: { filePaths: ["packages/app/", "packages/lib/", "NUL"] },
           });
-          assert.equal(yield* committed, "packages/app/a.ts\npackages/lib/b.ts");
+          assert.equal(
+            yield* committed,
+            "packages/app/a.ts\npackages/lib/b.ts\npackages/lib/ignored.ts",
+          );
           yield* writeTextFile(root, "packages/lib/c.ts", "c\n");
           yield* driver.commit(cwd, "Add the rest", "", { stage: {} });
           assert.equal(yield* committed, "README.md\npackages/lib/c.ts");
