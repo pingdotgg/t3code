@@ -197,7 +197,6 @@ const wakeTurnInit = F.init();
 const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task-notification" } });
 
 interface ClaudeHarnessOptions {
-  readonly connectedPluginServersDir?: string;
   readonly settings?: ClaudeSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
@@ -271,8 +270,6 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
-    connectedPluginServersDir:
-      options.connectedPluginServersDir ?? path.join(attachmentsDir, "plugin-servers"),
     fileSystem,
     path,
     random,
@@ -6480,7 +6477,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     "reports configured MCP startup failures, distinguishes gateway sign-in, skips claude.ai, and refreshes across reopen",
     () =>
       Effect.gen(function* () {
-        // Configured server needs-auth vs claude.ai connector and plugin servers
+        // Configured server needs-auth vs claude.ai connector
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -6490,18 +6487,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                   mcpServerStatus: Effect.succeed([
                     { name: "linear", status: "needs-auth" },
                     { name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },
-                    {
-                      name: "plugin:design:figma",
-                      status: "needs-auth",
-                      source: "plugin",
-                      config: { type: "http", url: "https://mcp.figma.com/mcp" },
-                    },
-                    {
-                      name: "plugin:playwright:playwright",
-                      status: "failed",
-                      source: "plugin",
-                      config: { type: "stdio", command: "npx" },
-                    },
                     { name: "docs", status: "connected" },
                   ]),
                 },
@@ -6523,54 +6508,77 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 name,
                 signIn !== undefined,
               ]),
-              [
-                ["linear", true],
-                ["plugin:playwright:playwright", false],
-              ],
+              [["linear", true]],
             );
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
-        // A plugin server that connected before is reported when it breaks, also after a restart
+        // Only a plugin's remote server that nobody ever signed in to is left out
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
             const fileSystem = yield* FileSystem.FileSystem;
-            const connectedPluginServersDir = yield* fileSystem.makeTempDirectoryScoped();
-            const servers = (figma: "connected" | "needs-auth", mail: "connected" | "failed") => [
-              { name: "plugin:design:figma", status: figma, source: "plugin" },
-              { name: "plugin:design:mail", status: mail, source: "plugin" },
-              { name: "plugin:design:unused", status: "needs-auth" as const, source: "plugin" },
-            ];
-            const runTurn = Effect.fnUntraced(function* (statuses: ReturnType<typeof servers>) {
-              const h = yield* makeClaudeHarness({
-                connectedPluginServersDir,
-                query: {
-                  mcp: {
-                    mcpServerStatus: Effect.succeed(
-                      statuses.map((status) => ({
-                        ...status,
-                        config: { type: "http" as const, url: "https://mcp.example.com/mcp" },
-                      })),
-                    ),
-                  },
+            const path = yield* Path.Path;
+            const environment = yield* savedClaudeHome();
+            const url = "https://mcp.example.com/mcp";
+            const saved = (serverName: string, signIn: object) => ({
+              [`${serverName}|1`]: { serverName, serverUrl: url, accessToken: "", ...signIn },
+            });
+            yield* fileSystem.writeFileString(
+              path.join(environment.CLAUDE_CONFIG_DIR, ".credentials.json"),
+              JSON.stringify({
+                mcpOAuth: {
+                  ...saved("plugin:design:never", {}),
+                  ...saved("plugin:design:expired", { expiresAt: 0 }),
+                  ...saved("plugin:design:down", { accessToken: "token", expiresAt: 1 }),
                 },
-              });
-              yield* h.startTurn("Plan the sprint");
-              yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
-              yield* h.finishTurn("Planned");
-              return (yield* sessions.startupFailures).map(({ name, signIn }) => [
-                name,
-                signIn !== undefined,
-              ]);
-            }, Effect.scoped);
-            assert.deepEqual(yield* runTurn(servers("connected", "connected")), []);
-            assert.deepEqual(yield* runTurn(servers("needs-auth", "failed")), [
-              ["plugin:design:figma", true],
-              ["plugin:design:mail", false],
-            ]);
+              }),
+            );
+            const remote = (name: string, status: "needs-auth" | "failed", address = url) => ({
+              name: `plugin:design:${name}`,
+              status,
+              source: "plugin",
+              config: { type: "http" as const, url: address },
+            });
+            const statuses = [
+              remote("never", "needs-auth"),
+              remote("no-address", "failed", ""),
+              remote("expired", "needs-auth"),
+              remote("down", "failed"),
+              {
+                name: "plugin:playwright:playwright",
+                status: "failed" as const,
+                source: "plugin",
+                config: { type: "stdio" as const, command: "npx" },
+              },
+              remote("unknown", "needs-auth"),
+            ];
+            const h = yield* makeClaudeHarness({
+              environment,
+              query: { mcp: { mcpServerStatus: Effect.succeed(statuses) } },
+            });
+            yield* h.startTurn("Plan the sprint");
+            yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
+            yield* h.finishTurn("Planned");
+            const failures = yield* sessions.startupFailureChanges.pipe(
+              Stream.filter((rows) => rows.some(({ name }) => name === "plugin:design:unknown")),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+            );
+            assert.deepEqual(
+              failures.map(({ name, signIn }) => [name, signIn !== undefined]),
+              [
+                ["plugin:playwright:playwright", false],
+                ["plugin:design:expired", true],
+                ["plugin:design:down", false],
+                ["plugin:design:unknown", true],
+              ],
+            );
           }),
-        ).pipe(Effect.provide(layerAdapterTest));
+        ).pipe(
+          Effect.provide(layerAdapterTest),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
 
         // Gateway sign-in vs generic MCP startup failure
         yield* Effect.scoped(

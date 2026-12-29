@@ -259,6 +259,7 @@ import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  readClaudeMcpNeverSignedIn,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
@@ -7241,8 +7242,6 @@ export interface ClaudeAdapterOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
-  /** Holds an empty file for each plugin MCP server that has connected. */
-  readonly connectedPluginServersDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -7336,30 +7335,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     adapterOptions.settings,
     adapterOptions.environment,
   ).pipe(Effect.provideService(Path.Path, path));
-  // Claude reports an expired sign-in like one nobody ever made, so T3 remembers who connected.
-  const { connectedPluginServersDir } = adapterOptions;
-  const pluginServerKey = (name: string) =>
-    NodeCrypto.hash("sha256", encodeClaudeJson([homePath, name]));
-  const connectedPluginServers = yield* fileSystem.readDirectory(connectedPluginServersDir).pipe(
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    Effect.map((keys) => new Set(keys)),
-    Effect.uninterruptible,
-    Effect.cached,
-  );
-  const rememberPluginServer = Effect.fn("ClaudeAdapter.rememberPluginServer")(function* (
-    name: string,
-  ) {
-    const connected = yield* connectedPluginServers;
-    const key = pluginServerKey(name);
-    if (connected.has(key)) return;
-    connected.add(key);
-    yield* fileSystem
-      .makeDirectory(connectedPluginServersDir, { recursive: true })
-      .pipe(
-        Effect.andThen(fileSystem.writeFileString(path.join(connectedPluginServersDir, key), "")),
-        Effect.ignore({ log: true }),
-      );
-  }, Effect.uninterruptible);
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const hostHome = yield* HostProcess.HomeDirectory;
@@ -11267,6 +11242,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
             );
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
+            const reportFailure = Effect.fnUntraced(function* (status: ClaudeMcpServerStatus) {
+              const threadId = context.input.threadId;
+              const signIn =
+                status.status === "needs-auth" ||
+                (yield* gatewaySignInRequired(threadId, status.name));
+              yield* mcpSessions.reportStartup(
+                threadId,
+                adapterOptions.instanceId,
+                status.name,
+                {
+                  canDisable: true,
+                  ...(signIn
+                    ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
+                    : {}),
+                },
+                yield* currentSettings,
+              );
+            });
+            const remotePluginFailures: Array<{ status: ClaudeMcpServerStatus; url: string }> = [];
             for (const status of statuses) {
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
               if (liveQuery.options.mcpServers?.[status.name]) {
@@ -11287,44 +11281,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 )
                   stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
               }
-              if (status.status === "connected") {
-                if (status.source === "plugin")
-                  yield* rememberPluginServer(status.name).pipe(
-                    Effect.forkIn(sessionScope, { startImmediately: true }),
-                  );
+              if (status.status === "connected")
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
                   adapterOptions.instanceId,
                   status.name,
                   null,
                 );
-              }
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
-              // Plugins bring remote servers nobody set up; only one that has worked can break.
-              if (
-                status.source === "plugin" &&
-                status.config &&
-                "url" in status.config &&
-                !(yield* connectedPluginServers).has(pluginServerKey(status.name))
-              )
-                continue;
-              const threadId = context.input.threadId;
-              const signIn =
-                status.status === "needs-auth" ||
-                (yield* gatewaySignInRequired(threadId, status.name));
-              yield* mcpSessions.reportStartup(
-                threadId,
-                adapterOptions.instanceId,
-                status.name,
-                {
-                  canDisable: true,
-                  ...(signIn
-                    ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
-                    : {}),
-                },
-                yield* currentSettings,
-              );
+              if (status.source === "plugin" && status.config && "url" in status.config) {
+                // Without an address it never worked.
+                if (status.config.url)
+                  remotePluginFailures.push({ status, url: status.config.url });
+              } else yield* reportFailure(status);
             }
+            if (remotePluginFailures.length === 0) return;
+            // Plugins bring servers nobody set up. The turn does not wait to find out which.
+            yield* Effect.gen(function* () {
+              const neverSignedIn = yield* readClaudeMcpNeverSignedIn(homePath).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+              for (const { status, url } of remotePluginFailures)
+                if (!neverSignedIn(status.name, url)) yield* reportFailure(status);
+            }).pipe(Effect.forkIn(sessionScope));
           },
         );
 
@@ -17736,10 +17716,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       if (server.status === "connected") {
                         if (stalledMcpServers.size && queryOptions.mcpServers?.[server.name])
                           stalledMcpServers.delete(startupKey(queryOptions, program, server.name));
-                        if (server.source === "plugin")
-                          yield* rememberPluginServer(server.name).pipe(
-                            Effect.forkIn(sessionScope, { startImmediately: true }),
-                          );
                         yield* mcpSessions.reportStartup(
                           turnInput.threadId,
                           adapterOptions.instanceId,
@@ -20434,7 +20410,6 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
-      connectedPluginServersDir: path.join(serverConfig.stateDir, "claude-plugin-servers"),
       fileSystem,
       path,
       random,

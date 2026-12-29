@@ -50,6 +50,49 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
   };
 });
 
+const McpSignIns = Schema.fromJsonString(
+  Schema.Struct({
+    mcpOAuth: Schema.optional(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          serverName: Schema.optional(Schema.String),
+          serverUrl: Schema.optional(Schema.String),
+          accessToken: Schema.optional(Schema.String),
+          expiresAt: Schema.optional(Schema.Unknown),
+        }),
+      ),
+    ),
+  }),
+);
+
+/**
+ * Which MCP servers asked for a sign-in nobody ever made. Claude Code saves such a server with an
+ * empty token; one whose sign-in ended keeps its `expiresAt`. Unknown servers don't count, nor any
+ * on macOS, where this is in the Keychain.
+ */
+export const readClaudeMcpNeverSignedIn = Effect.fn("readClaudeMcpNeverSignedIn")(function* (
+  configDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const signIns =
+    (yield* HostProcess.Platform) === "darwin"
+      ? []
+      : yield* fs.readFileString(path.join(configDir, ".credentials.json")).pipe(
+          Effect.flatMap(Schema.decodeEffect(McpSignIns)),
+          Effect.map(({ mcpOAuth }) => Object.values(mcpOAuth ?? {})),
+          Effect.orElseSucceed(() => []),
+        );
+  return (name: string, url: string) => {
+    const saved = signIns.filter((entry) => entry.serverName === name && entry.serverUrl === url);
+    return (
+      saved.length > 0 &&
+      saved.every((entry) => entry.accessToken === "" && entry.expiresAt === undefined)
+    );
+  };
+});
+
 // A Claude Code session that launched T3 exports these. A claude spawned with them acts as part of
 // that session: its session id, messaging socket and token, and effort.
 const CLAUDE_HOST_SESSION_VARIABLES = [
