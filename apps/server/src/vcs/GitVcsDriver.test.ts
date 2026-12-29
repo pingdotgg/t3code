@@ -2125,6 +2125,9 @@ it.effect.each([
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
       if (staged) yield* git(["add", "-A"]);
+      yield* git(["config", "splitIndex.sharedIndexExpire", "now"]);
+      yield* git(["update-index", "--split-index"]);
+      yield* git(["config", "core.splitIndex", "true"]);
 
       const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });

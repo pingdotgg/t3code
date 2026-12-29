@@ -1542,7 +1542,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* execute({
         operation,
         cwd,
-        args: [...longPaths, "update-index", "--add", "--index-info"],
+        args: [...config, "update-index", "--add", "--index-info"],
         stdin: placeholderEntries(commitOid, untracked),
         env: untrackedEnv,
       });
