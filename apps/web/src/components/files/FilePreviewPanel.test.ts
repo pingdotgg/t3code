@@ -306,7 +306,7 @@ describe("document preview contents", () => {
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>\u2022\tone<br>o\ttwo<br>\u25aa\tthree<br>body \u00b7</p>",
+      "<p data-rtf-whitespace>\u2022\tone<br>o\ttwo<br>\u25aa\tthree<br>body \u2022</p>",
     );
   });
 
@@ -328,6 +328,19 @@ describe("document preview contents", () => {
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>Angle \u03b1 = 5\u00b12 \uf080 \uf061</p>",
+    );
+  });
+
+  it("shows text Word and WordPad saved as Symbol font bytes as the symbols, not Latin letters", () => {
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\ansicpg1250\deff0{\fonttbl{\f0\fnil\fcharset0 Calibri;}{\f1\fnil\fcharset2 Symbol;}{\f2\fnil\fcharset2 Wingdings;}{\f3\fnil\fcharset0 Symbol;}}\f1 a\f0  \f1\'a3\f0  0.05, 5 \f1 m\f0 m, {\loch\af1\hich\f1 \'c5 <\'f0} \f2 a\f3 a}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    // Glyph pieces such as F0, other symbol fonts and a Symbol font with a text charset stay as saved.
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>\u03b1 \u2264 0.05, 5 \u03bcm, \u2295 &lt;\u0111 aa</p>",
     );
   });
 
