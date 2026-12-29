@@ -27,15 +27,24 @@ function macAppBundlePath(executable: string): string | undefined {
   return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
-function helperHtml(permission: MacPermission, icon: string) {
+function helperHtml(permission: MacPermission, icon: string, useAddButton: boolean) {
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
   return renderHtml(helperTemplate, {
     locale: escapeHtml(getLocale()),
     title,
     icon: escapeHtml(icon),
     close: escapeHtml(m(msg("Close permission helper"))),
-    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),
-    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),
+    heading: escapeHtml(
+      useAddButton
+        ? m(msg("Click Add (+) and choose T3 Code."))
+        : m(msg("↑ Drag T3 Code into the list above")),
+    ),
+    appLabel: escapeHtml(
+      useAddButton
+        ? m(msg("Show T3 Code in Finder"))
+        : m(msg("Drag T3 Code to System Settings, or click to reveal in Finder")),
+    ),
+    draggable: useAddButton ? "false" : "true",
   });
 }
 
@@ -63,6 +72,9 @@ export class MacPermissionHelper {
     const bundle = macAppBundlePath(Electron.app.getPath("exe"));
     if (!bundle) return;
     if (owner?.isDestroyed()) return;
+    // macOS 27.3 stopped accepting app drops in the permission lists.
+    const [major = 0, minor = 0] = process.getSystemVersion().split(".").map(Number);
+    const useAddButton = major > 27 || (major === 27 && minor >= 3);
     // Finder can return generic icons for mounted artifacts; use the packaging PNG.
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))
@@ -109,7 +121,7 @@ export class MacPermissionHelper {
     const onMessage = (event: Electron.IpcMainEvent, action: unknown) => {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
         return;
-      if (action === "drag") {
+      if (action === "drag" && !useAddButton) {
         try {
           window.webContents.startDrag({ file: bundle, icon });
         } catch {
@@ -138,7 +150,7 @@ export class MacPermissionHelper {
         window.hide();
         return;
       }
-      const bounds = settingsHelperBounds(settingsWindow);
+      const bounds = settingsHelperBounds(settingsWindow, useAddButton);
       const current = window.getBounds();
       if (
         current.x !== bounds.x ||
@@ -167,7 +179,7 @@ export class MacPermissionHelper {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     try {
       await window.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL()))}`,
+        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL(), useAddButton))}`,
       );
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(
