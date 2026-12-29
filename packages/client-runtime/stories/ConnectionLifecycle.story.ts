@@ -505,6 +505,40 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "keeps retrying when a learned LAN address now belongs to another install and the paired route is silent",
+    () => {
+      const paired = "http://workstation.local:3773";
+      const learned = "http://192.168.1.242:3773";
+      const box = Story.Host.define("env-reassigned-lan", {
+        label: "Workstation",
+        httpBaseUrl: paired,
+        aliasOrigins: [learned],
+      });
+
+      return Story.make({ name: "reassigned-learned-lan-address", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: learned, kind: "lan" }],
+        }),
+        Story.settle(12),
+        Connection.expectStorage(box, { learnedProfile: { httpBaseUrlPrefix: learned } }),
+
+        Auth.setIdentity(box, "env-other-install", { origin: learned }),
+        Connection.setEndpoint(box, { origin: paired, httpSilent: true }),
+        Story.Host.dropSockets(box),
+        Story.advance("1 minute"),
+        Connection.expectState(box, { failure: { tag: "ConnectionTransientError" } }),
+
+        Connection.setEndpoint(box, { origin: paired, httpSilent: false }),
+        Story.advance("1 minute"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Connection.expectState(box, { prepared: { httpBaseUrl: paired } }),
+      );
+    },
+  );
+
+  it.effect(
     "surfaces answered direct auth refusal over silent alternate route and removes environment only on last route",
     () => {
       const dualDirect = Story.Host.define("env-dual-direct", {
