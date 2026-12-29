@@ -189,9 +189,17 @@ export function threadGroupRowLayout(
   differences: GroupDifferences,
   rowLayout: SidebarRowLayout,
 ): SidebarRowLayout {
+  const visible =
+    differences.project && rowLayout.hidden.some((token) => token.id === "projectIcon")
+      ? DIFFERENCES[
+          (differences.environment ? 1 : 0) |
+            (differences.model ? 2 : 0) |
+            (differences.pullRequest ? 4 : 0)
+        ]!
+      : differences;
   return rowLayout.hidden.some((token) => token.id === "subagents")
-    ? differences.layout
-    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+    ? visible.layout
+    : (DIFFERENCES_WITH_SUBAGENTS.get(visible) ?? visible.layout);
 }
 
 function groupDifferences<T extends GroupMember>(
