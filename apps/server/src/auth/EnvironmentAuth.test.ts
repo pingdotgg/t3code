@@ -414,10 +414,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
         // Inside the renewed window, so only the revocation can refuse it.
         expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);
-        expect(yield* refused(renewed.access_token, key.thumbprint)).toMatchObject({
-          _tag: "ServerAuthInvalidCredentialError",
-          credentialFailureReason: "session_revoked",
-        });
+        for (const thumbprint of [key.thumbprint, other.thumbprint]) {
+          expect(yield* refused(renewed.access_token, thumbprint)).toMatchObject({
+            _tag: "ServerAuthInvalidCredentialError",
+            credentialFailureReason: "session_revoked",
+          });
+        }
 
         // Idle past the window, the device pairs again.
         const idle = yield* pair(key.thumbprint);

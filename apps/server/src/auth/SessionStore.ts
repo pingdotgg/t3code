@@ -1025,9 +1025,6 @@ const make = Effect.gen(function* () {
       if (claims.rnw !== 1) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
-      if (claims.jkt !== input.proofKeyThumbprint) {
-        return yield* new SessionTokenKeyMismatchError({ sessionId: claims.sid });
-      }
       const row = yield* authSessions
         .getById({ sessionId: claims.sid })
         .pipe(
@@ -1051,6 +1048,9 @@ const make = Effect.gen(function* () {
           expiresAt: row.value.expiresAt,
           observedAt: now,
         });
+      }
+      if (claims.jkt !== input.proofKeyThumbprint) {
+        return yield* new SessionTokenKeyMismatchError({ sessionId: claims.sid });
       }
       yield* input.consumeProof;
       const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
