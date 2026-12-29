@@ -295,6 +295,9 @@ async function guardMatches(
 const ZSTD_FRAME_MAGIC = 0xfd2fb528;
 const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
 const ZSTD_DICTIONARY_ID_BYTES = [0, 1, 2, 4] as const;
+const ZSTD_HEADER_READ_BYTES = 4 * 1024;
+// Zero-filled bytes parse as empty blocks without end; encoders do not write a long run of them.
+const ZSTD_MAX_EMPTY_BLOCKS = 1024;
 
 interface ZstdFrame {
   readonly start: number;
@@ -313,12 +316,18 @@ async function readZstdFrames(
   signal?: AbortSignal,
 ): Promise<ZstdFrame[]> {
   if (size === 0) throw new Error("Empty Zstandard archive.");
-  const header = Buffer.alloc(4);
+  const window = Buffer.alloc(ZSTD_HEADER_READ_BYTES);
+  let windowStart = 0;
+  let windowEnd = 0;
   const read = async (position: number, length: number): Promise<Buffer> => {
-    signal?.throwIfAborted();
-    const { bytesRead } = await handle.read(header, 0, length, position);
-    if (bytesRead !== length) throw new Error("Truncated Zstandard archive.");
-    return header;
+    if (position < windowStart || position + length > windowEnd) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(window, 0, window.length, position);
+      windowStart = position;
+      windowEnd = position + bytesRead;
+      if (bytesRead < length) throw new Error("Truncated Zstandard archive.");
+    }
+    return window.subarray(position - windowStart, position - windowStart + length);
   };
   const frames: ZstdFrame[] = [];
   for (let position = 0; position < size;) {
@@ -335,11 +344,14 @@ async function readZstdFrames(
         (singleSegment ? 0 : 1) +
         ZSTD_DICTIONARY_ID_BYTES[descriptor & 3]! +
         (contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag);
+      let emptyBlocks = 0;
       for (let last = false; !last;) {
         const block = (await read(position, 3)).readUIntLE(0, 3);
         const type = (block >>> 1) & 3;
         if (type === 3) throw new Error("Reserved Zstandard block type.");
         last = (block & 1) === 1;
+        emptyBlocks = block >>> 3 === 0 ? emptyBlocks + 1 : 0;
+        if (emptyBlocks > ZSTD_MAX_EMPTY_BLOCKS) throw new Error("Zero-filled Zstandard archive.");
         // A run-length block stores one byte, whatever size it expands to.
         position += 3 + (type === 1 ? 1 : block >>> 3);
       }

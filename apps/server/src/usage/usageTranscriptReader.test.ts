@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
-import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, describe, it, vi } from "@effect/vitest";
 
 import { TEST_FORMATS } from "./usageTestFormats.ts";
 import {
@@ -228,6 +228,27 @@ describe("incomplete compressed transcripts", () => {
     await NodeFSP.writeFile(filePath, bytes);
 
     assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
+  });
+
+  it.each([
+    { name: "whose frame header survived", kept: 6 },
+    { name: "from partway through its first block", kept: 1024 },
+  ])("gives up early on an archive zero-filled $name", async ({ kept }) => {
+    const filePath = NodePath.join(dir, "archived.jsonl.zst");
+    await NodeFSP.writeFile(filePath, second.subarray(0, kept));
+    await NodeFSP.truncate(filePath, 64 * 1024 * 1024);
+    const handle = await NodeFSP.open(filePath, "r");
+    const read = vi.spyOn(Object.getPrototypeOf(handle) as NodeFSP.FileHandle, "read");
+    await handle.close();
+    try {
+      const result = await readTranscriptRecords(filePath, TEST_FORMATS.claude, undefined, {
+        signal: AbortSignal.timeout(2_000),
+      });
+      assert.isNull(result);
+      assert.isBelow(read.mock.calls.length, 50);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("reads a complete frame of empty content as no usage", async () => {
