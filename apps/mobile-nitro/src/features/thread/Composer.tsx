@@ -100,6 +100,7 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import {
+  composerKeyTarget,
   EFFORT_COMMANDS,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
@@ -1058,6 +1059,7 @@ export const Composer = memo(function Composer(props: {
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   useHardwareKeyboardCommand(EFFORT_COMMANDS, (command) => {
+    if (!composerKeyTarget.accepts(editor)) return false;
     if (!canEdit || props.run?.userInput || picks.selection === null) return;
     const step = getReasoningStep({
       descriptors: optionDescriptors(picks.current, picks.selection),
@@ -2167,9 +2169,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
+                onFocusChange={(focused) => {
+                  composerKeyTarget.setFocused(editor, focused);
+                  props.onFocusChange?.(focused);
+                }}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
@@ -2183,6 +2186,7 @@ export const Composer = memo(function Composer(props: {
                   );
                   return () => {
                     if (editor.current === handle) editor.current = null;
+                    composerKeyTarget.setFocused(editor, false);
                     props.onFocusChange?.(false);
                   };
                 }}

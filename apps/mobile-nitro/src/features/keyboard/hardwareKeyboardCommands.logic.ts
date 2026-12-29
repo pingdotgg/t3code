@@ -1,3 +1,4 @@
+import { createComposerKeyTarget } from "@t3tools/client-runtime/composer-key-target";
 import { createThreadJumpHints } from "@t3tools/client-runtime/thread-jump-hints";
 import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
@@ -6,6 +7,7 @@ import {
 
 export const EFFORT_COMMANDS = ["increaseEffort", "decreaseEffort"] as const;
 type EffortCommand = (typeof EFFORT_COMMANDS)[number];
+export const composerKeyTarget = createComposerKeyTarget();
 
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand

@@ -131,6 +131,7 @@ import { useStableCallback } from "../../lib/useStableCallback";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { rememberModelOptions } from "../../state/use-model-option-memory";
 import {
+  composerKeyTarget,
   EFFORT_COMMANDS,
   type HardwareKeyboardCommand,
   useHardwareKeyboardCommand,
@@ -883,7 +884,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.model === currentModelSelection.model,
     ) ?? null;
   const stepEffort = useStableCallback((command: HardwareKeyboardCommand) => {
-    if (!navigation.isFocused()) return false;
+    if (!navigation.isFocused() || !composerKeyTarget.accepts(inputRef)) return false;
     if (composerLocked) return true;
     const prompt = getComposerDraftSnapshot(composerDraftKey).text;
     const step = getReasoningStep({
@@ -915,6 +916,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     );
     return true;
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the shortcut registry which mounted composer is being typed in, and lets go on unmount
+  useEffect(() => {
+    if (!isFocused) return;
+    composerKeyTarget.setFocused(inputRef, true);
+    return () => composerKeyTarget.setFocused(inputRef, false);
+  }, [inputRef, isFocused]);
   useHardwareKeyboardCommand(props.hidden ? NO_EFFORT_COMMANDS : EFFORT_COMMANDS, stepEffort);
   const openSettings = () => {
     settingsSheetPresentation.open();

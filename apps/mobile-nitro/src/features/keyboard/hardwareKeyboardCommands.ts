@@ -8,6 +8,7 @@ import {
 } from "./hardwareKeyboardCommands.logic.ts";
 
 export {
+  composerKeyTarget,
   dispatchHardwareKeyboardCommand,
   EFFORT_COMMANDS,
   getHardwareKeyboardCommandRegistrationVersion,
