@@ -2038,7 +2038,8 @@ function makeInert(root: DocumentFragment) {
   }
   for (const code of root.querySelectorAll("code")) {
     if (code.parentElement?.tagName !== "PRE") code.replaceWith(code.textContent ?? "");
-    else if (code.classList.contains("language-mermaid")) code.className = "language-text";
+    else if ([...code.classList].some((name) => name.toLowerCase() === "language-mermaid"))
+      code.className = "language-text";
   }
 }
 
