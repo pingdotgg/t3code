@@ -3266,6 +3266,15 @@ const shortcutScopeSubscriptions = (props: ComposerProps, values: ShortcutValues
 };
 
 /** Whether the composer acts on `command` now; others keep the browser's default. */
+/** The focused element's modal holds this composer's prompt. */
+const composerInModalOf = (active: Element | null, props: ComposerProps) => {
+  const modal = active?.closest('dialog[open],[role="dialog"][aria-modal="true"]');
+  const key = composerFocusKey(props);
+  return [...(modal?.querySelectorAll("[data-composer-key]") ?? [])].some(
+    (prompt) => prompt.getAttribute("data-composer-key") === key,
+  );
+};
+
 const handlesDocumentCommand = (
   command: string,
   model: Pick<ComposerModel, "panel" | "voice">,
@@ -12631,6 +12640,9 @@ export const ComposerNoDeps = ComposerDef.make({
             if (command === "composer.stash" && press.modal) {
               return ComposerMessage.PressedStashShortcutBehindModal();
             }
+            // apps/web's isComposerBehindModal: no composer shortcut acts behind a modal, unless
+            // this composer sits in it, as a side chat in the narrow right panel does.
+            if (press.modal && !composerInModalOf(active, props)) return undefined;
             // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
             if (
               command === "composer.stash" &&

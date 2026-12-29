@@ -306,6 +306,18 @@ it.effect("Mod+S leaves the draft alone while a dialog or context menu is open [
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect("composer shortcuts do nothing while a modal dialog is open, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const picker = HtmlLocator.role("button", { name: /^GPT-5/ });
+    yield* play.press("m", { meta: true, shift: true, modal: true });
+    yield* play.expectIgnored();
+    yield* play.expect(picker).toHaveAttribute("aria-expanded", "false");
+    yield* play.press("m", { meta: true, shift: true });
+    yield* play.expect(picker).toHaveAttribute("aria-expanded", "true");
+  }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("Mod+S typed in a field outside the composer leaves the draft alone [#46955]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
