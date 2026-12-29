@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const ar: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. لوحة التحكم مفتوحة المصدر لوكلاء البرمجة.",
+    defaultDescription: "T3 Code. أفضل طريقة لإدارة وكلائك.",
     socialImageAlt:
-      "T3 Code: لوحة التحكم مفتوحة المصدر لوكلاء البرمجة، مع Claude Code وCodex وOpenCode وGrok Build وMuse Code وAntigravity.",
+      "T3 Code: أفضل طريقة لإدارة وكلائك. Claude Code وCodex وOpenCode وGrok Build وMuse Code وAntigravity",
     homeLabel: "الصفحة الرئيسية لـ T3 Code",
     docs: "الوثائق",
     webApp: "تطبيق الويب",
