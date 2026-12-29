@@ -569,6 +569,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- Startup can await a permission before a provider turn exists. Its answer must
+            -- pass the running start and work queued behind it (such as a title update).
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND active.effect_type != 'runtime-request.respond'
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+                JOIN orchestration_v2_effect_outbox opening ON opening.thread_id = request.thread_id
+                WHERE request.runtime_request_id = json_extract(candidate.payload_json, '$.requestId')
+                  AND request.thread_id = candidate.thread_id
+                  AND request.provider_turn_id IS NULL
+                  AND opening.status = 'running'
+                  AND opening.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+              )
+            )
         )
       `;
 

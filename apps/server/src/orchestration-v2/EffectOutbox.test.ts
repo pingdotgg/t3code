@@ -10,6 +10,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
@@ -461,6 +462,65 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         plan.some((row) => row.detail.includes("orchestration_v2_effect_outbox_claim_live_idx")),
       );
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  it.effect("delivers a pre-turn answer while startup blocks a queued title update", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const workerId = "startup-worker";
+      const threadId = ThreadId.make("thread:startup");
+      const commandId = CommandId.make("command:startup");
+      const requestId = RuntimeRequestId.make("request:startup");
+      const providerSessionId = ProviderSessionId.make("session:startup");
+      const claim = outbox
+        .claimNext({ workerId, lane: "control" })
+        .pipe(Effect.map((effect) => Option.getOrUndefined(effect)?.id));
+      yield* outbox.enqueue([
+        {
+          id: "start",
+          commandId,
+          threadId,
+          request: { type: "provider-turn.start", runId: RunId.make("run:startup") },
+        },
+        {
+          id: "title",
+          commandId,
+          threadId,
+          request: { type: "provider-session.apply-thread-title", title: "Startup" },
+        },
+      ]);
+      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, provider_turn_id, kind, status, created_at, payload_json)
+        VALUES (${requestId}, ${threadId}, 'node:startup', 'turn:existing', 'permission', 'resolved',
+          '1970-01-01T00:00:00.000Z', '{}')`;
+      yield* outbox.enqueue([
+        {
+          id: "answer",
+          commandId,
+          threadId,
+          request: {
+            type: "runtime-request.respond",
+            requestId,
+            providerSessionId,
+            decision: "decline",
+          },
+        },
+      ]);
+      assert.isUndefined(yield* claim);
+      assert.equal(
+        Option.getOrThrow(yield* outbox.claimNext({ workerId, lane: "turns" })).id,
+        "start",
+      );
+      assert.isUndefined(yield* claim);
+      yield* sql`UPDATE orchestration_v2_projection_runtime_requests
+        SET provider_turn_id = NULL WHERE runtime_request_id = ${requestId}`;
+      assert.equal(yield* claim, "answer");
+      yield* outbox.succeed({ effectId: "answer", workerId });
+      assert.isUndefined(yield* claim);
+      yield* outbox.succeed({ effectId: "start", workerId });
+      assert.equal(yield* claim, "title");
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
   it.effect("keeps later thread effects behind an earlier effect waiting to retry", () =>
