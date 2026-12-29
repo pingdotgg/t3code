@@ -284,6 +284,34 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("leaves an inline image read-only when its repair fails", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const file = path.join(config.attachmentsDir, "unrepaired.png");
+      yield* fileSystem.writeFile(file, Uint8Array.of(1), { mode: 0o444 });
+      const diskFull = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method: "writeFile",
+      });
+      // The first write is denied by the file's mode; the repair's write finds the disk full.
+      const failing = FileSystem.FileSystem.of({
+        ...fileSystem,
+        writeFile: (target, data, options) =>
+          fileSystem.writeFile(target, data, options).pipe(Effect.andThen(Effect.fail(diskFull))),
+      });
+
+      const error = yield* storeInlineAttachment(file, Uint8Array.of(1, 2, 3)).pipe(
+        Effect.provideService(FileSystem.FileSystem, failing),
+        Effect.flip,
+      );
+      expect(error).toBe(diskFull);
+      expect((yield* fileSystem.stat(file)).mode & 0o222).toBe(0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("deletes pending uploads without deleting thread-owned copies", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

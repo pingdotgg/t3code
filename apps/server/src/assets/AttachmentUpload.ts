@@ -352,9 +352,11 @@ export const storeInlineAttachment = Effect.fn("AttachmentUpload.storeInline")(
         Effect.fnUntraced(function* () {
           if (Number((yield* fileSystem.stat(filePath)).size) === bytes.byteLength) return;
           // An earlier write was cut short, or an overlapping one is still running.
-          yield* fileSystem.chmod(filePath, 0o644);
-          yield* write;
-          yield* fileSystem.chmod(filePath, ATTACHMENT_FILE_MODE);
+          yield* Effect.acquireUseRelease(
+            fileSystem.chmod(filePath, 0o644),
+            () => write,
+            () => fileSystem.chmod(filePath, ATTACHMENT_FILE_MODE).pipe(Effect.ignore),
+          );
         }),
       ),
     );
