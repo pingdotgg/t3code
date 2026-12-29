@@ -412,9 +412,11 @@ export function UsageScreen() {
       for (const message of coverage.messages) {
         add(
           `source:${message}`,
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-            {message}
-          </Text>,
+          <View layout={{ paddingBottom: 12 }}>
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+              {message}
+            </Text>
+          </View>,
         );
       }
       const dim = (node: ReactNode) => (
