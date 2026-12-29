@@ -370,3 +370,15 @@ it("adds a typed folder on the machine highlighted in Add project", async () => 
     input: { workspaceRoot: "/remote/app" },
   });
 });
+
+it("keeps the other machine reachable when a path is typed in New thread in...", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("/");
+
+  await expect
+    .element(page.getByRole("dialog").getByText("Build machine").first())
+    .toBeInTheDocument();
+});
