@@ -3073,6 +3073,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         threads.get(state.sessionId) === state &&
         state.suggestionRevision === revision &&
         state.active === undefined &&
+        state.externalPrompts.size === 0 &&
         !busy.has(state.sessionId);
       if (!current()) return yield* skip("stale");
       const result = yield* client.session
@@ -4826,6 +4827,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             text,
             leads: !held && state.reports.size === 0,
           });
+          state.suggestionRevision += 1;
+          if (state.providerThread.appThreadId !== null) {
+            yield* runPromptSampler(state.providerThread.appThreadId, null);
+          }
         }
         return;
       }
