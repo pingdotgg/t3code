@@ -1100,15 +1100,48 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              const keepLaterEnd =
+                input.keepLaterEnd === true
+                  ? endedAfterSnapshot(input).pipe(
+                      Effect.map((ended) => !ended),
+                      Effect.orDie,
+                    )
+                  : undefined;
+              // Re-check inside the write transaction so a concurrent read acknowledgement cannot be reopened.
+              const referenceStillPending =
+                input.event.type === "steer.updated" &&
+                update?.type === "turn-item.updated" &&
+                update.payload.type === "user_message" &&
+                update.payload.reference === true &&
+                update.payload.status === "pending"
+                  ? projections
+                      .getTurnItem({
+                        threadId: update.payload.threadId,
+                        itemId: update.payload.id,
+                      })
+                      .pipe(
+                        Effect.map(
+                          (stored) =>
+                            stored?.type === "user_message" &&
+                            stored.reference === true &&
+                            stored.runId === update.payload.runId &&
+                            stored.status === "pending",
+                        ),
+                        Effect.orDie,
+                      )
+                  : undefined;
+              const onlyIf =
+                keepLaterEnd === undefined
+                  ? referenceStillPending
+                  : referenceStillPending === undefined
+                    ? keepLaterEnd
+                    : Effect.gen(function* () {
+                        return (yield* keepLaterEnd) && (yield* referenceStillPending);
+                      });
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
-                  ...(input.keepLaterEnd === true && {
-                    onlyIf: endedAfterSnapshot(input).pipe(
-                      Effect.map((ended) => !ended),
-                      Effect.orDie,
-                    ),
-                  }),
+                  ...(onlyIf !== undefined && { onlyIf }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

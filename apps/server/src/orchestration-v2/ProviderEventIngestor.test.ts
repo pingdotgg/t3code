@@ -249,3 +249,207 @@ describe("ProviderEventIngestor progress writes", () => {
       }).pipe(Effect.provide(layer)),
   );
 });
+
+describe("ProviderEventIngestor reference steer updates", () => {
+  it.effect(
+    "does not reopen a reference steer acknowledged between normalize and commit, while still moving a pending one",
+    () => {
+      let beforeWrite: Effect.Effect<void> | undefined;
+      const database = SqlitePersistence.layerMemory;
+      const stores = Layer.merge(
+        EventStore.layer,
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+      ).pipe(Layer.provide(database));
+      const git = GitVcsDriver.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-steer-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const rawEventSink = EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database)));
+      const hookedEventSink = Layer.effect(
+        EventSink.EventSinkV2,
+        Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          return EventSink.EventSinkV2.of({
+            ...sink,
+            write: (input) =>
+              Effect.suspend(() => {
+                const hook = beforeWrite;
+                beforeWrite = undefined;
+                return hook === undefined
+                  ? sink.write(input)
+                  : hook.pipe(Effect.andThen(sink.write(input)));
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(rawEventSink));
+      const testLayer = ProviderEventIngestor.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            database,
+            stores,
+            hookedEventSink,
+            IdAllocator.layer,
+            ThreadCommandExecutor.layer,
+            ProviderInstanceRegistry.layerEmpty,
+          ).pipe(Layer.provideMerge(git)),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const driver = ProviderDriverKind.make("codex");
+        const startedAt = DateTime.makeUnsafe("2026-03-01T10:00:00.000Z");
+        const completedAt = DateTime.makeUnsafe("2026-03-01T10:00:01.000Z");
+
+        const seedSteer = (messageId: MessageId) =>
+          Effect.gen(function* () {
+            const itemId = idAllocator.derive.userTurnItem({ messageId });
+            const item: OrchestrationV2TurnItem = {
+              type: "user_message",
+              createdBy: "agent",
+              creationSource: "mcp",
+              id: itemId,
+              threadId,
+              runId: originRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "pending",
+              title: null,
+              messageId,
+              inputIntent: "steer",
+              reference: true,
+              text: "Read this steer",
+              attachments: [],
+              startedAt,
+              completedAt: null,
+              updatedAt: startedAt,
+            };
+            const reply: OrchestrationV2TurnItem = {
+              type: "assistant_message",
+              id: TurnItemId.make(`item:reply:${messageId}`),
+              threadId,
+              runId: originRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: null,
+              messageId: MessageId.make(`reply:${messageId}`),
+              text: "Working",
+              streaming: false,
+              startedAt,
+              completedAt: startedAt,
+              updatedAt: startedAt,
+            };
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: originRunId,
+                  occurredAt: startedAt,
+                  payload: item,
+                },
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: originRunId,
+                  occurredAt: startedAt,
+                  payload: reply,
+                },
+              ],
+            });
+            const stored = yield* projections.getTurnItem({ threadId, itemId });
+            assert(stored?.type === "user_message");
+            return { itemId, stored };
+          });
+
+        // 1. A still-pending reference steer legitimately moves to prompt start.
+        const pendingMessageId = MessageId.make("steer:pending-move");
+        const pendingSeed = yield* seedSteer(pendingMessageId);
+        const movedEvents = yield* ingestor.ingestNormalized({
+          providerSessionId: ProviderSessionId.make("provider-session:ingest-steer"),
+          providerInstanceId: instanceId,
+          threadId,
+          runId: originRunId,
+          event: {
+            type: "steer.updated",
+            driver,
+            threadId,
+            runId: originRunId,
+            messageId: pendingMessageId,
+            status: "pending",
+            atPromptStart: true,
+          },
+        });
+        assert.equal(movedEvents.length, 1);
+        const moved = yield* projections.getTurnItem({ threadId, itemId: pendingSeed.itemId });
+        assert.equal(moved?.status, "pending");
+        assert.isAbove(moved?.ordinal ?? -1, pendingSeed.stored.ordinal);
+
+        // 2. If notification.delivery.accept completes the steer between normalize and write
+        //    (even when keepLaterEnd is also set), the stale pending event must not reopen it.
+        for (const [slug, keepLaterEnd] of [
+          ["direct", false],
+          ["delayed", true],
+        ] as const) {
+          const messageId = MessageId.make(`steer:acked-race:${slug}`);
+          const seeded = yield* seedSteer(messageId);
+          const ackEventId = yield* idAllocator.allocate.event({ threadId });
+          beforeWrite = eventSink
+            .write({
+              events: [
+                {
+                  id: ackEventId,
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: originRunId,
+                  occurredAt: completedAt,
+                  payload: {
+                    ...seeded.stored,
+                    status: "completed",
+                    completedAt,
+                    updatedAt: completedAt,
+                  },
+                },
+              ],
+            })
+            .pipe(Effect.asVoid, Effect.orDie);
+          const stored = yield* ingestor.ingestNormalized({
+            providerSessionId: ProviderSessionId.make("provider-session:ingest-steer"),
+            providerInstanceId: instanceId,
+            threadId,
+            runId: originRunId,
+            ...(keepLaterEnd ? { keepLaterEnd: true } : {}),
+            event: {
+              type: "steer.updated",
+              driver,
+              threadId,
+              runId: originRunId,
+              messageId,
+              status: "pending",
+              atPromptStart: true,
+            },
+          });
+          assert.deepEqual(stored, []);
+          const finalItem = yield* projections.getTurnItem({ threadId, itemId: seeded.itemId });
+          assert.equal(finalItem?.status, "completed");
+          assert.equal(finalItem?.ordinal, seeded.stored.ordinal);
+        }
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+});
