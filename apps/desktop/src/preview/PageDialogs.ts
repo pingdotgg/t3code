@@ -10,9 +10,10 @@ interface RunDialogInfo {
 
 export interface PageDialogHold {
   /** Answers the pending dialog; with `id`, only when it is still that dialog. */
-  readonly answer: (accept: boolean, id?: number) => boolean;
+  readonly answer: (accept: boolean, id?: number) => void;
+  /** Drops the pending dialog after Chromium or a CDP client closed it. */
   readonly closed: () => void;
-  readonly current: () => DesktopPreviewDialog | null;
+  readonly current: () => DesktopPreviewDialog | undefined;
 }
 
 // Ids are process-wide so an answer for a replaced guest's dialog cannot match its successor's.
@@ -25,48 +26,40 @@ export function holdPageDialogs(
   contents: NodeJS.EventEmitter,
   changed: () => void,
 ): PageDialogHold {
-  let pending: DialogCallback | null = null;
-  let shown: DesktopPreviewDialog | null = null;
-  const clear = () => {
-    if (pending === null) return;
-    pending = null;
-    shown = null;
+  let pending:
+    | { readonly dialog: DesktopPreviewDialog; readonly callback: DialogCallback }
+    | undefined;
+  const closed = () => {
+    if (!pending) return;
+    pending = undefined;
     changed();
   };
-  const deliver = (callback: DialogCallback, accept: boolean, userInput: string) => {
-    try {
-      callback(accept, userInput);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const run = (info: RunDialogInfo, callback: DialogCallback) => {
-    if (info.dialogType !== "alert" && info.dialogType !== "confirm") {
-      deliver(callback, false, "");
-      return;
-    }
-    const previous = pending;
-    if (previous !== null) deliver(previous, false, "");
-    pending = callback;
-    nextDialogId += 1;
-    shown = {
-      id: nextDialogId,
-      confirm: info.dialogType === "confirm",
-      origin: info.frame.origin,
-      message: info.messageText,
-    };
-    changed();
+  const answer = (accept: boolean, id?: number) => {
+    if (!pending || (id !== undefined && pending.dialog.id !== id)) return;
+    const { callback } = pending;
+    closed();
+    callback(accept, "");
   };
   contents.removeAllListeners("-run-dialog");
-  contents.on("-run-dialog", run);
-  const answer = (accept: boolean, id?: number) => {
-    const callback = pending;
-    if (callback === null || (id !== undefined && shown?.id !== id)) return false;
-    clear();
-    return deliver(callback, accept, "");
-  };
-  contents.on("-cancel-dialogs", clear);
+  contents.on("-run-dialog", (info: RunDialogInfo, callback: DialogCallback) => {
+    if (info.dialogType !== "alert" && info.dialogType !== "confirm") {
+      callback(false, "");
+      return;
+    }
+    answer(false);
+    nextDialogId += 1;
+    pending = {
+      callback,
+      dialog: {
+        id: nextDialogId,
+        confirm: info.dialogType === "confirm",
+        origin: info.frame.origin,
+        message: info.messageText,
+      },
+    };
+    changed();
+  });
+  contents.on("-cancel-dialogs", closed);
   // Chrome dismisses page dialogs when a navigation starts; a held one would block the commit.
   contents.on(
     "did-start-navigation",
@@ -74,5 +67,5 @@ export function holdPageDialogs(
       if (event.isMainFrame && !event.isSameDocument) answer(false);
     },
   );
-  return { answer, closed: clear, current: () => shown };
+  return { answer, closed, current: () => pending?.dialog };
 }

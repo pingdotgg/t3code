@@ -1027,14 +1027,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (Option.isSome(next)) yield* emitIfCurrent(next.value[0], next.value[1]);
   });
 
-  const ensureDialogHold = (wc: Electron.WebContents) => {
-    if (dialogHolds.has(wc.id)) return;
-    dialogHolds.set(
-      wc.id,
-      holdPageDialogs(wc, () => runFork(syncTabDialog(wc))),
-    );
-  };
-
   const requireWebContents = Effect.fn("PreviewManager.requireWebContents")(function* (
     tabId: string,
   ) {
@@ -2261,7 +2253,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     wc: Electron.WebContents,
   ) {
     const webContentsId = wc.id;
-    ensureDialogHold(wc);
+    dialogHolds.set(
+      webContentsId,
+      holdPageDialogs(wc, () => runFork(syncTabDialog(wc))),
+    );
     // A guest can start playing before registration associates it with a visible tab.
     yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
       wc.setAudioMuted(true),
