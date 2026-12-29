@@ -26,6 +26,14 @@ export class CloudDbError extends Schema.TaggedError<CloudDbError>()("CloudDbErr
   }
 }
 
+/** PostgreSQL's `unique_violation`, however deep the driver's error is wrapped. */
+export const isUniqueViolation = (cause: unknown, constraint?: string): boolean =>
+  typeof cause === "object" &&
+  cause !== null &&
+  ((Reflect.get(cause, "code") === "23505" &&
+    (constraint === undefined || Reflect.get(cause, "constraint") === constraint)) ||
+    isUniqueViolation(Reflect.get(cause, "cause"), constraint));
+
 const isCloudDbError = Schema.is(CloudDbError);
 
 /** A database failure is a 500 without details; the cause goes to the log. */

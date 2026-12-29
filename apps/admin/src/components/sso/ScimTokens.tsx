@@ -3,7 +3,7 @@ import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useOrgFilter } from "../../lib/admin";
-import { callAdmin } from "../../lib/adminApi";
+import { callAdmin, isForbidden } from "../../lib/adminApi";
 import { text } from "../../lib/formFields";
 import { scimTokensQuery } from "../../lib/queries";
 import { ConfirmButton } from "../ConfirmButton";
@@ -13,6 +13,7 @@ import { HolderName, holderOf, HolderSelect } from "../integrations/Holder";
 import { type NewSecret, SecretNotice } from "../integrations/SecretNotice";
 import { QueryState } from "../QueryState";
 import { Timestamp } from "../Timestamp";
+import { Alert } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { NameField } from "../ui/field";
 import { Cell, EmptyRow, Table } from "../ui/table";
@@ -33,7 +34,7 @@ export function ScimTokenFields() {
       <HolderSelect />
       <p className="text-xs text-muted-foreground">
         A token for one organization adds and removes that organization's members. One for the whole
-        instance manages every account.
+        instance manages every account. Only an organization's owners can create its tokens.
       </p>
     </>
   );
@@ -43,6 +44,15 @@ export function ScimTokens() {
   const [orgId] = useOrgFilter();
   const query = useQuery(scimTokensQuery(orgId));
   const [created, setCreated] = useState<NewSecret>();
+  // The server knows who owns what, and decides.
+  if (isForbidden(query.error)) {
+    return (
+      <Alert role="note">
+        Only an organization's owners can manage its SCIM tokens, because a token decides who is in
+        the organization. Ask an owner to set up provisioning.
+      </Alert>
+    );
+  }
   return (
     <section aria-label="SCIM provisioning" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">

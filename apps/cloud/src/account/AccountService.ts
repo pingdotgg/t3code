@@ -19,7 +19,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
-import { conflict, makeTransaction, notFound } from "../admin/guards.ts";
+import {
+  conflict,
+  lockActiveOrg,
+  lockMemberships,
+  makeTransaction,
+  notFound,
+} from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { deleteCredentials, deleteSession, PASSWORD_PROVIDER } from "../auth/credentials.ts";
 import { endMembership, isLastOwner, lockHandOver, lockMembers } from "../auth/memberships.ts";
@@ -143,16 +149,10 @@ export const layer = Layer.effect(
         transaction("account-set-active-org", async (tx) => {
           if (organizationId !== null) {
             // Neither may end before the session names the org, or nothing would reset it.
-            const [held] = await tx
-              .select({ suspendedAt: organization.suspendedAt })
-              .from(member)
-              .innerJoin(organization, eq(organization.id, member.organizationId))
-              .where(
-                and(eq(member.userId, caller.userId), eq(member.organizationId, organizationId)),
-              )
-              .for("share");
-            if (!held) return notFound("Organization");
-            if (held.suspendedAt !== null) {
+            const suspended = await lockActiveOrg(tx, organizationId);
+            const held = await lockMemberships(tx, organizationId, [caller.userId]);
+            if (held.length === 0) return notFound("Organization");
+            if (suspended) {
               return new CabriCodeForbiddenError({ detail: "The organization is suspended." });
             }
           }

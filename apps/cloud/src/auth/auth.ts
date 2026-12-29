@@ -26,7 +26,7 @@ import {
 import * as Redacted from "effect/Redacted";
 
 import type * as CloudConfig from "../config.ts";
-import { type CloudDatabase, utcNow } from "../db.ts";
+import { type CloudDatabase, isUniqueViolation, utcNow } from "../db.ts";
 import * as authSchema from "../persistence/auth-schema.ts";
 import { orgSettings } from "../persistence/schema.ts";
 import { consumeRateLimit, hashSubject } from "../rateLimits.ts";
@@ -82,6 +82,15 @@ const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints
  */
 const REPLACED_PATH =
   /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave)|change-password|verify-password|list-sessions|revoke-session|revoke-sessions|revoke-other-sessions)(\/|$)/;
+
+/** It becomes a segment of the policy's address, where `..` would lead elsewhere. */
+const ORG_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$/;
+
+const alreadyMember = () =>
+  new APIError("BAD_REQUEST", {
+    code: "USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION",
+    message: "User is already a member of this organization",
+  });
 
 /** Shared by every path that is no route, or each would get a count, and a row, of its own. */
 const UNKNOWN_ROUTE_LIMIT = { max: 30, windowSeconds: 60 };
@@ -312,10 +321,12 @@ export const makeAuth = (
   const openTransaction = new NodeAsyncHooks.AsyncLocalStorage<CloudDatabase>();
   const adapterDb: CloudDatabase = Object.assign(Object.create(db) as CloudDatabase, {
     transaction: ((body, options) =>
-      db.transaction(
-        (tx) => openTransaction.run(tx, () => body(tx)),
-        options,
-      )) satisfies CloudDatabase["transaction"],
+      db
+        .transaction((tx) => openTransaction.run(tx, () => body(tx)), options)
+        .catch((cause: unknown) => {
+          // Someone who accepts an invitation while their directory adds them.
+          throw isUniqueViolation(cause, "member_organization_user_uidx") ? alreadyMember() : cause;
+        })) satisfies CloudDatabase["transaction"],
   });
 
   /** Set below, once Better Auth has said which routes there are. */
@@ -398,6 +409,15 @@ export const makeAuth = (
       before: createAuthMiddleware(async (ctx) => {
         const request = auditedRequest.getStore();
         const text = (value: unknown) => (typeof value === "string" ? value : "");
+        const slug: unknown =
+          ctx.path === "/organization/create"
+            ? ctx.body?.slug
+            : ctx.path === "/organization/update"
+              ? ctx.body?.data?.slug
+              : undefined;
+        if (typeof slug === "string" && !ORG_SLUG.test(slug)) {
+          throw new APIError("BAD_REQUEST", { message: "Invalid organization slug." });
+        }
         if (
           ctx.path?.startsWith("/organization/") &&
           (await targetsSuspendedOrg(db, ctx, request?.activeOrganizationId ?? null))
@@ -652,12 +672,24 @@ export const makeAuth = (
               targetId: invitationRef(invitation.id),
               metadata: { email: invitation.email, role: invitation.role },
             }),
-          beforeAcceptInvitation: async ({ invitation }) => {
-            if (await findPendingInvitation(db, invitation.id)) return;
-            throw new APIError("BAD_REQUEST", {
-              code: "INVITATION_NOT_FOUND",
-              message: "Invitation not found",
-            });
+          beforeAcceptInvitation: async ({ invitation, user }) => {
+            if (!(await findPendingInvitation(db, invitation.id))) {
+              throw new APIError("BAD_REQUEST", {
+                code: "INVITATION_NOT_FOUND",
+                message: "Invitation not found",
+              });
+            }
+            const { member } = authSchema;
+            const [held] = await db
+              .select({ id: member.id })
+              .from(member)
+              .where(
+                and(
+                  eq(member.organizationId, invitation.organizationId),
+                  eq(member.userId, user.id),
+                ),
+              );
+            if (held) throw alreadyMember();
           },
           afterAcceptInvitation: ({ invitation, user, organization: org }) =>
             audit({

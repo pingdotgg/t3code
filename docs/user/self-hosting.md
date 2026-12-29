@@ -128,7 +128,7 @@ Under **Group mappings**, choose which group of your provider gives which role i
 
 With SCIM 2.0, your identity provider creates accounts, and whoever it deactivates loses access at once: sessions, API keys, and connections to machines.
 
-1. In the dashboard, open **Single sign-on**, then **SCIM provisioning**, and choose **Create SCIM token**. An organization's owners and admins can create one for their organization, and a superadmin also for the whole instance. Copy the token: it is shown only once.
+1. In the dashboard, open **Single sign-on**, then **SCIM provisioning**, and choose **Create SCIM token**. An organization's owners can create one for their organization, and a superadmin also for the whole instance. Copy the token: it is shown only once.
 2. Enter the token and the SCIM base URL, `https://cloud.example.com/v1/scim/v2`, in your identity provider:
    - **Okta**: add SCIM provisioning to your app integration. The unique identifier field is `userName`, and the authentication mode is **HTTP Header**. Turn on creating, updating, and deactivating users, and **Push Groups** if you want groups.
    - **Microsoft Entra ID**: in your enterprise application, open **Provisioning** and choose **Automatic**. The base URL is the **Tenant URL**, and the token is the **Secret Token**. Map `userName` to the attribute that holds the person's email address.
@@ -136,7 +136,9 @@ With SCIM 2.0, your identity provider creates accounts, and whoever it deactivat
 
 What to expect:
 
-- People get an account without a password, so set up single sign-on as well.
+- People get an account without a password, so set up single sign-on first, with your domain and your organization. Accounts created earlier have an unconfirmed address, which single sign-on doesn't accept: a superadmin has to delete them so that your provider can create them again.
+- An organization's token can change someone's address only to a domain that your single sign-on brings into the organization. A new address signs the person out everywhere and ends their API keys.
+- An organization's token never changes, deactivates, or deletes an owner of the organization. Do that in the dashboard.
 - If an address already has an account outside the organization, creating it fails. Invite that person instead.
 - An organization's token removes people from that organization. Their account is disabled too, unless they belong to another organization. For people who do, it changes only the membership, not their name or address.
 - Deactivating the last superadmin, or the last owner of an organization with other members, is refused. Make someone else owner first.

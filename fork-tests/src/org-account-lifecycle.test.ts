@@ -146,6 +146,48 @@ describe("a suspended org", () => {
   });
 });
 
+it("an org's slug is a name that can stand in an address", async () => {
+  const owner = await cloud.signUp("Sluggo");
+  const create = (slug: string) =>
+    owner.auth("POST", "/api/auth/organization/create", {
+      name: "Second",
+      slug,
+      keepCurrentActiveOrganization: true,
+    });
+  const update = (slug: string) =>
+    owner.auth("POST", "/api/auth/organization/update", {
+      organizationId: owner.orgId,
+      data: { slug },
+    });
+  const slugOf = async () =>
+    (await instance.rows(`select slug from organization where id = '${owner.orgId}'`))[0]!.slug;
+  const before = await slugOf();
+  for (const slug of [
+    ".",
+    "..",
+    "a/b",
+    "a b",
+    "a\n",
+    "a\u0000",
+    "Acme",
+    "-a",
+    "a-",
+    "a.b",
+    "%2e%2e",
+    "a".repeat(101),
+  ]) {
+    for (const reply of [await create(slug), await update(slug)]) {
+      expect(reply.status, JSON.stringify(slug)).toBe(400);
+      expect(reply.json.message).toBe("Invalid organization slug.");
+    }
+  }
+  expect(await slugOf()).toBe(before);
+  await done(create("s"));
+  await done(update("a".repeat(100)));
+  await done(update("sluggo-2"));
+  expect(await slugOf()).toBe("sluggo-2");
+});
+
 describe("leaving an org", () => {
   const leave = (who: CloudUser, orgId: string) => who.api("POST", `/v1/orgs/${orgId}/leave`);
 

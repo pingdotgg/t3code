@@ -1,7 +1,7 @@
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import * as Schema from "effect/Schema";
 import { createRemoteJWKSet, decodeJwt } from "jose";
 
@@ -169,6 +169,30 @@ export const listEnabledProviders = (db: CloudDatabase) =>
     .where(eq(ssoProviders.enabled, true))
     .orderBy(asc(ssoProviders.displayName), asc(ssoProviders.providerId));
 
+const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1);
+
+/**
+ * Whose the domain of a lowercase address is, by the providers that superadmins set up: whether an
+ * enabled one claims it, and whether one of those brings people into this org.
+ */
+export const domainClaim = async (db: CloudDatabase, address: string, orgId: string) => {
+  const providers = await db
+    .select({
+      domains: ssoProviders.domains,
+      servesOrg: sql<boolean>`(${ssoProviders.autoProvisionOrgId} = ${orgId} or exists (
+        select 1 from ${ssoGroupMappings}
+        where ${ssoGroupMappings.providerId} = ${ssoProviders.providerId}
+          and ${ssoGroupMappings.orgId} = ${orgId})) is true`,
+    })
+    .from(ssoProviders)
+    .where(eq(ssoProviders.enabled, true));
+  const claiming = providers.filter(({ domains }) => domains.includes(domainOf(address)));
+  return {
+    claimed: claiming.length > 0,
+    authorized: claiming.some(({ servesOrg }) => servesOrg),
+  };
+};
+
 /**
  * Whether this address has to use a provider rather than a password. Superadmins keep theirs, or a
  * broken provider would lock everyone out of the page that repairs it.
@@ -179,7 +203,7 @@ export const requiresSso = async (
   { exceptSuperadmins }: { readonly exceptSuperadmins: boolean },
 ) => {
   const address = email.trim().toLowerCase();
-  const domain = address.slice(address.lastIndexOf("@") + 1);
+  const domain = domainOf(address);
   const enforcing = await db
     .select({ domains: ssoProviders.domains })
     .from(ssoProviders)
@@ -419,7 +443,7 @@ export const checkSsoUser = async (
   if (info.emailVerified !== true && !row.trustEmailClaim) {
     return refuse("email_not_verified", "The provider has not verified your email address.");
   }
-  if (!row.domains.includes(email.slice(email.lastIndexOf("@") + 1))) {
+  if (!row.domains.includes(domainOf(email))) {
     return refuse("email_domain_not_allowed", "Your email address may not use this provider.");
   }
   const { providerId } = row;

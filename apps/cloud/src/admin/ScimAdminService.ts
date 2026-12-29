@@ -26,7 +26,7 @@ import * as CloudDb from "../db.ts";
 import { Uuid } from "../persistence/paging.ts";
 import { scimTokens } from "../persistence/schema.ts";
 import { scimBaseUrl } from "../scim/protocol.ts";
-import { hashAdminToken } from "./AdminAuth.ts";
+import { hashAdminToken, isSuperadmin } from "./AdminAuth.ts";
 import {
   type AdminCaller,
   conflict,
@@ -37,7 +37,9 @@ import {
   makeResolveScope,
   makeTransaction,
   managesHolder,
+  managesOwners,
   notFound,
+  ownersOnly,
   requireSuperadmin,
   within,
 } from "./guards.ts";
@@ -45,7 +47,10 @@ import {
 type ReadError = CabriCodeForbiddenError | CabriCodeNotFoundError | CloudDb.CloudDbError;
 type WriteError = ReadError | CabriCodeConflictError;
 
-/** What identity providers sign in to `/v1/scim/v2` with, for one org or the whole instance. */
+/**
+ * What identity providers sign in to `/v1/scim/v2` with, for one org or the whole instance. An org's
+ * token decides who is in the org, so its admins, who may not manage owners, get none.
+ */
 export class ScimAdminService extends Context.Service<
   ScimAdminService,
   {
@@ -67,6 +72,8 @@ export class ScimAdminService extends Context.Service<
 >()("@cabricode/cloud/admin/ScimAdminService") {}
 
 const isUuid = Schema.is(Uuid);
+
+const ownsHolder = (orgId: string | null) => (orgId === null ? isSuperadmin : managesOwners(orgId));
 
 type TokenRow = typeof scimTokens.$inferSelect;
 const toScimToken = (row: TokenRow): CabriCodeScimToken => ({
@@ -108,7 +115,9 @@ export const layer = Layer.effect(
 
     return ScimAdminService.of({
       list: Effect.fn("ScimAdminService.list")(function* (caller, orgId) {
-        const scope = yield* resolveScope(caller, orgId);
+        const managed = yield* resolveScope(caller, orgId);
+        const scope = managed?.filter((id) => managesOwners(id)(caller.principal)) ?? null;
+        if (scope?.length === 0) return yield* ownersOnly();
         const rows = yield* db.run("list-scim-tokens", (tx) =>
           tx
             .select()
@@ -121,9 +130,11 @@ export const layer = Layer.effect(
 
       create: Effect.fn("ScimAdminService.create")(function* (caller, { orgId = null, name }) {
         yield* orgId === null ? requireSuperadmin(caller) : requireOrg(caller, orgId);
+        if (!ownsHolder(orgId)(caller.principal)) return yield* ownersOnly();
         return yield* transaction("create-scim-token", async (tx) => {
           const current = await lockActiveHolder(tx, caller, orgId);
           if (isRefusal(current)) return current;
+          if (!ownsHolder(orgId)(current.principal)) return ownersOnly();
           const secret = `${CABRICODE_SCIM_TOKEN_PREFIX}${NodeCrypto.randomBytes(32).toString("hex")}`;
           const [created] = await tx
             .insert(scimTokens)
@@ -151,6 +162,7 @@ export const layer = Layer.effect(
           if (!found || !managesHolder(found.orgId)(caller.principal)) return notFound("Token");
           const current = await lockHolder(tx, caller, found.orgId);
           if (isRefusal(current)) return current;
+          if (!ownsHolder(found.orgId)(current.principal)) return ownersOnly();
           const [revoked] = await tx
             .update(scimTokens)
             .set({ revokedAt: sql`now()` })
