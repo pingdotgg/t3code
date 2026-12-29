@@ -79,6 +79,8 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
 export interface ProviderChangeRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  /** A retry outside the page of check IDs can leave the status unchanged. */
+  readonly checksTruncated?: boolean;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
 }
@@ -293,6 +295,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly behindBy?: number;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+  readonly unresolvedThreadsBlockMerge?: boolean;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
@@ -405,11 +408,11 @@ export interface PullRequestProviderApi {
   readonly capabilities: PullRequestCapabilities;
   /**
    * What a reader is told when this host cannot be read on the server: `missing` for no tool or
-   * credential, `unauthenticated` for one the host refused (absent: the provider error's own
-   * detail). No `unavailableRequirement` at all means a generic sentence.
+   * credential, `unauthenticated` for one the host refused (either absent: the provider error's
+   * own detail). No `unavailableRequirement` at all means a generic sentence.
    */
   readonly unavailableRequirement?: {
-    readonly missing: string;
+    readonly missing?: string;
     readonly unauthenticated?: string;
   };
   /**

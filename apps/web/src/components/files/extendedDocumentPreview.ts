@@ -17,12 +17,9 @@ import {
   type RtfDecoder,
   type RtfParagraph,
 } from "@t3tools/shared/rtf";
-import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
-import {
-  notebookOutputGroups,
-  notebookPlainText,
-  notebookStreamText,
-} from "@t3tools/shared/notebookOutput";
+import { rtfFormFieldChoices } from "@t3tools/shared/rtfFormField";
+import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 
@@ -30,7 +27,14 @@ import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
-import { isSignedNumberDisplay } from "./office/sheet-cells";
+import {
+  joinNotebookText,
+  notebookAttachedImages,
+  notebookImage,
+  notebookJsonText,
+  notebookRecord as record,
+} from "@t3tools/client-runtime/notebook-images";
+import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
 import {
   archivePath,
   escape,
@@ -284,7 +288,12 @@ async function odfHtml(
       archive,
       archivePath("content.xml", node.attrs["xlink:href"] ?? ""),
     );
-    return src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
+    const image = src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
+    // Impress saves words typed on a picture as paragraphs or lists inside it; most hold one empty paragraph.
+    const words = node.children.filter((child) => child.name.startsWith("text:"));
+    if (!words.some((child) => text(child).trim())) return image;
+    const box = { ...node, name: "draw:text-box", children: words };
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol)}`;
   }
   if (
     [
@@ -580,18 +589,10 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
   return end;
 }
 
-export type ParsedOdsWorkbook = {
-  readonly type: "ods";
-  readonly sheets: (Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number] & {
-    /** Visible row and column offsets of signed numeric values. */
-    readonly signedNumberColumns: Partial<Record<number, number[]>>;
-  })[];
-};
-
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
-): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
+): Promise<Extract<OfficeWorkerResult, { type: "document" | "ods" }>> {
   markupBytes = 0;
   odfNotes.length = 0;
   const content = await archive.file("content.xml")?.async("uint8array");
@@ -792,19 +793,9 @@ export async function openDocument(
   }
   return { type: "document", navigation: kind === "odp" ? "slide" : "page", pages: rendered };
 }
-function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
 const NOTEBOOK_TEXT_LIMIT = 256_000;
 function notebookText(value: unknown, limit = NOTEBOOK_TEXT_LIMIT): string {
-  const result =
-    typeof value === "string"
-      ? value
-      : Array.isArray(value)
-        ? value.filter((part) => typeof part === "string").join("")
-        : "";
+  const result = joinNotebookText(value);
   if (result.length > limit) throw new PreviewError({ code: "notebook-cell-too-large" });
   return result;
 }
@@ -813,7 +804,7 @@ function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const frames = value
     .filter((frame): frame is string => typeof frame === "string")
-    .map(notebookPlainText);
+    .map(terminalOutputPlainText);
   return frames.map((frame, index) =>
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
@@ -831,29 +822,42 @@ function svgFits(svg: string) {
 }
 function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-  const plain = notebookPlainText(notebookText(data["text/plain"]));
+  const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    if (trimmedPlain === "<IPython.core.display.Markdown object>") {
-      // This Markdown is optional; when oversized, keep the label instead of failing the preview.
-      const raw = notebookText(data["text/markdown"], Infinity);
-      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
-      if (markdown.trim()) return markdown;
+    const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
+      trimmedPlain,
+    );
+    if (label?.[1] === "JSON") {
+      return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT) || plain;
+    }
+    if (label) {
+      // This source is optional; when oversized, keep the label instead of failing the preview.
+      const mime = label[1] === "Markdown" ? "text/markdown" : "text/latex";
+      const raw = notebookText(data[mime], Infinity);
+      const source = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw);
+      if (source.trim()) return source;
     }
     return plain;
   }
+  // Oversized LaTeX is left out instead of failing the preview.
+  const latexFits = notebookText(data["text/latex"], Infinity).length <= NOTEBOOK_TEXT_LIMIT;
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      (latexFits ? data["text/latex"] : undefined) ??
       tracebackLines(output.traceback),
   );
-  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  const text = terminalOutputPlainText(raw);
+  if (text.trim()) return text;
+  if (output.output_type !== "error") {
+    return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT);
+  }
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
-    .map((part) => notebookPlainText(notebookText(part)))
+    .map((part) => terminalOutputPlainText(notebookText(part)))
     .filter((part) => part.trim().length > 0)
     .join(": ");
   return summary;
@@ -886,21 +890,30 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
+      images:
+        cell.cell_type === "markdown"
+          ? notebookAttachedImages(cell.attachments, base64ImageFits)
+          : undefined,
       outputs: Array.from(groups, (group) => {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text),
+            text: terminalOutputPlainText(group.text),
           };
         }
         const output = record(group.output);
         const data = record(output.data);
-        for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
-          if (data[mime]) {
-            const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-            if (base64ImageFits(base64))
-              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
-          }
+        const image = notebookImage(data, base64ImageFits, () => {
+          throw new PreviewError({ code: "notebook-cell-too-large" });
+        });
+        if (image) {
+          // This text is optional; when oversized, keep the image instead of failing the preview.
+          const raw = notebookText(data["text/plain"], Infinity);
+          return {
+            kind: "image" as const,
+            text: image,
+            fallback: raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw),
+          };
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
@@ -928,6 +941,17 @@ const RTF_UNDERLINE_WORD =
 // Text on either side of these belongs to different paragraphs, cells or pages.
 const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page)$/;
 
+// LibreOffice saves ruby text as EQ \\o\\ad(\\s\\up 9(reading),base) with an empty result.
+// Only formatting, escapes and plain \u characters may be in it: breaks, notes and nested fields
+// would change the text around the field. No two alternatives may match the same text, or a field
+// with many formatting words takes exponential time.
+const RTF_FORMAT = String.raw`\\(?:a?[bfi]|a?fs|f?cs|c[bf]|uc|ul[a-z]*|strike|up|dn|super|sub|nosupersub|plain|lang[a-z]*|kerning|expnd(?:tw)?|charscalex|highlight|noproof|rtlch|ltrch|loch|hich|dbch|(?:ins|char|del)?rsid)-?\d*(?![\w-])`;
+const RTF_EMPTY_EQ_FIELD = new RegExp(
+  String.raw`^(?:${RTF_FORMAT}|[\s{}])*EQ (?:${RTF_FORMAT}|\\(?:[\\{}~_-]|'(?!0)|u(?!(?:0*(?:9|1[03]|823[23]|6554[569])|-0*(?:5730[34]|6552[367]))\D)-?0*[1-9]\d{0,4}(?!\d))|[^\\])*\{\\fldrslt(?:${RTF_FORMAT}|\s|\{(?:${RTF_FORMAT}|\s)*\})*\}\s*\}`,
+);
+const RTF_RUBY =
+  /^ *EQ (?=.*\) *$)(?:[^\\]|\\(?!o))*\\o(?:\\a[lcrd])?\(\\s\\up ?\d+\((.+?)\),(.+)\) *$/;
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -949,6 +973,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     definedStyle: undefined as RtfCharacterStyle | undefined,
     paragraph: { inTable: false } as RtfParagraph,
     lineStart: 0,
+    // Where the html of an open EQ field's code starts.
+    equationStart: undefined as number | undefined,
     // A text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     pageBreakBefore: false,
@@ -956,6 +982,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     italic: false,
     underline: false,
     strike: false,
+    caps: false,
     script: null as "sup" | "sub" | null,
     uc: 1,
     font: 0,
@@ -1064,6 +1091,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.italic) span = `<em>${span}</em>`;
     if (state.underline) span = `<u>${span}</u>`;
     if (state.strike) span = `<s>${span}</s>`;
+    // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
+    if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1104,15 +1133,15 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   // OpenOffice and StarWriter star the character style of a text run: {\*\cs7 text}.
-  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|footnote)(?![A-Za-z])|cs-?\d)/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|do|footnote)(?![A-Za-z])|cs-?\d)/y;
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
-  const dropDownChoice = rtfDropDownChoices(source);
-  let shownEntry: number | undefined;
+  const formFieldChoice = rtfFormFieldChoices(source, characterStyles);
+  let shownChoice: ReturnType<typeof formFieldChoice>;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1156,7 +1185,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
       if (state.paragraph.textBox) resolveLines();
       closeRtfParagraph(state.paragraph, parent.paragraph);
+      const { equationStart } = state;
       state = parent;
+      if (equationStart !== undefined && state.equationStart === undefined) {
+        const ruby = RTF_RUBY.exec(html.slice(equationStart).replaceAll(/<[^>]*>/g, ""));
+        html = html.slice(0, equationStart);
+        if (ruby) run = `<ruby>${ruby[2]}<rt>${ruby[1]}</rt></ruby>`;
+      }
     } else if (char === "\\") {
       const next = source[i];
       if (next === "'") {
@@ -1175,7 +1210,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         continue;
       }
       if (next === "*") {
-        // Shape instructions are an optional destination, but a text box keeps its text there.
+        // Shape instructions, and the drawing objects used before Word 97, are optional
+        // destinations, but a text box keeps its text there.
         keptOptionalDestination.lastIndex = i;
         if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
@@ -1251,11 +1287,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           state.skip = false;
           i += button[0].length;
         } else if (field && !hidden(field)) {
-          shownEntry = dropDownChoice(i);
-          const glyph = rtfSymbolField(source, i);
+          shownChoice = formFieldChoice(i);
+          const glyph = typeof shownChoice === "string" ? shownChoice : rtfSymbolField(source, i);
           if (glyph) emit(glyph, false);
+          else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
+            startParagraph();
+            state.equationStart = html.length;
+            state.skip = false;
+          }
         }
-      } else if (word === "ffl" && i === shownEntry) {
+      } else if (word === "ffl" && i === shownChoice) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
         decodeBytes();
         state.skip = false;
@@ -1278,6 +1319,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "footerl",
           "footerr",
           "footerf",
+          // Doxygen writes bookmark names without the \* that lets readers skip them.
+          "bkmkstart",
+          "bkmkend",
           "filetbl",
           "datastore",
           "themedata",
@@ -1306,6 +1350,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (RTF_UNDERLINE_WORD.test(word!)) state.underline = arg !== 0;
       else if (word === "ulnone") state.underline = false;
       else if (word === "strike" || word === "striked") state.strike = arg !== 0;
+      else if (word === "caps") state.caps = arg !== 0;
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
@@ -1318,7 +1363,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "intbl" || word === "pard") {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
-      } else if (word === "shptxt") {
+      } else if (word === "shptxt" || word === "dptxbxtext") {
         // nestedRowEnd points into the outer lines, which stay held while the box is open.
         if (heldLines.length > state.lineStart) nestedRowEnd = -1;
         // Paragraph breaks inside the box must leave the outer paragraph pending.
@@ -1339,6 +1384,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           italic: false,
           underline: false,
           strike: false,
+          caps: false,
           script: null,
           font: defaultFont,
         };
