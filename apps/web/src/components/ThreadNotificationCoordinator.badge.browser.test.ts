@@ -580,6 +580,10 @@ it("stays quiet for environments hidden in the sidebar", async () => {
 
   await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(0));
   expect(TestNotification.sent.map(({ options }) => options.body)).toEqual(["Visible"]);
+
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("one")] });
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
