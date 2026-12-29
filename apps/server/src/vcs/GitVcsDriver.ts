@@ -3869,8 +3869,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           : Effect.void,
       );
 
-      // Submodules restore from their own checkpoints below. A recursive restore would detach
-      // their HEADs and overwrite local edits even where there is no submodule checkpoint.
+      // Submodules restore from their own checkpoints below. Under the user's submodule.recurse, Git
+      // would detach their HEADs and overwrite edits, even in one without a checkpoint.
       const restore = [
         ...longPaths,
         "-c",
@@ -3884,6 +3884,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ];
       const restoreSubmodules = Effect.gen(function* () {
         if (!(yield* hasGitlinks(input.cwd))) return;
+        // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
         // The root is already restored, so a failing submodule must not hide that from the caller.
         yield* listSubmodules(input.cwd).pipe(
           Effect.flatMap((submodules) =>
