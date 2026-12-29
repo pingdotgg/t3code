@@ -12,7 +12,7 @@ import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -34,6 +34,7 @@ import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { useIssuePicker } from "./useIssuePicker.ts";
 
 const NO_CANDIDATES = Atom.make(AsyncResult.initial<IssueCandidates, never>(false));
+const SEARCH_DEBOUNCE_MS = 250;
 
 export function LabelDot(props: { readonly color: string | null }) {
   const theme = useTheme();
@@ -102,6 +103,7 @@ export function IssueAssigneesScreen() {
   const params = useRoute().params as DetailRoutes["IssueAssignees"];
   const target = issueTarget(params);
   const [query, setQuery] = useState("");
+  const [settledQuery, setSettledQuery] = useState("");
   const picker = useIssuePicker({
     params,
     picksAtom: issueAssigneePicksFamily(issueParamsKey(params)),
@@ -113,9 +115,17 @@ export function IssueAssigneesScreen() {
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
   const searchable = picker.candidates?.assigneeSearch === true;
-  // The bar's search field debounces when searchable, so its text is already the settled query.
-  const debouncedQuery = query.trim();
-  const hostQuery = searchable && debouncedQuery.length > 0 ? debouncedQuery : null;
+  const trimmedQuery = query.trim();
+  if ((!searchable || trimmedQuery.length === 0) && settledQuery !== "") {
+    setSettledQuery("");
+  }
+  useEffect(() => {
+    if (!searchable || trimmedQuery.length === 0) return;
+    const timer = setTimeout(() => setSettledQuery(trimmedQuery), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchable, trimmedQuery]);
+  const debouncedQuery = searchable && trimmedQuery.length > 0 ? settledQuery : "";
+  const hostQuery = debouncedQuery.length > 0 ? debouncedQuery : null;
   const searchAtom =
     hostQuery === null
       ? NO_CANDIDATES
@@ -142,7 +152,6 @@ export function IssueAssigneesScreen() {
       noun="people"
       query={query}
       onQueryChange={setQuery}
-      {...(searchable ? { searchDebounceMs: 250 } : {})}
       candidates={candidates.map((candidate) => ({
         key: candidate.id,
         title: candidate.login,
