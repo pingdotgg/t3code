@@ -174,7 +174,7 @@ interface ComposerDraftWrite {
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
-// Drafts sent or cleared here since the last save. What is typed next is a new message,
+// Drafts sent, moved or cleared here since the last save. What is typed next is a new message,
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
@@ -303,7 +303,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   // After the merge, so that a restored draft still counts as unedited in it.
   for (const key of cleared) {
     const draft = local.draftsByThreadKey[key];
-    if (!draft?.messageKey) continue;
+    if (!draft) continue;
     const next = { ...draft, messageKey: randomUUID() };
     for (const { draftsByThreadKey: drafts } of [local, merged]) {
       const saves: Record<string, PersistedComposerThreadDraftState> = drafts;
@@ -2747,17 +2747,16 @@ export function partializeComposerDraftStoreState(
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
     };
-    if (persistedComposerDraftHasUserContent(persistedDraft)) {
-      const previous = baseline?.draftsByThreadKey[threadKey];
-      const startsMessage =
-        baseline && !(previous && persistedComposerDraftHasUserContent(previous));
-      const messageKey = startsMessage
-        ? randomUUID()
-        : baseline
-          ? previous?.messageKey
-          : draft.loadedMessageKey;
-      if (messageKey) persistedDraft.messageKey = messageKey;
-    }
+    const previous = baseline?.draftsByThreadKey[threadKey];
+    // Tabs share a missing key on a message saved before keys existed. Saved settings alone are
+    // no message, so what is typed over them must not match one.
+    const messageKey = baseline
+      ? previous
+        ? previous.messageKey
+        : randomUUID()
+      : (draft.loadedMessageKey ??
+        (persistedComposerDraftHasUserContent(persistedDraft) ? undefined : randomUUID()));
+    if (messageKey) persistedDraft.messageKey = messageKey;
     persistedDraftsByThreadKey[threadKey] = persistedDraft;
   }
   const persistedDraftThreadsByThreadKey: Types.DeepMutable<
@@ -4974,6 +4973,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               { ...destination, ...composerDraftContent(source), movedFromDraftKey: fromKey },
               destinationEnvironmentId,
             );
+            composerDraftClearedKeys.add(fromKey);
             // Moved images still use these blob URLs at the destination; do not revoke them.
             const nextSource: ComposerThreadDraftState = {
               ...source,

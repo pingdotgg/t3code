@@ -762,6 +762,15 @@ describe("composerDraftStore context persistence", () => {
       const editorStore = await openStore();
       return { uploader, editor: editorStore.getState(), editorStore };
     };
+    /** Both tabs load a draft saved before drafts had message keys. */
+    const openTabsWithOlderSave = async (seed: (uploader: DraftActions) => void) => {
+      await openTabs(seed);
+      const older = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      delete older.state.draftsByThreadKey[scopedThreadKey(threadRef)].messageKey;
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(older));
+      const uploader = (await openStore()).getState();
+      return { uploader, editor: (await openStore()).getState() };
+    };
     const openEditorBeforeUpload = async (seed: (uploader: DraftActions) => void) => {
       const { uploader, editor } = await openTabs(seed);
       await saveFirstAttachments(uploader);
@@ -798,13 +807,14 @@ describe("composerDraftStore context persistence", () => {
     });
 
     it.each([
-      ["with the send", 0, "follow-up"],
-      ["after the send was saved", 300, "follow-up"],
-      ["with the send, repeating its text", 0, "draft"],
+      ["with the send", 0, "follow-up", openTabs],
+      ["after the send was saved", 300, "follow-up", openTabs],
+      ["with the send, repeating its text", 0, "draft", openTabs],
+      ["with the send of an older save", 0, "follow-up", openTabsWithOlderSave],
     ])(
       "keeps the other tab's old draft files out of a follow-up saved %s, and takes them once it shows the follow-up",
-      async (_name, pause, followUp) => {
-        const { uploader, editor } = await openTabs(seedText);
+      async (_name, pause, followUp, open) => {
+        const { uploader, editor } = await open(seedText);
         editor.clearComposerContent(threadRef);
         await vi.advanceTimersByTimeAsync(pause);
         editor.setPrompt(threadRef, followUp);
