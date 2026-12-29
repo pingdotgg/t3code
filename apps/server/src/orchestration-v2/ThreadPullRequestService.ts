@@ -325,7 +325,10 @@ export const make = Effect.gen(function* () {
 
     const sweepSize =
       request.threadId === null && !request.backfill
-        ? groups.size - scheduled.size + scheduledLookups.size
+        ? [...groups].filter(
+            ([key, group]) =>
+              group[0]!.branch !== null && (!scheduled.has(key) || scheduledLookups.has(key)),
+          ).length
         : 0;
     yield* Effect.forEach(
       groups,
@@ -350,7 +353,13 @@ export const make = Effect.gen(function* () {
                     { cwd, branch: first.branch },
                     { refresh: request.refresh, confirmTerminal: false },
                   )
-                  .pipe(Effect.provideService(SourceControlRateLimit.BranchSweepSize, sweepSize));
+                  .pipe(
+                    Effect.provideService(
+                      SourceControlRateLimit.BranchSweepSize,
+                      // A finished turn's lookup waits for this sweep, so stop trading time for quota.
+                      queuedThreadRequests.size === 0 ? sweepSize : 0,
+                    ),
+                  );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);
