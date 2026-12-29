@@ -85,7 +85,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isComposerBehindModal } from "./composerFocusRedirect";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
+import { isSideChatCommandTarget, sideChatOwnerFor } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 export interface QueuedMessageStashMove {
@@ -117,6 +117,7 @@ export function useComposerStash(input: {
   readonly attachmentTargetKey: string;
   readonly hasPendingKeys?: boolean;
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;
+  readonly composerFormRef: RefObject<HTMLFormElement | null>;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly isRevertingCheckpoint: () => boolean;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
@@ -159,6 +160,7 @@ export function useComposerStash(input: {
     composerThreadContexts,
     attachmentTargetKey,
     isComposerDraftTargetOpen,
+    composerFormRef,
     composerEditorRef,
     isRevertingCheckpoint,
     pendingThreadImportsRef,
@@ -983,10 +985,13 @@ export function useComposerStash(input: {
         view,
         context: readShortcutContext,
         // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
-        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+        when: (event) => {
+          const pane = sideChatOwnerFor(event.target);
+          return embedded ? pane?.contains(composerFormRef.current) === true : pane === null;
+        },
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
+  }, [embedded, hiddenThread, composerFormRef, handleStashShortcut, readShortcutContext, view]);
 
   return {
     stashQueue,

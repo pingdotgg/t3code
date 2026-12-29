@@ -3,10 +3,10 @@ import { useGT } from "gt-react-native";
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 
-/** A thread shown outside its route: in the inspector pane, or presented full screen with a close. */
+/** A thread shown beside the main conversation or presented full screen. */
 export type ThreadInspectorPresentation =
-  | { readonly onMaximize: () => void; readonly onBack?: () => void }
-  | { readonly onClose: () => void };
+  | { readonly onMaximize: () => void; readonly onBack?: () => void; readonly onOpenMain?: never }
+  | { readonly onClose: () => void; readonly onOpenMain?: () => void };
 
 export function ThreadInspectorHeader(
   props: ThreadInspectorPresentation & {
@@ -40,7 +40,19 @@ export function ThreadInspectorHeader(
       subtitle={props.subtitle}
       onClose={props.onClose}
       menus={menus}
-      accessibilityLabel={gt`Close thread`}
+      presentation={props.onOpenMain ? "inline" : "native"}
+      accessibilityLabel={props.onOpenMain ? gt`Close pane` : gt`Close thread`}
+      actions={
+        props.onOpenMain
+          ? [
+              {
+                accessibilityLabel: gt`Open in main view`,
+                icon: "arrow.up.left.and.arrow.down.right",
+                onPress: props.onOpenMain,
+              },
+            ]
+          : undefined
+      }
     />
   );
 }
