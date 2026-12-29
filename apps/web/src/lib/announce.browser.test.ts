@@ -69,40 +69,54 @@ describe("announce", () => {
     useThreadPopoutStore.setState({ workingKey: null });
     cancelAnnouncement("thread-undo-notice");
     expect(spokenText(popout.document)).toEqual([]);
-  });
 
-  it("routes explicit document announcements, cleans up on pagehide, and falls back when a pop-out is closed", () => {
-    using _timers = fakeTimers();
-    using _drain = { [Symbol.dispose]: () => vi.advanceTimersByTime(CLEAR_SPOKEN_AFTER_MS) };
-    using popout = openTestPopout("env:thread-2");
-    useThreadPopoutStore.setState({ popouts: [popout.popout], workingKey: null });
-
-    announce("Opened in VS Code", "open-in", popout.document);
+    // Closing a pop-out after its message was already spoken cleans up without re-announcing.
+    useThreadPopoutStore.setState({ workingKey: popout.popout.key });
+    announce("Opened in VS Code");
     vi.advanceTimersByTime(250);
     expect(spokenText(popout.document)).toEqual(["Opened in VS Code"]);
-    expect(spokenText(document)).toEqual([]);
-    expect(popout.document.querySelectorAll('[aria-live="polite"]').length).toBe(2);
-
-    // Queue another message then fire pagehide before flush; regions and timers are cleaned up.
-    announce("Pending before close", "pending-close", popout.document);
     popout.window.dispatchEvent(new Event("pagehide"));
     expect(popout.document.querySelectorAll('[aria-live="polite"]').length).toBe(0);
     vi.advanceTimersByTime(250);
-    expect(spokenText(popout.document)).toEqual([]);
-
-    // Re-attaching and firing unload also disposes regions and pending timers.
-    announce("Pending before unload", "pending-unload", popout.document);
-    popout.window.dispatchEvent(new Event("unload"));
-    expect(popout.document.querySelectorAll('[aria-live="polite"]').length).toBe(0);
-    vi.advanceTimersByTime(250);
-    expect(spokenText(popout.document)).toEqual([]);
-
-    // A closed pop-out drops explicit-doc calls and falls back to the main document when workingKey.
-    useThreadPopoutStore.setState({ popouts: [popout.popout], workingKey: popout.popout.key });
-    popout.window.close();
-    announce("Dropped for closed pop-out", undefined, popout.document);
-    vi.advanceTimersByTime(250);
     expect(spokenText(document)).toEqual([]);
+  });
+
+  it("hands off pending announcements to the main document when a pop-out closes before flush", () => {
+    using _timers = fakeTimers();
+    using _drain = { [Symbol.dispose]: () => vi.advanceTimersByTime(CLEAR_SPOKEN_AFTER_MS) };
+    using popout = openTestPopout("env:thread-2");
+    using _unfocused = vi.spyOn(popout.document, "hasFocus").mockReturnValue(false);
+    useThreadPopoutStore.setState({ popouts: [popout.popout], workingKey: popout.popout.key });
+
+    // Archive closes the pop-out inside the 250 ms settle window: pagehide removes pop-out
+    // regions and preserves the pending announcement (with its source) for the main document.
+    announce("Archived 1 thread, Ctrl+Z to undo", "thread-undo-notice");
+    vi.advanceTimersByTime(50);
+    popout.window.dispatchEvent(new Event("pagehide"));
+    expect(popout.document.querySelectorAll('[aria-live="polite"]').length).toBe(0);
+
+    vi.advanceTimersByTime(250);
+    expect(spokenText(popout.document)).toEqual([]);
+    expect(popout.document.querySelectorAll('[aria-live="polite"]').length).toBe(0);
+    expect(spokenText(document)).toEqual(["Archived 1 thread, Ctrl+Z to undo"]);
+
+    // Preserved source lets undo clear the handed-off announcement in the main document.
+    cancelAnnouncement("thread-undo-notice");
+    expect(spokenText(document)).toEqual([]);
+
+    // Closing a pop-out without pagehide still flushes its pending announcement to the main
+    // document, and subsequent announcements fall back to the main document too.
+    using closedPopout = openTestPopout("env:thread-3");
+    using _closedUnfocused = vi.spyOn(closedPopout.document, "hasFocus").mockReturnValue(false);
+    useThreadPopoutStore.setState({
+      popouts: [closedPopout.popout],
+      workingKey: closedPopout.popout.key,
+    });
+
+    announce("Archived 1 thread, Ctrl+Z to undo", "thread-undo-notice");
+    closedPopout.window.close();
+    vi.advanceTimersByTime(250);
+    expect(spokenText(document)).toEqual(["Archived 1 thread, Ctrl+Z to undo"]);
 
     announce("Pinned 1 thread");
     vi.advanceTimersByTime(250);
@@ -114,14 +128,16 @@ describe("announce", () => {
     using _drain = { [Symbol.dispose]: () => vi.advanceTimersByTime(CLEAR_SPOKEN_AFTER_MS) };
     using first = openTestPopout("env:thread-a");
     using second = openTestPopout("env:thread-b");
-    using _firstFocus = vi.spyOn(first.document, "hasFocus").mockReturnValue(false);
-    using _secondFocus = vi.spyOn(second.document, "hasFocus").mockReturnValue(true);
+    using firstFocus = vi.spyOn(first.document, "hasFocus").mockReturnValue(true);
+    using secondFocus = vi.spyOn(second.document, "hasFocus").mockReturnValue(false);
     useThreadPopoutStore.setState({
       popouts: [first.popout, second.popout],
       workingKey: first.popout.key,
     });
 
-    announce("Settled 1 thread, Ctrl+Z to undo", "thread-undo-notice", first.document);
+    announce("Settled 1 thread, Ctrl+Z to undo", "thread-undo-notice");
+    firstFocus.mockReturnValue(false);
+    secondFocus.mockReturnValue(true);
     announce("Settled 2 threads, Ctrl+Z to undo", "thread-undo-notice");
     vi.advanceTimersByTime(250);
 
