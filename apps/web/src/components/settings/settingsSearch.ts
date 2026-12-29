@@ -1006,6 +1006,11 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "scroll-to-bottom-on-send",
+    title: msg("Scroll to bottom on send"),
+    to: "/settings/chat",
+  },
+  {
     id: "skills-in-slash-menu",
     title: msg("Show skills in slash menu"),
     to: "/settings/chat",

@@ -153,7 +153,9 @@ export function useComposerResume(input: ComposerResumeInput) {
       }
     } else {
       clearUsageLimitsFor(routeThreadKey);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) scrollToEnd();
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        scrollToEnd(false, { respectScrollToBottomOnSend: true });
+      }
     }
     sendInFlightRef.current = false;
     setResumingThreadKeys((current) => {

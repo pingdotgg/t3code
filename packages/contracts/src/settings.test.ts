@@ -11,6 +11,7 @@ import {
 import {
   ClientSettingsSchema,
   ClaudeSettings,
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -403,3 +404,16 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("scrollToBottomOnSend client setting", () => {
+  it("defaults to true and decodes booleans", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.scrollToBottomOnSend).toBe(true);
+    expect(decodeClientSettings({}).scrollToBottomOnSend).toBe(true);
+    expect(decodeClientSettings({ scrollToBottomOnSend: false }).scrollToBottomOnSend).toBe(false);
+    expect(
+      encodeClientSettings(decodeClientSettings({ scrollToBottomOnSend: false }))
+        .scrollToBottomOnSend,
+    ).toBe(false);
+    expect(() => decodeClientSettings({ scrollToBottomOnSend: "false" })).toThrow();
+  });
+});
