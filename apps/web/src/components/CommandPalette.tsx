@@ -631,8 +631,8 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
     null,
   );
-  // The machine of the row a path was typed on, or the one picked while browsing it.
-  const [typedPathEnvironmentId, setTypedPathEnvironmentId] = useState<EnvironmentId | null>(null);
+  // The row a path was typed on, or the machine row picked while browsing it.
+  const [typedOnRow, setTypedOnRow] = useState<string | null>(null);
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
   const [newProjectFlow, setNewProjectFlow] = useState<{
@@ -852,28 +852,48 @@ function OpenCommandPaletteDialog(props: {
     defaultAddProjectEnvironmentId;
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
-  // Plain search text is a path on no platform, so it never reaches the machine lookup below.
-  const queryMayBePath = isFilesystemBrowseQuery(query, "Win32");
+  const rowEnvironmentId = (value: string | null): EnvironmentId | null => {
+    if (value === null) return null;
+    if (value.startsWith(ADD_PROJECT_ENVIRONMENT_VALUE_PREFIX)) {
+      return EnvironmentId.make(value.slice(ADD_PROJECT_ENVIRONMENT_VALUE_PREFIX.length));
+    }
+    const projectKey = value.slice(value.indexOf(":") + 1);
+    return (
+      projectGroupByTargetKey
+        .get(projectKey)
+        ?.memberProjects.find((member) => `${member.environmentId}:${member.id}` === projectKey)
+        ?.environmentId ?? null
+    );
+  };
   const takesTypedPath = (environmentId: EnvironmentId | null): environmentId is EnvironmentId =>
     environmentId !== null &&
     connectedEnvironmentIds.has(environmentId) &&
-    isFilesystemBrowseQuery(
-      query,
-      getEnvironmentBrowsePlatform(
-        environments.find((environment) => environment.environmentId === environmentId)
-          ?.serverConfig?.environment.platform.os,
-      ),
-    );
-  // With no machine chosen, a typed path goes to the row it was typed on, then the open thread's.
-  const choosesBrowseEnvironment = workspaceFolder === null && addProjectEnvironmentId === null;
-  const browseEnvironmentId =
-    !choosesBrowseEnvironment || !queryMayBePath
-      ? pickedEnvironmentId
-      : takesTypedPath(typedPathEnvironmentId)
-        ? typedPathEnvironmentId
-        : takesTypedPath(currentProjectEnvironmentId)
-          ? currentProjectEnvironmentId
-          : pickedEnvironmentId;
+    (environmentId === pickedEnvironmentId ||
+      isFilesystemBrowseQuery(
+        query,
+        getEnvironmentBrowsePlatform(
+          environments.find((environment) => environment.environmentId === environmentId)
+            ?.serverConfig?.environment.platform.os,
+        ),
+      ));
+  // Only a path typed with several machines connected and none chosen has a machine to work out.
+  const choosesBrowseEnvironment =
+    workspaceFolder === null &&
+    addProjectEnvironmentId === null &&
+    connectedEnvironmentIds.size > 1 &&
+    isFilesystemBrowseQuery(query, "Win32");
+  // A relative path only means something in the open thread's project, so no row redirects it.
+  const typedPathIsRelative = isExplicitRelativeProjectPath(query.trim());
+  const typedOnEnvironmentId =
+    choosesBrowseEnvironment && !typedPathIsRelative ? rowEnvironmentId(typedOnRow) : null;
+  // The typed path goes to the row it was typed on, then the open thread's machine.
+  const browseEnvironmentId = !choosesBrowseEnvironment
+    ? pickedEnvironmentId
+    : takesTypedPath(typedOnEnvironmentId)
+      ? typedOnEnvironmentId
+      : takesTypedPath(currentProjectEnvironmentId)
+        ? currentProjectEnvironmentId
+        : pickedEnvironmentId;
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
@@ -1173,7 +1193,7 @@ function OpenCommandPaletteDialog(props: {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     dispatchSearch({ type: "push", view });
-    setTypedPathEnvironmentId(null);
+    setTypedOnRow(null);
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
   });
@@ -1192,35 +1212,19 @@ function OpenCommandPaletteDialog(props: {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
     }
     dispatchSearch({ type: "back" });
-    setTypedPathEnvironmentId(null);
+    setTypedOnRow(null);
     setHighlightedItemValue(null);
   });
-
-  const rowEnvironmentId = (value: string | null): EnvironmentId | null => {
-    if (value === null) return null;
-    if (value.startsWith(ADD_PROJECT_ENVIRONMENT_VALUE_PREFIX)) {
-      return EnvironmentId.make(value.slice(ADD_PROJECT_ENVIRONMENT_VALUE_PREFIX.length));
-    }
-    const projectKey = value.slice(value.indexOf(":") + 1);
-    return (
-      projectGroupByTargetKey
-        .get(projectKey)
-        ?.memberProjects.find((member) => `${member.environmentId}:${member.id}` === projectKey)
-        ?.environmentId ?? null
-    );
-  };
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     // Typing clears the highlight, so the row a path is typed on is read before that.
     if (!isBrowsing) {
-      const typedOnRow =
+      const row =
         highlight.getState().value ??
         (query === "" && autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null);
-      if (query === "" || typedOnRow !== null) {
-        setTypedPathEnvironmentId(rowEnvironmentId(typedOnRow));
-      }
+      if (query === "" || row !== null) setTypedOnRow(row);
     }
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
@@ -2968,12 +2972,12 @@ function OpenCommandPaletteDialog(props: {
     messages,
   );
   const switchBrowseEnvironment = (environmentId: EnvironmentId) => {
-    setTypedPathEnvironmentId(environmentId);
+    setTypedOnRow(`${ADD_PROJECT_ENVIRONMENT_VALUE_PREFIX}${environmentId}`);
     setHighlightedItemValue(null);
     setBrowseGeneration((generation) => generation + 1);
   };
   const browseEnvironmentOptions =
-    choosesBrowseEnvironment && isBrowsing
+    choosesBrowseEnvironment && isBrowsing && !typedPathIsRelative
       ? orderedAddProjectEnvironmentOptions.filter((option) => option.isConnected)
       : [];
   const browseEnvironmentGroups: CommandPaletteView["groups"] =

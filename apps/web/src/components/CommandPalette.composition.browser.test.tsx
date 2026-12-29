@@ -29,6 +29,7 @@ const scopes = vi.hoisted(() => ({
   lookupRepository: vi.fn(),
   hasRemote: false,
   activeDraftEnvironmentId: null as string | null,
+  activeDraftProjectId: null as string | null,
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -49,6 +50,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
   scopes.activeDraftEnvironmentId = null;
+  scopes.activeDraftProjectId = null;
   scopes.projects = [];
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
@@ -94,7 +96,10 @@ vi.mock("../hooks/useHandleNewThread", () => ({
     activeDraftThread:
       scopes.activeDraftEnvironmentId === null
         ? null
-        : { environmentId: scopes.activeDraftEnvironmentId, projectId: null },
+        : {
+            environmentId: scopes.activeDraftEnvironmentId,
+            projectId: scopes.activeDraftProjectId,
+          },
     activeThread: null,
     defaultProjectRef: null,
     handleNewThread: scopes.openDraft,
@@ -445,4 +450,38 @@ it("sends a typed path to the open draft's machine when no row names one", async
 
   await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
   expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
+});
+
+it("keeps a relative path in the open project when another machine is highlighted", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.activeDraftEnvironmentId = "local";
+  scopes.activeDraftProjectId = "demo";
+  scopes.projects = [
+    {
+      id: ProjectId.make("demo"),
+      environmentId,
+      title: "demo",
+      workspaceRoot: "/workspace/demo",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    },
+  ];
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await userEvent.keyboard("{ArrowDown}");
+  await expect
+    .element(page.getByRole("option", { name: /Build machine/ }))
+    .toHaveAttribute("data-highlighted");
+  await page.getByRole("combobox").fill("./child");
+  await expect.element(page.getByText("Relative paths require")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: "local",
+    input: { workspaceRoot: "/workspace/demo/child" },
+  });
 });
