@@ -39,6 +39,7 @@ import type { ScrollViewContent as ScrollViewContentRef } from "nitro-ui-rendere
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import {
+  environmentOperateScopesAtom,
   environmentServerConfigsAtom,
   threadListEnvironmentsAtom,
   useThreadListNow,
@@ -219,6 +220,8 @@ export function ThreadArrangementSheet() {
   const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const operateScopes = useAtomValue(environmentOperateScopesAtom);
+  const canOperate = (id: EnvironmentId) => operateScopes.get(id)?.canOperate === true;
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
@@ -290,12 +293,14 @@ export function ThreadArrangementSheet() {
         allThreads: threads,
         section,
         reorderableEnvironmentIds: new Set(
-          [...reorderable].filter((id) => !holdingEnvironmentIds.has(id)),
+          [...reorderable].filter(
+            (id) => !holdingEnvironmentIds.has(id) && operateScopes.get(id)?.canOperate === true,
+          ),
         ),
       });
     };
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
+  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds, operateScopes]);
 
   const rows = useMemo(() => {
     const result: Row[] = [];
@@ -516,7 +521,7 @@ export function ThreadArrangementSheet() {
               const canMoveUp = thread ? planner?.(item.key, "up") != null : false;
               const canMoveDown = thread ? planner?.(item.key, "down") != null : false;
               const menuItems: MenuEntry[] = [];
-              if (thread) {
+              if (thread && canOperate(thread.environmentId)) {
                 if (canMoveUp) {
                   menuItems.push({
                     id: "up",
@@ -586,7 +591,8 @@ export function ThreadArrangementSheet() {
                 dropBusy ||
                 pendingOrder !== null ||
                 (thread !== undefined &&
-                  ((item.section === "pinned" && thread.pinnedAt == null) ||
+                  (!canOperate(thread.environmentId) ||
+                    (item.section === "pinned" && thread.pinnedAt == null) ||
                     holdingEnvironmentIds.has(thread.environmentId) ||
                     (!listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
                       !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId))));
