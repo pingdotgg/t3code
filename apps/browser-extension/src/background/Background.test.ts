@@ -29,6 +29,7 @@ import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
 import { PageEngine } from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
+import * as PageEngineChromium from "./PageEngineChromium.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import { pageShim } from "./pageShim.ts";
@@ -1543,5 +1544,50 @@ it.effect("a page that takes the place of the one that offered to pair supplies 
     };
     yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin: hosted }));
     assert.deepStrictEqual(yield* pairedIds(worker), []);
+  }),
+);
+
+it.effect("typing carries on, once, when a password manager's menu takes the debugger away", () =>
+  Effect.gen(function* () {
+    const { api } = makeFakeBrowser();
+    const page = { tabId: 100, origin: "https://example.com" };
+    const scripted: Array<unknown> = [];
+    let menuOpen = false;
+    const services = yield* Layer.build(
+      PageEngineChromium.layer(
+        {
+          ...api,
+          scripting: {
+            executeScript: ({ args, world }) => {
+              scripted.push([world, (args[0] as { kind: string }).kind]);
+              return Promise.resolve([{ result: { ok: true } }]);
+            },
+          },
+        },
+        {
+          attach: () =>
+            menuOpen
+              ? Promise.reject(
+                  new Error("Cannot access a chrome-extension:// URL of different extension"),
+                )
+              : Promise.resolve(),
+          detach: () => Promise.resolve(),
+          sendCommand: (_target, method) => {
+            if (method !== "Input.insertText") return Promise.resolve({});
+            menuOpen = true;
+            return Promise.reject(new Error("Detached while handling command."));
+          },
+          onEvent: makeEvent<[unknown, string, unknown]>(),
+          onDetach: makeEvent<[unknown, string]>(),
+        },
+      ),
+    );
+    const engine = Context.get(services, PageEngine);
+    yield* engine.insertText(page, "demo");
+    assert.deepStrictEqual(scripted, []);
+    yield* TestClock.adjust("1 minute");
+    yield* engine.insertText(page, "demo");
+    assert.strictEqual(scripted.length, 1);
+    assert.strictEqual((scripted[0] as Array<string>)[0], "MAIN");
   }),
 );

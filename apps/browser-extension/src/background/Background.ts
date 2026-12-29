@@ -16,7 +16,7 @@ import * as Automation from "./Automation.ts";
 import * as Connections from "./Connections.ts";
 import * as Dpop from "./Dpop.ts";
 import { PageEngine } from "./PageEngine.ts";
-import * as PageEngineCdp from "./PageEngineCdp.ts";
+import * as PageEngineChromium from "./PageEngineChromium.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
@@ -607,7 +607,9 @@ const layerWakeAlarm = Layer.effectDiscard(
 /** Chromium has the debugger protocol; Firefox and Safari script the page instead. */
 const layerPageEngine: Layer.Layer<PageEngine, never, WebExtension> = Layer.unwrap(
   Effect.map(Effect.service(WebExtension), (api) =>
-    api.debugger === undefined ? PageEngineDom.layer(api) : PageEngineCdp.layer(api, api.debugger),
+    api.debugger === undefined
+      ? PageEngineDom.layer(api)
+      : PageEngineChromium.layer(api, api.debugger),
   ),
 );
 
