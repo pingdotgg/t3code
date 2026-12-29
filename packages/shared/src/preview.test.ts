@@ -106,7 +106,7 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
 
-  it("opens hosts with parentheses that are loopback, credentialed, ported or protocol-relative", () => {
+  it("opens hosts with parentheses unless the input is shaped like a call", () => {
     expect(resolveAddressBarInput("example.com/docs(v2)")).toBe("https://example.com/docs(v2)");
     expect(resolveAddressBarInput("foo(bar).localhost%2e:3000/reset?token=EXAMPLE")).toBe(
       "http://foo(bar).localhost.:3000/reset?token=EXAMPLE",
@@ -115,6 +115,9 @@ describe("resolveAddressBarInput", () => {
       "https://1:secret@foo(bar).example.com/",
     );
     expect(resolveAddressBarInput("//foo(bar).example.com")).toBe("https://foo(bar).example.com/");
+    expect(resolveAddressBarInput("foo(bar).example.com/reset?token=EXAMPLE")).toBe(
+      "https://foo(bar).example.com/reset?token=EXAMPLE",
+    );
     expect(resolveAddressBarInput("foo(bar).example.com:8080/reset?token=EXAMPLE")).toBe(
       "https://foo(bar).example.com:8080/reset?token=EXAMPLE",
     );
@@ -159,6 +162,9 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
     expect(resolveAddressBarInput("Promise.all()")).toBe("https://duckduckgo.com/?q=Promise.all()");
+    expect(resolveAddressBarInput("console.log(a/b)")).toBe(
+      "https://duckduckgo.com/?q=console.log(a%2Fb)",
+    );
     expect(resolveAddressBarInput('axios.get("/users")')).toBe(
       "https://duckduckgo.com/?q=axios.get(%22%2Fusers%22)",
     );

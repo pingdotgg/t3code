@@ -207,14 +207,18 @@ export function resolveAddressBarInput(
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
         const url = normalizePreviewUrl(trimmed);
-        // URL parsing accepts parentheses in a host, but no site has such a name: it is code
-        // ("Promise.all()"). The parsed hostname decides, so an encoded "localhost%2e" still counts
-        // as loopback, which previews reach without DNS. Text before "@" may be a password.
+        // URL parsing accepts parentheses in a host, so a method call ("Promise.all()") parses as
+        // one. Only call-shaped input is searched: nothing after the host, or a call still open
+        // at the first slash ("console.log(a/b)"). Anything else keeps its path and query out of
+        // the search engine. The parsed hostname decides loopback, so "localhost%2e" counts.
         const { hostname } = new URL(url);
+        const callShaped =
+          address === authority || authority.split("(").length !== authority.split(")").length;
         if (
           protocolRelative ||
           hasPort ||
           authority.includes("@") ||
+          !callShaped ||
           !/[()]/.test(hostname) ||
           isLoopbackHostname(hostname)
         ) {
