@@ -664,7 +664,6 @@ export function IssuesScreen() {
   const refresh = () => {
     if (pulled || targets.length === 0) return;
     setPulled(true);
-    resetPages();
     mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
   };
 
