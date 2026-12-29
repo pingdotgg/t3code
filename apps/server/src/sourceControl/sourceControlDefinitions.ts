@@ -19,9 +19,122 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
-// Matches a shell wrapper right before its quoted script word (and not e.g. `gh pr close -c`).
-const SHELL_WRAPPER_PREFIX =
-  /(?:^|[;&|\n])\s*(?:(?:[^\s;&|]*[\\/])?env\s+)?(?:[A-Za-z_]\w*=\S*\s+)*(?:[^\s"';&|]*[\\/])?(?:sh|bash|zsh|dash|ash|ksh|mksh|fish)(?:\.exe)?(?:\s+-[a-zA-Z]+)*\s+-[a-zA-Z]*c$/u;
+const SHELL_BINARY = /^(?:.*[/\\])?(?:sh|bash|zsh|dash|ash|ksh|mksh|fish)(?:\.exe)?$/u;
+const ENV_BINARY = /^(?:.*[/\\])?env(?:\.exe)?$/u;
+const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+const SHELL_VALUE_OPTIONS = new Set(["-o", "+o", "--rcfile", "--init-file"]);
+
+/** True when `prefix` ends with a shell wrapper (`bash --norc -c`, `sh -c >log`, etc.) ready for its script word. */
+function isShellWrapperPrefix(prefix: string): boolean {
+  let words: string[] = [];
+  let word: string | undefined;
+  let end = -1;
+  let skipRedirectTarget = false;
+  let inComment = false;
+  const flush = () => {
+    if (word === undefined) return;
+    const current = word;
+    word = undefined;
+    if (skipRedirectTarget) {
+      skipRedirectTarget = false;
+      return;
+    }
+    words.push(current);
+  };
+  for (const {
+    0: fragment,
+    1: lineContinuation,
+    2: redirection,
+    3: separator,
+    4: ansiSingle,
+    5: double,
+    6: single,
+    7: bare,
+    index,
+  } of prefix.matchAll(SHELL_TOKEN)) {
+    if (inComment) {
+      if (separator === "\n") {
+        inComment = false;
+        words = [];
+        skipRedirectTarget = false;
+        end = -1;
+      }
+      continue;
+    }
+    if (lineContinuation !== undefined) {
+      if (index === end) end = index + fragment.length;
+      continue;
+    }
+    if (redirection !== undefined) {
+      flush();
+      skipRedirectTarget = true;
+      end = -1;
+      continue;
+    }
+    if (separator !== undefined) {
+      flush();
+      words = [];
+      skipRedirectTarget = false;
+      end = -1;
+      continue;
+    }
+    const continues = index === end;
+    if (!continues) {
+      flush();
+      if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) {
+        inComment = true;
+        continue;
+      }
+      word = "";
+    }
+    end = index + fragment.length;
+    if (ansiSingle !== undefined) word += ansiSingle.replace(/\\(['\\])/gu, "$1");
+    else if (double !== undefined) word += double.replace(/\\([\\"$`])/gu, "$1");
+    else if (single !== undefined) word += single;
+    else if (bare !== undefined) word += bare.replace(/\\([\s\S])/gu, "$1");
+  }
+  flush();
+  if (inComment || skipRedirectTarget) return false;
+  let idx = 0;
+  while (idx < words.length && ENV_ASSIGNMENT.test(words[idx]!)) idx++;
+  if (idx < words.length && ENV_BINARY.test(words[idx]!)) {
+    idx++;
+    while (idx < words.length) {
+      const arg = words[idx]!;
+      if (arg === "-u" || arg === "--unset" || arg === "-C" || arg === "--chdir") {
+        idx += 2;
+      } else if (arg.startsWith("-") || ENV_ASSIGNMENT.test(arg)) {
+        idx++;
+      } else {
+        break;
+      }
+    }
+  }
+  if (idx >= words.length || !SHELL_BINARY.test(words[idx]!)) return false;
+  idx++;
+  let hasCFlag = false;
+  let endOfOptions = false;
+  for (; idx < words.length; idx++) {
+    const arg = words[idx]!;
+    if (endOfOptions) return false;
+    if (arg === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (SHELL_VALUE_OPTIONS.has(arg)) {
+      if (idx + 1 >= words.length) return false;
+      idx++;
+      continue;
+    }
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/u.test(arg)) {
+      hasCFlag = true;
+      continue;
+    }
+    if (arg.startsWith("-") || arg.startsWith("+")) continue;
+    return false;
+  }
+  return hasCFlag;
+}
 // Long options whose next word is option text rather than the change request target (`--id` excluded).
 const COMMON_VALUE_OPTIONS = new Set([
   "--body",
@@ -173,8 +286,8 @@ function sliceMatchedCommand(command: string, start: number): string | null {
     }
   }
   if (quote === null) return command.slice(start);
-  const prefix = outerWordStart > 0 ? command.slice(0, outerWordStart).trimEnd() : "";
-  if (!SHELL_WRAPPER_PREFIX.test(prefix)) return null;
+  const prefix = outerWordStart > 0 ? command.slice(0, outerWordStart) : "";
+  if (!isShellWrapperPrefix(prefix)) return null;
   const { before, after } = readScriptWord(command, outerWordStart, start);
   const unwrapped = before + after;
   if (unwrapped.length >= command.length) return after;
