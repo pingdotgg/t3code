@@ -44,12 +44,18 @@ export function DesktopPageDialog({
       ref={(node) => {
         if (!node) return;
         const doc = node.ownerDocument;
-        const active = doc.activeElement;
-        if (active instanceof HTMLElement && active.dataset.previewTab === tabId) {
-          originRef.current = active;
+        const takePageFocus = () => {
+          const active = doc.activeElement;
+          if (active instanceof HTMLElement && active.dataset.previewTab === tabId) {
+            originRef.current = active;
+          } else if (!originRef.current || active !== doc.body) return;
           node.focus({ preventScroll: true });
-        }
+        };
+        takePageFocus();
+        // The card is inert while the page is fullscreen, so it takes focus once the host has exited it.
+        doc.addEventListener("fullscreenchange", takePageFocus);
         return () => {
+          doc.removeEventListener("fullscreenchange", takePageFocus);
           const page = originRef.current;
           if (!page || !node.contains(doc.activeElement)) return;
           // Wait for React to remove the card and clear inert on the guest.

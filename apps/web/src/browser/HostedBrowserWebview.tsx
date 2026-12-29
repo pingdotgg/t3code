@@ -120,6 +120,7 @@ export function HostedBrowserWebview(props: {
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
   const desktopOverlay = useThreadPreviewState(threadRef).desktopByTabId[tabId];
   const viewerSize = desktopOverlay?.viewerSize ?? null;
+  const dialogPending = desktopOverlay?.dialog !== undefined;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -365,10 +366,10 @@ export function HostedBrowserWebview(props: {
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, and one in the panel covers its pending dialog, so the host exits it
   useEffect(() => {
     const webview = webviewRef.current;
-    if (active || !webview) return;
+    if ((active && !dialogPending) || !webview) return;
     const exitGuestFullscreen = () => {
       if (document.fullscreenElement === webview) void document.exitFullscreen().catch(() => {});
     };
@@ -380,6 +381,7 @@ export function HostedBrowserWebview(props: {
     clientSettingsHydrated,
     config,
     active,
+    dialogPending,
     webviewGeneration,
   ]);
 
@@ -455,7 +457,7 @@ export function HostedBrowserWebview(props: {
           // Keyed here, not on the webview: a destroyed guest's element may already be detached.
           key={webviewGeneration}
           // A guest paused on alert/confirm cannot tab back out to the dialog controls.
-          inert={!!desktopOverlay?.dialog}
+          inert={dialogPending}
           className="absolute"
           style={{
             left: layout.viewportX * fitScale,
