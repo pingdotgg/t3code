@@ -139,6 +139,12 @@ export function terminalModeSequence(
   );
 }
 
+/** Resume a mode command without repeating controls the terminal already executed. */
+export function unfinishedTerminalModeSequence(state: TerminalReplayState): string {
+  if (state.sequenceState === SEQUENCE_ESCAPE) return "\u001b";
+  return state.modePrefix === undefined ? "" : "\u001b[" + state.modePrefix;
+}
+
 const MAX_MODE_PREFIX = 128;
 
 function nextModePrefix(prefix: string, unit: number): string | undefined {

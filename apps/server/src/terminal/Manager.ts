@@ -23,6 +23,7 @@ import {
   terminalSequenceEnd,
   terminalSequenceStateAfter,
   terminalSnapshotState,
+  unfinishedTerminalModeSequence,
   TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
@@ -5237,6 +5238,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             /[\x00-\x0f]/g,
             "",
           );
+        } else if (!pendingHistoryControlSequence && !queuedExit && session.status === "running") {
+          // A control after ESC can leave the parser inside a command the sanitizer already emitted.
+          session.pendingHistoryControlSequence = unfinishedTerminalModeSequence(replay);
         }
         session.history.clear({
           ...INITIAL_TERMINAL_REPLAY_STATE,
