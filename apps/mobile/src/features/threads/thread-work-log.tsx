@@ -1607,18 +1607,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   {commandNotice.suffix}
                 </Text>
               </View>
-            ) : answerPreview ? (
-              <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-                <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
+            ) : answerPreview && !expanded ? (
+              <View className="min-w-0 flex-1 justify-center" style={{ minHeight: 44 }}>
+                <Text numberOfLines={1} className="text-sm text-foreground-muted">
                   {displayText}
                 </Text>
-                <Text
-                  numberOfLines={1}
-                  className={cn(
-                    "max-w-[50%] text-sm",
-                    expanded ? "text-foreground-muted" : "text-foreground",
-                  )}
-                >
+                <Text numberOfLines={1} className="text-sm text-foreground">
                   {answerPreview}
                 </Text>
               </View>

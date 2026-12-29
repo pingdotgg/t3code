@@ -609,6 +609,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         m,
       ).preview
     : null;
+  const showAnswer = Boolean(answerPreview) && !expanded;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
@@ -779,11 +780,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       label={
         <div className="min-w-0 flex-1 overflow-hidden">
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+          <p
+            className={cn(
+              "flex min-w-0 w-full text-sm leading-relaxed",
+              showAnswer ? "flex-col" : "items-baseline gap-1.5",
+            )}
+          >
             <span
               ref={commandNotice ? undefined : labelRef}
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                showAnswer || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel
                   ? "whitespace-pre-wrap wrap-anywhere"
                   : commandNotice
@@ -821,14 +827,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 )
               )}
             </span>
-            {answerPreview ? (
-              <span
-                dir="auto"
-                className={cn(
-                  "min-w-0 truncate",
-                  expanded ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
+            {showAnswer ? (
+              <span dir="auto" className="min-w-0 truncate text-foreground">
                 {answerPreview}
               </span>
             ) : null}

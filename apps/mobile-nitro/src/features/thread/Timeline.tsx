@@ -1764,17 +1764,12 @@ const WorkRow = memo(function WorkRow(props: {
                 {commandNotice.suffix}
               </Text>
             </View>
-          ) : answerPreview ? (
-            <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
+          ) : answerPreview && !expanded ? (
+            <View layout={{ flex: 1, minHeight: 44, justifyContent: "center" }}>
+              <Text numberOfLines={1} fontSize={14} color={theme.muted}>
                 {label}
               </Text>
-              <Text
-                fontSize={14}
-                color={expanded ? theme.muted : theme.foreground}
-                numberOfLines={1}
-                layout={{ maxWidth: "50%" }}
-              >
+              <Text numberOfLines={1} fontSize={14} color={theme.foreground}>
                 {answerPreview}
               </Text>
             </View>
@@ -1782,7 +1777,7 @@ const WorkRow = memo(function WorkRow(props: {
             <Text
               fontSize={14}
               color={tone ?? theme.muted}
-              numberOfLines={expanded ? 0 : 1}
+              numberOfLines={expanded && !answer ? 0 : 1}
               layout={FLEX_ONE}
             >
               {label}
