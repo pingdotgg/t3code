@@ -14,7 +14,6 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -36,7 +35,6 @@ export function ThreadHandoffSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
   const targets = useAtomValue(
@@ -74,7 +72,7 @@ export function ThreadHandoffSheet() {
     );
     setStarting(null);
     if (result._tag === "Success") {
-      if (focused) navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
