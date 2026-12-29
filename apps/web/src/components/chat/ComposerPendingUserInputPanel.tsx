@@ -15,6 +15,7 @@ import {
 import { flushSync } from "react-dom";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { type PendingUserInput } from "../../session-logic";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
@@ -26,8 +27,14 @@ import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { ComposerBanner } from "./ComposerBanner";
-import { ESCAPE_LAYER_SELECTOR } from "./composerFocusRedirect";
+import {
+  eventPathContainsSelector,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "./composerFocusRedirect";
 import ChatMarkdown from "../ChatMarkdown";
+
+const TARGET_OVERLAY_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-context-menu="true"], [data-keybinding-capture], [data-slot$="popup"]:not([data-slot="tooltip-popup"])';
 
 interface PendingUserInputPanelProps {
   embedded?: boolean;
@@ -159,7 +166,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   }, [progress.customAnswer]);
 
   // The panel's own window: a thread pop-out has its own keys and focus.
-  const ownerDocument = useOwnerWindow().document;
+  const ownerWindow = useOwnerWindow();
+  const ownerDocument = ownerWindow.document;
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
@@ -217,14 +225,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       } else {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (isEditableFocused(target)) return;
-        if (
-          isElementOfAnyWindow(target) &&
-          target.closest(
-            '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-          )
-        ) {
-          return;
-        }
         digit = Number.parseInt(event.key, 10);
       }
       if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
@@ -232,14 +232,20 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (optionIndex >= activeQuestion.options.length) return;
       const option = activeQuestion.options[optionIndex];
       if (!option) return;
-      if (ownerDocument.querySelector(ESCAPE_LAYER_SELECTOR) !== null) return;
+      if (
+        isCommandPaletteOpen(ownerWindow) ||
+        ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+        eventPathContainsSelector(event, TARGET_OVERLAY_SELECTOR)
+      ) {
+        return;
+      }
       event.preventDefault();
       if (event.repeat) return;
       selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);
     };
     ownerDocument.addEventListener("keydown", handler);
     return () => ownerDocument.removeEventListener("keydown", handler);
-  }, [activeQuestion, shortcutOptionCount, ownerDocument]);
+  }, [activeQuestion, shortcutOptionCount, ownerDocument, ownerWindow]);
 
   if (!activeQuestion) {
     return null;
