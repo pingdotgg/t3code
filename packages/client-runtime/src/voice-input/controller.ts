@@ -110,11 +110,12 @@ export interface VoiceRecorder {
 
 export type VoiceRecordingHandler = (
   uri: string,
-  options: { readonly signal: AbortSignal },
+  options: { readonly signal: AbortSignal; readonly durationMillis?: number },
 ) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
@@ -254,12 +255,17 @@ export function resolveTranscriptCommit(
     const opensQuote = french
       ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
       : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
+    // Percent and currency symbols only close a value after a digit (keeping `$HOME`, `echo 5 $PATH`,
+    // `€50`, `%s` intact); degree symbols and emoji always end a token before a dictated word.
+    const leftSymbol =
+      /(?:\p{N}(?:\p{Zs}?(?:[%‰‱٪]|(?!\$)\p{Sc})|[\u00A0\u202F]?\$)|[°℃℉]|[\p{Emoji_Presentation}\p{Extended_Pictographic}]\uFE0F?)$/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
-      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
+      (leftEdge.test(left) ||
+        ((closesQuote.test(left) || leftSymbol.test(left)) && !/^\p{P}/u.test(replacement))) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
@@ -658,6 +664,13 @@ export class VoiceInputController {
 
     let pendingRelease: Promise<void> | undefined;
     try {
+      let durationMillis: number | undefined;
+      if (this.recordingHandler && !alreadyStopped) {
+        // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
+        try {
+          durationMillis = this.dependencies.recordingDurationMillis?.();
+        } catch {}
+      }
       if (!alreadyStopped) await this.dependencies.recorder.stop();
       if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
       else await this.releaseAudioSession();
@@ -672,6 +685,7 @@ export class VoiceInputController {
           return;
         }
         const result = await this.recordingHandler(recordingUri, {
+          ...(durationMillis === undefined ? {} : { durationMillis }),
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;
@@ -692,9 +706,12 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
+      // A live start that resolved without text leaves the recorded file as the only source.
+      let fromFile = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
+        fromFile = live?.text == null && !transcription.streaming;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -707,8 +724,7 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
-            !this.liveTranscription &&
-            !transcription.streaming &&
+            fromFile &&
             recordingUri
           ) {
             this.retryRecording = {

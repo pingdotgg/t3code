@@ -1,9 +1,8 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  SourceControlProviderKind,
-  type ClientSettings,
-} from "@t3tools/contracts";
-import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -191,6 +190,56 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
+
+it("keeps another comment editor open when an earlier comment finishes saving", async () => {
+  setup();
+  const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+  state.update.mockReturnValueOnce(saved.promise);
+  const firstComment = {
+    id: "comment-1",
+    kind: "issue-comment" as const,
+    author: detail.author,
+    body: "First comment",
+    createdAt: "2026-09-01T00:00:00Z",
+    url: null,
+    path: null,
+    reviewState: null,
+  };
+  const secondComment = {
+    ...firstComment,
+    id: "comment-2",
+    body: "Second comment",
+    createdAt: "2026-09-01T00:01:00Z",
+  };
+  await using screen = await render({
+    ...detail,
+    comments: [firstComment, secondComment],
+    commentCount: 2,
+  });
+  const editButtonFor = (body: string) => {
+    const article = [...screen.container.querySelectorAll("article")].find((node) =>
+      node.textContent?.includes(body),
+    );
+    expect(article, `comment ${body}`).not.toBeUndefined();
+    return article!.querySelector<HTMLButtonElement>('[aria-label="Edit comment"]')!;
+  };
+
+  await userEvent.click(editButtonFor("First comment"));
+  const firstTextarea = screen.container.querySelector("textarea")!;
+  await userEvent.clear(firstTextarea);
+  await userEvent.type(firstTextarea, "Updated first comment");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+
+  await userEvent.click(editButtonFor("Second comment"));
+  const secondTextarea = screen.container.querySelector("textarea")!;
+  await expect.element(secondTextarea).toHaveValue("Second comment");
+  await expect.element(secondTextarea).toBeDisabled();
+
+  await act(async () => saved.resolve(AsyncResult.success(undefined)));
+  await expect.element(screen.container.querySelector("textarea")!).toHaveValue("Second comment");
+  await expect.element(screen.container.querySelector("textarea")!).toBeEnabled();
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {

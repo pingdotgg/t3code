@@ -16,6 +16,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
@@ -24,6 +25,11 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 ).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
+
+/** Older tasks can store intervals shorter than the scheduler allows. */
+export function scheduledTaskEffectiveIntervalMs(everyMs: number): number {
+  return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+}
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -295,6 +301,8 @@ export const ScheduledTask = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  /** The thread whose agent scheduled it, when a person did not. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   nextRunAt: Schema.NullOr(IsoDateTime),
@@ -363,6 +371,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Kept from the save that creates the task; later saves do not change it. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

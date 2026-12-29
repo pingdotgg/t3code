@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
+import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 import { externalUrl } from "./office/links";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -161,6 +162,8 @@ function ReadingFrame(props: {
               const doc = event.currentTarget.contentDocument;
               if (!doc?.body) return;
               prepareEpubDocument(doc);
+              for (const video of doc.querySelectorAll("video"))
+                video.onfullscreenchange = () => focusFullscreenVideo(video);
               // WKWebView can only start media from controls in the parent of this sandbox.
               if ("ReactNativeWebView" in window && "webkit" in window) {
                 setMedia(

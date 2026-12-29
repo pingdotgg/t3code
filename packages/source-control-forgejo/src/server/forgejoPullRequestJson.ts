@@ -9,10 +9,10 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-import { forgejoHeadBranch } from "./forgejoPullRequests.ts";
+import { forgejoHeadBranch, isForgejoWipTitle } from "./forgejoPullRequests.ts";
 
 export const ForgejoUser = Schema.Struct({
   login: Schema.String,
@@ -110,6 +110,8 @@ export const ForgejoReviewComment = Schema.Struct({
   path: Schema.String,
   position: Schema.Int,
   original_position: Schema.Int,
+  /** Lines after the first one in a range. Gitea has no ranges. */
+  extra_lines_count: Schema.optional(Schema.Int),
   commit_id: Schema.String,
   original_commit_id: Schema.String,
   resolver: Schema.NullOr(ForgejoUser),
@@ -160,7 +162,7 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     baseBranch: pr.base.ref,
     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
     state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",
-    isDraft: pr.draft ?? /^(?:\[WIP\]|WIP:)/i.test(pr.title),
+    isDraft: pr.draft ?? isForgejoWipTitle(pr.title),
     // A false value also covers drafts and unfinished or failed conflict checks.
     mergeability: pr.mergeable === true ? "mergeable" : "unknown",
     additions: pr.additions ?? 0,

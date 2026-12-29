@@ -8,16 +8,6 @@ const TEST_FILE_PATTERN =
 const VI_MOCK_METHODS = new Set(["mock", "doMock"]);
 const UNUSED_STUB_IDENTIFIER = /^unused/i;
 
-const readMaxOccurrences = (options: ReadonlyArray<unknown>): number => {
-  const [first] = options;
-  return typeof first === "object" &&
-    first !== null &&
-    "maxOccurrences" in first &&
-    typeof first.maxOccurrences === "number"
-    ? first.maxOccurrences
-    : 0;
-};
-
 const mockCallName = (
   callee: unknown,
 ): Option.Option<{ readonly kind: "vi" | "layer"; readonly name: string }> => {
@@ -448,35 +438,15 @@ export default defineRule({
       description:
         "Disallow vi.mock, vi.doMock, Layer.mock, Proxy service doubles, and hand-rolled stub-bag service doubles in tests; prefer Story tests, real in-memory layers, zero-mock pure unit tests, or e2e scenarios.",
     },
-    schema: [
-      {
-        type: "object",
-        properties: {
-          maxOccurrences: {
-            type: "integer",
-            minimum: 0,
-            description:
-              "Legacy debt ceiling for this file: occurrences beyond this count are reported.",
-          },
-        },
-        additionalProperties: false,
-      },
-    ],
-    defaultOptions: [{ maxOccurrences: 0 }],
   },
   create(context) {
     if (!TEST_FILE_PATTERN.test(context.filename)) return {};
 
-    const allowedCount = readMaxOccurrences(context.options);
-    let occurrenceCount = 0;
     const inspectedObjects = new WeakSet<ESTree.ObjectExpression>();
 
     return {
       NewExpression(node) {
         if (!isProxyServiceDouble(node)) return;
-
-        occurrenceCount++;
-        if (occurrenceCount <= allowedCount) return;
 
         context.report({
           node,
@@ -487,9 +457,6 @@ export default defineRule({
       CallExpression(node) {
         const mockCall = mockCallName(node.callee);
         if (Option.isSome(mockCall)) {
-          occurrenceCount++;
-          if (occurrenceCount <= allowedCount) return;
-
           const guidance =
             mockCall.value.kind === "vi"
               ? "Test pure logic with zero mocks, server flows with Story.make(...), or app flows with an e2e scenario."
@@ -511,9 +478,6 @@ export default defineRule({
           candidate.value.explicitServiceContext,
         );
         if (bagKind === null) return;
-
-        occurrenceCount++;
-        if (occurrenceCount <= allowedCount) return;
 
         const message =
           bagKind === "die-bag"

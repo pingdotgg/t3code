@@ -13,7 +13,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
@@ -30,7 +30,8 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  */
 export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
   const segments = splitBody(body, markdownReferenceDefinitions);
-  if (segments.length < 2 || !body.includes("[^")) return segments;
+  if ((segments.length < 2 && segments[0]?.kind !== "table") || !body.includes("[^"))
+    return segments;
   const labels = markdownFootnoteLabels(body);
   if (labels.length === 0) return segments;
   const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
@@ -155,10 +156,11 @@ export function pullRequestMarkdownExtensions(
   if (extensions === undefined) {
     extensions = {
       changeRequest: {
-        repositoryUrl,
+        provider: changeRequest.provider,
+        url: changeRequest.url,
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
-      githubEmoji: changeRequest.provider === "github",
+      githubEmoji: sourceControlClients.get(changeRequest.provider).githubEmoji ?? false,
     };
     markdownExtensions.set(key, extensions);
   }
@@ -172,7 +174,7 @@ const PREVIEW_MARKDOWN = {
   insights: false,
   extensions: NO_EXTENSIONS,
 };
-const GITHUB_PREVIEW_MARKDOWN = {
+const EMOJI_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
   extensions: { githubEmoji: true },
 };
@@ -232,6 +234,8 @@ function commentPreviewText(node: Nodes): string {
 }
 
 export function pullRequestCommentPreview(body: string, provider: string): string {
-  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  const options = sourceControlClients.get(provider).githubEmoji
+    ? EMOJI_PREVIEW_MARKDOWN
+    : PREVIEW_MARKDOWN;
   return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

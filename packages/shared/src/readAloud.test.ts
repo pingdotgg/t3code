@@ -27,6 +27,7 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
+  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE].\nCheck the logs.");
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
@@ -82,6 +83,7 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "https://gitlab.com/o/r/-/blob/main/a%0Ab.md",
         "https://gitlab.com/group/sub/proj/-/merge_requests/7",
         "<https://t3.codes/docs>",
+        "https://example.org/caf%C3%A9%20menu",
         "https://example.com/api/v2/users?filter=active",
         "[labeled](https://example.com/a/b/c)",
         "<http://[::1]:5173/settings>",
@@ -90,7 +92,7 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe(
-    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, Release Notes.md in docs, a b.md in r, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
+    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, Release Notes.md in docs, a b.md in r, proj merge request 7, t3.codes/docs, example.org/café menu, example.com, labeled, [::1]/settings, example.com.",
   );
   const reply = "下载 https://example.com/api/v2。不要安装旧版。";
   expect(readAloudText(reply, true)).toBe(
@@ -226,6 +228,20 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
+  // Occurrences follow the page: cells and lines apart, and bare addresses in full.
+  for (const [reply, word, occurrence] of [
+    ["| 1 | 2 | 12 |\n| - | - | - |", "12", 0],
+    ["Log\\\nin with your Login", "Login", 0],
+    ["See https://example.com/docs/setup then run setup", "setup", 1],
+    ["See http://localhost:3773/threads/env/setup then run setup", "setup", 0],
+  ] as const) {
+    const split = readAloudSpeech(reply, true, { appOrigins: ["http://localhost:3773"] });
+    const at = split.text.lastIndexOf(word);
+    expect(readAloudPosition(split, at, at + word.length)?.word.cue).toEqual({
+      text: word,
+      occurrence,
+    });
+  }
   const ar = "قال (هل فشل؟)نعم، كان مشغولا.";
   expect(spokenWordAt(ar, ar.indexOf("نعم"))).toEqual({
     start: ar.indexOf("نعم"),
@@ -288,7 +304,7 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
 });
 
-it("cues a decoded file name by the escapes the bare address shows", () => {
+it("cues a decoded address by the escapes it shows", () => {
   const markdown = "See https://github.com/o/docs/blob/main/caf%C3%A9.md for details.";
   const speech = readAloudSpeech(markdown, true);
   expect(speech.text).toBe("See café.md in docs for details.");
@@ -318,6 +334,17 @@ it("cues a decoded file name by the escapes the bare address shows", () => {
     text: "%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88",
     occurrence: 0,
   });
+  const short = "See https://e.co/x%20hello world hello world";
+  const address = readAloudSpeech(short, true);
+  expect(address.text).toBe("See e.co/x hello world hello world.");
+  const cues = ["e.co/x", "hello"].map((word) => {
+    const at = address.text.indexOf(word);
+    return readAloudPosition(address, at, at + word.length)?.word.cue?.text;
+  });
+  expect(cues).toEqual(["e.co/x%20hello", "x%20hello"]);
+  // The words decoded in the address do not take the place of the same words after it.
+  const later = short.lastIndexOf("hello");
+  expect(readAloudSourceAtShown(short, short, later)).toBe(later);
 });
 
 it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
@@ -449,6 +476,20 @@ it("matches the words beside a formula drawn as math", () => {
     shown,
   )(readAloudPosition(speech, speech.text.indexOf("over"), speech.text.indexOf("over") + 4)!).word;
   expect(word && shown.slice(word.start, word.end)).not.toBe("over");
+});
+
+it("resyncs on the first equal run ahead, however far the shown text has drifted", () => {
+  const filler = (count: number) => Array.from({ length: count }, () => "aside").join(" ");
+  const markdown = "One two three four. Five six seven eight.";
+  const shown = `${filler(300)} One two zero. ${filler(300)} One two three four. ${filler(20)} Five six seven eight. Five six seven eight.`;
+  const speech = readAloudSpeech(markdown, true);
+  const locate = readAloudShownText(markdown, shown);
+  const at = (spoken: string) => {
+    const start = speech.text.indexOf(spoken);
+    return locate(readAloudPosition(speech, start, start + spoken.length)!).word?.start;
+  };
+  expect(at("three")).toBe(shown.indexOf("three"));
+  expect(at("six")).toBe(shown.indexOf("six"));
 });
 
 it("reads from a tapped word, else from the block of the line tapped", () => {
@@ -617,6 +658,12 @@ it("reads a bare file path in prose as the chip it shows as, cued where the path
 it("reads a path that is a link's label as written, since the label shows as the link", () => {
   expect(readAloudText("[/tmp/a.ts](https://example.com) then /tmp/a.ts", false)).toBe(
     "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[`/tmp/a.ts`](https://example.com) then `/tmp/a.ts`", false)).toBe(
+    "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[see `/tmp/a.ts`][r] now\n\n[r]: https://example.com", false)).toBe(
+    "see /tmp/a.ts now.",
   );
   expect(readAloudText("[see /tmp/a.ts][r] now\n\n[r]: https://example.com", false)).toBe(
     "see /tmp/a.ts now.",

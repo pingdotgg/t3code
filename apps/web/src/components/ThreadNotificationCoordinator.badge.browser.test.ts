@@ -1,8 +1,9 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -101,6 +102,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -332,70 +334,56 @@ it.each(["hasPendingApprovals"] as const)(
   },
 );
 
-it.each([false])(
-  "presents one completion when a monitor ends with a final wake (disconnected: %s)",
-  async (disconnect) => {
-    await using app = setup();
-    using _timers = fakeTimers();
-    state.mode = "notifications-and-sound";
-    app.start();
-    const watching = (
-      turnId: string,
-      turnState: string,
-      completedAt: string | null,
-      latestRunBackgroundWake: boolean,
-      pendingBackgroundTasks: ReadonlyArray<{ taskId: string; kind: "monitor" }>,
-    ) => ({
-      status: "live",
-      snapshot: Option.some({
-        threads: [
-          {
-            ...toV2ThreadShell({
-              ...thread,
-              latestTurn: { turnId, state: turnState, completedAt },
-            }),
-            latestRunBackgroundWake,
-            pendingBackgroundTasks,
-          },
-        ],
-      }),
-    });
-    const monitor = [{ taskId: "watch", kind: "monitor" as const }];
-    const titles = () => TestNotification.sent.map(({ title }) => title);
-    state.shells.set(
-      "one",
-      watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
-    );
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-    expect(titles()).toEqual(["Thread completed"]);
+it("presents a single completion when a connected monitor finishes its run with a final wake", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  state.mode = "notifications-and-sound";
+  app.start();
+  const watching = (
+    turnId: string,
+    turnState: string,
+    completedAt: string | null,
+    latestRunBackgroundWake: boolean,
+    pendingBackgroundTasks: ReadonlyArray<{ taskId: string; kind: "monitor" }>,
+  ) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: { turnId, state: turnState, completedAt },
+          }),
+          latestRunBackgroundWake,
+          pendingBackgroundTasks,
+        },
+      ],
+    }),
+  });
+  const monitor = [{ taskId: "watch", kind: "monitor" as const }];
+  const titles = () => TestNotification.sent.map(({ title }) => title);
+  state.shells.set(
+    "one",
+    watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(titles()).toEqual(["Thread completed"]);
 
-    state.shells.set("one", watching("wake", "running", null, true, monitor));
-    state.shells.set(
-      "one",
-      watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, monitor),
-    );
-    expect(titles()).toEqual(["Thread completed"]);
+  state.shells.set("one", watching("wake", "running", null, true, monitor));
+  state.shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, monitor));
+  expect(titles()).toEqual(["Thread completed"]);
 
-    // The adapter drains the roster before the final wake starts.
-    state.shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []));
-    expect(titles()).toEqual(["Thread completed"]);
-    if (disconnect) {
-      state.shells.set("one", {
-        ...watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []),
-        status: "cached",
-      });
-      vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
-      expect(titles()).toEqual(["Thread completed"]);
-    }
+  // The adapter drains the roster before the final wake starts.
+  state.shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []));
+  expect(titles()).toEqual(["Thread completed"]);
 
-    state.shells.set("one", watching("final", "running", null, false, []));
-    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
-    state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
-    expect(titles()).toEqual(["Thread completed", "Thread completed"]);
-    expect(state.sound).toHaveBeenCalledTimes(2);
-  },
-);
+  state.shells.set("one", watching("final", "running", null, false, []));
+  vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+  state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(titles()).toEqual(["Thread completed", "Thread completed"]);
+  expect(state.sound).toHaveBeenCalledTimes(2);
+});
 
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "notifies for offline completion and %s once across reconnects",
@@ -492,6 +480,47 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
   expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
 });
 
+it("clears the macOS badge on focus without withdrawing the clickable banner", async () => {
+  await using app = setup();
+  const onNotificationBadgeClear = vi.fn<(_listener: () => void) => () => void>(() => () => {});
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "darwin",
+    onNotificationBadgeClear,
+    revealWindow: async () => {},
+  });
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const first = TestNotification.sent[0]!;
+  onNotificationBadgeClear.mock.calls[0]![0]();
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(first.close).not.toHaveBeenCalled();
+
+  state.shells.set("two", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  window.dispatchEvent(new Event("focus"));
+  expect(first.close).not.toHaveBeenCalled();
+  first.dispatchEvent(new Event("click"));
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+  const second = TestNotification.sent[1]!;
+  expect(second.close).not.toHaveBeenCalled();
+  state.shells.set("two", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  const replacement = TestNotification.sent[2]!;
+  expect(replacement.tag).not.toBe(second.tag);
+  second.dispatchEvent(new Event("close"));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  window.dispatchEvent(new Event("focus"));
+  app.openThread("two", "thread");
+  expect(replacement.close).toHaveBeenCalledOnce();
+});
+
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
   await using app = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -553,3 +582,108 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
+
+const sideChat = (latestTurn: (typeof thread)["latestTurn"], hasPendingApprovals = false) => ({
+  status: "live",
+  snapshot: Option.some({
+    threads: [
+      toV2ThreadShell({ ...thread, id: "parent" }),
+      {
+        ...toV2ThreadShell({
+          ...thread,
+          id: "side-chat",
+          title: "Side question",
+          latestTurn,
+          hasPendingApprovals,
+        }),
+        lineage: {
+          rootThreadId: "parent",
+          parentThreadId: "parent",
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      },
+    ],
+  }),
+});
+
+it("notifies when a side chat finishes", async () => {
+  await using app = setup();
+  state.shells.set("one", sideChat(thread.latestTurn));
+  app.start();
+  // Its requests notify through the parent, so only the result is its own.
+  state.shells.set("one", sideChat(thread.latestTurn, true));
+  state.shells.set(
+    "one",
+    sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+  expect(TestNotification.sent[0]?.options.body).toBe("Side question");
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
+  });
+});
+
+it.each([
+  ["completed", "Thread completed"],
+  ["error", "Thread failed"],
+])("notifies once when a finished side chat's follow-up is %s offline", async (result, title) => {
+  await using app = setup();
+  const firstTurn = { turnId: "first", state: result, completedAt: "2026-09-13T07:00:01.000Z" };
+  const first = sideChat(firstTurn);
+  const followUp = sideChat({
+    turnId: "follow-up",
+    state: result,
+    completedAt: "2026-09-13T07:05:00.000Z",
+  });
+  state.shells.set("one", sideChat(firstTurn, true));
+  app.start();
+  // Closing a request that hid the first result must not announce it.
+  state.shells.set("one", first);
+  state.shells.set("one", { ...first, status: "cached" });
+  state.shells.set("one", followUp);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("one", { ...followUp, status: "cached" });
+  state.shells.set("one", followUp);
+  expect(TestNotification.sent.map((sent) => sent.title)).toEqual([title]);
+});
+
+it.each(["macOS notification", "toast"])(
+  "closes a side chat's %s when its parent opens with it in the panel",
+  async (surface) => {
+    await using app = setup();
+    using _bridge = stubGlobal("desktopBridge", {
+      getClientPlatform: () => "darwin",
+      onNotificationBadgeClear: () => () => {},
+      revealWindow: async () => {},
+    });
+    const parentRef = {
+      environmentId: EnvironmentId.make("one"),
+      threadId: ThreadId.make("parent"),
+    };
+    useRightPanelStore.getState().openThread(parentRef, ThreadId.make("side-chat"));
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => useRightPanelStore.getState().removeThread(parentRef));
+    state.inApp = true;
+    focused = surface === "toast";
+    state.toast.mockReturnValue("side-chat-toast");
+    state.shells.set("one", sideChat(thread.latestTurn));
+    app.start();
+    app.openThread("one", "elsewhere");
+    state.shells.set(
+      "one",
+      sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
+    );
+    const sent = () => (surface === "toast" ? state.toast.mock.calls : TestNotification.sent);
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    app.openThread("one", "parent");
+    if (surface === "toast") expect(state.closeToast).toHaveBeenCalledWith("side-chat-toast");
+    else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  },
+);
