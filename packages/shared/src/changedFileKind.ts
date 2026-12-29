@@ -80,6 +80,7 @@ const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 // Yarn downloads itself and its plugins here, and writes the editor SDKs. `.yarn/patches` holds edits
 // people make.
 const YARN_DOWNLOAD_PATH = /(^|\/)\.yarn\/(?:(?:releases|plugins)\/.+\.[cm]?js|sdks\/.+)$/;
+const PYLOCK_NAME = /^pylock(?:\.[^.]+)?\.toml$/;
 const GENERATED_NAME =
   /(^zz_generated\.|^models_gen\.go$|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
@@ -195,6 +196,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
   if (
     GENERATED_FILES.has(name.toLowerCase()) ||
+    PYLOCK_NAME.test(name) ||
     GENERATED_NAME.test(name) ||
     name === "wire_gen.go" ||
     YARN_DOWNLOAD_PATH.test(path) ||
