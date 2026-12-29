@@ -385,7 +385,8 @@ function RightPanelEmptyState(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [highlight, setHighlight] = useState(-1);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
 
   const actions = [
     {
@@ -479,8 +480,9 @@ function RightPanelEmptyState(props: {
   type SurfaceAction = (typeof actions)[number];
 
   const availableActions = actions.filter((action) => action.available);
-  const highlightIndex =
-    availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
+  const highlightIndex = availableActions.findIndex((action) => action.shortcut === highlight);
+  const buttonIndex = (target: EventTarget | null) =>
+    availableActions.findIndex((action) => buttons.current.get(action.shortcut) === target);
 
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
@@ -505,18 +507,17 @@ function RightPanelEmptyState(props: {
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (availableActions.length === 0) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+    const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
+    if (forward || event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      const current =
+        event.target === event.currentTarget ? highlightIndex : buttonIndex(event.target);
+      // Leave the profile trigger and its portaled menu in charge of their own keys.
+      if (current === -1 && event.target !== event.currentTarget) return;
       event.preventDefault();
-      setHighlight((highlightIndex + 1) % availableActions.length);
-      return;
-    }
-    if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      setHighlight(
-        highlightIndex === -1
-          ? availableActions.length - 1
-          : (highlightIndex - 1 + availableActions.length) % availableActions.length,
-      );
+      const count = availableActions.length;
+      const next = forward ? (current + 1) % count : (Math.max(current, 0) + count - 1) % count;
+      const action = availableActions[next];
+      if (action) buttons.current.get(action.shortcut)?.focus();
       return;
     }
     if (event.key === "Enter") {
@@ -527,9 +528,6 @@ function RightPanelEmptyState(props: {
       action.onClick();
     }
   };
-
-  const isHighlighted = (action: SurfaceAction) =>
-    highlightIndex !== -1 && availableActions[highlightIndex] === action;
 
   const actionIcon = (action: SurfaceAction, iconClassName = "size-4") => {
     const Icon = action.icon;
@@ -545,6 +543,7 @@ function RightPanelEmptyState(props: {
       data-workspace-focus-default
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      onBlur={() => setHighlight(null)}
       role="group"
       aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
@@ -552,7 +551,7 @@ function RightPanelEmptyState(props: {
       }
       className={cn(
         "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
-        "pb-(--workspace-topbar-height)",
+        "pb-(--workspace-topbar-height) focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
       )}
     >
       <div className="w-full max-w-xs py-6">
@@ -565,21 +564,29 @@ function RightPanelEmptyState(props: {
               <div
                 key={action.label}
                 className="group relative"
-                onMouseEnter={() => setHighlight(availableActions.indexOf(action))}
-                onMouseLeave={() =>
-                  setHighlight((current) =>
-                    current === availableActions.indexOf(action) ? -1 : current,
-                  )
-                }
+                onMouseEnter={() => {
+                  if (buttonIndex(view.document.activeElement) === -1)
+                    setHighlight(action.shortcut);
+                }}
+                onMouseLeave={() => {
+                  if (buttonIndex(view.document.activeElement) === -1) setHighlight(null);
+                }}
               >
                 <button
+                  ref={(button) => {
+                    if (button) buttons.current.set(action.shortcut, button);
+                    else buttons.current.delete(action.shortcut);
+                  }}
                   type="button"
                   onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
-                  onFocus={"onPreload" in action ? action.onPreload : undefined}
+                  onFocus={() => {
+                    setHighlight(action.shortcut);
+                    if ("onPreload" in action) action.onPreload();
+                  }}
                   onClick={action.onClick}
                   className={cn(
                     "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
-                    isHighlighted(action) &&
+                    highlight === action.shortcut &&
                       "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                 >
