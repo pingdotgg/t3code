@@ -16,7 +16,7 @@ As soon as Vite is ready, run `t3 frontend use <Local URL>` to switch
 my app to it, and keep Vite running while you work.
 ```
 
-**If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. For [Tailscale or LAN](#connect-over-tailscale-or-a-lan), also send the fingerprint when it appears in the server terminal so the user can compare it before confirming.
+**If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. If the app asks the user to compare a fingerprint, `t3 frontend use` waits for their answer. Run it in the background and send them the fingerprint from the server terminal. This happens for [Tailscale or LAN](#connect-over-tailscale-or-a-lan) addresses, and for a localhost address that another checkout used before.
 
 ## Choose a frontend
 
@@ -38,7 +38,7 @@ t3 frontend status
 t3 frontend restore                       # Back to the bundled frontend
 ```
 
-`t3 frontend use` switches right away for build folders and servers on this device. T3 Code still asks you to compare the fingerprint for a new server on another device, or when the server at your saved address has a new identity.
+`t3 frontend use` switches right away for build folders and `localhost` or `127.0.0.1` servers. T3 Code still asks you to compare the fingerprint for a new server at any other address, including this device’s own LAN or Tailscale address, or when the server at your saved address has a new identity.
 
 ## Run your own fork
 

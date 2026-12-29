@@ -403,7 +403,8 @@ export const make = Effect.gen(function* () {
           );
         }
       } else if (action.type === "restore") {
-        yield* frontend.restore;
+        const error = yield* frontend.restore;
+        if (error !== undefined) return frontendFailure(requestId, "internal-error", error);
       }
       const saved = yield* getSaved;
       return {
