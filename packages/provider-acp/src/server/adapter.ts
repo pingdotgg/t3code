@@ -1643,6 +1643,14 @@ function structuredFileChanges(toolCall: AcpToolCallState) {
 // Bound diff search to protect the event loop; empty-sided diffs need no search.
 const ACP_V1_DIFF_MAX_EDITS = 1_000;
 
+function acpDiffLineCount(text: string): number {
+  let count = text.endsWith("\n") ? 0 : 1;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) {
+    count++;
+  }
+  return count;
+}
+
 function acpToolCallDiffs(content: unknown) {
   if (!Array.isArray(content)) return [];
   return content.flatMap((entry) => {
@@ -1716,6 +1724,16 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
     }
     if (typeof diff.path !== "string" || typeof diff.newText !== "string") return [];
     const oldText = typeof diff.oldText === "string" ? diff.oldText : undefined;
+    const maxEditLength =
+      oldText && diff.newText ? ACP_V1_DIFF_MAX_EDITS : Number.POSITIVE_INFINITY;
+    // Each extra line costs at least one edit, even if every other line matches.
+    if (
+      oldText &&
+      Math.max(oldText.length, diff.newText.length) > maxEditLength &&
+      Math.abs(acpDiffLineCount(oldText) - acpDiffLineCount(diff.newText)) > maxEditLength
+    ) {
+      return [];
+    }
     const structured = structuredPatch(
       oldText === undefined ? "/dev/null" : diff.path,
       diff.path,
@@ -1723,10 +1741,7 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
       diff.newText,
       undefined,
       undefined,
-      {
-        context: 3,
-        maxEditLength: oldText && diff.newText ? ACP_V1_DIFF_MAX_EDITS : Number.POSITIVE_INFINITY,
-      },
+      { context: 3, maxEditLength },
     );
     if (structured === undefined || structured.hunks.length === 0) return [];
     const text = formatPatch(structured, FILE_HEADERS_ONLY);

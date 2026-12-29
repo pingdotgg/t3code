@@ -517,6 +517,30 @@ describe("acpPerTurnPromptUsage", () => {
 });
 
 describe("acpToolCallDiffPatch", () => {
+  it("keeps edits at the v1 limit and sibling patches after an over-limit edit", () => {
+    const diff = (oldText: string | null, newText: string) => ({
+      type: "diff" as const,
+      path: "/repo/generated.ts",
+      oldText,
+      newText,
+    });
+    const anchor = "header\r\n";
+    const atLimit = anchor + "line\r\n".repeat(999) + "last";
+    const over = anchor + "line\r\n".repeat(1000) + "last";
+    const sibling = { ...diff("a\n", "b\n"), path: "/repo/other.ts" };
+    assert.ok(acpToolCallDiffPatch([diff(anchor, atLimit)])?.includes("+last"));
+    assert.ok(acpToolCallDiffPatch([diff(atLimit, anchor)])?.includes("-last"));
+    assert.equal(acpToolCallDiffPatch([diff(anchor, over)]), undefined);
+    assert.equal(
+      acpToolCallDiffPatch([diff(over, anchor), sibling]),
+      acpToolCallDiffPatch([sibling]),
+    );
+    assert.ok(acpToolCallDiffPatch([diff(null, over)])?.includes("new file mode"));
+    assert.ok(acpToolCallDiffPatch([diff("", over)])?.includes("+last"));
+    assert.ok(acpToolCallDiffPatch([diff(over, "")])?.includes("-last"));
+    assert.ok(acpToolCallDiffPatch([diff(anchor, anchor + "x\r".repeat(1001))]));
+  });
+
   it("builds per-file patches from ACP hunks and recorded old/new text", () => {
     const patch = (operation: "add" | "delete" | "modify", path: string, text: string) => ({
       type: "diff" as const,
