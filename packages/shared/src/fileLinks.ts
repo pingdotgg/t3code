@@ -250,6 +250,7 @@ export function buildFileLinkParentSuffixByPath(
       }
     }
 
+    const groupSuffixByPath = new Map<string, string>();
     for (const filePath of uniquePaths) {
       const segments = parentSegmentsByPath.get(filePath) ?? [];
       let resolvedDepth = segments.length;
@@ -266,7 +267,38 @@ export function buildFileLinkParentSuffixByPath(
         .slice(-suffixDepth)
         .filter((segment) => !GENERATED_WORKTREE_SEGMENT_PATTERN.test(segment))
         .join("/");
-      if (suffix) suffixByPath.set(filePath, suffix);
+      if (suffix) groupSuffixByPath.set(filePath, suffix);
+    }
+
+    // Stripping a generated segment can make two labels identical even though
+    // their folders differ; deepen those suffixes past the generated segment
+    // until they differ again, or no distinguishing segment is left.
+    const suffixUseCounts = new Map<string, number>();
+    for (const suffix of groupSuffixByPath.values()) {
+      suffixUseCounts.set(suffix, (suffixUseCounts.get(suffix) ?? 0) + 1);
+    }
+    for (const [filePath, suffix] of groupSuffixByPath) {
+      if ((suffixUseCounts.get(suffix) ?? 0) < 2) continue;
+      const displayedSegments = (parentSegmentsByPath.get(filePath) ?? []).filter(
+        (segment) => !GENERATED_WORKTREE_SEGMENT_PATTERN.test(segment),
+      );
+      for (
+        let depth = suffix.split("/").length + 1;
+        depth <= displayedSegments.length;
+        depth += 1
+      ) {
+        const candidate = displayedSegments.slice(-depth).join("/");
+        const usedByOther = [...groupSuffixByPath].some(
+          ([otherPath, otherSuffix]) => otherPath !== filePath && otherSuffix === candidate,
+        );
+        if (!usedByOther) {
+          groupSuffixByPath.set(filePath, candidate);
+          break;
+        }
+      }
+    }
+    for (const [filePath, suffix] of groupSuffixByPath) {
+      suffixByPath.set(filePath, suffix);
     }
   }
 

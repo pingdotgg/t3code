@@ -49,6 +49,17 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["/Users/dev/.agents/skills/computer/SKILL.md", "dev/.agents/skills/computer"],
       ],
     },
+    {
+      // stripping the generated segment must not collapse distinct projects
+      paths: [
+        "/one/project-a/t3-a-0123456789abcdef/src/index.ts",
+        "/two/project-b/t3-b-0123456789abcdef/src/index.ts",
+      ],
+      suffixes: [
+        ["/one/project-a/t3-a-0123456789abcdef/src/index.ts", "project-a/src"],
+        ["/two/project-b/t3-b-0123456789abcdef/src/index.ts", "project-b/src"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
