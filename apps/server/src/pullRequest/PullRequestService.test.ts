@@ -1592,7 +1592,7 @@ it.effect("routes a hosted reference to another repository through a project on 
         { projectId: "frontend" as ProjectId, host: "github.com", repository: "acme/api", number },
         { recoverTransientFailure: false },
       );
-    assert.isAbove(readsPerReference, 2);
+    assert.strictEqual(readsPerReference, 2);
     yield* service.withSharedProjectReads(Effect.all([read(8), read(9), read(10)]));
     // One read of the project and one of the host's projects, for all three references.
     assert.strictEqual(projectReads, readsPerReference + 2);
