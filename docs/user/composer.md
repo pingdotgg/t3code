@@ -210,9 +210,9 @@ When a preview asks for a file password, enter it and select **Unlock**. T3 Code
 
 Select an image or video attachment or link to preview it.
 
-- **Web and desktop**: Right-click media to save it or copy its path/URL.
+- **Web and desktop**: Right-click media to save it or copy its path/URL. To copy a still image, pause the video on the frame you want, right-click it, and choose **Copy video frame**. Some video hosts block frame copying.
 - **Desktop**: Right-click media or any file link and choose **Copy file** to paste the file itself into Finder, Explorer, or another app. A file on a remote environment is downloaded first. On Linux with Wayland, return to T3 Code if you switched away during the download; the copy finishes then.
-- **Mobile**: Long-press a thumbnail and choose **Save or share**.
+- **Mobile**: Long-press a thumbnail and choose **Save or share**. To copy a still image, pause the inline video and choose **Copy video frame** from the **…** menu below it, or use **File actions** in the file viewer. On iOS, exit the full-screen player first.
 
 File links point to the file on the environment's machine, so moving or deleting the original breaks the preview—save a copy if you need to keep it.
 
