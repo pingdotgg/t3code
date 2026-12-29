@@ -111,6 +111,8 @@ const INTERRUPT_TIMEOUT_MS = 10_000;
 const TEXT_FLUSH_INTERVAL = "50 millis";
 // The SDK reports a dead runtime only to requests, so running work needs one to notice.
 const LIVENESS_INTERVAL = "4 seconds";
+// A stalled open may never end, and must not keep the thread from opening again.
+const ABANDONED_OPEN_TIMEOUT = "5 seconds";
 // An error usually ends the turn, but Copilot retries some and keeps working.
 const ERROR_SETTLE_DELAY = "5 seconds";
 const COMPANY_RULES_TIMEOUT = "3 seconds";
@@ -147,6 +149,8 @@ type RequestItem =
 interface SessionStartup {
   readonly permit: Semaphore.Semaphore;
   readonly answers: Array<Promise<unknown>>;
+  /** Settles once the SDK call ended and a session nobody wants any more is detached. */
+  settled: Promise<unknown>;
   active: boolean;
   cancelled: boolean;
 }
@@ -280,6 +284,8 @@ interface ThreadState {
   needsSave: boolean;
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
+  /** An open that Stop or a failure left behind. Its session can still arrive. */
+  abandoned: SessionStartup | null;
   configKey: string;
   rules: CopilotUserSettings["rules"];
   companyModel: CompanyModelSettings | undefined;
@@ -2403,6 +2409,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             Effect.ignore({ log: true }),
           );
         }
+        if (state.abandoned !== null) {
+          const { settled } = state.abandoned;
+          yield* Effect.promise(() => settled).pipe(Effect.timeoutOption(ABANDONED_OPEN_TIMEOUT));
+          state.abandoned = null;
+        }
         if (state.created) yield* awaitClosedElsewhere(state);
         const sessionKey = Symbol(state.nativeId);
         // A resumed session starts its last agent's servers at once, before its trust can be read.
@@ -2422,6 +2433,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const startup: SessionStartup = {
           permit: yield* Semaphore.make(1),
           answers: [],
+          settled: Promise.resolve(),
           active: true,
           cancelled: false,
         };
@@ -2429,8 +2441,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           // The SDK can return before its callbacks finish, even after Stop interrupted load.
           for (const answer of startup.answers) await answer;
           startup.active = false;
-          if (state.sessionKey !== sessionKey || lost) await session.disconnect();
+          // Detaching goes by id, so it would also end a session opened in this one's place.
+          if (state.abandoned === startup || lost) await session.disconnect();
           return session;
+        };
+        const track = (opening: Promise<CopilotSessionHandle>) => {
+          const opened = opening.then(finishOpen);
+          startup.settled = opened.catch(() => undefined);
+          return opened;
         };
         const openNative = (user: CopilotUserSettings) => {
           const nativeOptions = sessionOptions(
@@ -2442,16 +2460,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             models,
           );
           const create = copilotCall("session.create", () =>
-            client.createSession({ ...nativeOptions, sessionId: state.nativeId }).then(finishOpen),
+            track(client.createSession({ ...nativeOptions, sessionId: state.nativeId })),
           );
           return state.created
             ? copilotCall("session.resume", () =>
-                client
-                  .resumeSession(state.nativeId, {
+                track(
+                  client.resumeSession(state.nativeId, {
                     ...nativeOptions,
                     suppressResumeEvent: true,
-                  })
-                  .then(finishOpen),
+                  }),
+                ),
               ).pipe(
                 Effect.catchIf(
                   (error) => error.reason === "session_missing" && neverRan,
@@ -2476,6 +2494,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 startup.answers.length = 0;
                 if (exit._tag === "Failure") {
                   state.sessionKey = Symbol("failed");
+                  state.abandoned = startup;
                   yield* cancelRequests((pending) => pending.startup === startup);
                 }
                 yield* reportStartupPhase(undefined);
@@ -2633,6 +2652,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             needsSave: !created,
             session: null,
             sessionKey: Symbol(nativeId),
+            abandoned: null,
             configKey: "",
             rules: undefined,
             companyModel: undefined,

@@ -464,7 +464,21 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
-  it.effect("delivers a pre-turn answer while startup blocks a queued title update", () =>
+  it.effect.each([
+    {
+      lane: "turns",
+      request: { type: "provider-turn.start", runId: RunId.make("run:startup") },
+    },
+    {
+      lane: "control",
+      request: {
+        type: "provider-thread.rollback",
+        providerThreadId: ProviderThreadId.make("provider-thread:startup"),
+        checkpointId: CheckpointId.make("checkpoint:startup"),
+        scopeId: CheckpointScopeId.make("scope:startup"),
+      },
+    },
+  ] as const)("delivers a pre-turn answer past the running $request.type", ({ lane, request }) =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const sql = yield* SqlClient.SqlClient;
@@ -478,10 +492,10 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         .pipe(Effect.map((effect) => Option.getOrUndefined(effect)?.id));
       yield* outbox.enqueue([
         {
-          id: "start",
+          id: "opening",
           commandId,
           threadId,
-          request: { type: "provider-turn.start", runId: RunId.make("run:startup") },
+          request,
         },
         {
           id: "title",
@@ -507,18 +521,14 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           },
         },
       ]);
-      assert.isUndefined(yield* claim);
-      assert.equal(
-        Option.getOrThrow(yield* outbox.claimNext({ workerId, lane: "turns" })).id,
-        "start",
-      );
+      assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId, lane })).id, "opening");
       assert.isUndefined(yield* claim);
       yield* sql`UPDATE orchestration_v2_projection_runtime_requests
         SET provider_turn_id = NULL WHERE runtime_request_id = ${requestId}`;
       assert.equal(yield* claim, "answer");
       yield* outbox.succeed({ effectId: "answer", workerId });
       assert.isUndefined(yield* claim);
-      yield* outbox.succeed({ effectId: "start", workerId });
+      yield* outbox.succeed({ effectId: "opening", workerId });
       assert.equal(yield* claim, "title");
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
