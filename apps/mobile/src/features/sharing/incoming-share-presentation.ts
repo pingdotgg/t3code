@@ -64,3 +64,14 @@ export function transitionIncomingSharePresentation(
     shareIdToPresent: input.pendingShareId,
   };
 }
+
+/**
+ * Whether the pending share may join the draft on screen. A share the user backed out of joins
+ * the next draft they start, not a saved one they reopen: that draft was never offered the share.
+ */
+export function canHandShareToDraft(
+  state: IncomingSharePresentationState,
+  input: { readonly shareId: string; readonly reopensSavedDraft: boolean },
+): boolean {
+  return !(input.reopensSavedDraft && state.dismissedShareId === input.shareId);
+}

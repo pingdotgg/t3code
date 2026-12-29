@@ -428,17 +428,23 @@ export function NewTaskDraftScreen(props: {
   const isIncomingShareTransferPending = Boolean(
     incomingShare && shareImportPhase !== "cancelled" && !isIncomingShareAwaitingServerConfig,
   );
+  // The share's picker closed without a choice, so there is no draft to import into: nothing
+  // transfers until a project is chosen, and only that choice or leaving ends the wait.
+  const isIncomingShareAwaitingProject =
+    incomingShare !== null && !hasProject && flow.draftKey === null;
   // A failed import waits in a modal alert, and a cancel finishes its undo even
   // after the route leaves, so neither holds the route: the cancel can leave as
   // soon as it is done.
   const isIncomingShareHoldingRoute =
     isIncomingShareTransferPending &&
+    !isIncomingShareAwaitingProject &&
     shareImportPhase !== "failed" &&
     shareImportPhase !== "cancelling";
   const contextImports = useAtomValue(composerContextImportsAtom);
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
+  const isProjectChoiceLocked = isComposerInteractionLocked && !isIncomingShareAwaitingProject;
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
@@ -820,7 +826,7 @@ export function NewTaskDraftScreen(props: {
             : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
-    if (isComposerInteractionLocked) {
+    if (isProjectChoiceLocked) {
       return;
     }
     promptInputRef.current?.blur();
@@ -877,7 +883,7 @@ export function NewTaskDraftScreen(props: {
           accessibilityHint={gt`Opens the project picker`}
           accessibilityLabel={gt`No project`}
           chevronDirection="right"
-          disabled={isComposerInteractionLocked}
+          disabled={isProjectChoiceLocked}
           icon="folder"
           label={gt`No project`}
           onPress={chooseProject}
@@ -901,7 +907,7 @@ export function NewTaskDraftScreen(props: {
             accessibilityHint={gt`Opens the project picker`}
             accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
             accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
+            disabled={isProjectChoiceLocked}
             onPress={chooseProject}
             className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
           >
@@ -970,7 +976,7 @@ export function NewTaskDraftScreen(props: {
           accessibilityHint={gt`Opens the project picker`}
           accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
           chevronDirection="right"
-          disabled={isComposerInteractionLocked}
+          disabled={isProjectChoiceLocked}
           icon="folder"
           label={contextProjectLabel}
           maxWidth="100%"

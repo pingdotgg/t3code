@@ -45,6 +45,7 @@ import {
 } from "../../state/use-composer-drafts";
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
+  canHandShareToDraft,
   transitionIncomingSharePresentation,
 } from "./incoming-share-presentation";
 import {
@@ -251,13 +252,19 @@ function handPendingShareToOpenDraft(route: { readonly key: string; readonly par
   const pendingShareId = snapshot.drafts[0]?.id;
   const flowKey = newTaskFlowKey(route);
   if (pendingShareId === undefined || flowKey === undefined) return;
-  const draft = (route.params as { draft?: { incomingShareId?: string | string[] } }).draft;
+  const draft = (
+    route.params as {
+      draft?: { incomingShareId?: string | string[]; draftId?: string | string[] };
+    }
+  ).draft;
   const routeShareId = Array.isArray(draft?.incomingShareId)
     ? draft.incomingShareId[0]
     : draft?.incomingShareId;
   const handed = appAtomRegistry.get(handedSharesAtom);
   if (isPendingShare(routeShareId) || isPendingShare(handed[flowKey])) return;
   if (Object.values(handed).includes(pendingShareId)) return;
+  const reopensSavedDraft = draft?.draftId !== undefined;
+  if (!canHandShareToDraft(presentation, { shareId: pendingShareId, reopensSavedDraft })) return;
   appAtomRegistry.set(handedSharesAtom, { ...handed, [flowKey]: pendingShareId });
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
+  canHandShareToDraft,
   transitionIncomingSharePresentation,
 } from "./incoming-share-presentation";
 
@@ -31,5 +32,15 @@ describe("incoming share presentation", () => {
         pendingShareId: "share-1",
       }),
     ).toEqual({ state: dismissed.state, shareIdToPresent: null });
+  });
+
+  it("hands a dismissed share to the next draft the user starts, not to a saved draft they reopen", () => {
+    const dismissed = { presentedShareId: null, dismissedShareId: "share-1" };
+    const hand = (shareId: string, reopensSavedDraft: boolean) =>
+      canHandShareToDraft(dismissed, { shareId, reopensSavedDraft });
+    expect(hand("share-1", true)).toBe(false);
+    expect(hand("share-1", false)).toBe(true);
+    // A share that arrives while the saved draft is open was never dismissed.
+    expect(hand("share-2", true)).toBe(true);
   });
 });
