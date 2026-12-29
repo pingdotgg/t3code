@@ -63,11 +63,18 @@ mv '${report}.tmp' '${report}'
 
         const bin = path.join(dir, "bin");
         yield* fileSystem.makeDirectory(bin);
+        const oldProcessGone = path.join(dir, "old-process-gone");
+        NodeChildProcess.execFileSync("mkfifo", [oldProcessGone]);
+        // Opened for reading too, so neither the open nor the write waits for the late helper.
+        const gate = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeFS.openSync(oldProcessGone, "r+")),
+          (fd) => Effect.sync(() => NodeFS.closeSync(fd)),
+        );
         if (helper === "late") {
           const bash = path.join(bin, "bash");
           yield* fileSystem.writeFileString(
             bash,
-            `#!/bin/bash\ntail -s 0.01 --pid="$OLD_PID" -f /dev/null\nexec /bin/bash "$@"\n`,
+            `#!/bin/bash\nread -r < '${oldProcessGone}'\nexec /bin/bash "$@"\n`,
           );
           yield* fileSystem.chmod(bash, 0o755);
         }
@@ -99,7 +106,7 @@ mv '${report}.tmp' '${report}'
               APPDIR: mount,
             },
             stdio: "ignore",
-          }),
+          }).once("exit", () => NodeFS.writeSync(gate, "\n")),
         );
         yield* Deferred.await(relaunched);
 
