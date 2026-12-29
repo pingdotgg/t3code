@@ -283,6 +283,22 @@ index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e5
            }
            return list;
          }
+diff --git a/android/src/main/java/com/horcrux/svg/SvgView.java b/android/src/main/java/com/horcrux/svg/SvgView.java
+index f04da14fcbc42f05e36839f71256363528169f0b..90e9248078d914f568338c683d28994a6fe8c379 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgView.java
++++ b/android/src/main/java/com/horcrux/svg/SvgView.java
+@@ -460,6 +460,11 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+   }
+ 
+   public Bitmap getCurrentBitmap() {
++    // A nested svg draws into the canvas of its root and has no bitmap of its own.
++    ViewParent parent = getParent();
++    if (parent instanceof VirtualView) {
++      return ((VirtualView) parent).getSvgView().getCurrentBitmap();
++    }
+     return mCurrentBitmap;
+   }
+ }
 diff --git a/android/src/main/java/com/horcrux/svg/SvgViewManager.java b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
 index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..b602a71bbbcd2a7d3cfd1e0f85fa3e6feb6eee15 100644
 --- a/android/src/main/java/com/horcrux/svg/SvgViewManager.java
