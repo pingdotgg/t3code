@@ -36,9 +36,8 @@ import { useAppActive } from "../../lib/appState";
 import {
   effectiveSnoozed,
   threadWokeAt,
-  isIndefiniteSnooze,
   isThreadWokeUnseen,
-  snoozeWakeLabel,
+  snoozeRemainingLabel,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -684,6 +683,8 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
+  const foldBackgroundUpdates =
+    AsyncResult.isSuccess(preferences) && preferences.value.foldBackgroundUpdates === true;
   const openAtLastUserMessage = AsyncResult.isSuccess(preferences)
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
@@ -954,20 +955,12 @@ function ThreadDetailBody(
       : settled
         ? gt({ context: "verb, thread action" })`Un-settle`
         : gt`Dismiss`;
-    const wake =
-      lifecycleSnoozed &&
-      snoozedUntil !== null &&
-      !isIndefiniteSnooze(snoozedUntil) &&
-      Date.parse(snoozedUntil) > Date.parse(lifecycleNow)
-        ? snoozeWakeLabel(snoozedUntil, { now: lifecycleNow }, messages)
-        : null;
     return {
       key: "lifecycle",
       icon: settled && !lifecycleSnoozed ? "checkmark.circle" : "alarm",
       label: lifecycleSnoozed
-        ? wake === null
-          ? gt({ context: "thread state" })`Snoozed`
-          : gt`Snoozed, ${{ time: wake }} left`
+        ? (snoozeRemainingLabel(snoozedUntil, { now: lifecycleNow }, messages) ??
+          gt({ context: "thread state" })`Snoozed`)
         : settled
           ? gt({ context: "thread state" })`Settled`
           : gt`Woke from snooze`,
@@ -1835,6 +1828,7 @@ function ThreadDetailBody(
 
   const feedProps = {
     toolCallVisibility,
+    foldBackgroundUpdates,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -2297,6 +2291,7 @@ function ThreadDetailBody(
                           providerSubagentProvider?.models,
                           reportedModelSelection,
                         )}
+                        environmentId={props.environmentId}
                         status={props.providerSubagentStatus ?? null}
                         inspect={
                           providerSubagentProvider?.driver === "antigravity"
