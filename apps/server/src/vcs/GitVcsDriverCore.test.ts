@@ -1620,17 +1620,36 @@ describe("pullCurrentBranch", () => {
         yield* git(dep, ["commit", "-am", "Update lib"]);
         yield* git(NodePath.join(remote, "lib"), ["pull", "--ff-only"]);
         yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(addedDep).href, "added"]);
+        yield* git(remote, ["config", "-f", ".gitmodules", "submodule.added.shallow", "true"]);
         yield* git(remote, ["commit", "-am", "Bump lib"]);
+        // The new shallow submodule pins an older commit than the tip the clone will get.
+        yield* writeTextFile(addedDep, "README.md", "newer");
+        yield* git(addedDep, ["commit", "-am", "Advance past the gitlink"]);
         // An unreachable remote of a submodule the pull does not change must not matter.
         yield* fs.remove(offlineDep, { recursive: true });
         yield* git(cwd, ["fetch", "origin"]);
         const target = yield* driver.prepareFastForward(cwd, initialBranch);
         assert.isNotNull(target);
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "# test\n");
+        assert.isFalse(yield* fs.exists(NodePath.join(cwd, "added")));
+        yield* fs.remove(addedDep, { recursive: true });
         yield* fs.remove(dep, { recursive: true });
+        // Reconnecting a prepared repository force-checks out its files. Protect a file
+        // written by a turn during the download, even if status missed it.
+        const added = NodePath.join(cwd, "added");
+        yield* fs.makeDirectory(added);
+        yield* writeTextFile(added, "README.md", "mine");
+        const before = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* Effect.flip(driver.fastForward(cwd, target));
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
+        assert.equal(yield* fs.readFileString(NodePath.join(added, "README.md")), "mine");
+        yield* fs.remove(added, { recursive: true });
         yield* driver.fastForward(cwd, target);
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "updated");
-        assert.isTrue(yield* fs.exists(NodePath.join(cwd, "added", "README.md")));
+        assert.equal(
+          yield* fs.readFileString(NodePath.join(cwd, "added", "README.md")),
+          "# test\n",
+        );
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
   );

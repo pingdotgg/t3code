@@ -535,6 +535,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           }),
         );
       },
+      // Keep staged submodule repositories until the guarded checkout finishes or is skipped.
+      Effect.scoped,
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(

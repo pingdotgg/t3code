@@ -879,7 +879,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             hasWorkingTreeChanges: cwd === "/dirty",
           });
         }),
-      prepareFastForward: () => Effect.succeed({ commitSha: "tip", recurseSubmodules: false }),
+      prepareFastForward: () =>
+        Effect.succeed({ commitSha: "tip", recurseSubmodules: false, submodules: [] }),
       resolveCommit: () => Effect.succeed({ commitSha: "tip" }),
       fastForward: (cwd) =>
         Effect.sync(() => {

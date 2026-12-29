@@ -299,7 +299,14 @@ export interface GitResolveCommitResult {
   commitSha: string;
 }
 
+export interface PreparedSubmodule {
+  readonly source: string;
+  readonly destination: string;
+  readonly checkout: string;
+}
+
 export interface GitFastForwardTarget {
+  readonly submodules: readonly PreparedSubmodule[];
   readonly commitSha: string;
   readonly recurseSubmodules: boolean;
 }
@@ -564,7 +571,7 @@ export class GitVcsDriver extends Context.Service<
     readonly prepareFastForward: (
       cwd: string,
       branch: string,
-    ) => Effect.Effect<GitFastForwardTarget | null, GitCommandError>;
+    ) => Effect.Effect<GitFastForwardTarget | null, GitCommandError, Scope.Scope>;
     readonly fastForward: (
       cwd: string,
       target: GitFastForwardTarget,
