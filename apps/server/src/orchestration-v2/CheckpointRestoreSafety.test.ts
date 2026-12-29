@@ -430,14 +430,20 @@ it.live.each(["current", "legacy"] as const)(
             threadId,
             target,
           );
-        yield* checkpoints.validateRestore({
-          targets: [
-            {
-              scope: { id: scopeId, cwd: first },
-              checkpoint: { ordinalWithinScope: 0, ref, status: "ready", runId: null },
-            },
-          ],
-        });
+        const validateIn = (cwd: string) =>
+          checkpoints.validateRestore({
+            targets: [
+              {
+                scope: { id: scopeId, cwd },
+                checkpoint: { ordinalWithinScope: 0, ref, status: "ready", runId: null },
+              },
+            ],
+          });
+        yield* validateIn(first);
+        yield* Effect.flip(validateIn(second));
+        // Worktrees created in the same second from one commit have the same reflog entry.
+        const reflog = (name: string) => path.join(repo, ".git", "worktrees", name, "logs", "HEAD");
+        yield* fs.copyFile(reflog("first"), reflog("second"));
         const sink = yield* EventSink.EventSinkV2;
         const scope = makeCheckpointScope(threadId, scopeId, NOW, {
           cwd: second,

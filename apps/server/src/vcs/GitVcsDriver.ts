@@ -872,17 +872,6 @@ const WORKTREE_TRAILER = "T3-Worktree";
 const checkpointWorktree = (message: string) =>
   message.split("\n").find((line) => line.startsWith(`${WORKTREE_TRAILER}:`));
 const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
-// Older snapshots don't name their worktree, but each worktree has its own HEAD reflog, so the
-// move a snapshot recorded is only in the one it was taken in.
-const recordedHeadMove = (
-  message: string,
-  head: string,
-  headMoves: ReadonlyArray<{ readonly to: string; readonly at: string }>,
-) => {
-  const [, at, count] = HEAD_MARK_TRAILER_PATTERN.exec(message) ?? [];
-  const move = headMoves.filter((candidate) => candidate.at === at).at(-Number(count));
-  return move !== undefined && move.to === head;
-};
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -1580,6 +1569,46 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
       Effect.orElseSucceed(() => []),
     );
+
+  // Older snapshots don't name their worktree, but record its last HEAD move, and each worktree has
+  // its own reflog. Worktrees created together can share a move, which then proves nothing.
+  const recordedOnlyHere = Effect.fnUntraced(
+    function* (
+      cwd: string,
+      message: string,
+      head: string,
+      headMoves: ReadonlyArray<{ readonly to: string; readonly at: string }>,
+    ) {
+      const [, at, count] = HEAD_MARK_TRAILER_PATTERN.exec(message) ?? [];
+      const move = headMoves.filter((candidate) => candidate.at === at).at(-Number(count));
+      if (move === undefined || move.to !== head) return false;
+      const located = yield* execute({
+        operation: "GitVcsDriver.checkpoints.recordedOnlyHere",
+        cwd,
+        args: ["rev-parse", "--git-common-dir"],
+      });
+      const commonDir = path.resolve(cwd, located.stdout.replace(/\r?\n$/, ""));
+      const worktrees = path.join(commonDir, "worktrees");
+      const names = (yield* fileSystem.exists(worktrees))
+        ? yield* fileSystem.readDirectory(worktrees)
+        : [];
+      const holders = yield* Effect.filter(
+        [commonDir, ...names.map((name) => path.join(worktrees, name))],
+        Effect.fnUntraced(function* (gitDir) {
+          const reflog = path.join(gitDir, "logs", "HEAD");
+          if (!(yield* fileSystem.exists(reflog))) return false;
+          const lines = (yield* fileSystem.readFileString(reflog)).split("\n");
+          return lines.some(
+            (line) =>
+              line.split(" ", 2)[1] === head && line.split("\t", 1)[0]!.includes(`> ${at} `),
+          );
+        }),
+        { concurrency: 8 },
+      );
+      return holders.length === 1;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
@@ -2967,23 +2996,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ],
                 allowNonZeroExit: true,
               }).pipe(
-                Effect.map((result) => {
-                  if (result.exitCode !== 0) return null;
-                  const [message = ""] = result.stdout.split("\0", 1);
-                  const [commit = "", tree = "", capturedAt = "", head = ""] = message
-                    .slice(0, message.indexOf("\n"))
-                    .split(" ");
-                  const origin = checkpointWorktree(message);
-                  if (
-                    origin === undefined
-                      ? !recordedHeadMove(message, head, headMoves)
-                      : origin !== worktree
-                  )
-                    return null;
-                  return commit === "" || tree === ""
-                    ? null
-                    : { commit, tree, capturedAt, head, message };
-                }),
+                Effect.flatMap(
+                  Effect.fnUntraced(function* (result) {
+                    if (result.exitCode !== 0) return null;
+                    const [message = ""] = result.stdout.split("\0", 1);
+                    const [commit = "", tree = "", capturedAt = "", head = ""] = message
+                      .slice(0, message.indexOf("\n"))
+                      .split(" ");
+                    const origin = checkpointWorktree(message);
+                    if (
+                      origin === undefined
+                        ? !(yield* recordedOnlyHere(input.cwd, message, head, headMoves))
+                        : origin !== worktree
+                    )
+                      return null;
+                    return commit === "" || tree === ""
+                      ? null
+                      : { commit, tree, capturedAt, head, message };
+                  }),
+                ),
                 Effect.catch((cause) =>
                   Effect.logWarning("previous checkpoint lookup failed", {
                     cwd: input.cwd,
@@ -3665,7 +3696,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     // Another repository can reuse a missing turn ref for its next baseline.
     const matches =
       origin === undefined
-        ? recordedHeadMove(stdout, head, yield* readHeadMoves(cwd))
+        ? yield* recordedOnlyHere(cwd, stdout, head, yield* readHeadMoves(cwd))
         : origin === (yield* worktreeTrailer(cwd)) &&
           (runId == null || stdout.includes(`${yield* runTrailer(runId)}\n`));
     if (commit && matches) return commit;
