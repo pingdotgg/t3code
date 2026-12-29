@@ -506,6 +506,79 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect("skips account refresh when sign-out overtakes a session clearing usage", () =>
+    Effect.gen(function* () {
+      const email = yield* Ref.make("first@example.com");
+      const nextClear = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+      const clearStarted = yield* Deferred.make<void>();
+      const finishClear = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        readAccountEmail: Ref.get(email),
+        clearUsage: Effect.flatten(Ref.getAndSet(nextClear, Effect.void)),
+      });
+      yield* harness.initialize;
+      yield* Ref.set(email, "second@example.com");
+      yield* Ref.set(
+        nextClear,
+        Deferred.succeed(clearStarted, undefined).pipe(Effect.andThen(Deferred.await(finishClear))),
+      );
+      const session = yield* harness.provider
+        .onSessionStarted(startedWithModes(["default", "auto"]))
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(clearStarted);
+      yield* harness.provider.onSignedOut;
+      yield* TestClock.adjust(0);
+      const probes = yield* Ref.get(harness.probeCalls);
+
+      yield* Deferred.succeed(finishClear, undefined);
+      yield* Fiber.join(session);
+      yield* TestClock.adjust(0);
+
+      expect(yield* Ref.get(harness.probeCalls)).toBe(probes);
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+    }),
+  );
+
+  it.effect("publishes signed-out usage before the permission cache finishes writing", () =>
+    Effect.gen(function* () {
+      const writeStarted = yield* Deferred.make<void>();
+      const finishWrite = yield* Deferred.make<void>();
+      const limits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
+      } satisfies ServerProviderUsageLimits;
+      const harness = yield* makeHarness({
+        rememberedRuntimeModes: {
+          modes: ["approval-required", "auto"],
+          accountEmail: "first@example.com",
+        },
+        readAccountEmail: Effect.succeed("first@example.com"),
+        probeUsage: Effect.succeed(limits),
+        runtimeModesWriteAvailable: Deferred.succeed(writeStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishWrite)),
+          Effect.as(true),
+        ),
+      });
+      const previous = yield* harness.nextPublish(
+        (snapshot) => !!snapshot.usageLimits?.windows.length,
+      );
+      yield* harness.initialize;
+      expect((yield* previous)?.usageLimits).toEqual(limits);
+
+      const cleared = yield* harness.nextPublish(
+        (snapshot) => snapshot.auth.status === "unauthenticated",
+      );
+      const published = yield* cleared.pipe(Effect.forkChild({ startImmediately: true }));
+      const signOut = yield* harness.provider.onSignedOut.pipe(Effect.forkChild);
+      yield* Deferred.await(writeStarted);
+      yield* TestClock.adjust(0);
+      expect(published.pollUnsafe()).toBeDefined();
+      expect((yield* Fiber.join(published))?.usageLimits).toBeUndefined();
+      yield* Deferred.succeed(finishWrite, undefined);
+      yield* Fiber.join(signOut);
+    }),
+  );
+
   it.effect.each([
     { initial: "first@example.com", account: "first@example.com", expectedAuto: true },
     { initial: "first@example.com", account: "second@example.com", expectedAuto: false },
@@ -1258,6 +1331,48 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("clears saved Auto ownership when access is revoked before a queued usage read", () =>
+    Effect.gen(function* () {
+      let allowed = true;
+      const email = "person@example.com";
+      const modes = ["approval-required", "auto"] as const;
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        usageAccess: Effect.sync(() => allowed),
+        readAccountEmail: Effect.succeed(email),
+        rememberedRuntimeModes: { modes, accountEmail: email },
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
+          Effect.as({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 10 }],
+          }),
+        ),
+      });
+      const initial = yield* harness.nextPublish(
+        (snapshot) => !!snapshot.usageLimits?.windows.length,
+      );
+      yield* harness.initialize;
+      expect((yield* initial)?.auth.email).toBe(email);
+      const hungCheck = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+      yield* Ref.set(harness.probe, Deferred.await(hungCheck));
+      const refresh = harness.provider.snapshot.refreshUsage!;
+
+      yield* refresh({ fresh: true });
+      allowed = false;
+      yield* TestClock.adjust(0);
+      yield* refresh({ fresh: true });
+
+      const snapshot = yield* harness.provider.snapshot.getSnapshot;
+      expect(yield* Ref.get(reads)).toBe(1);
+      expect(snapshot.auth.email).toBeUndefined();
+      expect(snapshot.usageLimits).toMatchObject({ needsUsageAccess: true, windows: [] });
+      expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
+        { modes, accountEmail: undefined },
+      ]);
+      yield* Deferred.succeed(hungCheck, initializeResult);
+    }),
+  );
+
   it.effect(
     "revoked usage access blocks user refreshes and clears limits while a check hangs; a grant reads",
     () =>
@@ -1351,7 +1466,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* Fiber.join(revocation);
         yield* Deferred.succeed(emailResult, "person@example.com");
         yield* Fiber.join(session);
-        yield* Ref.set(accountEmail, Effect.undefined);
         expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
         expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)).toEqual({
           modes: ["approval-required", "auto-accept-edits", "auto", "full-access"],

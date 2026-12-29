@@ -679,7 +679,7 @@ export interface AcpAdapterFlavor {
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
-    sessionModeId: string | undefined,
+    modeState: AcpSessionModeState | undefined,
   ) => AcpPermissionDisposition;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -10022,8 +10022,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 request: EffectAcpSchema.RequestPermissionRequest,
               ) =>
                 permissionDisposition
-                  ? Effect.map(targetRuntime.getModeState, (mode) =>
-                      permissionDisposition(policy, request, mode?.currentModeId),
+                  ? Effect.map(targetRuntime.getModeState, (modeState) =>
+                      permissionDisposition(policy, request, modeState),
                     )
                   : Effect.succeed(acpPermissionDisposition(policy, request));
               // Kiro leaves the kind off the permission request for a `tool_call` it already
