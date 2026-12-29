@@ -3841,7 +3841,7 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..cdfe8909774489a2c2ecf18a805f57ded53d36c1 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..1e15b2ed149d2ee25d6d1b3b51388333259775d5 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,22 +1,44 @@
@@ -3949,7 +3949,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..cdfe8909774489a2c2ecf18a805f57de
    }
  
 +  override fun onEditorAction(actionCode: Int) {
-+    onReturn?.invoke()
++    if (actionCode != EditorInfo.IME_ACTION_PREVIOUS) onReturn?.invoke()
 +    super.onEditorAction(actionCode)
 +  }
 +

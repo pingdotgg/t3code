@@ -453,10 +453,12 @@ export function FieldRow(props: {
           ? {
               onBeforeTextChange: (edit) => {
                 if (disabled) return edit.text;
-                if (!multiline && isReturnKeyEdit(edit.text, edit.proposedText)) {
-                  props.onSubmit?.();
+                if (props.onSubmit && isReturnKeyEdit(edit.text, edit.proposedText)) {
+                  props.onSubmit();
                   return edit.text;
                 }
+                // Android reports Return as a newline at the end, which `takesEdit` would split on.
+                if (!multiline && edit.proposedText === `${edit.text}\n`) return edit.text;
                 if (props.verbatim !== true) return edit.proposedText;
                 return props.takesEdit?.(edit.text, edit.proposedText) === true
                   ? edit.text
