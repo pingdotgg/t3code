@@ -963,13 +963,7 @@ export const make = Effect.gen(function* () {
         // Electron's navigationHistory does not reliably expose renderer pushState entries.
         const navigate = (direction: "back" | "forward") => {
           if (contents.isDestroyed()) return;
-          const code =
-            direction === "back"
-              ? "if (window.navigation?.canGoBack) window.history.back()"
-              : "if (window.navigation?.canGoForward) window.history.forward()";
-          void contents.executeJavaScriptInIsolatedWorld(1002, [{ code }]).catch(() => {
-            void runPromise(logWindowWarning("failed to navigate from context menu"));
-          });
+          contents.send(MENU_ACTION_CHANNEL, `navigation.${direction}`);
         };
         void runPromise(
           Effect.gen(function* () {
