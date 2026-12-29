@@ -442,14 +442,6 @@ const isCheckContextsPath = (path: ReadonlyArray<unknown>) =>
   path[1] === "contexts" &&
   (path.length === 2 || (path.length === 4 && path[2] === "nodes" && isIndex(path[3])));
 
-// Check suites need access to checks, which a pull request with only commit statuses does not.
-const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =>
-  type === "FORBIDDEN" &&
-  path?.[0] === "repository" &&
-  path[1] === "pullRequest" &&
-  path[2] === "commits" &&
-  path[6] === "checkSuites";
-
 const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
@@ -460,6 +452,14 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
     (entry) =>
       isRefusedRequestedReviewer(entry) || isMissingPullRef(entry) || isRefusedCheckSuites(entry),
   );
+
+// Check suites need access to checks, which a pull request with only commit statuses does not.
+const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =>
+  type === "FORBIDDEN" &&
+  path?.[0] === "repository" &&
+  path[1] === "pullRequest" &&
+  path[2] === "commits" &&
+  path[6] === "checkSuites";
 
 const isRefusedCheckContexts = <E>(
   error: E,
@@ -505,8 +505,8 @@ const tolerating =
 const toleratingMissingPullRef = tolerating(isMissingPullRef);
 const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
-const decodeWatchDetail = Schema.decodeUnknownEffect(PullRequestWatchDetail.result);
-const tolerateWatchErrors = tolerating(
+const decodePullRequestWatchDetail = Schema.decodeUnknownEffect(PullRequestWatchDetail.result);
+const toleratingWatchErrors = tolerating(
   (error) => isMissingPullRef(error) || isRefusedCheckSuites(error),
 );
 const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
@@ -2266,7 +2266,7 @@ export const make = Effect.gen(function* () {
               mergeChecks: true,
               workflowRuns: true,
             })
-            .pipe(tolerateWatchErrors(decodeWatchDetail)),
+            .pipe(toleratingWatchErrors(decodePullRequestWatchDetail)),
         );
         return { result, workflowRuns: toHeadWorkflowRuns(result) };
       }
