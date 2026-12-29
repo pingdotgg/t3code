@@ -10,6 +10,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuChevron } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
@@ -464,8 +465,8 @@ export function FieldRow(props: {
           alignItems: "center",
           paddingLeft: 18,
           paddingRight: 18,
-          paddingTop: 6,
-          paddingBottom: 6,
+          paddingTop: multiline ? 12 : 6,
+          paddingBottom: multiline ? 12 : 6,
         }}
       >
         <View layout={{ flex: 1 }}>{input}</View>
@@ -647,7 +648,7 @@ export function TextBlock(props: {
 export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
-  readonly chevron: "down" | "right";
+  readonly chevron: "menu" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
@@ -679,11 +680,11 @@ export function ValueRow(props: {
       >
         {props.value}
       </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
+      {props.chevron === "menu" ? (
+        <MenuChevron />
+      ) : (
+        <Icon name="chevron.right" size={14} color={theme.chevron} />
+      )}
       {disabled ? null : props.menu}
     </View>
   );
