@@ -10,6 +10,8 @@ interface WorkspaceFileDragEvent {
     }>;
     dropEffect: string;
   };
+  readonly target: EventTarget;
+  readonly defaultPrevented: boolean;
   readonly relatedTarget: EventTarget | null;
   readonly currentTarget: {
     contains(target: Node | null): boolean;
@@ -24,8 +26,13 @@ interface WorkspaceFileDropHost {
   onUnreadyImages?: (count: number) => void;
 }
 
-function isFileDrag(event: WorkspaceFileDragEvent): boolean {
-  return event.dataTransfer.types.includes("Files");
+function claimFileDrag(event: WorkspaceFileDragEvent): boolean {
+  if (!event.dataTransfer.types.includes("Files")) return false;
+  // React bubbles drops from portaled dialogs to the chat behind them.
+  const inside = event.currentTarget.contains(event.target as Node);
+  if (!inside && !event.defaultPrevented) event.dataTransfer.dropEffect = "none";
+  event.preventDefault();
+  return inside;
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {
@@ -65,26 +72,22 @@ export function splitTransferredFiles(
 export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
   return {
     onDragEnter(event: WorkspaceFileDragEvent) {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
+      if (!claimFileDrag(event)) return;
       if (movedWithinDropTarget(event)) return;
       host.setDragActive(true);
     },
     onDragOver(event: WorkspaceFileDragEvent) {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
+      if (!claimFileDrag(event)) return;
       event.dataTransfer.dropEffect = "copy";
       host.setDragActive(true);
     },
     onDragLeave(event: WorkspaceFileDragEvent) {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
+      if (!claimFileDrag(event)) return;
       if (movedWithinDropTarget(event)) return;
       host.setDragActive(false);
     },
     onDrop(event: WorkspaceFileDragEvent) {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
+      if (!claimFileDrag(event)) return;
       host.setDragActive(false);
       const { files, folders, unreadyImages } = splitTransferredFiles(event.dataTransfer);
       if (files.length > 0) host.addFiles(files);
