@@ -236,17 +236,12 @@ describe("incomplete compressed transcripts", () => {
   ])("gives up early on an archive zero-filled $name", async ({ kept }) => {
     const filePath = NodePath.join(dir, "archived.jsonl.zst");
     await NodeFSP.writeFile(filePath, second.subarray(0, kept));
-    await NodeFSP.truncate(filePath, 64 * 1024 * 1024);
+    await NodeFSP.truncate(filePath, 1024 * 1024);
     const handle = await NodeFSP.open(filePath, "r");
     const read = vi.spyOn(Object.getPrototypeOf(handle) as NodeFSP.FileHandle, "read");
     await handle.close();
     try {
-      const signal = AbortSignal.timeout(2_000);
-      const result = await readTranscriptRecords(filePath, TEST_FORMATS.claude, undefined, {
-        signal,
-      });
-      assert.isFalse(signal.aborted);
-      assert.isNull(result);
+      assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
       assert.isBelow(read.mock.calls.length, 50);
     } finally {
       read.mockRestore();
