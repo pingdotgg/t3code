@@ -3841,7 +3841,7 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..1e15b2ed149d2ee25d6d1b3b51388333259775d5 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..de214f58516fa4d32e743229e074a789c0494a01 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,22 +1,44 @@
@@ -3944,20 +3944,15 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..1e15b2ed149d2ee25d6d1b3b51388333
    }
  
    val markedRange: TextRange?
-@@ -104,6 +174,19 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+@@ -104,6 +174,14 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
      }
    }
  
-+  override fun onEditorAction(actionCode: Int) {
-+    if (actionCode != EditorInfo.IME_ACTION_PREVIOUS) onReturn?.invoke()
-+    super.onEditorAction(actionCode)
-+  }
-+
-+  // On key up: a key up in a field focused on key down would move focus past that field.
++  // The keyboard's action button also arrives as Enter keys. Only the key up is safe: moving focus
++  // on the key down would send the key up to the next field, which then passes focus on.
 +  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
 +    val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-+    val fromEditorAction = (event.flags and KeyEvent.FLAG_EDITOR_ACTION) != 0
-+    if (isReturn && event.hasNoModifiers() && !fromEditorAction) onReturn?.invoke()
++    if (isReturn && event.hasNoModifiers()) onReturn?.invoke()
 +    return super.onKeyUp(keyCode, event)
 +  }
 +
