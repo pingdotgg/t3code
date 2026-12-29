@@ -7668,6 +7668,8 @@
   "f207560eef7a6e83": "Importing…",
   "cc8e87df9bd2d18f": ["Checking ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Couldn’t import from ", { "i": 1, "v": "v" }],
+  "69eb26173708baa8": "Manage passkeys saved on Windows 11 in Settings → Accounts → Passkeys.",
+  "b61d774ca5a3dae6": "To remove a passkey, use the password manager or security key app where you saved it.",
   "a168a07f1cea6b59": "Manage Touch ID passkeys for all browser profiles on this Mac.",
   "86a99c2fdac34df7": "Manage",
   "8bd46cd5a4bf665b": "Search passkeys",

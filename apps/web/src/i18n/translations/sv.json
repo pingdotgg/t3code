@@ -7940,6 +7940,8 @@
   "f207560eef7a6e83": "Importerar…",
   "cc8e87df9bd2d18f": ["Kontrollerar ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Kunde inte importera från ", { "i": 1, "v": "v" }],
+  "69eb26173708baa8": "Hantera nycklar som sparats i Windows 11 under Inställningar → Konton → Nycklar.",
+  "b61d774ca5a3dae6": "Ta bort en nyckel i lösenordshanteraren eller säkerhetsnyckelns app där du sparade den.",
   "a168a07f1cea6b59": "Hantera Touch ID-nycklar för alla webbläsarprofiler på denna Mac.",
   "86a99c2fdac34df7": "Hantera",
   "8bd46cd5a4bf665b": "Sök efter nycklar",

@@ -99,10 +99,14 @@ export const make = ElectronShell.of({
   }),
   openSystemSettings: Effect.fn("ElectronShell.openSystemSettings")(function (pane) {
     return Effect.promise(() =>
-      Electron.shell.openExternal(MAC_PERMISSION_SETTINGS_URLS[pane]).then(
-        () => true,
-        () => false,
-      ),
+      Electron.shell
+        .openExternal(
+          pane === "passkeys" ? "ms-settings:savedpasskeys" : MAC_PERMISSION_SETTINGS_URLS[pane],
+        )
+        .then(
+          () => true,
+          () => false,
+        ),
     );
   }),
   copyText: Effect.fn("ElectronShell.copyText")(function (text) {

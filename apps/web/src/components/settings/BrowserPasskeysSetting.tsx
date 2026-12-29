@@ -14,6 +14,9 @@ import { Badge } from "../ui/badge";
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
+import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -29,6 +32,37 @@ export function BrowserPasskeysSetting({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [search, setSearch] = useState("");
+  if (!isMacPlatform(navigator.platform)) {
+    const windows = isWindowsPlatform(navigator.platform);
+    const description = windows
+      ? gt`Manage passkeys saved on Windows 11 in Settings → Accounts → Passkeys.`
+      : gt`To remove a passkey, use the password manager or security key app where you saved it.`;
+    return (
+      <SettingsRow
+        {...searchableSetting("browser-passkeys")}
+        description={description}
+        control={
+          windows ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void readLocalApi()
+                  ?.shell.openSystemSettings("passkeys")
+                  .catch(() => {
+                    toastManager.add({
+                      type: "error",
+                      title: gt`Could not open System Settings`,
+                      description,
+                    });
+                  });
+              }}
+            >{gt`Open settings`}</Button>
+          ) : null
+        }
+      />
+    );
+  }
   const update = async (selected?: string) => {
     if (busy) return;
     setBusy(true);

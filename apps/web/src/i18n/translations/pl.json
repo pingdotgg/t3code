@@ -8891,6 +8891,8 @@
   "f207560eef7a6e83": "Importowanie…",
   "cc8e87df9bd2d18f": ["Sprawdzanie ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Nie udało się zaimportować z ", { "i": 1, "v": "v" }],
+  "69eb26173708baa8": "Zarządzaj kluczami dostępu zapisanymi w systemie Windows 11 w sekcji Ustawienia → Konta → Klucze dostępu.",
+  "b61d774ca5a3dae6": "Aby usunąć klucz dostępu, użyj menedżera haseł lub aplikacji klucza zabezpieczeń, w której go zapisano.",
   "a168a07f1cea6b59": "Zarządzaj kluczami dostępu Touch ID dla wszystkich profili przeglądarki na tym Macu.",
   "86a99c2fdac34df7": "Zarządzaj",
   "8bd46cd5a4bf665b": "Szukaj kluczy dostępu",

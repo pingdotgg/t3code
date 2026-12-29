@@ -124,7 +124,6 @@ import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { isMacPlatform } from "~/lib/utils";
 import { BrowserPasskeysSetting } from "./BrowserPasskeysSetting";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
 import type { ImportOutcome } from "./browserImportWizard.logic";
@@ -1707,7 +1706,7 @@ export function BrowserSettingsPanel() {
       <SettingsSection {...subsection("browser")}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
-          {previewBridge?.listBrowserPasskeys && isMacPlatform(navigator.platform) ? (
+          {previewBridge?.listBrowserPasskeys ? (
             <BrowserPasskeysSetting bridge={previewBridge} />
           ) : null}
           <BrowserLinkTargetSetting disabled={desktopOnly} />

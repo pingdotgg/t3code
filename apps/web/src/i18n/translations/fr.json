@@ -8251,6 +8251,8 @@
   "f207560eef7a6e83": "Import…",
   "cc8e87df9bd2d18f": ["Vérification de ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Impossible d’importer depuis ", { "i": 1, "v": "v" }],
+  "69eb26173708baa8": "Gérez les clés d’accès enregistrées sous Windows 11 dans Paramètres → Comptes → Clés d’accès.",
+  "b61d774ca5a3dae6": "Pour supprimer une clé d’accès, utilisez le gestionnaire de mots de passe ou l’application de clé de sécurité où vous l’avez enregistrée.",
   "a168a07f1cea6b59": "Gérez les clés d’accès Touch ID de tous les profils de navigateur sur ce Mac.",
   "86a99c2fdac34df7": "Gérer",
   "8bd46cd5a4bf665b": "Rechercher des clés d’accès",

@@ -1449,7 +1449,6 @@ const SETTINGS_ROWS = [
     title: msg("Saved passkeys"),
     to: "/settings/browser",
     desktopOnly: true,
-    macOnly: true,
     searchTerms: [msg("passwords credentials Touch ID WebAuthn")],
   },
   {

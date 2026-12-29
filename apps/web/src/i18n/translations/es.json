@@ -8199,6 +8199,8 @@
   "f207560eef7a6e83": "Importando…",
   "cc8e87df9bd2d18f": ["Comprobando ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["No se pudo importar de ", { "i": 1, "v": "v" }],
+  "69eb26173708baa8": "Gestiona las llaves de acceso guardadas en Windows 11 en Configuración → Cuentas → Llaves de acceso.",
+  "b61d774ca5a3dae6": "Para eliminar una llave de acceso, usa el gestor de contraseñas o la aplicación de la llave de seguridad donde la guardaste.",
   "a168a07f1cea6b59": "Gestiona las llaves de acceso de Touch ID de todos los perfiles del navegador en este Mac.",
   "86a99c2fdac34df7": "Gestionar",
   "8bd46cd5a4bf665b": "Buscar llaves de acceso",
