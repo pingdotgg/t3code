@@ -59,7 +59,7 @@ const endpointLabel = (environment: RelayClientEnvironmentRecord, m: M) =>
 const T3ConnectUserProfilePageMessage = UiSchema.TaggedEnum({
   ReceivedCloudAccount: { accountId: Schema.NullOr(Schema.String) },
   PressedRefresh: {},
-  PressedOpenDeregister: { environmentId: EnvironmentId },
+  PressedOpenDeregister: { environmentId: EnvironmentId, linkedAt: Schema.String },
   PressedCancelDeregister: {},
   PressedDeregister: { environmentId: EnvironmentId, linkedAt: Schema.String },
   CompletedDeregister: {
@@ -79,7 +79,10 @@ type H = Html.H<Msg>;
 
 const T3ConnectUserProfilePageModel = Schema.Struct({
   accountId: Schema.NullOr(Schema.String),
-  confirming: Schema.NullOr(EnvironmentId),
+  /** The link the user saw. A machine linked again meanwhile closes its confirmation. */
+  confirming: Schema.NullOr(
+    Schema.Struct({ environmentId: EnvironmentId, linkedAt: Schema.String }),
+  ),
   deregistering: Schema.NullOr(EnvironmentId),
   /** Deregistered here, by id, with the link they had, until the relay stops listing them. */
   removed: Schema.Record(Schema.String, Schema.String),
@@ -91,7 +94,9 @@ type Model = typeof T3ConnectUserProfilePageModel.Type;
 
 const EnvironmentRow = (h: H, environment: RelayClientEnvironmentRecord, model: Model, m: M) => {
   const busy = model.deregistering !== null;
-  const confirming = model.confirming === environment.environmentId;
+  const confirming =
+    model.confirming?.environmentId === environment.environmentId &&
+    model.confirming.linkedAt === environment.linkedAt;
   return ProfileRow(
     h,
     environment.environmentId,
@@ -119,6 +124,7 @@ const EnvironmentRow = (h: H, environment: RelayClientEnvironmentRecord, model: 
             ? T3ConnectUserProfilePageMessage.PressedCancelDeregister()
             : T3ConnectUserProfilePageMessage.PressedOpenDeregister({
                 environmentId: environment.environmentId,
+                linkedAt: environment.linkedAt,
               }),
         })
           .attr("aria-expanded", confirming ? "true" : "false")
@@ -216,14 +222,15 @@ export const T3ConnectUserProfilePage = Html.component({
           ? $.model
           : $.evolve({ accountId, removed: {}, confirming: null, linkUrl: null }),
       PressedRefresh: ($) => $.run(RefreshRelayDiscovery.make({})),
-      PressedOpenDeregister: ($, { environmentId }) => $.evolve({ confirming: environmentId }),
+      PressedOpenDeregister: ($, { environmentId, linkedAt }) =>
+        $.evolve({ confirming: { environmentId, linkedAt } }),
       PressedCancelDeregister: ($) =>
         $.model.deregistering === null ? $.evolve({ confirming: null }) : $.model,
       PressedDeregister: ($, { environmentId, linkedAt }) =>
         $.model.deregistering !== null || $.model.accountId === null
           ? $.model
           : $.evolve({ deregistering: environmentId }).run(
-              DeregisterRelayEnvironment.make({ environmentId }).pipe(
+              DeregisterRelayEnvironment.make({ environmentId, linkedAt }).pipe(
                 Command.map((outcome) =>
                   T3ConnectUserProfilePageMessage.CompletedDeregister({
                     environmentId,

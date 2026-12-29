@@ -361,6 +361,12 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       if (unlinkMatch?.[1] !== undefined && init.method === "DELETE") {
         const environmentId = EnvironmentId.make(decodeURIComponent(unlinkMatch[1]));
         unlinkCalls.push(environmentId);
+        // As the relay: with `linkedAt`, only that link goes; one made since then stays.
+        const linkedAt = url.searchParams.get("linkedAt");
+        const current = environments.get(environmentId);
+        if (linkedAt !== null && current?.linkedAt !== linkedAt) {
+          return Response.json({ ok: false });
+        }
         environments.delete(environmentId);
         return Response.json({ ok: true });
       }

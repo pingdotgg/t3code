@@ -29,7 +29,7 @@ const outcome = <A>(effect: Effect.Effect<A, T3Connect.T3ConnectRequestError>) =
 export class DeregisterRelayEnvironment extends Command.Service<DeregisterRelayEnvironment>()(
   "t3-connect/DeregisterRelayEnvironment",
   {
-    args: { environmentId: EnvironmentId },
+    args: { environmentId: EnvironmentId, linkedAt: Schema.String },
     success: RelayWriteOutcome,
     mode: "queue",
     invalidates: () => [RelayAccountTag],
@@ -38,8 +38,8 @@ export class DeregisterRelayEnvironment extends Command.Service<DeregisterRelayE
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const connect = yield* T3Connect.T3Connect;
-      return ({ environmentId }) =>
-        outcome(connect.deregisterEnvironment(environmentId)).pipe(
+      return ({ environmentId, linkedAt }) =>
+        outcome(connect.deregisterEnvironment(environmentId, linkedAt)).pipe(
           // The relay may have removed it before failing, so discovery rereads either way.
           Effect.tap(() => connect.refreshDiscovery),
         );
