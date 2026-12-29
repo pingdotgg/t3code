@@ -8365,7 +8365,7 @@
   "e9b143ff56fcc911": [["failed"], " nieudanych"],
   "65188586054eb059": [["failed"], " z ", ["total"], " nieudanych"],
   "6ec90227c1607200": "Wszystkie sprawdzenia zakończyły się powodzeniem",
-  "60da053abc3c4c8d": [["passed"], " z ", ["total"], " zakończonych powodzeniem"],
+  "60da053abc3c4c8d": [["passed"], " z ", ["total"], " ", ["passed", "plural", { "few": "zakończone", "one": "zakończone", "other": "zakończonych" }], " powodzeniem"],
   "e8e00a75a64613fd": ["otworzył ten ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }]],
   "3979ff2f2d666a00": "Sprawdź, czy gałąź nadal istnieje i nie jest objęta checkoutem w innym miejscu, a następnie spróbuj ponownie.",
   "458fa3d4db5c5285": ["Osiągnięto limit zapytań ", ["providerName"]],

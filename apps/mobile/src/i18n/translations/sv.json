@@ -6192,7 +6192,7 @@
   "ebb18a7a7d62c401": "Godkänd",
   "1fa0046331b64509": "Granskning",
   "e21086c6eecee99f": [["additions"], " tillägg, ", ["deletions", "plural", { "one": [["deletions"], " borttagning"], "other": [["deletions"], " borttagningar"] }]],
-  "653692a820450798": [["passed"], " av ", ["total"], " godkända"],
+  "653692a820450798": [["passed"], " av ", ["total"], " ", ["passed", "plural", { "one": "godkänd", "other": "godkända" }]],
   "31d72dc8c4834ab1": [["count", "plural", { "one": [["count"], " slutförd"], "other": [["count"], " slutförda"] }]],
   "f3174755b76d201b": ["Klar: ", ["title"]],
   "bffbde386696893e": "Kunde inte spara beskrivningen",
