@@ -465,56 +465,56 @@ async function openThreadIssue(
   press: number,
 ): Promise<void> {
   const { environmentId } = target;
-  const isLatest = () => press === latestLinkPress;
+  const wasFocused = navigation.isFocused();
+  const isLatest = () => press === latestLinkPress && (!wasFocused || navigation.isFocused());
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   if (config?.environment.capabilities.issues !== true) return openUrl(url);
   const query = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
     executeAtomQuery(appAtomRegistry, atom, { reportFailure: false, reportDefect: false });
-  try {
-    // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
-    const connections = isStandaloneIssueLink(url)
-      ? await query(issueTrackerEnvironment.connections({ environmentId, input: {} }))
-      : null;
+  // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
+  const connections = isStandaloneIssueLink(url)
+    ? await query(issueTrackerEnvironment.connections({ environmentId, input: {} }))
+    : null;
+  if (!isLatest()) return;
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const issue = resolveIssueLinkTarget({
+    url,
+    projects: projects.filter((project) => project.environmentId === environmentId),
+    preferredProjectId: target.projectId,
+    trackers: connections?._tag === "Success" ? connections.value : undefined,
+  });
+  if (issue === null) return openUrl(url);
+  const { projectId, tracker, scope, key } = issue.ref;
+  const host = issue.ref.host === undefined ? {} : { host: issue.ref.host };
+  const number = Number(key);
+  if (
+    Number.isInteger(number) &&
+    number > 0 &&
+    sourceControlClients.changeRequestUrlFromReferenceAutolink(url) !== null
+  ) {
+    const candidate = { projectId, ...host, repository: scope, number };
+    const preview = await query(pullRequests.preview({ environmentId, input: candidate }));
     if (!isLatest()) return;
-    const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-    const issue = resolveIssueLinkTarget({
-      url,
-      projects: projects.filter((project) => project.environmentId === environmentId),
-      preferredProjectId: target.projectId,
-      trackers: connections?._tag === "Success" ? connections.value : undefined,
-    });
-    if (issue === null) return openUrl(url);
-    const { projectId, tracker, scope, key } = issue.ref;
-    const host = issue.ref.host === undefined ? {} : { host: issue.ref.host };
-    const number = Number(key);
-    const candidateUrl = sourceControlClients.changeRequestUrlFromReferenceAutolink(url);
-    if (candidateUrl !== null && Number.isInteger(number) && number > 0) {
-      const candidate = { projectId, ...host, repository: scope, number };
-      const preview = await query(pullRequests.preview({ environmentId, input: candidate }));
-      if (!isLatest()) return;
-      if (preview._tag === "Success") {
-        return navigation.push("PullRequest", {
-          environmentId,
-          ...candidate,
-          title: preview.value.title || `#${number}`,
-        });
-      }
-      // A dropped connection says nothing about what the link names; the browser knows.
-      if (isAtomCommandInterrupted(preview)) return openUrl(url);
+    if (preview._tag === "Success") {
+      return navigation.push("PullRequest", {
+        environmentId,
+        ...candidate,
+        title: preview.value.title || `#${number}`,
+      });
     }
-    navigation.push("Issue", {
-      environmentId,
-      projectId,
-      tracker,
-      ...host,
-      scope,
-      issueKey: key,
-      title: /^\d+$/u.test(key) ? `#${key}` : key,
-      url,
-    });
-  } catch {
-    if (isLatest()) openUrl(url);
+    // A dropped connection says nothing about what the link names; the browser knows.
+    if (isAtomCommandInterrupted(preview)) return openUrl(url);
   }
+  navigation.push("Issue", {
+    environmentId,
+    projectId,
+    tracker,
+    ...host,
+    scope,
+    issueKey: key,
+    title: /^\d+$/u.test(key) ? `#${key}` : key,
+    url,
+  });
 }
 
 /** Opens a change request or issue in its native screen when a project here reads it, else in Safari. */
