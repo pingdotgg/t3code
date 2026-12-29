@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/contracts/browserImport";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import { compareEntryNames, directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -342,7 +342,7 @@ const LocalState = Schema.Struct({
 const decodeLocalState = Schema.decodeUnknownEffect(Schema.fromJsonString(LocalState));
 
 const isSafeProfileDirectory = (directory: string): boolean =>
-  directory.length > 0 &&
+  directory.trim().length > 0 &&
   directory !== "." &&
   directory !== ".." &&
   !/[\\/]/.test(directory) &&
@@ -452,6 +452,29 @@ const listSafariProfiles = Effect.fnUntraced(function* (
   return profiles;
 });
 
+const filterProfilesWithCookieDatabase = Effect.fnUntraced(function* (
+  definition: BrowserImportSourceDefinition,
+  context: BrowserImportPathContext,
+  profiles: ReadonlyArray<BrowserImportSourceProfile>,
+): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
+  const found = yield* Effect.forEach(profiles, (profile) =>
+    resolveCookieDatabase(definition, context, profile.directory).pipe(
+      Effect.map((database) => (database === undefined ? undefined : profile)),
+    ),
+  );
+  return found.filter((profile) => profile !== undefined);
+});
+
+const compareChromiumProfiles = (
+  a: BrowserImportSourceProfile,
+  b: BrowserImportSourceProfile,
+): number => {
+  if (a.directory === b.directory) return 0;
+  if (a.directory === "Default") return -1;
+  if (b.directory === "Default") return 1;
+  return a.directory < b.directory ? -1 : 1;
+};
+
 const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
@@ -471,13 +494,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     );
     // Declared profiles may be stale or never launched; scan for unlisted stores if none has a cookie database.
     if (declared.length > 0) {
-      const found = yield* Effect.forEach(declared, (profile) =>
-        Effect.forEach(
-          cookieDatabaseCandidatePaths(definition, context, profile.directory),
-          (candidate) => databaseFileExists(candidate),
-        ).pipe(Effect.map((results) => (results.some(Boolean) ? profile : undefined))),
-      );
-      const withDatabase = found.filter((profile) => profile !== undefined);
+      const withDatabase = yield* filterProfilesWithCookieDatabase(definition, context, declared);
       if (withDatabase.length > 0) {
         return yield* withCookieCounts(definition, context, withDatabase);
       }
@@ -486,20 +503,19 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     const fallbackDirectory =
       context.platform === "linux" ? root : context.path.join(root, "Profiles");
     const scanned = yield* fileSystem.readDirectoryEntries(fallbackDirectory).pipe(
-      Effect.map(directoryCandidateNames),
+      Effect.map((entries) => directoryCandidateNames(entries.toSorted(compareEntryNames))),
       Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     );
-    const found = yield* Effect.forEach(scanned, (entry) => {
-      const directory = context.platform === "linux" ? entry : context.path.join("Profiles", entry);
-      return resolveCookieDatabase(definition, context, directory).pipe(
-        Effect.map((database) => (database === undefined ? undefined : { directory, name: entry })),
-      );
-    });
-    return yield* withCookieCounts(
+    const fallbackProfiles = scanned.map((entry) => ({
+      directory: context.platform === "linux" ? entry : context.path.join("Profiles", entry),
+      name: entry,
+    }));
+    const withDatabase = yield* filterProfilesWithCookieDatabase(
       definition,
       context,
-      found.filter((profile) => profile !== undefined),
+      fallbackProfiles,
     );
+    return yield* withCookieCounts(definition, context, withDatabase);
   }
 
   const declared = yield* fileSystem.readFileString(context.path.join(root, "Local State")).pipe(
@@ -508,28 +524,33 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     // Browser metadata is user-writable; reject traversal segments before resolving cookie database paths.
     Effect.map((entries) => entries.filter(([directory]) => isSafeProfileDirectory(directory))),
     Effect.map((entries) =>
-      entries.map(([directory, info]) => ({ directory, name: info.name?.trim() || directory })),
+      entries.map(([directory, info]) => ({
+        directory,
+        name: info.name?.trim() || directory.trim(),
+      })),
     ),
     Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
   );
-  if (declared.length > 0) return yield* withCookieCounts(definition, context, declared);
 
   const entries = yield* fileSystem.readDirectoryEntries(root).pipe(
     Effect.map(directoryCandidateNames),
     Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
   );
-  const found = yield* Effect.forEach(entries.filter(isSafeProfileDirectory), (directory) =>
-    resolveCookieDatabase(definition, context, directory).pipe(
-      Effect.map((database) =>
-        database === undefined ? undefined : { directory, name: directory },
-      ),
-    ),
-  );
-  return yield* withCookieCounts(
+  const candidates = new Map<string, BrowserImportSourceProfile>();
+  for (const profile of declared) {
+    candidates.set(profile.directory, profile);
+  }
+  for (const directory of entries.filter(isSafeProfileDirectory)) {
+    if (!candidates.has(directory)) {
+      candidates.set(directory, { directory, name: directory.trim() });
+    }
+  }
+  const withDatabase = yield* filterProfilesWithCookieDatabase(
     definition,
     context,
-    found.filter((profile) => profile !== undefined),
+    [...candidates.values()].toSorted(compareChromiumProfiles),
   );
+  return yield* withCookieCounts(definition, context, withDatabase);
 });
 
 /** Keep alternate-root profile paths absolute so cookie reads and locks use the correct installation. */
