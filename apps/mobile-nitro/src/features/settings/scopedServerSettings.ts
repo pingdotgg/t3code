@@ -3,6 +3,10 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  environmentWorktreeCleanupPatch,
+  projectWorktreeCleanupOverride,
+} from "@t3tools/client-runtime/worktree-cleanup-settings";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
@@ -18,6 +22,7 @@ import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import * as Equal from "effect/Equal";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -53,6 +58,7 @@ export interface AutoSettleSyncTarget {
 const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleOnMerge",
   "sidebarAutoSettleAfterDays",
+  "sidebarAutoSettleKeepPullRequests",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
 ]);
@@ -123,7 +129,10 @@ export function planMobileScopedSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
   if (!projectSelected) {
-    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
+    return targets.map((target) => ({
+      environmentId: target.environment.environmentId,
+      patch: environmentWorktreeCleanupPatch(target.environment.serverConfig.settings, patch),
+    }));
   }
   const keys = Object.keys(patch);
   if (
@@ -140,6 +149,14 @@ export function planMobileScopedSettingsPatch(
       target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
     const next: Record<string, unknown> = { ...current };
     for (const [key, value] of Object.entries(patch)) {
+      if (key === "worktreeCleanup" && patch.worktreeCleanup != null) {
+        next[key] = projectWorktreeCleanupOverride(
+          target.environment.serverConfig.settings,
+          target.projectId,
+          patch.worktreeCleanup,
+        );
+        continue;
+      }
       if (
         value === null &&
         !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
@@ -210,7 +227,7 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   const reference = targets[0];
   if (!reference) return null;
   const value = reference.settings[key];
-  return targets.every((target) => target.settings[key] === value) ? value : null;
+  return targets.every((target) => Equal.equals(target.settings[key], value)) ? value : null;
 }
 
 export function planAutoSettleSettingsSync(
