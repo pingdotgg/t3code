@@ -380,6 +380,15 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 EnvironmentRpcStreamValue<TTag>,
                 EnvironmentRpcStreamFailure<TTag>
               >;
+              // Hold replies and errors until this socket wins. switchMap cancels a rejected route.
+              const awaitActive =
+                openingSession === undefined
+                  ? Effect.void
+                  : SubscriptionRef.changes(supervisor.session).pipe(
+                      Stream.filter((live) => Option.getOrNull(live) === session),
+                      Stream.runHead,
+                      Effect.asVoid,
+                    );
               let expectedFailureRetries = 0;
               // Not reset by a first value: a stream can emit before every chunk failure.
               let streamFailureRetries = 0;
@@ -400,13 +409,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       ).pipe(
                         Stream.onFirst(() => {
                           expectedFailureRetries = 0;
-                          if (openingSession === undefined) return Effect.void;
-                          // Only publish data from the winning socket. switchMap cancels a lost route.
-                          return SubscriptionRef.changes(supervisor.session).pipe(
-                            Stream.filter((live) => Option.getOrNull(live) === session),
-                            Stream.runHead,
-                            Effect.asVoid,
-                          );
+                          return awaitActive;
                         }),
                       );
                       const completedStream =
@@ -419,6 +422,9 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       return completedStream.pipe(Stream.ensuring(completeObservation));
                     }),
                   ).pipe(
+                    Stream.tapCause((cause) =>
+                      Cause.hasInterruptsOnly(cause) ? Effect.void : awaitActive,
+                    ),
                     Stream.tapCause((cause) =>
                       options?.onDefect !== undefined &&
                       cause.reasons.some(
