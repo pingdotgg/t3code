@@ -134,9 +134,10 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     },
     [presses, reads, server],
   );
+  const canToggle = supported && allowed && server !== null;
   const toggle = useCallback(
     async (path: string) => {
-      if (!supported || !allowed || server === null) return;
+      if (!canToggle) return;
       const press: ViewedPress = { viewed: !isViewed(path), readsAtWrite: undefined };
       setState((current) => ({
         key,
@@ -161,11 +162,11 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       });
       appAtomRegistry.refresh(pullRequests.filesViewed(target));
     },
-    [allowed, isViewed, key, server, supported, target],
+    [canToggle, isViewed, key, target],
   );
   return useMemo(
-    () => ({ supported: supported && allowed, isViewed, toggle, error }),
-    [allowed, error, isViewed, supported, toggle],
+    () => ({ supported: supported && allowed, canToggle, isViewed, toggle, error }),
+    [allowed, canToggle, error, isViewed, supported, toggle],
   );
 }
 

@@ -1768,7 +1768,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
                   if (!file || (!commit && !viewed.canToggle)) return;
                   setFocusShown(true);
-                  setFoldChoices((current) => withFileDiffFold(current, file.id, undefined));
+                  // Unmarking opens a file, also where files start folded.
+                  const opens = startsFolded !== null && viewedIdSet.has(file.id);
+                  setFoldChoices((current) =>
+                    withFileDiffFold(current, file.id, opens ? false : undefined),
+                  );
                   if (commit)
                     setCommitViewedPaths((current) => {
                       const next = new Set(current);

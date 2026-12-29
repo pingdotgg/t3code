@@ -49,6 +49,7 @@
     "./typed-text": "./src/typedText.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./color-picker": "./src/colorPicker.ts",
+    "./hex-color": "./src/hexColor.ts",
     "./custom-model-editor": "./src/customModelEditor.ts",
     "./grouped-row-drag": "./src/groupedRowDrag.ts",
     "./model-option-memory": "./src/modelOptionMemory.ts",
