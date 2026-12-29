@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { ElementContent } from "hast";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -83,6 +84,49 @@ const WHOLE_CUSTOM_LINK = new RegExp(`^${CUSTOM_LINK}$`);
 /** Plain text nodes only. Markdown source goes through replaceThreadLinks to skip code and links. */
 export function bareThreadLinkMatches(text: string) {
   return text.matchAll(BARE_CUSTOM_LINK);
+}
+
+function literalEmphasis(node: Nodes | ElementContent, source: string) {
+  if (node.type === "emphasis" || node.type === "strong") {
+    const start = node.position?.start.offset;
+    if (start !== undefined && source[start] === "_")
+      return source.slice(start, node.position?.end.offset);
+  }
+  // Words omits source positions on emphasis. Check the spelling against the source below.
+  if (node.type !== "element" || (node.tagName !== "em" && node.tagName !== "strong")) return;
+  const [text] = node.children;
+  if (node.children.length !== 1 || text?.type !== "text") return;
+  const marker = node.tagName === "em" ? "_" : "__";
+  return marker + text.value + marker;
+}
+
+// Both parsers split thread:_review_:0 into text, emphasis, then text. Keep the
+// delimiters inside the ID without consuming emphasis around the entire link.
+export function joinThreadLinkEmphasis(children: (Nodes | ElementContent)[], source: string) {
+  let write = 0;
+  for (let read = 0; read < children.length; read++) {
+    const child = children[read]!;
+    const previous = children[write - 1];
+    const raw = previous?.type === "text" && literalEmphasis(child, source);
+    if (raw && previous.type === "text") {
+      const prefix = previous.value.lastIndexOf(`${THREAD_LINK_PROTOCOL}://`);
+      const href = prefix < 0 ? "" : previous.value.slice(prefix) + raw;
+      if (WHOLE_CUSTOM_LINK.test(href) && source.includes(href)) {
+        previous.value += raw;
+        const next = children[read + 1];
+        if (next?.type === "text") {
+          previous.value += next.value;
+          read++;
+        }
+        const end = children[read]!.position?.end;
+        if (previous.position && end) previous.position.end = end;
+        continue;
+      }
+    }
+    if (write !== read) children[write] = child;
+    write++;
+  }
+  if (write < children.length) children.length = write;
 }
 
 const LINK_PATTERNS = [
@@ -619,6 +663,7 @@ function parsedLinkSource(markdown: string) {
       continue;
     }
     if ("children" in node) {
+      if (scanBare) joinThreadLinkEmphasis(node.children, markdown);
       for (let index = node.children.length - 1; index >= 0; index--) {
         pending.push(node.children[index]!);
       }

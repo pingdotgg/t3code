@@ -91,6 +91,11 @@ describe("thread links", () => {
     expect(threadLinkRefs(bareThreadLinkHref(thread), local)).toEqual([thread]);
     expect(threadLinkRefs(`t3-thread://v2/env-1/${thread.threadId}`, local)).toEqual([]);
 
+    const emphasized = ref("env-1", "thread:mcp:ns:_review_:0");
+    expect(threadLinkRefs(`See ${bareThreadLinkHref(emphasized)} for details.`, local)).toEqual([
+      emphasized,
+    ]);
+
     const uri = "t3-thread://v2/env-1/thread:a/b.2";
     expect(threadLinkRefs(`_${uri}_ and ${uri}_`, local)).toEqual([
       ref("env-1", "thread:a/b.2"),

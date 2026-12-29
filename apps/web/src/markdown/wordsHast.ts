@@ -34,7 +34,11 @@ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuatio
 import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
-import { bareThreadLinkMatches, THREAD_LINK_PROTOCOL } from "@t3tools/shared/threadLinks";
+import {
+  bareThreadLinkMatches,
+  joinThreadLinkEmphasis,
+  THREAD_LINK_PROTOCOL,
+} from "@t3tools/shared/threadLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
 
@@ -751,6 +755,7 @@ interface Walk {
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
+  readonly hasThreadUris: boolean;
   readonly options: WordsHastOptions;
   readonly renderOptions: RenderOptions;
   readonly mathEnabled: boolean;
@@ -984,7 +989,8 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 });
 
 function linkText(value: string, walk: Walk): ElementContent[] | null {
-  if (!value.includes(`${THREAD_LINK_PROTOCOL}://`)) return linkFilesAndReferences(value, walk);
+  if (!walk.hasThreadUris || !value.includes(`${THREAD_LINK_PROTOCOL}://`))
+    return linkFilesAndReferences(value, walk);
   const parts: ElementContent[] = [];
   let offset = 0;
   const appendText = (end: number) => {
@@ -1071,6 +1077,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
+  if (walk.hasThreadUris && !inCode && !inLink && children.length > 1)
+    joinThreadLinkEmphasis(children, walk.source);
   let expanded: ReturnType<typeof expandChildren> | undefined;
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
@@ -2024,6 +2032,7 @@ function walks(
 ): () => Walk {
   const { leadingWhitespace } = options.extensions;
   let documentDefinitions: string[] | undefined;
+  const hasThreadUris = source.includes(`${THREAD_LINK_PROTOCOL}://`);
   const breakHeadings = options.breaks && !hasRawHeading(source, renderOptions);
   return () => ({
     definitions: (markdown) =>
@@ -2039,6 +2048,7 @@ function walks(
         leadingWhitespace: leadingWhitespace === true && { indent },
       }),
     source,
+    hasThreadUris,
     options,
     renderOptions,
     mathEnabled: renderOptions.math === true,
