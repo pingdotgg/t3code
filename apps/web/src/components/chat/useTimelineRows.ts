@@ -88,7 +88,7 @@ export function useIncrementalTimelineRows(
   const locale = useLocale();
   const resolve = useMessages();
   const [project] = useState(createRowsProjector);
-  return project(identity, locale, input, resolve);
+  return project(identity, locale, { ...input, locale }, resolve);
 }
 
 function createStableRowsProjector() {

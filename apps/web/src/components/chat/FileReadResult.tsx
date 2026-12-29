@@ -53,6 +53,8 @@ const FileReadCodeChunk = memo(function FileReadCodeChunk({
                     </span>
                   ))
                 : text}
+              {/* Copying skips an empty block, so a blank line needs its own break. */}
+              {text === "" ? <br /> : null}
             </code>
           </div>
         );
@@ -72,6 +74,7 @@ export function FileReadResult({
   const { attachViewport, highlighted } = useFileReadHighlighting(excerpt);
   const lineStart = excerpt.startLine;
   const lineEnd = lineStart === null ? null : lineStart + excerpt.lines.length - 1;
+  const isSingleLine = lineStart === lineEnd;
   const chunkSize = FILE_READ_HIGHLIGHT_CHUNK_SIZE;
   const chunkCount = Math.ceil(excerpt.lines.length / chunkSize);
   return (
@@ -89,8 +92,10 @@ export function FileReadResult({
         </SharedTooltipTrigger>
         {lineStart !== null && lineEnd !== null ? (
           <span className="shrink-0 text-muted-foreground tabular-nums">
-            <span aria-hidden>{`L${lineStart}-${lineEnd}`}</span>
-            <span className="sr-only">{gt`Lines ${{ lineStart }}–${{ lineEnd }}`}</span>
+            <span aria-hidden>{isSingleLine ? `L${lineStart}` : `L${lineStart}-${lineEnd}`}</span>
+            <span className="sr-only">
+              {isSingleLine ? gt`Line ${{ lineStart }}` : gt`Lines ${{ lineStart }}–${{ lineEnd }}`}
+            </span>
           </span>
         ) : null}
       </div>
@@ -98,6 +103,7 @@ export function FileReadResult({
         ref={attachViewport}
         role="region"
         aria-label={gt`File contents`}
+        aria-keyshortcuts="Space Shift+Space"
         tabIndex={0}
         dir="ltr"
         className="max-h-64 cursor-text overflow-auto overscroll-contain rounded-b-md px-2.5 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"

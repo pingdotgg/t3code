@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
 import { Model } from "effect/schema"
 import { SqlClient, SqlModel, SqlResolver } from "effect/sql"
-import { MysqlContainer } from "./utils.ts"
+import { MysqlDatabase } from "./utils.ts"
 
 class User extends Model.Class<User>("User")({
   id: Schema.Int.pipe(
@@ -22,7 +22,7 @@ class SoftDeleteUser extends Model.Class<SoftDeleteUser>("SoftDeleteUser")({
   )
 }) {}
 
-it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: true })("SqlModel", (it) => {
+it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true })("SqlModel", (it) => {
   it.effect("insert returns result", () =>
     Effect.gen(function*() {
       const repo = yield* SqlModel.makeRepository(User, {
@@ -36,7 +36,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       const result = yield* repo.insert(User.insert.make({ name: "Alice", age: 30 }))
       assert.deepStrictEqual(result, new User({ id: 1, name: "Alice", age: 30 }))
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("insert returns result with transforms", () =>
@@ -52,7 +52,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       const result = yield* repo.insert(User.insert.make({ name: "Alice", age: 30 }))
       assert.deepStrictEqual(result, new User({ id: 1, name: "Alice", age: 30 }))
     }).pipe(
-      Effect.provide(MysqlContainer.clientWithTransforms)
+      Effect.provide(MysqlDatabase.clientWithTransforms)
     ), { timeout: 60_000 })
 
   it.effect("insertVoid", () =>
@@ -68,7 +68,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       const result = yield* repo.insertVoid(User.insert.make({ name: "Alice", age: 30 }))
       assert.strictEqual(result, void 0)
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("insert data loader returns result", () =>
@@ -88,7 +88,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       assert.deepStrictEqual(alice.name, "Alice")
       assert.deepStrictEqual(john.name, "John")
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("findById data loader", () =>
@@ -111,7 +111,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       assert.deepStrictEqual(alice2.name, "Alice")
       assert.deepStrictEqual(john2.name, "John")
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("findById ignores soft deleted rows", () =>
@@ -145,7 +145,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       const deletedError = yield* Effect.flip(repo.findById(alice.id))
       assert.isTrue(Cause.isNoSuchElementError(deletedError))
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("findById data loader ignores soft deleted rows", () =>
@@ -179,7 +179,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       const deletedError = yield* Effect.flip(SqlResolver.request(alice.id, repo.findById))
       assert.isTrue(Cause.isNoSuchElementError(deletedError))
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("update returns result", () =>
@@ -196,7 +196,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       result = yield* repo.update(User.update.make({ ...result, name: "Bob" }))
       assert.deepStrictEqual(result, new User({ id: 1, name: "Bob", age: 30 }))
     }).pipe(
-      Effect.provide(MysqlContainer.client)
+      Effect.provide(MysqlDatabase.client)
     ), { timeout: 60_000 })
 
   it.effect("update returns result with transforms", () =>
@@ -213,6 +213,6 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
       result = yield* repo.update(User.update.make({ ...result, name: "Bob" }))
       assert.deepStrictEqual(result, new User({ id: 1, name: "Bob", age: 30 }))
     }).pipe(
-      Effect.provide(MysqlContainer.clientWithTransforms)
+      Effect.provide(MysqlDatabase.clientWithTransforms)
     ), { timeout: 60_000 })
 })

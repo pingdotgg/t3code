@@ -8,17 +8,18 @@ import {
   NodeId,
   EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -27,6 +28,7 @@ import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBod
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
+  capProjectionCheckpointFilesForWire,
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectTurnItemForWire,
@@ -159,12 +161,13 @@ describe("orchestration V2 wire projection", () => {
       truncated: true,
     });
 
+    // The cut falls inside the flag's second surrogate pair.
     const boundary = projectTurnItemForWire({
       ...base,
-      input: { text: "a".repeat(149) + "😀" + "b".repeat(17_000) },
+      input: { text: "a".repeat(147) + "🇺🇸" + "b".repeat(17_000) },
     });
     expect(boundary.type === "dynamic_tool" ? boundary.input : null).toEqual({
-      summary: '{"text":"' + "a".repeat(149) + "…",
+      summary: '{"text":"' + "a".repeat(147) + "…",
       truncated: true,
     });
   });
@@ -249,15 +252,65 @@ describe("orchestration V2 wire projection", () => {
     ).toBeLessThan(270_000);
   });
 
+  it("never hands an MCP app a truncated string in place of its large tool result", () => {
+    const t3McpApp = {
+      attachmentId: "app-html",
+      server: "repro",
+      tool: "tasks",
+      resourceUri: "ui://repro/tasks",
+    };
+    const task = { id: "t1", title: "Buy milk" };
+    const result = {
+      content: [{ type: "text", text: `${JSON.stringify([task])}${" ".repeat(300_000)}` }],
+      structuredContent: { tasks: [task] },
+      _meta: { tasks: [task] },
+    };
+    const detail = projectTurnItemForDetail({
+      ...base,
+      type: "dynamic_tool" as const,
+      toolName: "repro.tasks",
+      input: {},
+      output: { t3McpApp, result },
+    });
+    const output = detail.type === "dynamic_tool" ? detail.output : undefined;
+
+    expect(output).toMatchObject({ t3McpApp });
+    expect(typeof (output as { result?: unknown } | undefined)?.result).toBe("object");
+    expect(output).toMatchObject({
+      result: { structuredContent: result.structuredContent, _meta: result._meta },
+    });
+    const projected = (output as { result: { content: ReadonlyArray<{ text: string }> } }).result;
+    expect(Buffer.byteLength(JSON.stringify(projected), "utf8")).toBeLessThanOrEqual(262_144);
+
+    // JSON escaping grows this text sixfold; it must still be cut, not dropped.
+    const escaped = projectTurnItemForDetail({
+      ...base,
+      type: "dynamic_tool" as const,
+      toolName: "repro.tasks",
+      input: {},
+      output: {
+        t3McpApp,
+        result: { ...result, content: [{ type: "text", text: "\u0001".repeat(200_000) }] },
+      },
+    });
+    const escapedResult = (
+      escaped as { output: { result: { content: ReadonlyArray<{ text: string }> } } }
+    ).output.result;
+    expect(escapedResult.content[0]?.text).toMatch(/output truncated for transport$/);
+    expect(Buffer.byteLength(JSON.stringify(escapedResult), "utf8")).toBeLessThanOrEqual(262_144);
+  });
+
   it("keeps failure evidence without retaining command output", () => {
     const item = {
       ...base,
       type: "command_execution" as const,
       input: "cat missing-file",
       output: "cat: missing-file: No such file or directory",
+      savedOutputPath: "/logs/output.txt",
     };
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("output");
+    expect(projected).not.toHaveProperty("savedOutputPath");
     expect(projected).toMatchObject({ outputIndicatesFailure: true });
     expect(projectTurnItemForWire(projected)).toEqual(projected);
     expect(projectTurnItemForWire({ ...item, output: "", exitCode: 2 })).toMatchObject({
@@ -591,6 +644,22 @@ describe("compactItemBodies wire projection", () => {
     expect(decodeTurnItem(compacted)).toEqual(compacted);
     expect(projectTurnItemForWire(compacted, { compactItemBodies: true })).toBe(compacted);
 
+    for (const [prefixLength, cluster] of [
+      [197, "🇺🇸"],
+      [196, "👩‍💻"],
+      [198, "e\u0301"],
+      [198, "\u1000\u102b"],
+    ] as const) {
+      const graphemeCompacted = projectTurnItemForWire(
+        makeReasoning(`${"a".repeat(prefixLength)}${cluster}${"b".repeat(80)}`),
+        { compactItemBodies: true },
+      );
+      expect(graphemeCompacted).toMatchObject({
+        text: `${"a".repeat(prefixLength)}…`,
+        textOmitted: true,
+      });
+    }
+
     const streaming = makeReasoning(emojiBoundary, { status: "running", streaming: true });
     expect(projectTurnItemForWire(streaming, { compactItemBodies: true })).toBe(streaming);
 
@@ -663,6 +732,17 @@ describe("compactItemBodies wire projection", () => {
     expect(detail).toMatchObject({ prompt: settled.prompt, result: settled.result });
     expect("promptOmitted" in detail).toBe(false);
     expect("resultOmitted" in detail).toBe(false);
+  });
+
+  it("keeps the text after a long Markdown link in a settled subagent result preview", () => {
+    const result = `See [the report](https://example.com/${"a".repeat(400)}) for the cache eviction fix.`;
+    const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {
+      compactItemBodies: true,
+    });
+    expect(compacted).toMatchObject({
+      result: "See the report for the cache eviction fix.",
+      resultOmitted: true,
+    });
   });
 
   it("preserves failed subagent error results in full across records, items, history, and live streams", () => {
@@ -744,6 +824,28 @@ describe("compactItemBodies wire projection", () => {
         streamedRecord.event.type === "subagent.updated" &&
         streamedRecord.event.payload.resultOmitted,
     ).toBeUndefined();
+  });
+
+  it("still caps a visible checkpoint with no corresponding local record", () => {
+    const original = makeCheckpointItem();
+    const item = {
+      ...original,
+      files: Array.from({ length: 205 }, (_, index) => ({
+        path: "src/" + index,
+        additions: 1,
+        deletions: 0,
+      })),
+    };
+    const projection = {
+      checkpoints: [],
+      turnItems: [],
+      visibleTurnItems: [{ item }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const capped = capProjectionCheckpointFilesForWire(projection);
+    expect(capped.visibleTurnItems[0]?.item).toMatchObject({
+      filesTotal: { count: 205, additions: 205, deletions: 0 },
+    });
+    expect(item.files).toHaveLength(205);
   });
 
   it("empties checkpoint turn item files with exact totals while leaving projection.checkpoints untouched", () => {

@@ -1,6 +1,7 @@
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-import { mFallback, msg, part, plural, type M } from "gt-i18n";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import type { NetworkStatus } from "../connection/model.ts";
 import {
@@ -14,12 +15,9 @@ import {
   createEnvironmentSummaryAtoms,
   type EnvironmentConnectionSummary as WorkspaceEnvironment,
 } from "./presentation.ts";
-import {
-  EMPTY_SHELL_STATE,
-  type EnvironmentShellState,
-  type EnvironmentShellSummary,
-} from "./shell.ts";
+import type { EnvironmentShellSummary } from "./shell.ts";
 
+export { isEnvironmentShellPending } from "./environmentShells.ts";
 export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
 
 export interface WorkspaceConnectionState {
@@ -77,13 +75,14 @@ function overallConnectionState(
  * and do not answer, while another machine is connected or can connect. Next to blocked
  * machines alone, such a machine is still the user's workspace.
  */
-function leftOutEnvironmentIds(
+export function leftOutEnvironmentIds(
   environments: ReadonlyArray<WorkspaceEnvironment>,
 ): ReadonlySet<EnvironmentId> {
   const active = environments.filter((environment) => environment.isEnabled);
   const hasAlternative = active.some(
     (environment) =>
       !environment.isExpectedOffline &&
+      !environment.awaitingApproval &&
       (environment.connectionState === "connected" ||
         environment.connectionState === "connecting" ||
         environment.connectionState === "reconnecting"),
@@ -149,11 +148,6 @@ export function projectWorkspaceState(input: {
   };
 }
 
-// The atom starts at EMPTY_SHELL_STATE itself; any state after the cache read is a new object.
-export function isEnvironmentShellPending(state: EnvironmentShellState): boolean {
-  return state === EMPTY_SHELL_STATE || state.status === "synchronizing";
-}
-
 // Reconnecting environments keep their last failure, so an error alone does not end the wait.
 function isWorkspaceCatalogPending(state: WorkspaceState): boolean {
   return (
@@ -189,11 +183,13 @@ export function createWorkspaceConnectionAtoms(input: {
 export interface WorkspaceConnectionStatusPresentation {
   readonly label: string;
   readonly showsProgress: boolean;
+  /** Listed rows are checking in: a static accent status with a sync symbol, not a spinner. */
+  readonly syncing: boolean;
 }
 
-function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
+function shouldShowWorkspaceConnectionStatus(state: WorkspaceState, quietSync: boolean): boolean {
   if (state.networkStatus === "offline") return true;
-  if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment;
+  if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment && !quietSync;
   return (
     state.connectionError !== null ||
     state.hasConnectingEnvironment ||
@@ -241,18 +237,33 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
   return resolve(msg("Not connected"));
 }
 
-/** What a header shows in place of its title while the workspace connects, if anything. */
+/**
+ * What a header shows in place of its title while the workspace connects, if anything.
+ * `syncingRows` (`syncingEnvironmentIdsAtom` is not empty) replaces the plain sync status and
+ * `quietSync` (`quietSyncAtom`) hides it. Offline, reconnect and error statuses keep their place.
+ */
 export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
-  resolve: M = mFallback,
+  resolve: M = mSource,
+  syncingRows = false,
+  quietSync = false,
 ): WorkspaceConnectionStatusPresentation | null {
-  if (!shouldShowWorkspaceConnectionStatus(state)) return null;
+  const shown = shouldShowWorkspaceConnectionStatus(state, quietSync);
+  if (
+    syncingRows &&
+    state.networkStatus !== "offline" &&
+    (!shown || (state.hasReadyEnvironment && state.hasLoadedShellSnapshot))
+  ) {
+    return { label: resolve(msg("Syncing threads...")), showsProgress: false, syncing: true };
+  }
+  if (!shown) return null;
   return {
     label: workspaceConnectionStatusLabel(state, resolve),
     showsProgress:
       state.networkStatus !== "offline" &&
       (state.hasReadyEnvironment || state.connectionError === null) &&
       (state.connectingEnvironments.length > 0 || state.hasPendingShellSnapshot),
+    syncing: false,
   };
 }
 
@@ -267,7 +278,7 @@ export interface HomeEmptyState {
 export function deriveHomeEmptyState(
   catalogState: WorkspaceState,
   projectCount: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): HomeEmptyState {
   const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
   return {

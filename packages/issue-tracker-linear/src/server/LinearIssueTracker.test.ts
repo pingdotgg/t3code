@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { IssueTrackerKind } from "@t3tools/contracts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
@@ -58,6 +61,8 @@ const issue = (
   botActor: null,
   assignee: THEO,
   labels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
+  // The detail query's own read of every label; a listing ignores it.
+  allLabels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
   ...overrides,
 });
 
@@ -366,11 +371,119 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
-  it.effect("closes through the team's completed state, without a key or outside the team", () =>
+  it.effect("reports a failed viewer lookup when removing a reaction", () =>
     Effect.gen(function* () {
-      const updates: Array<Record<string, unknown>> = [];
-      const { tracker } = fakeLinear(
+      let limited = true;
+      const deleted: unknown[] = [];
+      const { tracker } = fakeLinear({
+        T3Issue: () => ({ issue: bareDetail("ENG-7") }),
+        T3IssueReactions: () => ({
+          issue: {
+            reactions: [
+              { id: "theirs", emoji: "rocket", user: THEO },
+              { id: "mine", emoji: "rocket", user: JULIUS },
+            ],
+          },
+        }),
+        T3Viewer: () =>
+          limited
+            ? new Response(null, { status: 429 })
+            : { viewer: JULIUS, organization: { urlKey: "acme" }, teams: { nodes: [] } },
+        T3ReactionDelete: ({ id }) => {
+          deleted.push(id);
+          return { reactionDelete: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const remove = api.setReaction({
+        ...target,
+        key: "ENG-7",
+        content: "rocket",
+        reacted: false,
+      });
+      const result = yield* remove.pipe(
+        Effect.match({ onFailure: (error) => error.reason, onSuccess: () => "removed" }),
+      );
+      expect(result).toBe("rate-limited");
+      expect(deleted).toEqual([]);
+      // An absent reaction needs no viewer lookup.
+      yield* api.setReaction({ ...target, key: "ENG-7", content: "heart", reacted: false });
+      limited = false;
+      yield* remove;
+      expect(deleted).toEqual(["mine"]);
+    }),
+  );
+
+  it.effect("reads every label before the label picker replaces the issue's labels", () =>
+    Effect.gen(function* () {
+      const labels = Array.from({ length: 51 }, (_, index) => ({
+        id: `label_${index}`,
+        name: `Label ${index}`,
+        color: "#f00",
+      }));
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const updates: Array<unknown> = [];
+      const { tracker } = fakeLinear({
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
+        T3Issue: () => ({
+          issue: {
+            ...bareDetail("ENG-7"),
+            labels: { nodes: labels.slice(0, 50) },
+            allLabels: { nodes: labels },
+          },
+        }),
+        T3Team: () => ({
+          teams: {
+            nodes: [
+              {
+                id: "team_eng",
+                key: "ENG",
+                name: "Engineering",
+                states: { nodes: [], pageInfo },
+                labels: {
+                  nodes: labels.map((label) => ({ ...label, description: null })),
+                  pageInfo,
+                },
+                members: { nodes: [], pageInfo },
+                templates: { nodes: [] },
+              },
+            ],
+          },
+          issueLabels: { nodes: [], pageInfo },
+        }),
+        T3IssueUpdate: (variables) => {
+          updates.push(variables.input);
+          return { issueUpdate: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      // Both clients remove a picked label from the names in the issue detail, then replace all labels.
+      yield* api.update({
+        ...target,
+        key: "ENG-7",
+        labels: detail.labels
+          .filter((label) => label.name !== "Label 0")
+          .map((label) => label.name),
+      });
+      expect(updates).toEqual([{ labelIds: labels.slice(1).map((label) => label.id) }]);
+    }),
+  );
+
+  it.effect("overlaps issue and team reads when updating labels or assignees", () =>
+    Effect.gen(function* () {
+      const issueStarted = yield* Deferred.make<void>();
+      const teamStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const updates: Array<unknown> = [];
+      const { tracker, requests } = fakeLinear(
         {
+          T3Issue: (variables) => ({ issue: bareDetail(String(variables.id)) }),
           T3Team: () => ({
             teams: {
               nodes: [
@@ -378,22 +491,62 @@ describe("LinearIssueTracker", () => {
                   id: "team_eng",
                   key: "ENG",
                   name: "Engineering",
-                  states: {
-                    nodes: [
-                      state("Canceled", "canceled", 3),
-                      state("Done", "completed", 2),
-                      state("Todo", "unstarted", 1),
-                    ],
-                    pageInfo: { hasNextPage: false, endCursor: null },
+                  states: { nodes: [], pageInfo },
+                  labels: {
+                    nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00", description: null }],
+                    pageInfo,
                   },
-                  labels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-                  members: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+                  members: { nodes: [THEO], pageInfo },
                   templates: { nodes: [] },
                 },
               ],
             },
-            issueLabels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+            issueLabels: { nodes: [], pageInfo },
           }),
+          T3IssueUpdate: (variables) => {
+            updates.push(variables.input);
+            return { issueUpdate: { success: true } };
+          },
+        },
+        "lin_api_stored",
+        (operation) => {
+          const started =
+            operation === "T3Issue"
+              ? issueStarted
+              : operation === "T3Team"
+                ? teamStarted
+                : undefined;
+          return started === undefined
+            ? Effect.void
+            : Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        },
+      );
+      const api = yield* tracker;
+
+      const invalid = yield* Effect.flip(api.update({ ...target, key: "123", labels: ["Bug"] }));
+      expect(invalid.reason).toBe("not-found");
+      expect(requests).toEqual([]);
+
+      const updateFiber = yield* Effect.forkChild(
+        api.update({ ...target, key: "ENG-7", labels: ["Bug"], assignees: ["theo"] }),
+        { startImmediately: true },
+      );
+
+      yield* Effect.all([Deferred.await(issueStarted), Deferred.await(teamStarted)], {
+        concurrency: "unbounded",
+      });
+      yield* Deferred.succeed(release, undefined);
+
+      yield* Fiber.join(updateFiber);
+      expect(updates).toEqual([{ labelIds: ["lbl_bug"], assigneeId: "usr_theo" }]);
+    }),
+  );
+
+  it.effect("closes through the team's completed state, without a key or outside the team", () =>
+    Effect.gen(function* () {
+      const updates: Array<Record<string, unknown>> = [];
+      const { tracker } = fakeLinear(
+        {
           T3IssueUpdate: (variables) => {
             updates.push(variables);
             return { issueUpdate: { success: true } };
@@ -408,29 +561,6 @@ describe("LinearIssueTracker", () => {
       expect(unauthenticated.reason).toBe("unauthenticated");
 
       const connected = fakeLinear({
-        T3Team: () => ({
-          teams: {
-            nodes: [
-              {
-                id: "team_eng",
-                key: "ENG",
-                name: "Engineering",
-                states: {
-                  nodes: [
-                    state("Canceled", "canceled", 3),
-                    state("Done", "completed", 2),
-                    state("Todo", "unstarted", 1),
-                  ],
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                },
-                labels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-                members: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-                templates: { nodes: [] },
-              },
-            ],
-          },
-          issueLabels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-        }),
         T3Issue: (variables) => ({ issue: bareDetail(String(variables.id)) }),
         T3IssueUpdate: (variables) => {
           updates.push(variables);
@@ -452,6 +582,7 @@ describe("LinearIssueTracker", () => {
         { stateId: "st_canceled" },
         { stateId: "st_todo" },
       ]);
+      expect(connected.requests.map((request) => request.operation)).not.toContain("T3Team");
     }),
   );
 });

@@ -11,8 +11,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { MetricsError } from "../core/run.ts";
 import {
@@ -28,8 +31,8 @@ import {
 } from "./report.ts";
 
 const REPO_ROOT_URL = new URL("../../..", import.meta.url);
-const SERVER_BENCHMARK_TEST = "apps/server/integration/wireTransferBenchmark.integration.test.ts";
-const CLIENT_BENCHMARK_TEST = "packages/client-runtime/src/state/wireEfficiency.test.ts";
+const SERVER_BENCHMARK_TEST = "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts";
+const CLIENT_BENCHMARK_TEST = "packages/client-runtime/benchmarks/wireEfficiency.test.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeServerJson = Schema.decodeUnknownEffect(
@@ -50,7 +53,9 @@ const readSnapshotFile = Effect.fn("wireMetrics.readSnapshotFile")(function* (fi
       ),
     );
   const parsed = yield* decodeUnknownJson(content).pipe(
-    Effect.mapError(() => new MetricsError({ message: `${filePath} is not valid JSON` })),
+    Effect.mapError(
+      (cause) => new MetricsError({ message: `${filePath} is not valid JSON`, cause }),
+    ),
   );
   const snapshot = normalizeWireSnapshot(parsed);
   if (snapshot === null) {
@@ -71,7 +76,8 @@ const runVitestSuite = Effect.fn("wireMetrics.runVitestSuite")(function* (input:
     .fromFileUrl(REPO_ROOT_URL)
     .pipe(
       Effect.mapError(
-        () => new MetricsError({ message: "failed to resolve repository root filesystem path" }),
+        (cause) =>
+          new MetricsError({ message: "failed to resolve repository root filesystem path", cause }),
       ),
     );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -137,7 +143,11 @@ const runCommand = Command.make(
             const raw = yield* fs.readFileString(serverJsonPath);
             server = yield* decodeServerJson(raw).pipe(
               Effect.mapError(
-                () => new MetricsError({ message: "server wire benchmark wrote unexpected JSON" }),
+                (cause) =>
+                  new MetricsError({
+                    message: "server wire benchmark wrote unexpected JSON",
+                    cause,
+                  }),
               ),
             );
           }
@@ -157,7 +167,11 @@ const runCommand = Command.make(
             const raw = yield* fs.readFileString(clientJsonPath);
             client = yield* decodeClientJson(raw).pipe(
               Effect.mapError(
-                () => new MetricsError({ message: "client wire benchmark wrote unexpected JSON" }),
+                (cause) =>
+                  new MetricsError({
+                    message: "client wire benchmark wrote unexpected JSON",
+                    cause,
+                  }),
               ),
             );
           }
@@ -180,7 +194,8 @@ const runCommand = Command.make(
           yield* fs.makeDirectory(path.dirname(outPath), { recursive: true });
           const encoded = yield* encodeSnapshotJson(snapshot).pipe(
             Effect.mapError(
-              () => new MetricsError({ message: `failed to encode snapshot for ${outPath}` }),
+              (cause) =>
+                new MetricsError({ message: `failed to encode snapshot for ${outPath}`, cause }),
             ),
           );
           yield* fs.writeFileString(outPath, `${encoded}\n`);

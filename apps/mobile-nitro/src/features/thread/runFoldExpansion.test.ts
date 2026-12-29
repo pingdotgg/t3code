@@ -4,13 +4,8 @@ import {
   deriveThreadFeedPresentation,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  MessageId,
-  type OrchestrationV2ProjectedTurnItem,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -232,6 +227,53 @@ describe("runFoldExpansion", () => {
       makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor-a"] }),
     ]);
     expect(requested).toEqual(["anchor-a", "anchor-b", "anchor-a", "anchor-a"]);
+    controller.dispose();
+  });
+
+  it("works again after dispose and activate, ignoring loads started before dispose", async () => {
+    const staleRunId = RunId.make("run-stale");
+    const runId = RunId.make("run-reactivated");
+    const pending: Array<(ok: boolean) => void> = [];
+    const controller = createRunFoldExpansionController({
+      loadAnchor: () => new Promise<boolean>((resolve) => pending.push(resolve)),
+      onStateChange: () => {},
+    });
+
+    controller.toggle(staleRunId, ["anchor-stale"]);
+    controller.dispose();
+    controller.activate();
+    controller.toggle(runId, ["anchor-1"]);
+    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(pending).toHaveLength(2);
+
+    pending[0]!(false);
+    pending[1]!(false);
+    await drainPromises();
+    expect([...controller.getState().failedAnchorsByRun.keys()]).toEqual([runId]);
+    controller.dispose();
+  });
+
+  it("opens the fold of a run that was just stopped and closes it when the next run starts", () => {
+    const stoppedRunId = RunId.make("run-stopped");
+    const readerRunId = RunId.make("run-reader");
+    const controller = createRunFoldExpansionController({
+      loadAnchor: () => Promise.resolve(true),
+      onStateChange: () => {},
+    });
+
+    controller.toggle(readerRunId);
+    controller.latestRunChanged(
+      { runId: stoppedRunId, status: "running" },
+      { runId: stoppedRunId, status: "interrupted" },
+    );
+    expect([...controller.getState().expandedRuns]).toEqual([readerRunId, stoppedRunId]);
+
+    controller.latestRunChanged(
+      { runId: stoppedRunId, status: "interrupted" },
+      { runId: RunId.make("run-next"), status: "running" },
+    );
+    // Only the fold the timeline opened closes; the one the reader opened stays.
+    expect([...controller.getState().expandedRuns]).toEqual([readerRunId]);
     controller.dispose();
   });
 });

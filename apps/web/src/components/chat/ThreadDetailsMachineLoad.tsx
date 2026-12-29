@@ -1,41 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  type EnvironmentId,
-  type HostPressureLevel,
-  type HostResourcesSnapshot,
-  worstHostPressureLevel,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { useGT, plural, part } from "gt-react";
-import { use, useState, useSyncExternalStore } from "react";
-
-import { formatBytes } from "../../lib/formatBytes";
-import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
-import { serverEnvironment } from "../../state/server";
-import { HiddenThreadContext } from "./backgroundThread";
-import {
   type HostStorageSummary,
   percentOf,
   summarizeHostStorage,
-} from "./ThreadDetailsMachineLoad.logic";
+} from "@t3tools/client-runtime/host-storage";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  HostPressureLevel,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts/resourceTelemetry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { useGT, plural, part } from "gt-react";
+import { use, useState, useSyncExternalStore } from "react";
+
+import { isPageInView, subscribePageInView } from "../../lib/documentActivity";
+import { formatBytes } from "../../lib/formatBytes";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
 
 const IDLE_HOST_RESOURCES_ATOM = Atom.make(
   AsyncResult.initial<HostResourcesSnapshot, never>(),
 ).pipe(Atom.withLabel("thread-details:machine-load:idle"));
-
-function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-}
-
-function readDocumentVisible(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
-}
-
-const readServerDocumentVisible = () => true;
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
@@ -52,9 +42,6 @@ function DiskTooltip({
   const gt = useGT();
   const primaryFree = formatBytes(storage.primary.freeBytes);
   const primaryTotal = formatBytes(storage.primary.totalBytes);
-  const totalUsed = formatBytes(storage.usedAllBytes);
-  const totalCapacity = formatBytes(storage.totalAllBytes);
-  const totalFree = formatBytes(storage.freeAllBytes);
   const diskCount = storage.disks.length;
   const hasWarning = diskPressure === "severe" || diskPressure === "elevated";
   const warningFreeBytes =
@@ -73,7 +60,10 @@ function DiskTooltip({
 
   let summaryHeadline: string;
   let summaryDetail: string;
-  if (diskCount > 1) {
+  if (diskCount > 1 && storage.combined !== null) {
+    const totalUsed = formatBytes(storage.combined.usedBytes);
+    const totalCapacity = formatBytes(storage.combined.totalBytes);
+    const totalFree = formatBytes(storage.combined.freeBytes);
     summaryHeadline = gt`${{ free: totalFree }} free across ${plural(
       { count: diskCount },
       {
@@ -81,10 +71,10 @@ function DiskTooltip({
         other: part`${{ count: diskCount }} disks`,
       },
     )}`;
-    summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.allUsedPercent }}%)`;
+    summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.combined.usedPercent }}%)`;
   } else if (singleDiskMatchesGauge) {
-    summaryHeadline = gt`${{ free: totalFree }} free of ${{ total: totalCapacity }}`;
-    summaryDetail = gt`${{ percent: storage.allUsedPercent }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
+    summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
+    summaryDetail = gt`${{ percent: storage.primary.usedPercent }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
   } else {
     summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
     summaryDetail = gt`${{ percent: storage.primary.usedPercent }}% used`;
@@ -125,7 +115,12 @@ function DiskTooltip({
           {storage.disks.map((disk) => (
             <div key={disk.mount} className="col-span-3 grid grid-cols-subgrid items-baseline">
               <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="truncate text-foreground">{disk.displayName}</span>
+                <span
+                  dir={disk.displayName === disk.mount ? "ltr" : "auto"}
+                  className="truncate text-foreground"
+                >
+                  {disk.displayName}
+                </span>
                 {disk.isT3Storage ? (
                   <span className="shrink-0 text-3xs text-muted-foreground">T3</span>
                 ) : null}
@@ -152,12 +147,12 @@ export function ThreadDetailsMachineLoad({
 }) {
   const gt = useGT();
   const hiddenThread = use(HiddenThreadContext);
-  const documentVisible = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    readDocumentVisible,
-    readServerDocumentVisible,
+  const view = useOwnerWindow();
+  const inView = useSyncExternalStore(
+    (listener) => subscribePageInView(listener, view),
+    () => isPageInView(view),
   );
-  const pollingActive = !hiddenThread && documentVisible;
+  const pollingActive = !hiddenThread && inView;
   const result = useAtomValue(
     pollingActive
       ? serverEnvironment.liveHostResources({ environmentId, input: {} })
@@ -179,11 +174,9 @@ export function ThreadDetailsMachineLoad({
   const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const storage = summarizeHostStorage(snapshot);
-  // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
-  const cpuTone =
-    pressure === undefined
-      ? null
-      : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
+  const cpuTone = toneOf(pressure?.cpu);
+  const ioTone = toneOf(pressure?.io);
+  const ioDetail = gt`Some tasks are waiting for disk reads or writes.`;
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
@@ -191,7 +184,7 @@ export function ThreadDetailsMachineLoad({
       showHeading={false}
       data-thread-details-compact-rows
     >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+      <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
           label={gt({ context: "machine load row label" })`CPU`}
           fill={snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization)}
@@ -212,7 +205,7 @@ export function ThreadDetailsMachineLoad({
                       other: part`${{ count: snapshot.cpuCount }} CPUs`,
                     },
                   )}`
-                : gt`Work waits for a free CPU or for the disk, so agents run slowly.`}
+                : gt`Some tasks are waiting for a free CPU.`}
             </span>
           }
         />
@@ -247,6 +240,20 @@ export function ThreadDetailsMachineLoad({
                 pressureFreeBytes={pressure?.diskFreeBytes}
               />
             }
+          />
+        ) : null}
+        {ioTone !== null ? (
+          <UsageRow
+            label={gt({ context: "machine load row label" })`Disk I/O`}
+            fill={null}
+            tone={ioTone}
+            value={
+              ioTone === "error"
+                ? gt({ context: "disk I/O wait time" })`High wait time`
+                : gt({ context: "disk I/O wait time" })`Elevated wait time`
+            }
+            description={[ioDetail]}
+            tooltip={ioDetail}
           />
         ) : null}
       </div>

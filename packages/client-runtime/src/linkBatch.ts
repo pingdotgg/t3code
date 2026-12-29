@@ -1,13 +1,13 @@
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type AuthMcpClientAccess,
-  type EnvironmentId,
   type PeerLinkCreateInput,
   type PeerLinkFailureKind,
   type PeerLinkSummary,
   peerLinkFailureKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as Result from "effect/Result";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { LinkableMachine } from "./linkRequest.ts";
@@ -65,7 +65,7 @@ export const linkBatchCandidates = (
                 : null,
   }));
 
-export const linkBatchBlockLabel = (blocked: LinkBatchBlock, resolve: M = mFallback): string => {
+export const linkBatchBlockLabel = (blocked: LinkBatchBlock, resolve: M = mSource): string => {
   switch (blocked) {
     case "links_unknown":
       return resolve(msg("Not known yet whether it is linked"));
@@ -124,24 +124,25 @@ export const linkBackOffer = (input: {
   if (target === null || !target.connected || !source.connected) return { kind: "hidden" };
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
-  if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
-  if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
-  // Unknown or already there: offering it could replace a working token.
+  // Already linked back: nothing is in the way, so no source blocker either.
   if (
-    target.links === null ||
-    target.links.some(
+    target.links?.some(
       (link) => link.environmentId === source.environmentId && link.status !== "expired",
     )
   ) {
     return { kind: "hidden" };
   }
+  if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
+  if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
+  // Unknown: offering it could replace a working token.
+  if (target.links === null) return { kind: "hidden" };
   return { kind: "offered" };
 };
 
 export const linkBackBlockLabel = (
   blocked: LinkBackBlock,
   names: { readonly source: string; readonly target: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string => {
   switch (blocked) {
     case "target_links_off":
@@ -174,10 +175,7 @@ export type LinkBatchOutcome =
   | { readonly kind: "linked"; readonly back?: LinkAttemptOutcome }
   | { readonly kind: "failed"; readonly failure: LinkBatchFailure; readonly detail: string | null };
 
-export const linkBatchFailureLabel = (
-  failure: LinkBatchFailure,
-  resolve: M = mFallback,
-): string => {
+export const linkBatchFailureLabel = (failure: LinkBatchFailure, resolve: M = mSource): string => {
   switch (failure) {
     case "unreachable":
       return resolve(msg("Unreachable"));

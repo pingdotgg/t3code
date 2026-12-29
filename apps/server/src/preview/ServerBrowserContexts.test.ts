@@ -1,21 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hands a real file on disk to a real desktop browser.
+// oxlint-disable effecttsgo/global-timers -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
 import * as NodeEvents from "node:events";
 
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
-const launches = vi.hoisted(() => ({
+const launches = {
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
-}));
-vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
-vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
-vi.mock("node:fs/promises", () => ({ mkdir: launches.mkdir, rm: launches.rm }));
+};
 
 const makeContext = () => {
   const events = new NodeEvents.EventEmitter();
@@ -23,6 +20,7 @@ const makeContext = () => {
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
     pages: vi.fn(() => []),
+    addInitScript: vi.fn(async () => {}),
     newPage: vi.fn(async () => ({ once: vi.fn() })),
     isClosed: () => closed,
     close: vi.fn(async () => {
@@ -58,6 +56,14 @@ const options = () => ({
   executable: vi.fn(async () => "/test/chromium"),
   env: {},
   chrome: { version: "157.0.8103.78", platform: "linux" as NodeJS.Platform },
+  browserType: {
+    launch: launches.launch,
+    launchPersistentContext: launches.persistent,
+  },
+  fs: {
+    mkdir: launches.mkdir,
+    rm: launches.rm,
+  },
 });
 
 const withLauncher = () => {
@@ -146,6 +152,19 @@ describe("ServerBrowserContexts", () => {
     for (const context of browser.created) expect(context.close).toHaveBeenCalled();
   });
 
+  it("adds to the features Playwright disables instead of replacing them", async () => {
+    launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+    const browserType = Object.assign(Object.create(chromium), { launch: launches.launch });
+    const pool = new ServerBrowserContexts({ ...options(), browserType });
+    await pool.contextFor("default", "agent");
+    const { args, ignoreDefaultArgs } = launches.launch.mock.calls[0]![0]!;
+    const isFeatures = (arg: string) => arg.startsWith("--disable-features=");
+    const replaced = (ignoreDefaultArgs as string[]).filter(isFeatures);
+    expect(replaced).toEqual([expect.stringContaining("Translate")]);
+    expect(args!.filter(isFeatures)).toEqual([`${replaced[0]},WebAssemblyTrapHandler`]);
+    await pool.close();
+  });
+
   it("keeps human profiles persistent without sharing their storage with agents", async () => {
     const human = makeContext();
     const browser = makeBrowser();
@@ -194,6 +213,43 @@ describe("ServerBrowserContexts", () => {
       force: true,
     });
     await pool.close();
+  });
+
+  it("close waits for an in-flight profile clear to finish", async () => {
+    vi.useFakeTimers();
+    try {
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts(options());
+      await pool.contextFor("work-team");
+      const order: string[] = [];
+      launches.rm.mockImplementationOnce(async () => {
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        order.push("removed");
+      });
+      const clearing = pool.clearProfile("work-team");
+      const closing = pool.close().then(() => order.push("closed"));
+      await vi.advanceTimersByTimeAsync(10);
+      await Promise.all([clearing, closing]);
+      expect(order).toEqual(["removed", "closed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never launches a profile queued behind a clear once the pool is closing", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    const configuration = options();
+    const pool = new ServerBrowserContexts(configuration);
+    await pool.contextFor("work-team");
+    const clearing = pool.clearProfile("work-team");
+    const reopening = pool.contextFor("work-team");
+    const closing = pool.close();
+    await expect(reopening).rejects.toThrow("The preview browser is closed.");
+    await Promise.all([clearing, closing]);
+    expect(configuration.executable).toHaveBeenCalledOnce();
+    expect(launches.mkdir).toHaveBeenCalledOnce();
+    expect(launches.persistent).toHaveBeenCalledOnce();
   });
 
   it.each([undefined, "default"])(

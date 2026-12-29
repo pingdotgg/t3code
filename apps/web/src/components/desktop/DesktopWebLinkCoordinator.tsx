@@ -1,19 +1,20 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Stream from "effect/Stream";
-import { useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPreview";
@@ -56,22 +57,23 @@ const projectsSettled = (): Promise<void> =>
     ),
   );
 
+function routeThreadRef(routeParams: Record<string, string | undefined>): ScopedThreadRef | null {
+  const target = resolveThreadRouteTarget(routeParams);
+  if (target === null) return null;
+  if (target.kind === "server") return target.threadRef;
+  const session = useComposerDraftStore.getState().getDraftSession(target.draftId);
+  if (!session || session.promotedTo) return null;
+  return scopeThreadRef(session.environmentId, session.threadId);
+}
+
 /**
  * HTML files are served by this machine's environment, so only its threads can
  * take them.
  */
 function threadShowingBrowser(
-  routeParams: Record<string, string | undefined>,
+  threadRef: ScopedThreadRef | null,
   fileEnvironmentId: EnvironmentId | null,
 ): ScopedThreadRef | null {
-  const target = resolveThreadRouteTarget(routeParams);
-  if (target === null) return null;
-  let threadRef = target.kind === "server" ? target.threadRef : null;
-  if (target.kind === "draft") {
-    const session = useComposerDraftStore.getState().getDraftSession(target.draftId);
-    if (!session || session.promotedTo) return null;
-    threadRef = scopeThreadRef(session.environmentId, session.threadId);
-  }
   if (threadRef === null || !isPreviewAvailableFor(threadRef.environmentId)) return null;
   if (fileEnvironmentId !== null && threadRef.environmentId !== fileEnvironmentId) return null;
   const surface = selectActiveRightPanelSurface(
@@ -82,12 +84,13 @@ function threadShowingBrowser(
 }
 
 export function DesktopWebLinkCoordinator() {
+  const m = useMessages();
   const router = useRouter();
   const gt = useGT();
   const primaryEnvironment = usePrimaryEnvironment();
   const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const openChangeRequest = useOpenChangeRequestLink();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openThread = useNewThreadHandler();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -150,8 +153,14 @@ export function DesktopWebLinkCoordinator() {
     });
   };
 
-  const startThread = async (url: string): Promise<ScopedThreadRef | null> => {
-    const environmentId = scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
+  const startThread = async (
+    url: string,
+    activeEnvironmentId: EnvironmentId | null,
+  ): Promise<ScopedThreadRef | null> => {
+    const environmentId =
+      activeEnvironmentId !== null && scratchWorkspaceRootFor(activeEnvironmentId) !== null
+        ? activeEnvironmentId
+        : scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
     if (environmentId === null) {
       reportFailure(url);
       return null;
@@ -176,11 +185,15 @@ export function DesktopWebLinkCoordinator() {
       reportFailure(url);
       return;
     }
+    const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
+    const activeThreadRef = routeThreadRef(routeParams);
     const threadRef =
-      threadShowingBrowser(
-        routeParams,
-        isFile ? (primaryEnvironment?.environmentId ?? null) : null,
-      ) ?? (await startThread(url));
+      threadShowingBrowser(activeThreadRef, isFile ? primaryEnvironmentId : null) ??
+      (await startThread(
+        url,
+        // Files need this machine's environment; a webpage follows the thread on screen.
+        isFile ? primaryEnvironmentId : (activeThreadRef?.environmentId ?? null),
+      ));
     if (threadRef === null) return;
     const result = isFile
       ? httpBaseUrl === null
@@ -212,7 +225,8 @@ export function DesktopWebLinkCoordinator() {
     }
     const appPath = promptLinkAppPath(url);
     if (appPath !== null) {
-      await router.navigate({ href: appPath });
+      // router.navigate would reserialize the prompt query before history keeps it.
+      router.history.push(appPath);
       return;
     }
     const routeParams = router.state.matches.at(-1)?.params ?? {};

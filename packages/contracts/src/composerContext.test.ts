@@ -172,3 +172,15 @@ describe("OrchestrationMessageContext", () => {
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
   });
 });
+
+describe("ReviewCommentContextRecord", () => {
+  it("accepts a section id derived from a maximum-length file path", () => {
+    const filePath = `src/${"a".repeat(2_044)}`;
+    const decoded = decodeRecord({
+      ...knownRecords["review-comment"],
+      sectionId: `pull-request-guide:${filePath}`,
+      filePath,
+    });
+    expect(Option.getOrThrow(decoded)).toMatchObject({ kind: "review-comment", filePath });
+  });
+});

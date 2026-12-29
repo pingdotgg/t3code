@@ -1,5 +1,5 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   createAtomCommandScheduler,
@@ -11,16 +11,19 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";
+import { createEnvironmentQueriesAtom } from "./environmentQueries.ts";
 
 export function createSourceControlEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
+  const discovery = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:source-control-discovery",
+    tag: WS_METHODS.serverDiscoverSourceControl,
+  });
   return {
-    discovery: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:source-control-discovery",
-      tag: WS_METHODS.serverDiscoverSourceControl,
-    }),
+    discovery,
+    discoveries: createEnvironmentQueriesAtom(discovery),
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,
@@ -41,6 +44,13 @@ export function createSourceControlEnvironmentAtoms<R, E>(
     repository: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:repository",
       tag: WS_METHODS.sourceControlLookupRepository,
+    }),
+    // Creation resolves its host when it runs, so a reopened dialog must not show an older one.
+    publishHost: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:publish-host",
+      tag: WS_METHODS.sourceControlPublishHost,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
     }),
     // Clone-backed project creation. The RPC returns once the project exists
     // and the clone runs in the background; `projectClones` carries progress.

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import { mSource, type M } from "gt-i18n";
 
 import {
+  contextCompactionTokenCounts,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -13,6 +17,17 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
 } from "./presentation.js";
+
+describe("contextCompactionTokenCounts", () => {
+  it("formats both counts in the given locale", () => {
+    expect(
+      contextCompactionTokenCounts(
+        { status: "completed", beforeTokenCount: 45_600, afterTokenCount: 12_500 },
+        "de",
+      ),
+    ).toEqual({ before: "45,6K", after: "12,5K" });
+  });
+});
 
 describe("liveThoughtLine", () => {
   it.each([
@@ -55,6 +70,25 @@ describe("liveThoughtLine", () => {
     ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it.each([
+    ["**First**\n\nBody.\n\n**Second**\n\nMore.\n\n**Third**\n", "Third"],
+    ["**First**\r\n\r\nBody.\r\n\r\n**Second**\r\n", "Second"],
+    ["**First**\n\n**Note:**", "First"],
+    ["**First**\n\n```md\n**Not a heading**\n```\n", "First"],
+    ["**First**\n\n````\n```\n**Still code**\n````\n\n**Second**\n", "Second"],
+    ["**First**\n\n```inline```\n\n**Second**\n", "Second"],
+  ])("follows the latest completed heading outside fenced code in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it.each([
+    ["See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) now.", "See Foo now."],
+    ["See [Foo](https://example.com/a\\)b) now.", "See Foo now."],
+    ["See ![diagram](img_(1).png) and [docs](https://x.dev).", "See diagram and docs."],
+  ])("keeps only the label of a markdown link in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 });
@@ -149,6 +183,29 @@ describe("resolveWorkEntryToolPresentation", () => {
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
+  it.each(["merged", "closed"])("does not claim a watch on a pull request already %s", (state) => {
+    const input = { url: "https://github.com/pingdotgg/t3code/pull/12" };
+    // Clients only receive the compact form of a tool's output.
+    const watchCall = (output: Record<string, unknown>) =>
+      resolveWorkEntryToolPresentation({
+        label: "mcp__t3-code__watch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput(output) },
+      })?.displayName;
+    expect(watchCall({ watching: true })).toBe("Watching PR #12");
+    expect(watchCall({ watching: false, state })).not.toMatch(/^Watching/);
+    const group = summarizeToolGroup([
+      {
+        id: "watch",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: "mcp__t3-code__watch_pull_request",
+        tone: "tool",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput({ watching: false, state }) },
+      },
+    ]);
+    expect(group.summary).toBe("Did not watch 1 pull request");
+  });
   it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {
@@ -234,5 +291,70 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+});
+
+describe("summarizeToolGroup steps that did not happen", () => {
+  type Status = NonNullable<WorkLogPresentationEntry["toolLifecycleStatus"]>;
+  const step = (
+    itemType: "file_change" | "command_execution",
+    toolLifecycleStatus: Status | undefined,
+    extra: Partial<WorkLogPresentationEntry> = {},
+  ): WorkLogPresentationEntry => ({
+    id: "step",
+    createdAt: "2026-12-24T00:00:00.000Z",
+    label: "Step",
+    tone: "tool",
+    itemType,
+    ...(toolLifecycleStatus && { toolLifecycleStatus }),
+    ...extra,
+  });
+  const edit = (file: string, status?: Status) =>
+    step("file_change", status, { changedFiles: [file] });
+  const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
+    step("command_execution", status, { structuredPayload: commandItem(fields) });
+
+  it.each<[string, ReadonlyArray<WorkLogPresentationEntry>]>([
+    ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],
+    ["Changed 1 file", [edit("a", "failed"), edit("b", "failed"), edit("a", "completed")]],
+    ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
+    ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
+    ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
+  ])("says %s", (summary, entries) => {
+    expect(summarizeToolGroup(entries).summary).toBe(summary);
+  });
+});
+
+describe("summarizeToolGroup follow-on clauses", () => {
+  const entry = (id: string, itemType: "command_execution" | "file_search", title: string) =>
+    ({
+      id,
+      createdAt: "2026-11-27T00:00:00.000Z",
+      label: title,
+      tone: "tool",
+      itemType,
+      toolTitle: title,
+      toolLifecycleStatus: "completed",
+    }) satisfies WorkLogPresentationEntry;
+  const german: Record<string, string> = {
+    "Ran 1 command": "1 Befehl ausgeführt",
+    "Searched code 1 time": "Code 1-mal durchsucht",
+  };
+  const resolve: M = (message, options) => {
+    const english = mSource(message, options);
+    return (german[String(english)] ?? english) as typeof english;
+  };
+  const entries = [
+    entry("cmd", "command_execution", "ls"),
+    entry("find", "file_search", "Searched files"),
+  ];
+
+  it("keeps German nouns capitalized after the first clause", () => {
+    expect(summarizeToolGroup(entries, resolve, "de-DE").summary).toBe(
+      "1 Befehl ausgeführt and Code 1-mal durchsucht",
+    );
+    expect(summarizeToolGroup(entries, resolve).summary).toBe(
+      "1 Befehl ausgeführt and code 1-mal durchsucht",
+    );
   });
 });

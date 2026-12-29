@@ -54,6 +54,7 @@ final class VideoPlayerHostView: UIView {
   private let controller = AVPlayerViewController()
   private var player: AVPlayer?
   private var statusObservation: NSKeyValueObservation?
+  private var playbackObservation: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
   private var attachedToParent = false
 
@@ -125,6 +126,13 @@ final class VideoPlayerHostView: UIView {
       }
     }
 
+    let owner = ObjectIdentifier(self)
+    // AVKit's own controls start playback too, so follow the player rather than play().
+    playbackObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { player, _ in
+      guard player.timeControlStatus != .waitingToPlayAtSpecifiedRate else { return }
+      PlaybackAudioSession.setPlaying(player.timeControlStatus == .playing, owner: owner)
+    }
+
     endObserver = NotificationCenter.default.addObserver(
       forName: .AVPlayerItemDidPlayToEndTime,
       object: item,
@@ -155,6 +163,8 @@ final class VideoPlayerHostView: UIView {
   private func teardownPlayer() {
     statusObservation?.invalidate()
     statusObservation = nil
+    playbackObservation?.invalidate()
+    playbackObservation = nil
     if let endObserver {
       NotificationCenter.default.removeObserver(endObserver)
       self.endObserver = nil
@@ -162,6 +172,7 @@ final class VideoPlayerHostView: UIView {
     player?.pause()
     player = nil
     controller.player = nil
+    PlaybackAudioSession.setPlaying(false, owner: ObjectIdentifier(self))
   }
 
   private func attachControllerIfNeeded() {

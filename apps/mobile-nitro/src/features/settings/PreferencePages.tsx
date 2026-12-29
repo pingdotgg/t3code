@@ -1,17 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -42,18 +46,19 @@ export function KeyboardScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("Return key"))}>
-        {ENTER_BEHAVIOR_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.composerEnterBehavior === option.behavior}
-            onPress={() => void savePreferences({ composerEnterBehavior: option.behavior })}
-          />
-        ))}
+      <GroupedSection
+        footer={m(msg("Applies to the composer when a hardware keyboard is connected."))}
+      >
+        <ChoiceMenuRow
+          label={m(msg("Return key"))}
+          options={ENTER_BEHAVIOR_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.composerEnterBehavior}
+          onSelect={(composerEnterBehavior) => void savePreferences({ composerEnterBehavior })}
+        />
       </GroupedSection>
-      <Note>{m(msg("Applies to the composer when a hardware keyboard is connected."))}</Note>
       <GroupedSection title={m(msg("Shortcuts"))}>
         <ActionRow
           icon="command"
@@ -115,19 +120,13 @@ export function GeneralScreen() {
           onPress={() => navigation.navigate("Language")}
         />
       </GroupedSection>
-      <GroupedSection
-        title={m(msg("Project grouping"))}
-        footer={m(msg("Used by Settings → Projects."))}
-      >
-        {GROUPING_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.mode}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.projectGroupingMode === option.mode}
-            onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
-          />
-        ))}
+      <GroupedSection footer={m(msg("Used by Settings → Projects."))}>
+        <ChoiceMenuRow
+          label={m(msg("Project grouping"))}
+          options={GROUPING_OPTIONS.map(({ mode, ...option }) => ({ id: mode, ...option }))}
+          selected={preferences.projectGroupingMode}
+          onSelect={(projectGroupingMode) => void savePreferences({ projectGroupingMode })}
+        />
       </GroupedSection>
       <GroupedSection
         title={m(msg("Sidebar"))}
@@ -201,22 +200,60 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
 export function ChatScreen() {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   return (
     <SettingsPage>
       <GroupedSection title={m(msg("While the agent is running"))}>
-        {FOLLOW_UP_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.followUpBehavior === option.behavior}
-            onPress={() => void savePreferences({ followUpBehavior: option.behavior })}
-          />
-        ))}
+        <ChoiceMenuRow
+          label={m(msg("Your messages"))}
+          options={FOLLOW_UP_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.followUpBehavior}
+          onSelect={(followUpBehavior) => void savePreferences({ followUpBehavior })}
+        />
       </GroupedSection>
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>
+      <GroupedSection title={m(msg("Opening threads"))}>
+        <ToggleRow
+          title={m(msg("Open threads at your last message"))}
+          description={m(
+            msg(
+              "Show your last message at the top with the reply below it, instead of jumping to the end.",
+            ),
+          )}
+          value={preferences.openThreadsAtLastUserMessage}
+          disabled={!preferencesLoaded}
+          onChange={(openThreadsAtLastUserMessage) =>
+            void savePreferences({ openThreadsAtLastUserMessage })
+          }
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg("Attachments"))}>
+        <ToggleRow
+          title={m(msg("Resize image attachments"))}
+          description={m(
+            msg(
+              "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
+            ),
+          )}
+          value={preferences.resizeImageAttachments}
+          disabled={!preferencesLoaded}
+          onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
+        <ToggleRow
+          title={m(msg("Streaming haptics"))}
+          description={m(msg("Vibrate while replies stream in."))}
+          value={preferences.streamingHapticsEnabled}
+          disabled={!preferencesLoaded}
+          onChange={(streamingHapticsEnabled) => void savePreferences({ streamingHapticsEnabled })}
+        />
+      </GroupedSection>
     </SettingsPage>
   );
 }

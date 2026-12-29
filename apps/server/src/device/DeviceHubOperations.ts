@@ -1,20 +1,29 @@
 import {
   DeviceBootError,
-  type DeviceHostId,
   DeviceOperationError,
+  type DeviceHostId,
   type DevicePlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
+// expo-device-hub 0.26.1 spawns the emulator before its own 180 s adb wait; outlast it so its
+// failure response, which carries the serial needed to stop that emulator, arrives.
+const HUB_BOOT_REQUEST_TIMEOUT = Duration.minutes(4);
+// expo-device-hub 0.26.1 waits 120 s on `xcrun simctl boot`; outlast it briefly so its error
+// arrives first, while staying inside the 3-minute MCP client timeout.
+const IOS_HUB_BOOT_REQUEST_TIMEOUT = Duration.seconds(130);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
 // Poll every 1.5 s once adb is online so boot completion is noticed quickly without hammering SSH hosts.
 const ANDROID_BOOT_POLL_INTERVAL = Duration.millis(1_500);
@@ -33,6 +42,8 @@ const SCREENSHOT_TIMEOUT = Duration.seconds(20);
 // The hub's Android shutdown waits up to 30 s for the emulator to leave adb after the kill.
 const ANDROID_SHUTDOWN_TIMEOUT = Duration.seconds(45);
 const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
+// How long a freshly spawned emulator gets to show up in `adb devices` before a stop is attempted.
+const ANDROID_SPAWN_REGISTER_TIMEOUT = Duration.seconds(30);
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
@@ -41,6 +52,8 @@ const SIMULATOR_LIST_FAILED =
 // The hub passes numeric display IDs that Xcode 26 rejects; iOS 27 needs them for multiple displays.
 // expo-device-hub 0.22.1 returns no Android devices when avdmanager fails, before it runs adb.
 const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list avd`";
+// expo-device-hub 0.26.1 starts its boot error with this when the emulator process already ended.
+const HUB_EMULATOR_PROCESS_ENDED = "The emulator process for ";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
 const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
@@ -293,17 +306,33 @@ export const makeDeviceHubOperations = (options: {
   // The hub rejects a shutdown once `adb emu kill` has no serial left, as on a retry after an
   // exit that outlasted the request. Like the hub, count an emulator as off once adb no longer
   // lists its serial in any state.
+  const adbListsSerial = (serial: string, timeoutMs: number) =>
+    run("adb", ["devices"], { timeoutMs }).pipe(
+      Effect.map(({ code, stdout }) =>
+        code === 0
+          ? stdout.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[0] === serial)
+          : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
   const emulatorExited = (serial: string, timeoutMs = Duration.toMillis(ADB_DEVICES_TIMEOUT)) =>
     EMULATOR_SERIAL.test(serial) && timeoutMs > 0
-      ? run("adb", ["devices"], { timeoutMs }).pipe(
-          Effect.map(
-            ({ code, stdout }) =>
-              code === 0 &&
-              !stdout.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[0] === serial),
-          ),
-          Effect.orElseSucceed(() => false),
-        )
+      ? adbListsSerial(serial, timeoutMs).pipe(Effect.map((listed) => listed === false))
       : Effect.succeed(false);
+
+  // Right after a spawn adb has not registered the emulator yet, so `emu kill` fails and
+  // emulatorExited would misread the missing serial as an exit.
+  const waitForEmulatorListed = Effect.fn("DeviceHubOperations.waitForEmulatorListed")(function* (
+    serial: string,
+  ) {
+    const deadlineMs =
+      (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_SPAWN_REGISTER_TIMEOUT);
+    while (true) {
+      if (yield* adbListsSerial(serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT))) return true;
+      if ((yield* Clock.currentTimeMillis) >= deadlineMs) return false;
+      yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
+    }
+  });
 
   const emulatorExitedDuringBoot = (
     device: HostDevice,
@@ -475,11 +504,34 @@ export const makeDeviceHubOperations = (options: {
   });
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
+    const isIos = device.platform === "ios";
     const result = yield* postJson(
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
-    ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+    ).pipe(
+      Effect.flatMap((request) =>
+        hubJson(
+          request,
+          HubActionResult,
+          "boot",
+          isIos ? IOS_HUB_BOOT_REQUEST_TIMEOUT : HUB_BOOT_REQUEST_TIMEOUT,
+        ),
+      ),
+      Effect.catchIf(
+        (error) => isIos && error.operation === "boot" && Cause.isTimeoutError(error.cause),
+        (error) =>
+          Effect.fail(
+            new DeviceBootError({
+              hostId,
+              deviceId: device.id,
+              reason: "timeout",
+              diagnostics: `The device hub did not respond within ${Duration.toSeconds(IOS_HUB_BOOT_REQUEST_TIMEOUT)} seconds while booting the iOS simulator. CoreSimulatorService may need restarting.`,
+              cause: error.cause,
+            }),
+          ),
+      ),
+    );
     if (!result.ok) {
       // Keep the hub's launch command and nested failure available to agents for recovery.
       const diagnostics = [
@@ -488,6 +540,33 @@ export const makeDeviceHubOperations = (options: {
       ]
         .filter((text) => text?.trim())
         .join("\n\n");
+      // The hub reports the serial but leaves the emulator running when its wait for adb fails.
+      if (
+        device.platform === "android" &&
+        !device.physical &&
+        result.serial &&
+        EMULATOR_SERIAL.test(result.serial) &&
+        !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
+      ) {
+        const serial = result.serial;
+        yield* waitForEmulatorListed(serial).pipe(
+          Effect.flatMap((listed) =>
+            listed
+              ? shutdown({ ...device, id: serial })
+              : Effect.logWarning("The emulator a failed boot spawned never reached adb", {
+                  hostId,
+                  serial,
+                }),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to stop the emulator a failed boot left running", {
+              hostId,
+              serial,
+              cause,
+            }),
+          ),
+        );
+      }
       return yield* new DeviceBootError({
         hostId,
         deviceId: device.id,
@@ -495,7 +574,7 @@ export const makeDeviceHubOperations = (options: {
           diagnostics,
         )
           ? "disk_space"
-          : /timed? out|timeout/i.test(diagnostics)
+          : /timed? out|timeout|did not respond within/i.test(diagnostics)
             ? "timeout"
             : "launch_failed",
         ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
@@ -632,5 +711,6 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  return { list, boot, attach, shutdown, screenshot };
+  // serve-sim's start boots a simulator that is off and waits for its boot to finish.
+  return { list, boot, attach, shutdown, screenshot, fixedIdPlatforms: ["ios"] };
 };

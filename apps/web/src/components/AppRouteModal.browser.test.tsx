@@ -56,4 +56,32 @@ describe("AppRouteModal", () => {
     await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
   });
+
+  // regression: #59813. The lg inset (40px) is shorter than the Linux and macOS titlebar (52px).
+  it("clears a 52px native titlebar at lg width", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1200, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    Object.defineProperty(navigator, "windowControlsOverlay", {
+      configurable: true,
+      value: {
+        visible: true,
+        getTitlebarAreaRect: () => new DOMRect(0, 0, 1087, 52),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    });
+    using _overlay = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "windowControlsOverlay"),
+    };
+    await using _screen = await render(<AppRouteModal label="Settings">Settings</AppRouteModal>, {
+      router: "/settings/general",
+    });
+
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(52);
+  });
 });

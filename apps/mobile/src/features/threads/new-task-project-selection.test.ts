@@ -1,9 +1,10 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
+  filterProjectScopes,
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
@@ -79,6 +80,17 @@ describe("getProjectScopeSelectionTarget", () => {
   });
 });
 
+describe("filterProjectScopes", () => {
+  it("finds a project typed without its accents", () => {
+    const composed = makeScope([makeProject("cv", "environment", { title: "Résumé" })]);
+    const decomposed = makeScope([
+      makeProject("cv", "environment", { title: "Re\u0301sume\u0301" }),
+    ]);
+    expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
+    expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
+  });
+});
+
 describe("newTaskListEnvironmentId", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");
@@ -103,6 +115,30 @@ describe("resolveEnvironmentProjectMatch", () => {
     ];
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
+  });
+
+  it("keeps the folder of the repository on the target machine", () => {
+    const repositoryKey = "github.com/t3tools/t3code";
+    const at = (id: string, environmentId: string, rootPath: string, folder: string) => {
+      const project = makeProject(id, environmentId, {
+        repositoryKey,
+        workspaceRoot: `${rootPath}${folder}`,
+      });
+      return { ...project, repositoryIdentity: { ...project.repositoryIdentity!, rootPath } };
+    };
+    const root = at("root", "server", "/srv/t3code", "");
+    const web = at("web", "server", "/srv/t3code", "/apps/web");
+
+    expect(
+      resolveEnvironmentProjectMatch([root, web], at("mine", "mac", "/work/t3code", "/apps/web")),
+    ).toBe(web);
+    expect(resolveEnvironmentProjectMatch([web, root], at("mine", "mac", "/work/t3code", ""))).toBe(
+      root,
+    );
+    // Without that folder on the target, the repository's first project is still the match.
+    expect(
+      resolveEnvironmentProjectMatch([root], at("mine", "mac", "/work/t3code", "/apps/web")),
+    ).toBe(root);
   });
 });
 
@@ -161,6 +197,7 @@ describe("newTaskDestination", () => {
         projectId: options.filtered.id,
       },
       lastProject: options.last,
+      onReadyMachine: (project) => project,
     });
   }
 

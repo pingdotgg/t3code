@@ -36,7 +36,19 @@ it.each([
   ["glab mr merge https://gitlab.com/o/r/-/merge_requests/7", [7]],
   ["az repos pr update --id 19 --status completed", [19]],
   ["gh pr merge --squash", "any"],
+  [`/bin/zsh -lc "gh pr merge --squash --body \\"Closes #19 because it's done\\""`, "any"],
+  [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
+  [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
+  [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);
+});
+
+it.each([
+  "gitlab.com/acme/projects/core/repos/web",
+  "gitlab.acme.test/acme/projects/core/repos/web",
+  "code.acme.test/acme/projects/core/repos/web",
+])("keeps the GitLab repository %s below a group named projects", (key) => {
+  expect(sourceControlDefinitions.canonicalRepositoryKey(key)).toBe(key);
 });

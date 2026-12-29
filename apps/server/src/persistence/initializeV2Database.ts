@@ -5,6 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { missingDatabaseError } from "./databaseMigrationHead.ts";
+import { checkDatabaseFile } from "./Migrations.ts";
+import { rawAsset } from "../rawAsset.ts";
+
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
   "V2DatabaseImportError",
   { sourcePath: Schema.String, destinationPath: Schema.String, cause: Schema.Defect() },
@@ -28,17 +32,8 @@ const isProcessAlive = (pid: number): boolean => {
 
 // V1 files predate auto_vacuum, and a page backup would keep that. VACUUM INTO compacts the copy and
 // enables incremental mode, so the server can return freed pages; the worker keeps it off the event loop.
-const snapshotWorkerSource = `
-const { workerData } = require("node:worker_threads");
-const { DatabaseSync } = require("node:sqlite");
-const database = new DatabaseSync(workerData.sourcePath, { readOnly: true });
-try {
-  database.exec("PRAGMA auto_vacuum = INCREMENTAL");
-  database.prepare("VACUUM INTO ?").run(workerData.snapshotPath);
-} finally {
-  database.close();
-}
-`;
+// Changing a mode that is already on needs a write, which the read-only source refuses.
+const snapshotWorkerSource = rawAsset("persistence/snapshot.raw.cjs");
 
 // Legacy names have no PID; newer copies stay while their process is alive.
 const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (directory: string) {
@@ -69,6 +64,8 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
     if (!(yield* fs.exists(sourcePath))) return;
+    const error = missingDatabaseError(destinationPath);
+    if (error) return yield* error;
     const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
       directory,
       prefix: `.v2-import-${process.pid}-`,
@@ -88,7 +85,8 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
       // Interruption waits for the worker to exit before the scope removes its directory.
       return Effect.promise(() => worker.terminate());
     });
-    // Publish only a complete snapshot, without replacing an existing V2 database.
+    // Check the exact snapshot before it can become the permanent V2 database.
+    yield* checkDatabaseFile(snapshotPath);
     yield* fs.link(snapshotPath, destinationPath).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "AlreadyExists",
@@ -98,7 +96,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   }).pipe(
     Effect.scoped,
     Effect.mapError((cause) =>
-      isV2DatabaseImportError(cause)
+      isV2DatabaseImportError(cause) || cause._tag === "MigrationError"
         ? cause
         : new V2DatabaseImportError({ sourcePath, destinationPath, cause }),
     ),

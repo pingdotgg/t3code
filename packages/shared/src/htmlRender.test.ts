@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   htmlRenderFrameHeight,
+  htmlRenderFitHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -21,6 +22,28 @@ describe("htmlRenderFrameHeight", () => {
       [1144, 250],
     ],
   } as const;
+
+  it("preserves tall measurements through tool output while keeping scrolling frames capped", () => {
+    const render = htmlRenderFromToolItem({
+      toolName: "html_render",
+      output: {
+        htmlRender: {
+          ...reference,
+          height: 2000,
+          heights: [
+            [430, 7212],
+            [520, 6156],
+            [640, 5100],
+            [728, 4572],
+          ],
+        },
+      },
+    })!;
+    expect(htmlRenderFitHeight(render, 488)).toBe(6156);
+    expect(htmlRenderFitHeight(render, 644)).toBe(5100);
+    expect(htmlRenderFitHeight(render, 644, 5320)).toBe(5320);
+    expect(htmlRenderFrameHeight(render, 488)).toBe(2000);
+  });
 
   it("uses the last measured height at and above the widest sampled width", () => {
     expect(
@@ -50,6 +73,18 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     expect(injected.endsWith("<p>hi</p>")).toBe(true);
   });
+
+  it.each(["<!-->", "<!--->", "<!-- x --!>"])(
+    "finds the head and viewport after the comment %s",
+    (comment) => {
+      const html = `${comment}<html><head><meta name="viewport" content="width=1"></head><body><!-- --></body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
+        html.indexOf("<head>") + "<head>".length,
+      );
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+    },
+  );
 });
 
 describe("readHtmlRenderLinkRequest", () => {
@@ -103,9 +138,33 @@ describe("readHtmlRenderImageRequest", () => {
     );
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
+    const modifiedEmoji = readHtmlRenderImageRequest(
+      image({ src: "https://example.com/a.png", name: "a".repeat(197) + "👍🏽" }),
+    );
+    expect(modifiedEmoji?.images[0]?.name).toBe("a".repeat(197));
     expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
+  });
+
+  it("opens an image the page rendered from an octet-stream data URL", () => {
+    const src = "data:application/octet-stream;base64,/9j/4AAQSkZJRg==";
+    expect(
+      readHtmlRenderImageRequest({
+        jsonrpc: "2.0",
+        method: "t3/notifications/open-image",
+        params: { src, name: "Photo", images: [{ src, name: "Photo" }], index: 0 },
+      }),
+    ).toEqual({ images: [{ src, name: "Photo" }], index: 0 });
+    for (const generic of ["data:binary/octet-stream;base64,AA", "data:;base64,AA"]) {
+      expect(
+        readHtmlRenderImageRequest({
+          jsonrpc: "2.0",
+          method: "t3/notifications/open-image",
+          params: { src: generic },
+        }),
+      ).toEqual({ images: [{ src: generic, name: "Image" }], index: 0 });
+    }
   });
 });
 

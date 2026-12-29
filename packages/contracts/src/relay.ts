@@ -11,6 +11,7 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import {
   DpopFailureReason,
   EnvironmentId,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -267,6 +268,9 @@ export const RelayManagedEndpointRecoveryProofPayload = Schema.Union([
     environmentId: EnvironmentId,
     cloudUserId: TrimmedNonEmptyString,
     origin: RelayManagedEndpointOrigin,
+    dnsMissing: Schema.optionalKey(Schema.Boolean).annotate({
+      description: "Public DNS no longer has the hostname, so its stored record cannot be trusted.",
+    }),
   }),
 ]);
 export type RelayManagedEndpointRecoveryProofPayload =
@@ -306,6 +310,11 @@ export const RelayEnvironmentLinkProofPayload = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   origin: RelayManagedEndpointOrigin,
   scopes: Schema.Array(RelayEnvironmentLinkScope),
+  /**
+   * JOSE algorithms of the mint keys this environment can pin, so the relay knows which one to
+   * return as `cloudMintPublicKey`. Older environments omit it and can pin only `EdDSA`.
+   */
+  mintKeyAlgorithms: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type RelayEnvironmentLinkProofPayload = typeof RelayEnvironmentLinkProofPayload.Type;
 
@@ -344,6 +353,12 @@ export const RelayEnvironmentLinkRequest = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
+  renewOnly: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Set by a host that links itself again on restart. The relay refuses when the account no longer has the link, so a restart cannot undo a removal.",
+    }),
+  ),
 }).annotate({ description: "Links an authenticated cloud user to a T3 environment." });
 export type RelayEnvironmentLinkRequest = typeof RelayEnvironmentLinkRequest.Type;
 
@@ -367,6 +382,7 @@ export const RelayEnvironmentLinkProofInvalidReason = Schema.Literals([
   "origin_not_allowed",
   "endpoint_not_secure",
   "environment_key_mismatch",
+  "link_removed",
 ]);
 export type RelayEnvironmentLinkProofInvalidReason =
   typeof RelayEnvironmentLinkProofInvalidReason.Type;
@@ -607,6 +623,33 @@ export class RelayAgentActivityPublishProofInvalidError extends Schema.TaggedErr
   }
 }
 
+export class RelayAgentActivityPublishRateLimitedError extends Schema.TaggedError<RelayAgentActivityPublishRateLimitedError>()(
+  "RelayAgentActivityPublishRateLimitedError",
+  {
+    code: Schema.Literal("agent_activity_publish_rate_limited"),
+    retryAfterSeconds: PositiveInt,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 429 },
+) {
+  override get message(): string {
+    return "Too many agent activity publishes for this environment";
+  }
+}
+
+export class RelayMobileDeviceNotRegisteredError extends Schema.TaggedError<RelayMobileDeviceNotRegisteredError>()(
+  "RelayMobileDeviceNotRegisteredError",
+  {
+    code: Schema.Literal("mobile_device_not_registered"),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 404 },
+) {
+  override get message(): string {
+    return "Relay has no registration for this mobile device";
+  }
+}
+
 export class RelayInternalError extends Schema.TaggedError<RelayInternalError>()(
   "RelayInternalError",
   {
@@ -633,6 +676,7 @@ export const RelayProtectedError = Schema.Union([
   RelayEnvironmentLinkLimitExceededError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayHostRequestInvalidError,
   RelayHostRequestNotFoundError,
   RelayHostRequestConflictError,
@@ -674,6 +718,7 @@ const RelayAgentActivityPublishErrors = [
   RelayAuthInvalidError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayInternalError,
 ] as const;
 
@@ -853,6 +898,15 @@ export const RelayEnvironmentUnlinkParams = Schema.Struct({
   environmentId: EnvironmentId,
 });
 export type RelayEnvironmentUnlinkParams = typeof RelayEnvironmentUnlinkParams.Type;
+
+export const RelayEnvironmentUnlinkQuery = Schema.Struct({
+  linkedAt: Schema.optionalKey(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "The `linkedAt` the user saw. A link made since then stays, and the response is `ok: false`.",
+    }),
+  ),
+});
 
 export const RelayEnvironmentConnectResponse = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1040,8 +1094,52 @@ const RelayHealthGroup = HttpApiGroup.make("health")
   )
   .annotate(OpenApi.Description, "Service health and readiness.");
 
+/**
+ * The relay's signed mint key manifests (`t3-relay-key-manifest+jwt`), oldest generation first.
+ * Each is signed by a key of the generation before it; environments advance through them from the
+ * key they pinned at link time, and keys a manifest omits are retired. Environments skip entries
+ * that are not compact JWS strings, so later formats can be added beside them.
+ */
+export const RelayCloudMintKeysResponse = Schema.Struct({
+  manifests: Schema.Array(TrimmedNonEmptyString),
+});
+export type RelayCloudMintKeysResponse = typeof RelayCloudMintKeysResponse.Type;
+
+/**
+ * `after` is the generation the environment already holds. The relay may then omit manifests of
+ * that generation and older, but must keep every later one so any environment can catch up.
+ */
+export const RelayCloudMintKeysQuery = Schema.Struct({
+  after: Schema.optionalKey(Schema.String),
+});
+
+export const RELAY_CLOUD_MINT_KEYS_PATH = "/v1/cloud-mint-keys";
+
+/**
+ * An environment that can verify more than one listed mint key says so, naming the keys by `kid`.
+ * The relay answers with the manifests that retire the older key for it, or none for "not yet".
+ * Once it sends them it must sign for that environment with a key they keep, and send the same
+ * answer again if asked: the environment may not have received or stored the first one.
+ */
+export const RelayMintKeyReadinessRequest = Schema.Struct({
+  generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  keys: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(2), Schema.isMaxLength(8)),
+});
+export type RelayMintKeyReadinessRequest = typeof RelayMintKeyReadinessRequest.Type;
+
+export const RelayMintKeyReadinessResponse = Schema.Struct({
+  manifests: Schema.Array(TrimmedNonEmptyString),
+  /** When to ask again after "not yet". Environments keep it between a minute and a day. */
+  retryAfterSeconds: Schema.optionalKey(Schema.Int),
+});
+export type RelayMintKeyReadinessResponse = typeof RelayMintKeyReadinessResponse.Type;
+
 const RelayMetadataGroup = HttpApiGroup.make("metadata")
   .add(
+    HttpApiEndpoint.get("cloudMintKeys", RELAY_CLOUD_MINT_KEYS_PATH, {
+      query: RelayCloudMintKeysQuery,
+      success: RelayCloudMintKeysResponse,
+    }).annotate(OpenApi.Summary, "List signed cloud mint key manifests"),
     HttpApiEndpoint.get("authorizationServer", "/.well-known/oauth-authorization-server", {
       success: RelayAuthorizationServerMetadata,
     }).annotate(OpenApi.Summary, "Read OAuth authorization-server metadata"),
@@ -1069,7 +1167,7 @@ export const RelayRegisterLiveActivityEndpoint = HttpApiEndpoint.post(
     headers: RelayDpopRequestHeaders,
     payload: RelayLiveActivityRegistrationRequest,
     success: RelayOkResponse,
-    error: RelayAuthAndInternalErrors,
+    error: [RelayAuthInvalidError, RelayMobileDeviceNotRegisteredError, RelayInternalError],
   },
 ).annotate(OpenApi.Summary, "Register a Live Activity push token");
 
@@ -1145,6 +1243,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
     HttpApiEndpoint.delete("unlinkEnvironment", "/v1/client/environment-links/:environmentId", {
       headers: RelayBearerRequestHeaders,
       params: RelayEnvironmentUnlinkParams,
+      query: RelayEnvironmentUnlinkQuery,
       success: RelayOkResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Unlink an environment"),
@@ -1324,6 +1423,12 @@ const RelayServerGroup = HttpApiGroup.make("server")
         error: RelayAuthAndInternalErrors,
       },
     ),
+    HttpApiEndpoint.post("mintKeyReadiness", "/v1/environments/:environmentId/mint-key-readiness", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      payload: RelayMintKeyReadinessRequest,
+      success: RelayMintKeyReadinessResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(OpenApi.Summary, "Report which mint keys an environment can verify"),
     HttpApiEndpoint.post("wakeHeldHooks", "/v1/environments/:environmentId/hooks/wake", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       success: RelayWakeHeldHooksResponse,

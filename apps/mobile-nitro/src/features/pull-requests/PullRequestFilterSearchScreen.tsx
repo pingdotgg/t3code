@@ -4,11 +4,14 @@ import {
   pullRequestLabelColors,
   toggledPullRequestLabels,
 } from "@t3tools/client-runtime/pull-request-list";
-import { EnvironmentId, ProjectId, type PullRequestFilterOptionsInput } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestFilterOptionsInput } from "@t3tools/contracts/pullRequest";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -43,6 +46,7 @@ function ChoiceRow(props: {
   readonly title: string;
   readonly selected: boolean;
   readonly dot: string | null | undefined;
+  readonly multiple: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -64,10 +68,30 @@ function ChoiceRow(props: {
             style={{ background: props.dot ?? theme.tertiary, cornerRadius: 5 }}
           />
         )}
-        <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+        <Text
+          fontSize={17}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={{ flex: 1 }}
+        >
           {props.title}
         </Text>
-        {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}
+        {props.multiple || props.selected ? (
+          <Icon
+            name={
+              !props.multiple ? "checkmark" : props.selected ? "checkmark.circle.fill" : "circle"
+            }
+            size={props.multiple ? 20 : 17}
+            color={
+              !props.selected
+                ? theme.iconMuted
+                : Platform.OS === "android"
+                  ? theme.variables["--color-focus"]
+                  : theme.icon
+            }
+          />
+        ) : null}
       </View>
     </Pressable>
   );
@@ -152,6 +176,7 @@ export function PullRequestFilterSearchScreen() {
                 key={row.toLowerCase()}
                 title={row}
                 selected={isSelected(row)}
+                multiple={kind === "labels"}
                 dot={kind === "labels" ? (colors[row.toLowerCase()] ?? null) : undefined}
                 onPress={() => choose(row)}
               />

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite configuration also loads before dependency installation.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite configuration also loads before dependency installation.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

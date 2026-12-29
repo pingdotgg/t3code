@@ -10,28 +10,32 @@ import {
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const m = useMessages();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -42,6 +46,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
             fontSize={12}
             color={activity.status === "failure" ? theme.danger : theme.muted}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {activity.summary}
           </Text>
@@ -49,7 +54,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View
@@ -68,7 +75,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </Text>
     </View>
   ) : (
-    <Markdown text={entry.message.text} />
+    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
   );
 }
 
@@ -107,6 +114,7 @@ function FailureCard(props: {
 
 export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
   readonly onMaximize: () => void;
+  readonly onBackToAgents?: () => void;
 };
 
 /**
@@ -114,9 +122,11 @@ export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
  * this app is connected to. The app never connects to the linked one, so the view only reads.
  */
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
+  const locale = useLocale();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const footerBottom = useFloatingBottom(6, 10);
   const routeParams = useRoute().params as DetailRoutes["LinkedThread"];
   const inspector = props?.inspector;
   const params = inspector ?? routeParams;
@@ -152,6 +162,8 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           attempts: projection.attempts,
           nodes: projection.nodes,
           cache: feedCache,
+          resolve: m,
+          locale,
         });
   const working = projection !== null && isLinkedThreadWorking(projection);
   const showHistoryError =
@@ -167,13 +179,25 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           }}
           actions={{
             items: [
+              ...(inspector.onBackToAgents === undefined
+                ? []
+                : [
+                    {
+                      id: "back-to-agents",
+                      title: m(msg("Agents")),
+                      systemImage: "chevron.left",
+                    },
+                  ]),
               {
                 id: "maximize",
                 title: m(msg("Expand")),
                 systemImage: "arrow.up.left.and.arrow.down.right",
               },
             ],
-            onSelect: () => inspector.onMaximize(),
+            onSelect: (id) => {
+              if (id === "back-to-agents") inspector.onBackToAgents?.();
+              else inspector.onMaximize();
+            },
           }}
         />
       )}
@@ -226,29 +250,28 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           </>
         )}
       </ScrollPage>
-      <View
+      <GlassSurface
+        cornerRadius={22}
         layout={{
           marginLeft: insets.left + 12,
           marginRight: insets.right + 12,
-          marginBottom: Math.max(insets.bottom, 10) + 6,
+          marginBottom: footerBottom,
           paddingLeft: 16,
           paddingRight: 16,
           paddingTop: 12,
           paddingBottom: 12,
           gap: 2,
-          borderWidth: 1,
         }}
-        style={{ background: theme.glassFallback, borderColor: theme.border, cornerRadius: 22 }}
       >
         <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
           {m(msg("Read-only"))}
         </Text>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {working
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
         </Text>
-      </View>
+      </GlassSurface>
     </View>
   );
 }
