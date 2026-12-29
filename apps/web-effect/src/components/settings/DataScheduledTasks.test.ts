@@ -1,10 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { vi } from "vite-plus/test";
 
 import type * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { draftToUpsert, newTaskDraft, type TaskDraft } from "./DataScheduledTasks.ts";
+import { draftToUpsert, newTaskDraft, taskToDraft, type TaskDraft } from "./DataScheduledTasks.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-1");
 
@@ -177,4 +179,44 @@ it("scheduled tasks: after another client changes the schedule type, a webhook s
   // Switched to a webhook in this form over a stored interval, the same.
   const switched = schedule("interval", { ...draft, savedScheduleType: "interval" });
   assert.deepStrictEqual(switched?.type === "webhook" ? switched.filters : undefined, []);
+});
+
+const savedTask: ScheduledTask = {
+  id: ScheduledTaskId.make("task-1"),
+  title: "Check in",
+  prompt: "How is it going?",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 3_600_000 },
+  projectId: project.id,
+  threadId: null,
+  sendMode: "queue",
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: project.defaultProvider, model: project.defaultModel },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+  nextRunAt: null,
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+};
+
+it("scheduled tasks: renaming a one-time task after a time zone change keeps its run time, as apps/web (#68160)", () => {
+  try {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const runAt = "2026-11-03T17:00:42.000Z";
+    const draft = taskToDraft({ ...savedTask, schedule: { type: "once", runAt } });
+    vi.stubEnv("TZ", "America/New_York");
+    const saved = draftToUpsert({ ...draft, title: "Renamed" }, false);
+    assert.deepStrictEqual("input" in saved ? saved.input.schedule : saved, {
+      type: "once",
+      runAt,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

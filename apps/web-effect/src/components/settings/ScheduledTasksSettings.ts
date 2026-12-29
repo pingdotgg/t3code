@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   nextLocalHour,
+  scheduledRunAtDraft,
   scheduleTimeZoneLabel,
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import {
@@ -109,7 +110,6 @@ import {
   scheduleLabel,
   TaskDraft,
   taskToDraft,
-  toDateTimeLocalValue,
   webhookDeliveryLabel,
   webhookDeliveryVariant,
   webhookFilterOpChoices,
@@ -824,9 +824,7 @@ export const ScheduledTasksSettings = Html.component({
               ...draft,
               scheduleMode: mode,
               // Keep the instant too, so an hour that repeats when clocks go back stays exact.
-              ...(suggested === null
-                ? {}
-                : { runAt: toDateTimeLocalValue(suggested), savedRunAt: suggested.toISOString() }),
+              ...(suggested === null ? {} : scheduledRunAtDraft(suggested.toISOString())),
               prompt:
                 mode === "webhook" && draft.prompt.trim() === ""
                   ? defaultWebhookPrompt
