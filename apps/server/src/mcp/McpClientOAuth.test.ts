@@ -172,6 +172,21 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(server), "signedOut");
+    const withAuth = (value: string, name = "Authorization"): ResolvedMcpServer => ({
+      ...server,
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [{ name, value, sensitive: true }],
+      },
+    });
+    // Its own resolved Authorization header signs requests without T3's sign-in.
+    assert.strictEqual(yield* oauth.status(withAuth("Bearer key")), "noSignIn");
+    assert.strictEqual(yield* oauth.status(withAuth("lin_api_key", "authorization")), "noSignIn");
+    // Blank, unresolved env references, and bare auth schemes carry no credential.
+    for (const value of [" ", "Bearer ${TOKEN}", "${env:TOKEN}", "Bearer ", "Basic "]) {
+      assert.strictEqual(yield* oauth.status(withAuth(value)), "signedOut", value);
+    }
 
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);
@@ -188,6 +203,7 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     assert.include(misrouted.detail, "isn't from this sign-in");
     yield* oauth.complete(server, callback.toString());
     assert.strictEqual(yield* oauth.status(server), "signedIn");
+    assert.strictEqual(yield* oauth.status(withAuth("Bearer key")), "signedIn");
 
     // The first token is inside the refresh margin, so reading it refreshes it once.
     assert.strictEqual(yield* oauth.accessToken(server), "second");

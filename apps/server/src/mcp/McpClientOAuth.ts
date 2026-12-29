@@ -22,6 +22,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
+import { REFERENCE } from "./mcpEnvironmentReferences.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -159,6 +160,17 @@ const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
+const EMPTY_AUTH_SCHEME = /^(?:bearer|basic|token|apikey|api-key|digest|oauth)$/i;
+const hasAuthorizationCredential = (value: string) => {
+  const trimmed = value.trim();
+  return trimmed !== "" && trimmed.search(REFERENCE) === -1 && !EMPTY_AUTH_SCHEME.test(trimmed);
+};
+const authorizesItself = (server: ResolvedMcpServer) =>
+  server.transport.type === "http" &&
+  server.transport.headers.some(
+    (header) =>
+      header.name.toLowerCase() === "authorization" && hasAuthorizationCredential(header.value),
+  );
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
@@ -255,7 +267,8 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `noSignIn`: it answers and needs no sign-in from T3, because it offers no OAuth sign-in or
+     * its own Authorization header signs requests; `unreachable`: nothing answered.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
@@ -798,7 +811,7 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if (!authorizesItself(server) && (yield* discover(url)) !== null) return "signedOut" as const;
     // GET may open an event stream. Any HEAD response, even a 405, confirms the server answered.
     return yield* http.execute(HttpClientRequest.head(url)).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
