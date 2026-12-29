@@ -4622,6 +4622,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const recordedAsRead = Effect.fnUntraced(
+    function* (
+      threadId: ThreadId,
+      run: OrchestrationV2Run,
+      item: OrchestrationV2TurnItem,
+      messageId: MessageId,
+    ) {
+      // The item names the turn of the latest steer; the outbox lookup returns the first one.
+      const { providerTurnId } = item;
+      if (providerTurnId === null) return false;
+      const adapter = yield* providerAdapters.get(run.providerInstanceId);
+      if (adapter.readSteers === undefined) return false;
+      const { thread, providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+        "providerThreads",
+      ]);
+      const providerThread = providerThreads.find(({ id }) => id === item.providerThreadId);
+      if (providerThread === undefined) return false;
+      const read = yield* adapter.readSteers({
+        cwd: thread.worktreePath,
+        providerThread,
+        steers: [{ providerTurnId, messageId }],
+      });
+      return read.includes(messageId);
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -4668,7 +4695,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const firstSteer = firstSteers.get(message.id);
+      // A restart can lose the acknowledgement of a steer the provider read.
+      if (run.status === "cancelled" && (yield* recordedAsRead(threadId, run, item, message.id))) {
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents([
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
+          },
+        ]);
+        continue;
+      }
       // Stop drops user steers. An unread launch result joins the held queue instead.
       if (
         item.type === "user_message" &&
@@ -4718,6 +4760,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent.
+      const firstSteer = firstSteers.get(message.id);
       const steer =
         firstSteer?.request.type === "provider-turn.steer" ? firstSteer.request : undefined;
       const afterRunOrdinal =
