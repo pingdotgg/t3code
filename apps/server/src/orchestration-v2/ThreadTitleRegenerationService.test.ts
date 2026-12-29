@@ -494,6 +494,58 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
+  it.effect("keeps the name an agent gave its fork, and replaces a fork's stand-in title", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const { sourceThreadId, forkRunId } = yield* forkSeededSource("thread:title:named-fork");
+        const seed = "Investigate storage cleanup";
+        for (const [key, createdBy, title, expectedTitle] of [
+          ["named by an agent", "agent", "Disk space audit", "Disk space audit"],
+          ["forked in the app", "user", "Seed title fork", seed],
+        ] as const) {
+          const threadId = ThreadId.make(`thread:title:named-fork:${key}`);
+          yield* threads.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`command:title:named-fork:${key}`),
+            sourceThreadId,
+            targetThreadId: threadId,
+            sourcePoint: { type: "run", runId: forkRunId },
+            title,
+            createdBy,
+            creationSource: createdBy === "agent" ? "mcp" : "web",
+          });
+          const requestId = CommandId.make(`command:title:named-fork:${key}:message`);
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
+            threadId,
+            messageId: MessageId.make(`command:title:named-fork:${key}:message:message`),
+            text: seed,
+            titleSeed: seed,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const settled = yield* threads.getThreadProjection(threadId);
+          assert.equal(settled.thread.title, expectedTitle, key);
+          assert.equal(
+            (yield* outbox.listByCommandId(requestId)).some(
+              (effect) => effect.request.type === "thread-title.generate",
+            ),
+            expectedTitle === seed,
+            key,
+          );
+        }
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("clears the marker and keeps the title when generation fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
@@ -531,6 +583,36 @@ describe("ThreadTitleRegenerationService", () => {
           status: "failed",
           message: "model unavailable",
         });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("keeps the title when the title model declines", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () => Effect.succeed({ title: "Title withheld", declined: true }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:declined:create",
+          thread: "thread:title:declined",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:declined:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:declined:1", threadId });
+
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(
+          { title: thread.title, status: thread.lastTitleRegeneration?.status },
+          { title: "Seed title", status: "failed" },
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );

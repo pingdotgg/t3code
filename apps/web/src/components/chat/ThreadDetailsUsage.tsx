@@ -362,6 +362,28 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const m = useMessages();
   const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  // NVDA splits browse mode lines at 100 characters, so the spoken details stay shorter than the tooltip.
+  const description = [
+    maxTokens !== null
+      ? gt`${{ used: usedTokens }} of ${{ max: formatContextWindowTokens(maxTokens, locale) }} tokens`
+      : null,
+    inputTokens !== null
+      ? gt`Input: ${{ tokens: formatContextWindowTokens(inputTokens, locale) }}`
+      : null,
+    inputTokens !== null && cachedInputTokens !== null && cachedInputTokens > 0
+      ? gt({
+          context: "input tokens read from the cache",
+        })`Cached: ${{ tokens: formatContextWindowTokens(cachedInputTokens, locale) }}`
+      : null,
+    outputTokens !== null
+      ? gt`Output: ${{ tokens: formatContextWindowTokens(outputTokens, locale) }}`
+      : null,
+    threshold !== null && threshold > 0
+      ? gt({
+          context: "token count at which the context is compacted automatically",
+        })`Compacts at ${{ tokens: formatContextWindowTokens(threshold, locale) }}`
+      : null,
+  ].filter((detail) => detail !== null);
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -382,6 +404,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               : usedTokens
           }
           ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
+          description={description}
           tooltip={
             <>
               <span className="text-foreground">
@@ -575,7 +598,7 @@ function LimitRow({
           {displayed}%
         </span>
       </TooltipTrigger>
-      <TooltipPopup anchor={anchor} side="left" sideOffset={16}>
+      <TooltipPopup anchor={anchor} side="left" sideOffset={16} describesTrigger={false}>
         <div className="flex flex-col gap-0.5 text-muted-foreground">
           <span className="text-foreground">{title}</span>
           {details.map((detail) => (
@@ -633,7 +656,8 @@ export function UsageRow({
           opensUsage ? (
             <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
           ) : (
-            <div tabIndex={0} {...rowProps} />
+            // Without a role, NVDA browse mode ignores the label and reads the visible text.
+            <div role="img" tabIndex={0} {...rowProps} />
           )
         }
       >
@@ -685,7 +709,7 @@ export function UsageRow({
         </span>
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
-      <TooltipPopup side="left" sideOffset={16}>
+      <TooltipPopup side="left" sideOffset={16} describesTrigger={description.length === 0}>
         <div className="flex flex-col gap-0.5">
           {tooltip}
           {opensUsage ? <span className="text-muted-foreground">{gt`Open usage`}</span> : null}

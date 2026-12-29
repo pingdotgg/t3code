@@ -46,6 +46,7 @@ function ChoiceRow(props: {
   readonly title: string;
   readonly selected: boolean;
   readonly dot: string | null | undefined;
+  readonly multiple: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -76,11 +77,19 @@ function ChoiceRow(props: {
         >
           {props.title}
         </Text>
-        {props.selected ? (
+        {props.multiple || props.selected ? (
           <Icon
-            name="checkmark"
-            size={17}
-            color={Platform.OS === "android" ? theme.variables["--color-focus"] : theme.icon}
+            name={
+              !props.multiple ? "checkmark" : props.selected ? "checkmark.circle.fill" : "circle"
+            }
+            size={props.multiple ? 20 : 17}
+            color={
+              !props.selected
+                ? theme.iconMuted
+                : Platform.OS === "android"
+                  ? theme.variables["--color-focus"]
+                  : theme.icon
+            }
           />
         ) : null}
       </View>
@@ -167,6 +176,7 @@ export function PullRequestFilterSearchScreen() {
                 key={row.toLowerCase()}
                 title={row}
                 selected={isSelected(row)}
+                multiple={kind === "labels"}
                 dot={kind === "labels" ? (colors[row.toLowerCase()] ?? null) : undefined}
                 onPress={() => choose(row)}
               />
