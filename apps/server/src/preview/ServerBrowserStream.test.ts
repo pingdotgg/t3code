@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -24,6 +26,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -677,5 +680,76 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
     socket.send(JSON.stringify({ type: "frameCap", maxWidth: 1600, maxHeight: 9000 }));
     expect(yield* Queue.take(frameCaps)).toEqual([1600, 4320]);
     expect(attachments).toHaveLength(1);
+  }),
+);
+
+it.effect("detaches a viewer whose connection went silent without closing", () =>
+  Effect.gen(function* () {
+    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const events = yield* Queue.unbounded<"attached" | "detached">();
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      profileReporter: Effect.succeed(() => Effect.void),
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: () =>
+        Effect.acquireRelease(
+          Effect.as(Queue.offer(events, "attached"), {
+            output,
+            setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
+            input: () => Effect.void,
+          }),
+          () => Queue.offer(events, "detached"),
+        ),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
+        ),
+        { disableListenLog: true },
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const { ticket } = yield* issueMediaTicket(auth, [
+      AuthOrchestrationReadScope,
+      AuthPreviewOperateScope,
+    ]);
+    const { port } = new URL(HttpServer.formatAddress(server.address));
+    // Unlike a WebSocket client, a raw socket never answers a ping: a half-open peer.
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeNet.connect(Number(port), "127.0.0.1")),
+      (socket) => Effect.sync(() => socket.destroy()),
+    );
+    const streaming = Promise.withResolvers<void>();
+    let received = "";
+    socket.on("error", () => {});
+    socket.on("data", (data) => {
+      received += data.toString("latin1");
+      if (received.includes("frameCapSupported")) streaming.resolve();
+    });
+    socket.write(
+      [
+        `GET /api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket} HTTP/1.1`,
+        `Host: 127.0.0.1:${port}`,
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        "\r\n",
+      ].join("\r\n"),
+    );
+    yield* Effect.promise(() => streaming.promise);
+    expect(yield* Queue.take(events)).toBe("attached");
+
+    yield* TestClock.adjust("5 minutes");
+    const next = yield* Queue.take(events).pipe(
+      Effect.timeoutOption("2 seconds"),
+      TestClock.withLive,
+    );
+    expect(Option.getOrElse(next, () => "still attached")).toBe("detached");
   }),
 );
