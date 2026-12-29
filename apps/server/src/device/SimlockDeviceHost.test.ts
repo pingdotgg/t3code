@@ -2,7 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DeviceId, type SimlockDeviceHostConfig } from "@t3tools/contracts/device";
+import {
+  DeviceId,
+  type DeviceServiceState,
+  type SimlockDeviceHostConfig,
+} from "@t3tools/contracts/device";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -67,6 +71,8 @@ const fakePool = (
       readonly udid: string;
       readonly address?: string;
     }>;
+    /** Holds back the answer to `GET /v1/leases/<id>`. */
+    readonly identified?: Deferred.Deferred<void>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -78,7 +84,7 @@ const fakePool = (
     let renewStatus = 200;
     let statusCode = 200;
     const http = HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const url = new URL(request.url);
         requests.push(`${request.method} ${url.pathname}`);
         const json = (body: unknown, status = 200) =>
@@ -89,7 +95,10 @@ const fakePool = (
         if (url.pathname === "/v1/status") return json(options.status ?? {}, statusCode);
         if (url.pathname.endsWith("/renew")) return json({}, renewStatus);
         const lease = options.leases?.find(({ id }) => url.pathname === `/v1/leases/${id}`);
-        if (request.method === "GET" && lease) return json({ lease });
+        if (request.method === "GET" && lease) {
+          if (options.identified) yield* Deferred.await(options.identified);
+          return json({ lease });
+        }
         if (request.method === "DELETE") return json({}, 202);
         return json({}, 404);
       }),
@@ -184,17 +193,66 @@ const makeHost = (
   scope: Scope.Scope,
   savedConfig: Effect.Effect<SimlockDeviceHostConfig | undefined> = Effect.succeed(hostConfig),
   onLeaseEnded: Effect.Effect<void> = Effect.void,
+  onLeaseIdentified: Effect.Effect<void> = Effect.void,
 ) =>
   SimlockDeviceHost.make(
     hostConfig,
     Effect.succeed({ nodePath: "node", entryPath: "/tools/agent-device.mjs" }),
     savedConfig,
     onLeaseEnded,
+    onLeaseIdentified,
   ).pipe(
     Effect.provideService(HttpClient.HttpClient, pool.http),
     Effect.provideService(ProcessRunner.ProcessRunner, pool.runner),
     Effect.provideService(Scope.Scope, scope),
   );
+
+/** This machine, discovering `devices` on its own next to the pool. */
+const localHost = Effect.fnUntraced(function* (
+  pool: DeviceHost.DeviceHost["Service"],
+  devices: ReadonlyArray<DeviceHost.HostDevice>,
+) {
+  const { leasedUdids: _, ...base } = pool;
+  const poolReady = yield* pool.ensureReady(() => Effect.void);
+  const ready: DeviceHost.DeviceHostReady = {
+    ...poolReady,
+    devices: {
+      ...poolReady.devices,
+      list: Effect.succeed({ devices, detail: undefined }),
+      endsDevices: false,
+    },
+  };
+  return {
+    ...base,
+    id: "local",
+    label: "This machine",
+    summary: Effect.succeed({
+      id: "local",
+      label: "This machine",
+      kind: "local",
+      platforms: [{ platform: "ios", available: true }],
+      hubInstalled: true,
+      agentDeviceInstalled: true,
+    }),
+    ensureReady: () => Effect.succeed(ready),
+    current: Effect.succeed(ready),
+  } satisfies DeviceHost.DeviceHost["Service"];
+});
+
+const simulator = (id: string, name: string): DeviceHost.HostDevice => ({
+  id,
+  name,
+  platform: "ios",
+  version: "iOS 27.0",
+  booted: true,
+  physical: false,
+});
+
+const running = (state: DeviceServiceState) =>
+  state.devices
+    .filter((device) => device.booted)
+    .map((device) => `${device.hostId}: ${device.name}`)
+    .sort();
 
 describe("Simlock device host", () => {
   it.effect("leases a pool device for agents and serves its screen and input to the panel", () =>
@@ -560,42 +618,19 @@ describe("Simlock device host", () => {
     Effect.gen(function* () {
       const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
       const pool = yield* fakePool({ leases: [{ id: "lease-1", udid }] });
-      const host = yield* makeHost(pool, config(), yield* Scope.make());
-      const simulator = (id: string, name: string): DeviceHost.HostDevice => ({
-        id,
-        name,
-        platform: "ios",
-        version: "iOS 27.0",
-        booted: true,
-        physical: false,
-      });
-      const poolReady = yield* host.ensureReady(() => Effect.void);
-      const localReady: DeviceHost.DeviceHostReady = {
-        ...poolReady,
-        devices: {
-          ...poolReady.devices,
-          list: Effect.succeed({
-            devices: [simulator(udid, "simlock-6f1d2a8c"), simulator("own-udid", "My iPhone")],
-            detail: undefined,
-          }),
-          endsDevices: false,
-        },
-      };
-      const local: DeviceHost.DeviceHost["Service"] = {
-        ...host,
-        id: "local",
-        label: "This machine",
-        summary: Effect.succeed({
-          id: "local",
-          label: "This machine",
-          kind: "local",
-          platforms: [{ platform: "ios", available: true }],
-          hubInstalled: true,
-          agentDeviceInstalled: true,
-        }),
-        ensureReady: () => Effect.succeed(localReady),
-        current: Effect.succeed(localReady),
-      };
+      const identified = yield* Deferred.make<void>();
+      const host = yield* makeHost(
+        pool,
+        config(),
+        yield* Scope.make(),
+        undefined,
+        undefined,
+        Deferred.succeed(identified, undefined),
+      );
+      const local = yield* localHost(host, [
+        simulator(udid, "simlock-6f1d2a8c"),
+        simulator("own-udid", "My iPhone"),
+      ]);
       const service = yield* DeviceService.makeWithHosts(
         new Map([
           ["local", local],
@@ -608,12 +643,9 @@ describe("Simlock device host", () => {
         deviceId: DeviceId.make("simlock:ios:iPhone 17 Pro"),
         platform: "ios",
       });
+      yield* Deferred.await(identified);
 
-      const running = (yield* service.list).devices.filter((device) => device.booted);
-      expect(running.map((device) => `${device.hostId}: ${device.name}`).sort()).toEqual([
-        "local: My iPhone",
-        "pool: iPhone 17 Pro",
-      ]);
+      expect(running(yield* service.list)).toEqual(["local: My iPhone", "pool: iPhone 17 Pro"]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -626,27 +658,78 @@ describe("Simlock device host", () => {
     ),
   );
 
-  it.effect("tells a leased emulator from another one with the same adb serial", () =>
+  it.effect("drops the other row when the gateway names the simulator after it was listed", () =>
+    Effect.gen(function* () {
+      const identified = yield* Deferred.make<void>();
+      const dropped = yield* Deferred.make<void>();
+      const pool = yield* fakePool({ leases: [{ id: "lease-1", udid: "udid-1" }], identified });
+      const hosts = new Map<string, DeviceHost.DeviceHost["Service"]>();
+      const service = yield* DeviceService.makeWithHosts(hosts);
+      const host = yield* makeHost(
+        pool,
+        config(),
+        yield* Scope.make(),
+        undefined,
+        undefined,
+        service.dropLeasedDevices.pipe(Effect.andThen(Deferred.succeed(dropped, undefined))),
+      );
+      hosts.set("local", yield* localHost(host, [simulator("udid-1", "simlock-1")]));
+      hosts.set("pool", host);
+      yield* service.open({
+        threadId: ThreadId.make("thread"),
+        hostId: "pool",
+        deviceId: DeviceId.make("simlock:ios:iPhone 17 Pro"),
+        platform: "ios",
+      });
+      expect(running(yield* service.list)).toEqual(["local: simlock-1", "pool: iPhone 17 Pro"]);
+
+      yield* Deferred.succeed(identified, undefined);
+      yield* Deferred.await(dropped);
+      expect(running(yield* service.state)).toEqual(["pool: iPhone 17 Pro"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodeCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps another machine's emulator with a leased one's adb serial and AVD name", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool({
-        leases: [{ id: "lease-1", udid: "copy-1", address: "emulator-5554" }],
+        leases: [{ id: "lease-1", udid: "copy-1", address: "emulator-5586" }],
       });
       const host = yield* makeHost(pool, config(), yield* Scope.make());
-      const { devices } = yield* host.ensureReady(() => Effect.void);
-      const emulator = (name: string, id = "emulator-5554"): DeviceHost.HostDevice => ({
-        id,
-        name,
+      const local = yield* localHost(host, [
+        { ...simulator("emulator-5586", "simlock"), platform: "android", version: "Android 16" },
+      ]);
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          ["local", local],
+          ["pool", host],
+        ]),
+      );
+      yield* service.open({
+        threadId: ThreadId.make("thread"),
+        hostId: "pool",
+        deviceId: DeviceId.make("simlock:android:Pixel 9"),
         platform: "android",
-        version: "Android 16",
-        booted: true,
-        physical: false,
       });
-      yield* devices.boot({ ...emulator("Pixel 9", "simlock:android:Pixel 9"), booted: false });
-      yield* devices.list;
 
-      expect(host.managesDevice?.(emulator("simlock"))).toBe(true);
-      expect(host.managesDevice?.(emulator("Pixel_9_API_36"))).toBe(false);
-      expect(host.managesDevice?.(emulator("simlock", "emulator-5556"))).toBe(false);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
+      expect(running(yield* service.list)).toEqual(["local: simlock", "pool: Pixel 9"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodeCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
   );
 });
