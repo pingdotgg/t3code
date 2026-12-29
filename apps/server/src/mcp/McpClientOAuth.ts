@@ -156,24 +156,29 @@ const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
 function parseBearerChallenge(header: string) {
-  let scheme = "";
-  let metadata: string | undefined;
-  let scope: ReadonlyArray<string> = [];
+  const challenges: Array<{ metadata: string | undefined; scope: ReadonlyArray<string> }> = [];
+  let current: { metadata: string | undefined; scope: ReadonlyArray<string> } | undefined;
   let lastEnd = 0;
   for (const m of header.matchAll(
     /([!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:[ \t]*(=)[ \t]*(?:"((?:\\.|[^"\\])*)"|(?!")([^\s,;]+))?)?/g,
   )) {
     const gap = header.slice(lastEnd, m.index);
     const name = m[1]!.toLowerCase();
-    if (!m[2] && (lastEnd === 0 ? /^[ \t,]*$/ : /^[ \t]*,[ \t,]*$/).test(gap)) scheme = name;
-    else if (m[2] && scheme === "bearer" && /^[ \t,;]+$/.test(gap)) {
+    if (!m[2] && (lastEnd === 0 ? /^[ \t,]*$/ : /^[ \t]*,[ \t,]*$/).test(gap)) {
+      current = name === "bearer" ? { metadata: undefined, scope: [] } : undefined;
+      if (current) challenges.push(current);
+    } else if (m[2] && current && /^[ \t,;]+$/.test(gap)) {
       const val = m[3]?.replace(/\\(.)/g, "$1") ?? (m[4]?.includes('"') ? undefined : m[4]);
-      if (name === "resource_metadata" && val && !metadata) metadata = val;
-      else if (name === "scope" && val && !scope.length) scope = val.split(/\s+/).filter(Boolean);
+      if (name === "resource_metadata" && val && !current.metadata) current.metadata = val;
+      else if (name === "scope" && val && !current.scope.length)
+        current.scope = val.split(/\s+/).filter(Boolean);
     }
     lastEnd = m.index + m[0].length;
   }
-  return { metadata, scope };
+  return (
+    challenges.find((c) => c.metadata !== undefined) ??
+    challenges.find((c) => c.scope.length > 0) ?? { metadata: undefined, scope: [] }
+  );
 }
 
 const configuredOAuth = (server: ResolvedMcpServer) =>

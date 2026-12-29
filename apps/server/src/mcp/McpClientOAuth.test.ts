@@ -604,6 +604,8 @@ it.effect(
         const challenges: Record<string, string> = {
           "/mcp": `Basic realm="ignored", BEARER realm=MCP Server, RESOURCE_METADATA = ${base}/prm , SCOPE = "mcp:read"`,
           "/prm-scope": `Bearer resource_metadata=${base}/prm-list`,
+          "/multi-meta-first": `Bearer resource_metadata="${base}/prm-any", Bearer scope="wrong:scope"`,
+          "/multi-scope-first": `Bearer scope="wrong:scope", Bearer resource_metadata="${base}/prm-any", scope="right:scope"`,
           "/basic": `Bearer realm="a", Basic resource_metadata="${base}/prm-any"`,
           "/non-delim": `x/Bearer resource_metadata="${base}/prm-any"`,
           "/ssrf": `Bearer resource_metadata=${foreign.base}/prm`,
@@ -621,7 +623,10 @@ it.effect(
             authorization_servers: [`${base}/tenant`],
             scopes_supported: [" ", "prm:read", "prm:write"],
           },
-          "/prm-any": { authorization_servers: [`${base}/tenant`] },
+          "/prm-any": {
+            authorization_servers: [`${base}/tenant`],
+            scopes_supported: ["prm:read"],
+          },
           "/.well-known/oauth-authorization-server/tenant": {
             issuer: base,
             authorization_endpoint: `${base}/wrong-authorize`,
@@ -647,6 +652,15 @@ it.effect(
 
       const prmScoped = yield* startUrl("prm-scope", `${mock.base}/prm-scope`);
       assert.strictEqual(prmScoped.searchParams.get("scope"), "prm:read prm:write");
+
+      const multiMetaFirst = yield* startUrl("multi-meta-first", `${mock.base}/multi-meta-first`);
+      assert.strictEqual(multiMetaFirst.searchParams.get("scope"), "prm:read");
+
+      const multiScopeFirst = yield* startUrl(
+        "multi-scope-first",
+        `${mock.base}/multi-scope-first`,
+      );
+      assert.strictEqual(multiScopeFirst.searchParams.get("scope"), "right:scope");
 
       for (const path of ["/basic", "/non-delim", "/ssrf"]) {
         assert.strictEqual(
