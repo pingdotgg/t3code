@@ -133,6 +133,7 @@ import {
   providerSkillHasFile,
   isProviderSkillUserInvocable,
   providerSkillInstructions,
+  skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -1165,6 +1166,8 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     standalone: Schema.optional(
       Schema.Struct({ failureMessage: Schema.String, locale: Schema.String }),
     ),
+    /** A sent `/reload-skills` rescans this folder, so the composer's skill list is current. */
+    reloadSkillsCwd: Schema.optional(Schema.String),
   },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",
@@ -1183,7 +1186,18 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
         heldPreviews,
         keepSaved,
         standalone,
+        reloadSkillsCwd,
       }) {
+        const reloadSkills =
+          reloadSkillsCwd === undefined
+            ? Effect.void
+            : Effect.forkDetach(
+                api.refreshWorkspace({
+                  instanceId: input.provider,
+                  cwd: reloadSkillsCwd,
+                  fresh: true,
+                }),
+              );
         if (standalone !== undefined) {
           const rows = PendingQueuedSends.family(queuedKey ?? "");
           const entry = {
@@ -1193,6 +1207,7 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
           };
           registry.update(rows, (list) => [...list, entry]);
           return yield* api.sendPrompt(input).pipe(
+            Effect.tap(() => reloadSkills),
             Effect.match({
               onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
               onFailure: (error) =>
@@ -1253,6 +1268,7 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
           return Component.noop;
         }
         const send = api.sendPrompt(input).pipe(
+          Effect.tap(() => reloadSkills),
           Effect.match({
             onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
             onFailure: (error) =>
@@ -2379,6 +2395,16 @@ function numberedPullRequestMatches<
     return (b[0] ?? 0) - (a[0] ?? 0) || (b[1] ?? 0) - (a[1] ?? 0) || (b[2] ?? 0) - (a[2] ?? 0);
   });
 }
+
+const reloadSkillsOf = (prompt: string, props: ComposerProps) => {
+  const refresh = skillReloadRefresh({
+    prompt,
+    environmentId: props.environmentId,
+    instanceId: props.provider,
+    cwd: props.cwd,
+  });
+  return refresh === null ? {} : { reloadSkillsCwd: refresh.input.cwd };
+};
 
 const workspaceScanKey = (props: ComposerProps) => `${props.provider}\u0000${props.cwd}`;
 
@@ -8821,6 +8847,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         : SendPrompt.make({
             input: { ...input, ...nextTurnOf($.model, $.props) },
             previews,
+            ...reloadSkillsOf(input.text, $.props),
             ...(input.dispatchMode === "queue" || waitFor.length > 0
               ? { queuedKey: threadKeyOf($.props) }
               : { directKey: threadKeyOf($.props) }),
@@ -9948,6 +9975,7 @@ export const ComposerNoDeps = ComposerDef.make({
           },
           queuedKey: threadKeyOf($.props),
           standalone: { failureMessage, locale: $.reads.i18n.locale },
+          ...reloadSkillsOf(text, $.props),
         }),
       );
     },

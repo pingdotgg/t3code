@@ -1424,6 +1424,26 @@ it.effect(
 );
 
 it.effect(
+  "/reload-skills rescans the thread's folder so the skill menu is current, as apps/web (#68247)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const fresh = () => server.settings.providerRefreshes.filter((input) => input.fresh === true);
+      yield* play.mounted(MountPromptEditor, edited("/reload-skills"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.lengthOf(server.commands.messages(), 1);
+      assert.deepStrictEqual(
+        fresh().map(({ instanceId, cwd }) => ({ instanceId, cwd })),
+        [{ instanceId: threadComposerProps.provider, cwd: threadComposerProps.cwd }],
+      );
+      yield* play.mounted(MountPromptEditor, edited("reload the skills please"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.lengthOf(fresh(), 1);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
   "a pasted picture from a machine this browser cannot reach says why and stops holding the send",
   () =>
     Effect.gen(function* () {

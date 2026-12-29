@@ -501,6 +501,8 @@ export class ComposerApi extends Context.Service<
     readonly refreshWorkspace: (input: {
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
+      /** Rescan the cwd instead of reading the server's cached skills. */
+      readonly fresh?: boolean;
     }) => Effect.Effect<void>;
     /** Threads to mention with `@`, ranked like the command palette; an empty query matches none. */
     readonly searchThreads: (
@@ -2488,6 +2490,7 @@ const make = Effect.gen(function* () {
   const refreshWorkspace = Effect.fn("ComposerApi.refreshWorkspace")(function* (input: {
     readonly instanceId: ProviderInstanceId;
     readonly cwd: string;
+    readonly fresh?: boolean;
   }) {
     const client = yield* rpc.client;
     const environmentId = yield* rpc.environmentId;
@@ -2497,6 +2500,7 @@ const make = Effect.gen(function* () {
     const result = yield* client[WS_METHODS.serverRefreshProviders]({
       instanceId: input.instanceId,
       cwd: input.cwd,
+      ...(input.fresh === true ? { fresh: true } : {}),
       workspaceSnapshotsOnDemand: true,
       ...(servers.subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
       ...(servers.subscription.providerCatalogsOnDemand === true
@@ -2511,7 +2515,7 @@ const make = Effect.gen(function* () {
     yield* servers.recordProviderRefresh(environmentId, {
       instanceId: input.instanceId,
       cwd: input.cwd,
-      fresh: false,
+      fresh: input.fresh === true,
       providers: result.providers,
       startedProvider,
     });
