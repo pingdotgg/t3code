@@ -76,6 +76,8 @@ public final class T3KeyboardCommandsView: ExpoView {
 
   func setEnabledCommands(_ commands: [String]) {
     enabledCommands = Set(commands)
+    // Only the palette and thread selection enable Escape, so an iPhone rarely needs the hook.
+    if enabledCommands.contains("paletteDismiss") { _ = T3JumpModifierMonitor.installSendEventHook }
     if isFirstResponder {
       resignFirstResponder()
     }
@@ -95,7 +97,6 @@ public final class T3KeyboardCommandsView: ExpoView {
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    _ = T3JumpModifierMonitor.installSendEventHook
     if UIDevice.current.userInterfaceIdiom == .pad {
       jumpModifierMonitor = T3JumpModifierMonitor { [weak self] held in
         self?.jumpModifierChanged(held)
@@ -154,7 +155,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func paletteNext() { emit("paletteNext") }
   @objc private func palettePrevious() { emit("palettePrevious") }
   @objc private func paletteDismiss() {
-    if T3EscapePress.claim() { emit("paletteDismiss") }
+    if !T3EscapePress.isRepeating { emit("paletteDismiss") }
   }
   @objc private func jumpToThread(_ sender: UIKeyCommand) {
     guard let input = sender.input else { return }
@@ -198,28 +199,26 @@ private extension UIView {
   }
 }
 
-/// Lets one Escape command through per physical press. `UIKeyCommand` repeats while a key is held,
-/// so holding Escape to close the palette would also dismiss the thread selection behind it.
+/// Tells an Escape command of a held key from a fresh one. `UIKeyCommand` repeats while a key is
+/// held, so holding Escape to close any overlay would also dismiss the thread selection behind it.
 @MainActor
 private enum T3EscapePress {
-  private enum State { case idle, pressed, claimed }
-  private static var state = State.idle
+  private static var beganAt: TimeInterval?
 
   static func observe(_ event: UIPressesEvent) {
     for press in event.allPresses where press.key?.keyCode == .keyboardEscape {
       switch press.phase {
-      case .began: state = .pressed
-      case .ended, .cancelled: state = .idle
+      case .began: beganAt = ProcessInfo.processInfo.systemUptime
+      case .ended: beganAt = nil
       default: break
       }
     }
   }
 
-  /// An Escape whose press was never seen always passes.
-  static func claim() -> Bool {
-    if state == .claimed { return false }
-    if state == .pressed { state = .claimed }
-    return true
+  /// A press sends its own command at once; repeats start only after the system's longer delay.
+  static var isRepeating: Bool {
+    guard let beganAt else { return false }
+    return ProcessInfo.processInfo.systemUptime - beganAt > 0.15
   }
 }
 
@@ -295,7 +294,7 @@ final class T3JumpModifierMonitor {
 extension UIApplication {
   /// Swapped with `sendEvent(_:)`, so this call runs the original.
   @objc fileprivate func t3JumpModifierSendEvent(_ event: UIEvent) {
-    // The first Escape command fires inside the original call, so its press is recorded before it.
+    // Before the original call, which already runs the press's own key command.
     if let presses = event as? UIPressesEvent { T3EscapePress.observe(presses) }
     t3JumpModifierSendEvent(event)
     if let presses = event as? UIPressesEvent { T3JumpModifierMonitor.observe(presses) }
