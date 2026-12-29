@@ -109,8 +109,9 @@ function TandemMacSettings({
   const write = useSettingsWriter();
   const settings = config.settings;
   const targets = resolveMobileSettingsTargets([mac], null);
-  const save = (patch: ServerSettingsPatch) =>
-    write(targets, [{ environmentId: mac.environmentId, patch }]);
+  const save = async (patch: ServerSettingsPatch) => {
+    await write(targets, () => [{ environmentId: mac.environmentId, patch }]);
+  };
   const locked = (...keys: string[]) =>
     !writable || managedSettingReason(targets, keys, m) !== undefined;
   const footer = (description: string | null, ...keys: string[]) =>

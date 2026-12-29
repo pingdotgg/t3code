@@ -298,7 +298,7 @@ function TandemModelRow(props: {
     <ValueRow
       label={props.title}
       value={value}
-      chevron="down"
+      chevron="menu"
       disabled={props.disabled}
       menu={
         <MenuOverlay
@@ -387,7 +387,7 @@ function StreamSection(props: {
       <ValueRow
         label={title}
         value={fpsLabel(props.fps)}
-        chevron="down"
+        chevron="menu"
         disabled={props.disabled}
         menu={
           <MenuOverlay
