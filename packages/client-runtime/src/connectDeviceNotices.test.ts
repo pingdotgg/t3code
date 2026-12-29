@@ -141,6 +141,19 @@ describe("mergeConnectDeviceArrivals", () => {
     const { afterQuiet } = announce([host("a", [])], afterOk);
     const b = host("b", [device("stranger", 3_000)]);
     expect(announce([b], afterQuiet).announced).toEqual(["b: stranger"]);
+
+    const staleNotice = noticeFor(
+      [host("a", [device("stranger", 2_000)])],
+      seenAt({ a: 1_000, b: 1_000 }),
+      "own",
+    );
+    const afterRevokedAck = acknowledgeConnectDevices(
+      afterQuiet,
+      staleNotice.hosts,
+      new Map([[EnvironmentId.make("a"), host("a", [])]]),
+    );
+    expect(afterRevokedAck.seenThrough[EnvironmentId.make("a")]).toBe(2_000);
+    expect(announce([b], afterRevokedAck).announced).toEqual(["b: stranger"]);
   });
 
   it("does not take a silently skipped device for an acknowledged one", () => {

@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, part, plural } from "gt-i18n";
@@ -122,12 +123,17 @@ const writeSeen = ({ seenThrough, known }: ConnectDevicesSeen) =>
   );
 
 /** Loading the key can create it, so only a device about to be announced asks for it. */
-const loadOwnDeviceKey = () =>
-  Effect.runPromise(
+const loadOwnDeviceKey = (): Promise<Option.Option<string | null>> => {
+  if (AsyncResult.isFailure(appAtomRegistry.get(authEnvironment.deviceKeyResultAtom))) {
+    appAtomRegistry.refresh(authEnvironment.deviceKeyResultAtom);
+  }
+  return Effect.runPromise(
     AtomRegistry.getResult(appAtomRegistry, authEnvironment.deviceKeyResultAtom).pipe(
-      Effect.orElseSucceed(() => null),
+      Effect.asSome,
+      Effect.catchCause(() => Effect.succeed(Option.none<string | null>())),
     ),
   );
+};
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
   const [device, ...others] = devices;
@@ -150,11 +156,12 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
     const ownDeviceKey = await loadOwnDeviceKey();
+    if (Option.isNone(ownDeviceKey)) return answer("later");
     const seen = readSeen();
     const notice = mergeConnectDeviceArrivals(
       [...watchedHosts.values()].map((host) => connectDeviceArrivals(host, seen)),
       seen,
-      ownDeviceKey,
+      ownDeviceKey.value,
     );
     if (notice.quiet.length > 0) await writeSeen(settleConnectDevices(seen, notice.quiet));
     const [firstHost] = notice.hosts;
@@ -194,7 +201,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       ],
     );
     if (choice === 0 || choice === 1) {
-      await writeSeen(acknowledgeConnectDevices(readSeen(), notice.hosts));
+      await writeSeen(acknowledgeConnectDevices(readSeen(), notice.hosts, watchedHosts));
       answer("done");
       if (choice === 0) reviewDevices(notice.devices);
     } else {
@@ -228,7 +235,8 @@ function NewConnectDeviceWatcher(props: {
 
   useEffect(() => {
     if (devices === undefined) return;
-    const { environmentId, environmentLabel, approvalRequired } = latestRef.current;
+    const { environmentId, environmentLabel } = latestRef.current;
+    const approvalRequired = props.approvalRequired;
     void (async () => {
       const watched = { environmentId, label: environmentLabel, approvalRequired, devices };
       watchedHosts.set(environmentId, watched);
@@ -241,7 +249,7 @@ function NewConnectDeviceWatcher(props: {
       }
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${host.newest}`, environmentId }]);
     })();
-  }, [devices]);
+  }, [devices, props.approvalRequired]);
 
   useEffect(() => {
     const environmentId = props.environmentId;

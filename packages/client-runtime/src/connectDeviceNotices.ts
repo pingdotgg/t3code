@@ -141,15 +141,27 @@ const withKeys = (devices: ReadonlyArray<AuthConnectDevice>, acknowledged: boole
 export function acknowledgeConnectDevices(
   seen: ConnectDevicesSeen,
   hosts: ReadonlyArray<AnnouncedArrivals>,
+  currentHosts?: ReadonlyMap<EnvironmentId, Pick<WatchedHost, "devices">>,
 ): ConnectDevicesSeen {
   const seenThrough = { ...seen.seenThrough };
   const known = { ...seen.known };
   for (const { environmentId, newest, unseen, news } of hosts) {
     seenThrough[environmentId] = Math.max(seenThrough[environmentId] ?? 0, newest);
+    const currentDevices = currentHosts?.get(environmentId)?.devices;
+    const stillPresentNews =
+      currentHosts === undefined
+        ? news
+        : news.filter((device) =>
+            (currentDevices ?? []).some(
+              (current) =>
+                current.proofKeyThumbprint === device.proofKeyThumbprint &&
+                current.approvedAt.epochMilliseconds === device.approvedAt.epochMilliseconds,
+            ),
+          );
     known[environmentId] = {
       ...known[environmentId],
       ...withKeys(unseen, false),
-      ...withKeys(news, true),
+      ...withKeys(stillPresentNews, true),
     };
   }
   return { seenThrough, known };

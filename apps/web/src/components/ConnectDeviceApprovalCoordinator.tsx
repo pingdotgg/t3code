@@ -152,13 +152,23 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     });
     // Session changes keep the same device list, and a settled list has nothing left to save.
     if (watched.every(({ devices }) => settledLists.current.has(devices))) return close();
-    const seen = readSeen();
+    let seen = readSeen();
     const arrivals = watched.map((host) => connectDeviceArrivals(host, seen));
     if (
-      AsyncResult.isInitial(ownDeviceKey) &&
+      !AsyncResult.isSuccess(ownDeviceKey) &&
       arrivals.some((host) => !host.approvalRequired && host.unseen.length > 0)
     ) {
-      setDeviceKeyNeeded(true);
+      const readyToSettle = arrivals.filter(
+        (host) => host.approvalRequired || host.unseen.length === 0,
+      );
+      if (readyToSettle.length > 0) {
+        const { quiet } = mergeConnectDeviceArrivals(readyToSettle, seen, null);
+        if (quiet.length > 0) {
+          seen = settleConnectDevices(seen, quiet);
+          writeSeen(seen);
+        }
+      }
+      if (AsyncResult.isInitial(ownDeviceKey)) setDeviceKeyNeeded(true);
       return;
     }
     const notice = mergeConnectDeviceArrivals(

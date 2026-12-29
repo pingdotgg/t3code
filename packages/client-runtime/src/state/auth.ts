@@ -111,10 +111,9 @@ export function createAuthEnvironmentAtoms<R, E>(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeed(null),
-          onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
+          onSome: (signer) => signer.thumbprint,
         }),
       ),
-      Effect.orElseSucceed(() => null),
     ),
   );
   return {
