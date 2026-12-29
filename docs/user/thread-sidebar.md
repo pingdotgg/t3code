@@ -16,8 +16,9 @@ The app remembers your choices on this device. New environments appear by defaul
 
 ### Start without a project
 
-Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
+Threads don't require a project. Pick **No project** (or press `mod+alt+n`) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
+- Press `mod+alt+p` to start one on a second model, such as a fast one for quick questions. Choose it under **Settings → Threads → Secondary model**, and with several machines, choose where these threads open under **Secondary machine**. If that machine is unavailable, the thread opens where `mod+alt+n` would.
 - Deleting a scratch thread leaves its folder on disk.
 - Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
 - Choose **Turn into project** from the thread menu to make the folder a project in place. To start a repository, choose **Initialize Git** in [Git actions](./source-control.md#show-git-actions).

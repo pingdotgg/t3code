@@ -51,6 +51,7 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { SecondaryThreadSection } from "./SecondaryThreadSection";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
   T3_TOOLS_TITLE,
@@ -393,6 +394,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SecondaryThreadSection targets={targets} writable={writableEnvironments} />
+                )}
                 <SettingsSection
                   title={gt`Response streaming`}
                   footer={managed("responseStreamingMode")}

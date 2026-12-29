@@ -42,6 +42,8 @@ export function createScratchProjectActions(input: {
   readonly primaryEnvironmentId: () => EnvironmentId | null;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
+  /** The page on screen; a start that finishes after the user left it opens nothing. */
+  readonly currentPage?: () => string;
 }) {
   const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
     let environment: ScratchEnvironment | undefined;
@@ -80,12 +82,24 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
+  let latestStart = 0;
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    options?: Parameters<NewThreadHandler>[1],
+    onOpened?: () => void,
+  ) => {
+    const start = ++latestStart;
+    const page = input.currentPage?.();
     const project = await openScratchProject(environmentId);
-    if (project) {
-      await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
-        .catch((error: unknown) => reportScratchFailure(error));
+    // A slow machine's answer must not replace the thread a later shortcut opened.
+    if (project && start === latestStart && page === input.currentPage?.()) {
+      await input.handleNewThread(scopeProjectRef(project.environmentId, project.id), options).then(
+        // Opening it changed the page, so only a later start can make this stale.
+        () => {
+          if (start === latestStart) onOpened?.();
+        },
+        (error: unknown) => reportScratchFailure(error),
+      );
     }
   };
 

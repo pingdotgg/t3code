@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   buildHomeProjectScopes,
   type HomeProjectScope,
@@ -11,11 +10,6 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
@@ -24,12 +18,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
-import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -42,8 +35,9 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { dismissKeyboard } from "../../ui/uikit.ts";
 import { useNewChatContext } from "./newChatContext.ts";
+import { openScratchProject, reportScratchFailure } from "./scratchProject.ts";
 
 /**
  * apps/mobile's getProjectScopeSelectionTarget: the group's open copy on a connected environment,
@@ -199,6 +193,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       projectId: project.id,
       baseBranch: null,
       repositories: null,
+      secondaryModel: false,
     });
     navigation.goBack();
   };
@@ -214,23 +209,12 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     }
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.openScratch,
-      { environmentId, input: {} },
-      { reportFailure: false, signal: request.signal },
-    );
+    const result = await openScratchProject(environmentId, request.signal);
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
     pendingScratchRef.current = null;
     if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        alert(
-          mNow(msg("Could not start without a project")),
-          errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
-            mNow(msg("The folder for threads without a project could not be created.")),
-        );
-      }
+      reportScratchFailure(result);
       return;
     }
     updateNewChat({
@@ -239,6 +223,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       workspaceMode: "local",
       baseBranch: null,
       repositories: null,
+      secondaryModel: false,
     });
     navigation.goBack();
   };

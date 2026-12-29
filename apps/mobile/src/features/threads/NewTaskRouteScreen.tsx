@@ -18,10 +18,6 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -35,8 +31,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
-import { projectEnvironment } from "../../state/projects";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import type { WorkspaceState } from "../../state/workspaceModel";
@@ -50,6 +44,7 @@ import {
   getProjectScopeSelectionTarget,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
+import { openScratchProject } from "./openScratchProject";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 type NewTaskRouteParams = {
@@ -234,9 +229,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
-  const openScratch = useAtomCommand(projectEnvironment.openScratch, {
-    reportFailure: false,
-  });
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
@@ -273,7 +265,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
     if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
-      setProject(project);
+      setProject(project, { secondaryModel: false });
       root?.goBack();
       return;
     }
@@ -318,21 +310,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const environmentId = scratchOption.environmentId;
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await openScratch({ environmentId, input: {} });
-    if (request.signal.aborted) return;
-    if (result._tag === "Failure") {
-      pendingScratchRef.current = null;
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        Dialog.alert(
-          gt`Could not start without a project`,
-          errorDisplayMessage(error, m) ??
-            gt`The folder for threads without a project could not be created.`,
-        );
-      }
-      return;
-    }
-    await selectProject(result.value, request.signal);
+    const project = await openScratchProject(environmentId, () => !request.signal.aborted);
+    if (project) await selectProject(project, request.signal);
     if (pendingScratchRef.current === request) pendingScratchRef.current = null;
   }
 

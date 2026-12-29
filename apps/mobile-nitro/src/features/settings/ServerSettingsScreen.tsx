@@ -62,6 +62,7 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
+import { SecondaryThreadSection } from "./SecondaryThreadSection.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -483,13 +484,13 @@ export function ServerSettingsScreen() {
       readonly patch: ServerSettingsPatch;
     }>,
     after?: () => void,
-  ) => {
-    if (writes.length === 0) return;
+  ): Promise<boolean> => {
+    if (writes.length === 0) return Promise.resolve(true);
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
     setError(null);
-    void Promise.all(
+    return Promise.all(
       writes.map((entry) =>
         runAtomCommand(
           appAtomRegistry,
@@ -505,6 +506,7 @@ export function ServerSettingsScreen() {
           const cause = squashAtomCommandFailure(failed);
           setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
         }
+        return failed === undefined;
       })
       .finally(() => {
         writeInFlight.current = false;
@@ -532,7 +534,7 @@ export function ServerSettingsScreen() {
       return;
     }
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    executeWrites(writes, () => {
+    void executeWrites(writes, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
@@ -542,7 +544,7 @@ export function ServerSettingsScreen() {
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
     const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
-    executeWrites(writes, () => {
+    void executeWrites(writes, () => {
       queuedPatch.current = null;
     });
   };
@@ -716,6 +718,20 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
+            {projectSelected ? null : (
+              <SecondaryThreadSection
+                targets={displayTargets}
+                disabledFor={(target) =>
+                  pending ||
+                  !readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope) ||
+                  managedSettingReason([target], ["secondaryModelSelection"], m) !== undefined
+                }
+                managedReason={managed("secondaryModelSelection")}
+                onChange={(environmentId, secondaryModelSelection) =>
+                  executeWrites([{ environmentId, patch: { secondaryModelSelection } }])
+                }
+              />
+            )}
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}

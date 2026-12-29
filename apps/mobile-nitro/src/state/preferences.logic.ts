@@ -275,6 +275,8 @@ const Preferences = Schema.Struct({
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   /** The model and options last picked for a new chat, which the next one starts on. */
   lastModelSelection: Schema.NullOr(ModelSelection),
+  /** Where a thread on the secondary model opens; null uses the machine of other new threads. */
+  secondaryThreadEnvironmentId: Schema.NullOr(EnvironmentId),
   modelOptionMemory: ModelOptionMemory,
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
@@ -352,6 +354,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   lastModelSelection: null,
+  secondaryThreadEnvironmentId: null,
   modelOptionMemory: {},
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
@@ -558,6 +561,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ModelSelection,
       record.lastModelSelection,
       DEFAULT_PREFERENCES.lastModelSelection,
+    ),
+    secondaryThreadEnvironmentId: nullableFieldOr(
+      EnvironmentId,
+      record.secondaryThreadEnvironmentId,
+      DEFAULT_PREFERENCES.secondaryThreadEnvironmentId,
     ),
     modelOptionMemory: fieldOr(
       ModelOptionMemory,

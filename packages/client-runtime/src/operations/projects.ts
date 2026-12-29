@@ -1,9 +1,13 @@
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { CommandId, EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProjectMutation, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
 import {
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
@@ -97,6 +101,48 @@ export function availableScratchWorkspaceRoot(
   return canCreateProjectInEnvironment(connectionPhase)
     ? (serverConfig?.scratchWorkspaceRoot ?? null)
     : null;
+}
+
+/**
+ * Where a secondary-model thread opens: the machine chosen for it, else the one other threads
+ * without a project use, else any that can take one. `missed` names a chosen machine that cannot.
+ */
+export function resolveSecondaryThreadEnvironment<
+  T extends { readonly environmentId: EnvironmentId },
+>(input: {
+  readonly environments: Iterable<T>;
+  readonly chosenEnvironmentId: EnvironmentId | null;
+  readonly usualEnvironmentId: EnvironmentId | null;
+  readonly isReady: (environment: T) => boolean;
+}): { readonly environmentId: EnvironmentId | null; readonly missed: T | null } {
+  const environments = [...input.environments];
+  const ready = environments.filter(input.isReady);
+  const isChosen = (environment: T) => environment.environmentId === input.chosenEnvironmentId;
+  const opened =
+    ready.find(isChosen) ??
+    ready.find((environment) => environment.environmentId === input.usualEnvironmentId) ??
+    (input.usualEnvironmentId === null ? undefined : ready[0]);
+  const chosen = environments.find(isChosen);
+  return {
+    environmentId: opened?.environmentId ?? null,
+    missed: chosen && chosen !== opened ? chosen : null,
+  };
+}
+
+/**
+ * The saved model a new thread starts on, or null when the client picks one. `settings` are the
+ * project's resolved settings. A secondary model that is unset or switched off follows the default.
+ */
+export function savedNewThreadModel(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  secondaryModel: boolean,
+): ModelSelection | null {
+  const secondary = secondaryModel ? settings.secondaryModelSelection : null;
+  return secondary !== null &&
+    resolveProjectProviderInstanceEnabled(settings, projectId, secondary.instanceId)
+    ? secondary
+    : settings.defaultModelSelection;
 }
 
 export interface AddProjectRemoteSourceReadinessEntry {

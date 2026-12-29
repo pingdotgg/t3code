@@ -66,6 +66,8 @@ export function KeyboardScreen() {
         />
         <GroupedRow title={m(msg("Command palette"))} detail="⌘K" />
         <GroupedRow title={m(msg("New thread"))} detail="⌘N" />
+        <GroupedRow title={m(msg("New thread without a project"))} detail="⌥⌘N" />
+        <GroupedRow title={m(msg("New thread on the secondary model"))} detail="⌥⌘P" />
         <GroupedRow title={m(msg("Back"))} detail="⌘[" />
         <GroupedRow title={m(msg("Jump to thread"))} detail="⌘1–9" />
         <GroupedRow title={m(msg("Open files"))} detail="⇧⌘F" />

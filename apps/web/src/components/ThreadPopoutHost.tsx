@@ -74,6 +74,7 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.new",
   "chat.newLocal",
   "chat.newWithoutProject",
+  "chat.newWithoutProjectSecondary",
   "usage.open",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
 

@@ -19,6 +19,7 @@ import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { startNewChatWithoutProject } from "../newChat/startNewChatWithoutProject.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -83,6 +84,8 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    commands.add("newWithoutProject");
+    commands.add("newWithoutProjectSecondary");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -135,6 +138,13 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
+        return;
+      }
+
+      if (command === "newWithoutProject" || command === "newWithoutProjectSecondary") {
+        void startNewChatWithoutProject({
+          secondaryModel: command === "newWithoutProjectSecondary",
+        });
         return;
       }
 

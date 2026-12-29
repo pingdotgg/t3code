@@ -1,3 +1,4 @@
+import { savedNewThreadModel } from "@t3tools/client-runtime/operations/projects";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -1055,11 +1056,15 @@ export default function ChatView(props: ChatViewProps) {
     }
   }
   const draftDefaultModelSelection = draftThread
-    ? resolveProjectSettings(
-        settings,
-        fallbackDraftProject?.id ?? null,
-        fallbackDraftProject ?? undefined,
-      ).settings.defaultModelSelection
+    ? savedNewThreadModel(
+        resolveProjectSettings(
+          settings,
+          fallbackDraftProject?.id ?? null,
+          fallbackDraftProject ?? undefined,
+        ).settings,
+        draftThread.projectId,
+        draftThread.secondaryModel === true,
+      )
     : null;
   const draftProviders = draftThread
     ? (providersByEnvironment.get(draftThread.environmentId) ?? EMPTY_PROVIDERS)

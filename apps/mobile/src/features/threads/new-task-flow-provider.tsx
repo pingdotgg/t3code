@@ -74,7 +74,10 @@ import {
   useRemoteConnectionStatus,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  savedNewThreadModel,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -191,8 +194,14 @@ type NewTaskFlowContextValue = {
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
-  /** `group` is the group a new draft's thread joins; an existing draft keeps its own. */
-  readonly setProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
+  /**
+   * `group` is the group a new draft's thread joins; an existing draft keeps its own. An omitted
+   * `secondaryModel` keeps the draft's choice.
+   */
+  readonly setProject: (
+    project: EnvironmentProject,
+    options?: { readonly group?: ThreadGroup; readonly secondaryModel?: boolean },
+  ) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
@@ -471,11 +480,27 @@ export function NewTaskFlowProvider(
     selectedProjectDraft.modelSelection ?? null,
     selectedProject?.id ?? null,
   );
-  const projectDefaultModelSelection = resolveDefaultableModelSelection(
-    selectedEnvironmentServerConfig,
-    projectSettings.settings.defaultModelSelection,
+  const defaultSelection = projectSettings.settings.defaultModelSelection;
+  const savedSelection = savedNewThreadModel(
+    projectSettings.settings,
     selectedProject?.id ?? null,
+    selectedProjectDraft.secondaryModel === true,
   );
+  // A secondary model may be a legacy one, chosen on purpose. One this machine cannot run leaves
+  // the draft on the default model.
+  const projectDefaultModelSelection =
+    (savedSelection === defaultSelection
+      ? null
+      : resolveSelectableModelSelection(
+          selectedEnvironmentServerConfig,
+          savedSelection,
+          selectedProject?.id ?? null,
+        )) ??
+    resolveDefaultableModelSelection(
+      selectedEnvironmentServerConfig,
+      defaultSelection,
+      selectedProject?.id ?? null,
+    );
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     storedStickyModelSelection,
@@ -599,8 +624,7 @@ export function NewTaskFlowProvider(
 
   const carryDraftContentTo = (
     project: EnvironmentProject,
-    options?: Parameters<typeof retargetNewTaskDraft>[2],
-    group?: ThreadGroup,
+    options?: Parameters<typeof retargetNewTaskDraft>[2] & { readonly group?: ThreadGroup },
   ): string => {
     const target = { environmentId: project.environmentId, projectId: project.id };
     const current = readFlow().draftKey;
@@ -608,12 +632,12 @@ export function NewTaskFlowProvider(
       retargetNewTaskDraft(current, target, options);
       return current;
     }
-    return createNewTaskDraft(target, group);
+    return createNewTaskDraft(target, options);
   };
 
-  const setProject = (project: EnvironmentProject, group?: ThreadGroup) => {
+  const setProject: NewTaskFlowContextValue["setProject"] = (project, options) => {
     updateFlow({
-      draftKey: carryDraftContentTo(project, undefined, group),
+      draftKey: carryDraftContentTo(project, options),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });

@@ -94,9 +94,13 @@ export type DraftModelPickerTarget = {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
-  readonly runtimeMode: RuntimeMode;
-  readonly onSelectModel: (selection: ModelSelection) => void;
-  readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
+  /** The last selection known to be saved; the picker sets it once a pick is made. */
+  readonly savedSelection?: ModelSelection | null;
+  /** Absent for a saved model, which carries no permissions. */
+  readonly runtimeMode?: RuntimeMode;
+  /** Resolves false when the pick could not be saved, which puts the last saved one back. */
+  readonly onSelectModel: (selection: ModelSelection) => void | Promise<boolean>;
+  readonly onUpdateRuntimeMode?: (runtimeMode: RuntimeMode) => void;
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
@@ -131,8 +135,9 @@ export function useThreadPicks(ref: ThreadRef | null) {
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
   const lastModel = useAtomValue(preferencesAtom, lastModelSelectionOf);
-  const draftProjectId =
-    shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
+  const ownDraft =
+    shell === null && draft !== null && draft.threadId === ref?.threadId ? draft : null;
+  const draftProjectId = ownDraft?.projectId ?? null;
   const projectId = shell?.projectId ?? draftProjectId;
   const project = useAtomValue(
     ref && projectId
@@ -143,10 +148,12 @@ export function useThreadPicks(ref: ThreadRef | null) {
     settings.modelSelection ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project, null),
+          defaultNewThreadModel(config, project, null, false),
         )
       : null) ??
-    (draftProjectId ? defaultNewThreadModel(config, project, lastModel) : null);
+    (draftProjectId
+      ? defaultNewThreadModel(config, project, lastModel, ownDraft?.secondaryModel === true)
+      : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
@@ -236,7 +243,7 @@ type PickerActions = {
 type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly selection: ModelSelection | null;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtimeMode: RuntimeMode | null;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
@@ -621,24 +628,27 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       });
     }
   }
-  rows.push({
-    key: "runtime",
-    node: (
-      <OptionMenuRow
-        label={runtimeTitle}
-        value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
-        items={state.runtimeModes.map((choice) => ({
-          id: choice.mode,
-          title: m(choice.label),
-          on: choice.mode === state.runtimeMode,
-        }))}
-        onSelect={(id) => {
-          const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
-          if (choice) actions?.current.setRuntimeMode(choice.mode);
-        }}
-      />
-    ),
-  });
+  if (state.runtimeMode !== null) {
+    rows.push({
+      key: "runtime",
+      node: (
+        <OptionMenuRow
+          label={runtimeTitle}
+          value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
+          items={state.runtimeModes.map((choice) => ({
+            id: choice.mode,
+            title: m(choice.label),
+            on: choice.mode === state.runtimeMode,
+          }))}
+          onSelect={(id) => {
+            const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
+            if (choice) actions?.current.setRuntimeMode(choice.mode);
+          }}
+        />
+      ),
+    });
+  }
+  if (rows.length === 0) return <View layout={{ height: props.bottomInset }} />;
 
   return (
     <View
@@ -735,7 +745,7 @@ function ModelPickerContent() {
   const options = draftTarget ? draftOptions : threadPicks.options;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
-  const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const runtimeMode = draftTarget ? (draftTarget.runtimeMode ?? null) : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -801,12 +811,26 @@ function ModelPickerContent() {
     setOption: () => {},
     setRuntimeMode: () => {},
   });
+  const saves = useRef(Promise.resolve());
   useLayoutEffect(() => {
     const applySelection = (next: ModelSelection) => {
       if (target === null) return;
       if (isDraftTarget(target)) {
-        appAtomRegistry.set(targetAtom, { ...target, selection: next });
-        target.onSelectModel(next);
+        const { savedSelection = target.selection, onSelectModel } = target;
+        appAtomRegistry.set(targetAtom, { ...target, selection: next, savedSelection });
+        const save = onSelectModel(next);
+        // Read in the order picked, so a late reply cannot undo a newer one.
+        saves.current = saves.current.then(async () => {
+          const saved = await save;
+          appAtomRegistry.update(targetAtom, (open) => {
+            if (!isDraftTarget(open) || open.onSelectModel !== onSelectModel) return open;
+            if (saved) return { ...open, savedSelection: next };
+            // A newer pick stays; its own save decides what it falls back to.
+            return saved === false && open.selection === next
+              ? { ...open, selection: open.savedSelection ?? null }
+              : open;
+          });
+        });
       } else {
         rememberModelPick(target.threadId, next);
         selectThreadModel(target, next);
@@ -862,7 +886,7 @@ function ModelPickerContent() {
         if (target === null) return;
         if (isDraftTarget(target)) {
           appAtomRegistry.set(targetAtom, { ...target, runtimeMode: mode });
-          target.onUpdateRuntimeMode(mode);
+          target.onUpdateRuntimeMode?.(mode);
           return;
         }
         setComposerRuntimeMode(target, mode);
@@ -1197,7 +1221,9 @@ export function openModelPicker(ref: ThreadRef): void {
   presentModelSheet(ref);
 }
 
-/** Opens the native model sheet for an external draft (e.g. a scheduled task). */
-export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): void {
+/** Opens the native model sheet for a selection saved elsewhere (a scheduled task, a setting). */
+export function openModelPickerForDraft(
+  target: Omit<DraftModelPickerTarget, "kind" | "savedSelection">,
+): void {
   presentModelSheet({ ...target, kind: "draft" });
 }

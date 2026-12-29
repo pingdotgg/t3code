@@ -109,6 +109,7 @@ describe("decodePreferences", () => {
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
+      secondaryThreadEnvironmentId: EnvironmentId.make("env-2"),
       lastModelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "fable",

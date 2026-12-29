@@ -345,7 +345,8 @@ export declare class T3UIKit extends HybridObject {
   waitForScrollIdle(): Promise<void>;
 
   /**
-   * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
+   * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`,
+   * `newWithoutProject`, `newWithoutProjectSecondary`, `focusSearch`,
    * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
    * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
    */

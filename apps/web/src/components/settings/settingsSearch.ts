@@ -69,6 +69,7 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
+  readonly multipleEnvironmentsOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
   readonly localEnvironmentOnly?: boolean;
@@ -94,6 +95,7 @@ export interface SettingsSearchAvailability {
   readonly hasThreadAutoSettlement: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
+  readonly hasMultipleEnvironments?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
@@ -348,6 +350,22 @@ const SETTINGS_ROWS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("new thread project provider reasoning effort")],
+  },
+  {
+    id: "secondary-model",
+    title: msg("Secondary model"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("second default model without a project shortcut fast quick new thread")],
+    environmentOnly: true,
+  },
+  {
+    id: "secondary-machine",
+    title: msg("Secondary machine"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("second default machine host without a project shortcut new thread")],
+    multipleEnvironmentsOnly: true,
   },
   {
     id: "fallback-model",
@@ -1945,6 +1963,8 @@ const SETTINGS_SUBSECTIONS = {
     rows: [
       "project-defaults",
       "default-model",
+      "secondary-model",
+      "secondary-machine",
       "fallback-model",
       "new-threads",
       "default-permissions",
@@ -2209,6 +2229,7 @@ export function filterAvailableSettingsSearchItems(
     (item) =>
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
+      (!item.multipleEnvironmentsOnly || availability.hasMultipleEnvironments === true) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&

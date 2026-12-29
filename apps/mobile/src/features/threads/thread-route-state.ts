@@ -12,6 +12,8 @@ export type NewTaskDraftRouteParams = {
   readonly incomingShareId?: string | string[];
   /** The group the new thread joins, when the draft starts from a group heading. */
   readonly group?: ThreadGroup;
+  /** The new thread starts on the environment's secondary model. */
+  readonly secondaryModel?: boolean;
 };
 
 export function isDraftThreadRoute(

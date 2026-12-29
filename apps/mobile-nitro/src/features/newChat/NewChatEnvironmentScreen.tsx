@@ -3,9 +3,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -13,6 +14,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -21,6 +23,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -33,6 +36,7 @@ import {
   phaseColor,
 } from "../settings/environmentStatus.ts";
 import { useNewChatContext } from "./newChatContext.ts";
+import { openScratchProject, reportScratchFailure } from "./scratchProject.ts";
 
 function EnvironmentRow(props: {
   readonly environmentId: EnvironmentId;
@@ -155,20 +159,52 @@ function EnvironmentRow(props: {
   );
 }
 
+const scratchRootOf = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.scratchWorkspaceRoot ??
+  null;
+
 function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
-    props.draft,
-  );
+  const { targets, allProjects, environmentId, isScratchDraft, project, workspaceMode } =
+    useNewChatContext(props.draft);
+  const opening = useRef<AbortController | null>(null);
+  useEffect(() => () => opening.current?.abort(), []);
+  /** Creates the folder on a machine that has none yet, so the chat stays without a project. */
+  const moveScratch = async (chosen: EnvironmentId) => {
+    const connected = targets.find((entry) => entry.environmentId === chosen)?.connected;
+    if (!connected || scratchRootOf(chosen) === null) {
+      alert(
+        m(msg("Could not start without a project")),
+        m(msg("This machine cannot start threads without a project.")),
+      );
+      return;
+    }
+    const request = new AbortController();
+    opening.current = request;
+    const result = await openScratchProject(chosen, request.signal);
+    if (request.signal.aborted || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
+    if (result._tag === "Failure") {
+      reportScratchFailure(result);
+      return;
+    }
+    updateNewChat({ environmentId: chosen, projectId: result.value.id });
+    navigation.goBack();
+  };
   const select = (chosen: EnvironmentId) => {
+    opening.current?.abort();
     if (chosen !== environmentId) {
       // An open project at the same folder of the repository on the other machine, else the same title.
       const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
-      const match =
-        (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
-        onChosen.find((entry) => entry.title === project?.title);
+      const match = isScratchDraft
+        ? onChosen.find((entry) => isScratchProject(entry, scratchRootOf(chosen)))
+        : ((project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
+          onChosen.find((entry) => entry.title === project?.title));
+      if (isScratchDraft && match === undefined) {
+        void moveScratch(chosen);
+        return;
+      }
       // A base picked for a new worktree goes along; one the destination lacks falls back below.
       const base =
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
