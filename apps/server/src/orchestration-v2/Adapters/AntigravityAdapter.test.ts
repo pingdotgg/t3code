@@ -3913,6 +3913,59 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #68420 the Waiting strip kept a finished command until the later turn ended
+  it.effect(
+    "drops a detached command from pendingBackgroundTasks when it ends in a later turn",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-later-turn-end-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) => send(u.msg("On it.")).pipe(Effect.as(undefined)),
+          },
+        );
+        const awaitReply = (text: string) =>
+          agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message" && e.turnItem.text.includes(text),
+          );
+        const pendingTaskIds = () =>
+          (
+            agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+              .pendingBackgroundTasks ?? []
+          ).map((task) => task.taskId);
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* awaitReply("render once the fetch finishes");
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        yield* agy.thread.startTurn("turn 2");
+        yield* awaitReply("On it.");
+        assert.deepEqual(pendingTaskIds(), [agy.command.toolCallId]);
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        yield* agy.send(u.tc("call_later", "Run view_file", "read", "completed", {}));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_later",
+        );
+        assert.deepEqual(pendingTaskIds(), []);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
   it.effect("stops awaiting a detached command that never reports again", () =>
     Effect.gen(function* () {
@@ -4244,6 +4297,64 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* agy.thread.startTurn("next message");
         yield* TestClock.adjust("11 seconds");
         assert.equal(agy.spawnCount(), 1, "agy was restarted while the long build still ran");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "reports the settled thread's lost command before clearing it when the agent exits",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-exit-bg-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        const eventsBeforeExit = agy.harness.events().length;
+        const updatesBeforeExit = new Set(agy.harness.eventsOf("provider_thread.updated"));
+
+        yield* agy.controller().terminate(acpTransportError("agent exited"));
+        const clearedThread = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) =>
+            !updatesBeforeExit.has(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        const afterExit = agy.harness.events().slice(eventsBeforeExit);
+        const lostIndex = afterExit.findIndex((event) => event.type === "background_work.lost");
+        const clearIndex = afterExit.findIndex(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        assert.isAtLeast(lostIndex, 0);
+        assert.isBelow(lostIndex, clearIndex);
+        const lost = afterExit[lostIndex];
+        assert.equal(lost?.type, "background_work.lost");
+        if (lost?.type === "background_work.lost") {
+          assert.deepEqual(lost.tasks, [
+            {
+              taskId: agy.command.toolCallId,
+              kind: "command",
+              description: agy.command.title,
+              awaited: true,
+            },
+          ]);
+        }
+        assert.equal(clearedThread.providerThread.status, "idle");
       }).pipe(Effect.provide(layerSession)),
   );
 
