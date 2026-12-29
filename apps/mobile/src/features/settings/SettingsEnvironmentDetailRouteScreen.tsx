@@ -57,7 +57,6 @@ import {
 import { EnvironmentHeader } from "./EnvironmentHeader";
 import { EnvironmentIconPicker } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
-import { SharedThreadsSection } from "./SharedThreadsSection";
 import { useEnvironmentUpdate } from "./useEnvironmentUpdate";
 
 /** One saved environment: the machine on top, then only what belongs to it. */
@@ -341,7 +340,6 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
             )}
           </SettingsSection>
         ) : null}
-        {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
       </ScreenScrollView>
       <EnvironmentIconPicker
         environmentId={environmentId}
