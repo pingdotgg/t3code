@@ -572,25 +572,17 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
-      let modelSelection = resolvedSelection;
       // A caller's own selection is inherited as it is, like a delegated task's.
-      if (
+      const modelSelection =
         !replaying &&
         OrchestrationMcp.isAgentCaller(scope) &&
         (validatedModelSelection !== undefined || caller === undefined)
-      ) {
-        const { instanceId, model } = resolvedSelection;
-        const provider = OrchestrationMcp.withWorkspaceModels(
-          yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
-          cwd,
-        ).find((candidate) => candidate.instanceId === instanceId);
-        const options = OrchestrationMcp.withoutUnrequestedFastTier(
-          resolvedSelection.options,
-          provider &&
-            OrchestrationMcp.advertisedModel(provider, model)?.capabilities?.optionDescriptors,
-        );
-        if (options !== undefined) modelSelection = { ...resolvedSelection, options };
-      }
+          ? OrchestrationMcp.agentStartedSelection(
+              resolvedSelection,
+              yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+              cwd,
+            )
+          : resolvedSelection;
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(

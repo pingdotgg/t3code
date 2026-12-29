@@ -493,11 +493,17 @@ export const isAgentCaller = (scope: McpInvocationScope) =>
  * Codex fills an unset tier from the user's `config.toml`, so delegated work that nobody asked to
  * run Fast must name Standard. Slower configured tiers, such as Flex, still apply.
  */
-export function withoutUnrequestedFastTier(
+function withoutUnrequestedFastTier(
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  if (options?.some(({ id }) => id === STANDARD_SERVICE_TIER.id)) return options;
+  // Codex still runs older saved selections with `fastMode: true` on Fast.
+  if (
+    options?.some(
+      ({ id, value }) => id === STANDARD_SERVICE_TIER.id || (id === "fastMode" && value === true),
+    )
+  )
+    return options;
   return descriptors?.some(defaultsToFastTier)
     ? [...(options ?? []), STANDARD_SERVICE_TIER]
     : options;
@@ -524,7 +530,7 @@ function capabilityModelOption(
 
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-export const advertisedModel = (provider: ServerProvider, model: string) =>
+const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
   provider.models.find((candidate) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
@@ -560,6 +566,22 @@ export const withWorkspaceModels = (
         )?.models;
         return models === undefined ? provider : { ...provider, models };
       });
+
+/** The selection for work an agent starts on a model it named or took from the project's default. */
+export function agentStartedSelection(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  cwd: string | undefined,
+): ModelSelection {
+  const provider = withWorkspaceModels(providers, cwd).find(
+    ({ instanceId }) => instanceId === selection.instanceId,
+  );
+  const options = withoutUnrequestedFastTier(
+    selection.options,
+    provider && advertisedModel(provider, selection.model)?.capabilities?.optionDescriptors,
+  );
+  return options === undefined ? selection : { ...selection, options };
+}
 
 const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
 
@@ -3073,8 +3095,17 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
-      const modelSelection =
-        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+      let modelSelection = parent?.thread.modelSelection;
+      if (modelSelection === undefined) {
+        modelSelection = yield* projectDefaultModelSelection(project);
+        if (isAgentCaller(scope)) {
+          modelSelection = agentStartedSelection(
+            modelSelection,
+            yield* providerRegistry.getProviders,
+            project.workspaceRoot,
+          );
+        }
+      }
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
