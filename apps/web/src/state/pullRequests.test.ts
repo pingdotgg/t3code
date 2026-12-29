@@ -347,6 +347,30 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("pending");
+      for (const [observedAt, checksState, shown] of [
+        [30, "failing", "failing"],
+        [40, "passing", "pending"],
+      ] as const) {
+        yield* handlers.list!(
+          { environmentId: local, input },
+          answer([{ ...row, observedAt, checksState }]),
+          registry,
+        );
+        expect(useSharedPullRequestSummary(local, row)?.checksState).toBe(shown);
+      }
+      yield* handlers.detail!(
+        { environmentId: local, input: row },
+        {
+          ...openMergeRequest,
+          ...row,
+          observedAt: 50,
+          checks: [
+            { name: "lint", status: "success", description: null, url: null, required: true },
+          ],
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("passing");
     }),
   );
 

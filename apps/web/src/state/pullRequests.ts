@@ -210,6 +210,8 @@ export interface ObservedPullRequestChecks {
   readonly readAt: number | undefined;
   /** Client arrival time. */
   readonly observedAt: number;
+  /** The last read that knew the required checks was pending. Lists carry it, never settle it. */
+  readonly awaitingChecks?: boolean;
 }
 
 /**
@@ -272,6 +274,7 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
+  fromList = false,
 ): PullRequestObservations {
   const previous = current.checks;
   const newer =
@@ -279,23 +282,37 @@ export function observePullRequestChecks(
     (previous.readAt !== undefined && incoming.readAt !== undefined
       ? incoming.readAt >= previous.readAt
       : incoming.observedAt >= previous.observedAt);
-  return newer ? { ...current, checks: incoming } : current;
+  if (!newer) return current;
+  if (!fromList) {
+    const awaitingChecks = incoming.checksState === "pending";
+    return { ...current, checks: { ...incoming, awaitingChecks } };
+  }
+  if (!previous?.awaitingChecks) return { ...current, checks: incoming };
+  // A list only has the host's rollup, which passes while a required check has yet to report.
+  return incoming.checksState === "passing"
+    ? { ...current, checks: { ...previous, checksState: "pending" } }
+    : { ...current, checks: { ...incoming, awaitingChecks: true } };
 }
 
 export function observePullRequestMetadata(
   current: PullRequestObservations,
   incoming: ObservedPullRequestSummary,
+  fromList = false,
 ): PullRequestObservations {
   const metadata = newestPullRequestObservation(current.metadata, incoming);
   const next = metadata === current.metadata ? current : { ...current, metadata };
   const { checksState } = incoming.summary;
   return checksState === undefined
     ? next
-    : observePullRequestChecks(next, {
-        checksState,
-        readAt: incoming.summary.observedAt,
-        observedAt: incoming.observedAt,
-      });
+    : observePullRequestChecks(
+        next,
+        {
+          checksState,
+          readAt: incoming.summary.observedAt,
+          observedAt: incoming.observedAt,
+        },
+        fromList,
+      );
 }
 
 const summariesWithChecks = new WeakMap<PullRequestSummary, PullRequestSummary>();
@@ -333,9 +350,10 @@ function observePullRequestSummary(
   key: string,
   summary: PullRequestSummary,
   observedAt: number,
+  fromList = false,
 ): void {
   recordObservation(registry, key, (current) =>
-    observePullRequestMetadata(current, { summary, observedAt }),
+    observePullRequestMetadata(current, { summary, observedAt }, fromList),
   );
 }
 
@@ -552,6 +570,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
           checkoutObservationKey(registry, environmentId, entry),
           pullRequestListEntryToSummary(entry),
           observedAt,
+          true,
         );
       }
     }),
