@@ -95,6 +95,7 @@ import {
   List,
   type ListItem,
   type ListRenderers,
+  PanGestureRecognizer,
   Text,
   View,
 } from "nitro-ui-renderer";
@@ -2200,10 +2201,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
+  const historyGestures = useMemo(() => {
+    if (!hasMoreHistory) return [];
+    const pan = new PanGestureRecognizer();
+    pan.gestureRecognizerShouldBegin = (gesture, view) => {
+      const { x, y } = gesture.translation(view);
+      if (y > Math.abs(x)) {
+        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+          environmentId,
+          input: { threadId, hold: true },
+        });
+      }
+      // Observe the first upward scroll without competing with the list's own recognizer.
+      return false;
+    };
+    return [pan];
+  }, [environmentId, hasMoreHistory, threadId]);
+
   const timeline = useMemo(
     () => (
       <List
         dataSource={rows}
+        gestureRecognizers={historyGestures}
         renderers={renderers}
         estimatedItemSize={140}
         {...(jumpAnchor
@@ -2221,7 +2240,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, historyGestures, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =

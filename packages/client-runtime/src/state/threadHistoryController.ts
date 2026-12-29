@@ -22,6 +22,8 @@ export type ThreadHistoryRangeRequest = {
   readonly gapSeamItemId?: string;
   /** With a target: narrow loaded deferred-turn expansion to this run when known. */
   readonly runId?: RunId | null;
+  /** Only fetch the next older page and keep it ready for the load that follows. */
+  readonly hold?: boolean;
 };
 
 export type ThreadHistoryHandler = {
