@@ -353,7 +353,7 @@ function ZipTreeRowView(props: {
   readonly onToggle: (path: string) => void;
   readonly onOpen: (entry: ZipEntry) => void;
 }) {
-  const { node, depth } = props.row;
+  const { node, depth, fileCount } = props.row;
   const entry = node.entry;
   const gt = useGT();
   const messages = useMessages();
@@ -396,10 +396,10 @@ function ZipTreeRowView(props: {
           ? formatAttachmentSize(entry.sizeBytes, messages, locale)
           : props.collapsed
             ? gt`${plural(
-                { count: node.fileCount },
+                { count: fileCount },
                 {
-                  one: part`${{ count: node.fileCount }} file`,
-                  other: part`${{ count: node.fileCount }} files`,
+                  one: part`${{ count: fileCount }} file`,
+                  other: part`${{ count: fileCount }} files`,
                 },
               )}`
             : ""}
@@ -528,10 +528,16 @@ function ZipArchiveList(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const { archive } = props;
-  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query);
+  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query, filterCollapsed);
+  const setFilterQuery = (next: string) => {
+    setQuery(next);
+    if (next.trim() !== query.trim())
+      setFilterCollapsed((current) => (current.size === 0 ? current : new Set()));
+  };
   const toggle = (path: string) =>
-    setCollapsed((current) => {
+    (query.trim() ? setFilterCollapsed : setCollapsed)((current) => {
       const next = new Set(current);
       if (!next.delete(path)) next.add(path);
       return next;
@@ -553,7 +559,7 @@ function ZipArchiveList(props: {
         recycleItems
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        extraData={collapsed}
+        extraData={query.trim() ? filterCollapsed : collapsed}
         contentContainerStyle={{ paddingBottom: 4 + unadjustedBottomInset }}
         ListHeaderComponent={
           <View className="px-4 pt-3 pb-2.5">
@@ -574,14 +580,14 @@ function ZipArchiveList(props: {
                 cursorColorClassName="accent-focus"
                 className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
                 value={query}
-                onChangeText={setQuery}
+                onChangeText={setFilterQuery}
               />
               {query ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={gt`Clear filter`}
                   hitSlop={10}
-                  onPress={() => setQuery("")}
+                  onPress={() => setFilterQuery("")}
                 >
                   <SymbolView
                     name="xmark.circle.fill"
@@ -596,18 +602,18 @@ function ZipArchiveList(props: {
         renderItem={({ item }) => (
           <ZipTreeRowView
             row={item}
-            collapsed={collapsed.has(item.node.path)}
+            collapsed={item.collapsed}
             onToggle={toggle}
             onOpen={props.onOpen}
           />
         )}
         ListEmptyComponent={
-          query ? (
+          query.trim() ? (
             <EmptyState
               variant="plain"
               title={gt`No files match “${{ query: query.trim() }}”`}
               detail={gt`The filter checks file names and folder paths.`}
-              action={<Button label={gt`Clear filter`} onPress={() => setQuery("")} />}
+              action={<Button label={gt`Clear filter`} onPress={() => setFilterQuery("")} />}
             />
           ) : (
             <EmptyState

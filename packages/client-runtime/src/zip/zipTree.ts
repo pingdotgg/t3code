@@ -20,6 +20,8 @@ export interface ZipTreeNode {
 export interface ZipTreeRow {
   readonly node: ZipTreeNode;
   readonly depth: number;
+  readonly collapsed: boolean;
+  readonly fileCount: number;
 }
 
 interface MutableNode {
@@ -99,38 +101,54 @@ function foldedPath(entry: ZipEntry): string {
   return folded;
 }
 
+const EMPTY_COLLAPSED: ReadonlySet<string> = new Set();
+
+function countMatches(node: ZipTreeNode, query: string): number {
+  if (node.entry) return foldedPath(node.entry).includes(query) ? 1 : 0;
+  return node.children.reduce((sum, child) => sum + countMatches(child, query), 0);
+}
+
 function flatten(
   output: ZipTreeRow[],
   node: ZipTreeNode,
   depth: number,
   collapsed: ReadonlySet<string>,
   query: string,
-): boolean {
+): number {
   if (node.entry) {
-    if (query && !foldedPath(node.entry).includes(query)) return false;
-    output.push({ node, depth });
-    return true;
+    if (query && !foldedPath(node.entry).includes(query)) return 0;
+    output.push({ node, depth, collapsed: false, fileCount: 1 });
+    return 1;
+  }
+  if (collapsed.has(node.path)) {
+    const fileCount = query ? countMatches(node, query) : node.fileCount;
+    if (query && fileCount === 0) return 0;
+    output.push({ node, depth, collapsed: true, fileCount });
+    return fileCount;
   }
   const start = output.length;
-  output.push({ node, depth });
-  let visible = !query;
-  if (query || !collapsed.has(node.path)) {
-    for (const child of node.children) {
-      if (flatten(output, child, depth + 1, collapsed, query)) visible = true;
-    }
+  output.push({ node, depth, collapsed: false, fileCount: node.fileCount });
+  let fileCount = 0;
+  for (const child of node.children)
+    fileCount += flatten(output, child, depth + 1, collapsed, query);
+  if (query && fileCount === 0) {
+    output.length = start;
+    return 0;
   }
-  if (!visible) output.length = start;
-  return visible;
+  if (query) output[start] = { node, depth, collapsed: false, fileCount };
+  return fileCount;
 }
 
 export function flattenZipTree(
   nodes: ReadonlyArray<ZipTreeNode>,
   collapsed: ReadonlySet<string>,
   query: string,
+  filterCollapsed: ReadonlySet<string> = EMPTY_COLLAPSED,
 ): ReadonlyArray<ZipTreeRow> {
   const output: ZipTreeRow[] = [];
   const normalized = foldSearchText(query.trim());
-  for (const node of nodes) flatten(output, node, 0, collapsed, normalized);
+  const active = normalized ? filterCollapsed : collapsed;
+  for (const node of nodes) flatten(output, node, 0, active, normalized);
   return output;
 }
 

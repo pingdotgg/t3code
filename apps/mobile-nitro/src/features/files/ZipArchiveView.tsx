@@ -181,6 +181,7 @@ function ZipArchiveSession(props: {
   });
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const handleLoad = useEffectEvent(props.onLoad);
@@ -401,9 +402,14 @@ function ZipArchiveSession(props: {
   }
 
   const { archive } = state;
-  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query);
+  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query, filterCollapsed);
+  const setFilterQuery = (next: string) => {
+    setQuery(next);
+    if (next.trim() !== query.trim())
+      setFilterCollapsed((current) => (current.size === 0 ? current : new Set()));
+  };
   const toggleFolder = (path: string) =>
-    setCollapsed((current) => {
+    (query.trim() ? setFilterCollapsed : setCollapsed)((current) => {
       const next = new Set(current);
       if (!next.delete(path)) next.add(path);
       return next;
@@ -438,7 +444,7 @@ function ZipArchiveSession(props: {
                 },
               )}`,
             )}
-            onTextChanged={(change) => setQuery(change.text)}
+            onTextChanged={(change) => setFilterQuery(change.text)}
             layout={{ flex: 1, height: 36 }}
           />
         </View>
@@ -461,9 +467,8 @@ function ZipArchiveSession(props: {
         />
       ) : (
         rows.map((row) => {
-          const { node, depth } = row;
+          const { node, depth, collapsed: isCollapsed, fileCount } = row;
           const entry = node.entry;
-          const isCollapsed = collapsed.has(node.path);
           const folder = entry ? null : zipFolderLabel(node.label);
           return (
             <Pressable
@@ -509,10 +514,10 @@ function ZipArchiveSession(props: {
                   : isCollapsed
                     ? m(
                         msg`${plural(
-                          { count: node.fileCount },
+                          { count: fileCount },
                           {
-                            one: part`${{ count: node.fileCount }} file`,
-                            other: part`${{ count: node.fileCount }} files`,
+                            one: part`${{ count: fileCount }} file`,
+                            other: part`${{ count: fileCount }} files`,
                           },
                         )}`,
                       )
