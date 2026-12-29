@@ -347,7 +347,9 @@ export function hasUnansweredUserMessage(
   let answered = -1;
   for (const item of items) {
     if (item.type === "user_message") {
-      if (awaitsCaptainReply(item)) asked = Math.max(asked, item.ordinal);
+      // One the turn never read is still pending, or was cancelled. It is not this turn's to answer.
+      if (awaitsCaptainReply(item) && item.status === "completed")
+        asked = Math.max(asked, item.ordinal);
     } else if (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) {
       answered = Math.max(answered, item.ordinal);
     }
