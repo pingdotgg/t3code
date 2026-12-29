@@ -10,10 +10,13 @@ import {
 const OFFICE_DOCUMENT_TYPES = new Map([
   [".doc", "application/msword"],
   [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  [".docm", "application/vnd.ms-word.document.macroenabled.12"],
   [".xls", "application/vnd.ms-excel"],
   [".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  [".xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"],
   [".ppt", "application/vnd.ms-powerpoint"],
   [".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  [".pptm", "application/vnd.ms-powerpoint.presentation.macroenabled.12"],
 ]);
 
 export function officeDocumentMimeType(path: string): string | null {

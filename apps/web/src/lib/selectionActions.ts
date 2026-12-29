@@ -62,7 +62,33 @@ export function resolveSelectionToolbarPosition(
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
+/** The boxes that clip `element`'s content, from itself up to but excluding `until`. */
+export function selectionClipRects(element: Element | null, until: Element | null = null) {
+  const clips: SelectionRect[] = [];
+  for (let current = element; current && current !== until; current = current.parentElement) {
+    const style = getComputedStyle(current);
+    const clipX = style.overflowX !== "visible";
+    const clipY = style.overflowY !== "visible";
+    if (!clipX && !clipY) continue;
+    const bounds = current.getBoundingClientRect();
+    const left = bounds.left + current.clientLeft;
+    const top = bounds.top + current.clientTop;
+    clips.push({
+      left: clipX ? left : -Infinity,
+      right: clipX ? left + current.clientWidth : Infinity,
+      top: clipY ? top : -Infinity,
+      bottom: clipY ? top + current.clientHeight : Infinity,
+    });
+  }
+  return clips;
+}
+
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
+  const { left, top, right, bottom } = intersectSelectionRects(rect, clips);
+  return right > left && bottom > top;
+}
+
+export function intersectSelectionRects(rect: SelectionRect, clips: readonly SelectionRect[]) {
   let { left, top, right, bottom } = rect;
   for (const clip of clips) {
     left = Math.max(left, clip.left);
@@ -70,7 +96,7 @@ export function isSelectionRectVisible(rect: SelectionRect, clips: readonly Sele
     right = Math.min(right, clip.right);
     bottom = Math.min(bottom, clip.bottom);
   }
-  return right > left && bottom > top;
+  return { left, top, right, bottom };
 }
 
 /**
@@ -213,7 +239,22 @@ export function observeSelectionActions({
     restoreOnFocus = dismissed = false;
     schedule(0, release);
   };
-  const onScroll = () => {
+  const scrollMovesSelection = (scroller: Node) => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed) return true;
+    const range = selection.getRangeAt(0);
+    const common = range.commonAncestorContainer;
+    // A selection in a shadow tree is outside `element` here, so what moves it is unknown.
+    if (!element.contains(common) || scroller.contains(common)) return true;
+    if (!range.intersectsNode(scroller)) return false;
+    // A triple-click range can end at offset 0 of the next block without selecting its text.
+    const inside = range.cloneRange();
+    if (!scroller.contains(range.startContainer)) inside.setStart(scroller, 0);
+    if (!scroller.contains(range.endContainer)) inside.setEnd(scroller, scroller.childNodes.length);
+    return inside.toString() !== "";
+  };
+  const onScroll = (event: Event) => {
+    if (!scrollMovesSelection(event.target as Node)) return;
     cancelPending();
     release = null;
     // Autoscroll during a drag must not cancel that gesture's eventual release.

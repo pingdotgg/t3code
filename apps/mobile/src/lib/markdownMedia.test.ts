@@ -57,6 +57,7 @@ describe("resolveMarkdownMediaPreview", () => {
   it.each([
     ["/projects/Design%20brief.docx", "/projects/Design brief.docx"],
     ["Budget.XLSX", "/repo/Budget.XLSX"],
+    ["Macros.docm", "/repo/Macros.docm"],
   ])("requests a native document download for %s", (href, path) => {
     const resource = {
       _tag: "media-file",
