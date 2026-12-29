@@ -1,7 +1,12 @@
 import type { BrowserSearchEngine } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
-import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+  normalizeHostname,
+} from "./hostClassification.ts";
 
 const TAB_ID_PREFIX = "tab_";
 let nextPreviewTabSequence = 0;
@@ -87,6 +92,8 @@ const ADDRESS_HOST_PATTERN = new RegExp(
 // user@domain and nothing else: no password, port, path or backslash, and a last label that starts
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
+// name@1.2.3 or name@1.2.3-beta: URL parsing would read the name as a username and the version as a host.
+const BARE_PACKAGE_VERSION_PATTERN = /^[a-z\d-][a-z\d._-]*@\d+\.\d+\.\d+(?:[-+][a-z\d.+-]+)?$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -194,12 +201,18 @@ export function resolveAddressBarInput(
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    if (!protocolRelative && BARE_EMAIL_PATTERN.test(address)) {
-      let loopback = false;
+    const packageVersion = BARE_PACKAGE_VERSION_PATTERN.test(address);
+    if (!protocolRelative && (packageVersion || BARE_EMAIL_PATTERN.test(address))) {
+      let opensDirectly = false;
       try {
-        loopback = isLoopbackHostname(new URL(`https://${address}`).hostname);
+        const { hostname } = new URL(`https://${address}`);
+        // alice@10.0.1 may be a private host, which must not reach a search engine. Nothing is
+        // reachable in 0.0.0.0/8 except the wildcard, so 0.x versions still search.
+        opensDirectly =
+          isLoopbackHostname(hostname) ||
+          (packageVersion && !hostname.startsWith("0.") && isPrivateNetworkHost(hostname));
       } catch {}
-      if (!loopback) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+      if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
