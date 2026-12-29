@@ -62,10 +62,9 @@ const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
 const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
-const ApiHeaderValue = Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 const ApiResponse = Schema.Struct({
   status_code: Schema.Number,
-  header: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, ApiHeaderValue))),
+  header: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
   body: Schema.String,
 });
 const isResetDelay = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
@@ -209,6 +208,7 @@ const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 const RATE_LIMIT_FALLBACK_BASE_MS = 10 * 60_000;
 const RATE_LIMIT_FALLBACK_MAX_MS = 60 * 60_000;
 const MAX_RETRY_AFTER_MS = 2 * 60 * 60_000;
+const UNAUTHORIZED_NO_METADATA_COOLDOWN_MS = 60 * 60_000;
 
 const RATE_LIMIT_USAGE_DETAIL =
   "The provider is rate-limiting usage checks for this account. T3 Code will retry after the cooldown.";
@@ -225,7 +225,7 @@ const AUTH_ERROR_STATUSES = new Set([
 ]);
 
 const AUTH_ERROR_MESSAGE_PATTERN =
-  /\b(?:unauthori[sz]ed|unauthenticated|invalid[_\s-]?grant|invalid[_\s-]?(?:refresh[_\s-]?|access[_\s-]?)?token|(?:(?:refresh|access|oauth)[_\s-]?)?token\b[^.\n]{0,30}\b(?:invalid|expired|revoked|reused|rejected)|re-?auth(?:enticate|orize|entication)?|invalid[_\s-]?credentials?|auth(?:entication)?[_\s-]?failed|(?:http|status(?:[_\s-]?code)?|code)[\s:=]+401)\b/i;
+  /\b(?:unauthori[sz]ed|unauthenticated|invalid grant|invalid (?:(?:authentication|oauth|refresh|access) )?(?:token|credentials?)|(?:(?:refresh|access|oauth|auth(?:entication)?) )?token\b[^.\n]{0,30}\b(?:invalid(?:ated)?|expired|revoked|reused|rejected)|(?:expired|revoked|reused|invalidated) (?:(?:refresh|access|oauth|auth(?:entication)?) )?token|re ?auth(?:enticate|orize|entication)?|auth(?:entication)? (?:failed|error)|(?:http|status(?: code)?|code)[\s:=]+401)\b/;
 
 const HTTP_MONTHS: Readonly<Record<string, number>> = {
   Jan: 0,
@@ -252,12 +252,13 @@ const ASCTIME_DATE_RE =
 
 function normalizeHubBaseUrl(rawUrl: string): string | undefined {
   const base = URL.parse(rawUrl);
-  if (!base) return undefined;
+  if (!base || (base.protocol !== "http:" && base.protocol !== "https:")) return undefined;
   // Users often paste the hub's web panel URL, which ends in management.html.
   base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
   base.search = "";
   base.hash = "";
-  return base.toString();
+  const normalized = base.toString();
+  return URL.parse("v0/management/", normalized) ? normalized : undefined;
 }
 
 function parseUtcDateParts(
@@ -322,7 +323,7 @@ function parseHttpDateMs(value: string, nowMs: number): number | undefined {
 }
 
 function parseRetryAfterMs(
-  header: (typeof ApiResponse.Type)["header"],
+  header: Readonly<Record<string, unknown>> | null | undefined,
   nowMs: number,
 ): number | undefined {
   if (!header) return undefined;
@@ -330,7 +331,12 @@ function parseRetryAfterMs(
     if (key.toLowerCase() !== "retry-after" || rawValue === null || rawValue === undefined) {
       continue;
     }
-    const candidates = typeof rawValue === "string" ? [rawValue] : rawValue;
+    const candidates =
+      typeof rawValue === "string"
+        ? [rawValue]
+        : Array.isArray(rawValue)
+          ? rawValue.filter((entry): entry is string => typeof entry === "string")
+          : [];
     for (const candidate of candidates) {
       const trimmed = candidate.trim();
       if (!trimmed) continue;
@@ -359,17 +365,28 @@ function isAuthErrorAccount(account: AuthFile): boolean {
   if (AUTH_ERROR_STATUSES.has(status)) return true;
   if (status !== "error") return false;
   const message = account.status_message?.trim();
-  return message !== undefined && message.length > 0 && AUTH_ERROR_MESSAGE_PATTERN.test(message);
+  if (!message) return false;
+  const normalized = message.toLowerCase().replace(/[_-]+/g, " ");
+  return AUTH_ERROR_MESSAGE_PATTERN.test(normalized);
+}
+
+function hasAuthRefreshMetadata(account: AuthFile): boolean {
+  return (
+    (account.last_refresh !== undefined &&
+      account.last_refresh !== null &&
+      account.last_refresh !== "") ||
+    (account.modtime !== undefined && account.modtime !== null && account.modtime !== "") ||
+    (account.updated_at !== undefined && account.updated_at !== null && account.updated_at !== "")
+  );
 }
 
 function accountAuthFingerprint(account: AuthFile): string {
+  // Exclude mutable status / status_message so countdown text changes cannot bypass a 401 hold.
   return JSON.stringify([
     account.auth_index,
     account.last_refresh ?? null,
     account.modtime ?? null,
     account.updated_at ?? null,
-    account.status ?? null,
-    account.status_message ?? null,
     account.email ?? null,
     account.id_token?.chatgpt_account_id ?? null,
   ]);
@@ -403,6 +420,8 @@ type AccountBackoff =
       readonly kind: "unauthorized";
       readonly authIndex: string;
       readonly fingerprint: string;
+      /** Undefined when the hub provides refresh timestamps; bounded fallback otherwise. */
+      readonly retryUntilMs: number | undefined;
       readonly message: string;
     };
 
@@ -640,11 +659,22 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const backoffByHub = new Map<string, Map<string, AccountBackoff>>();
   const presentAccountsByHub = new Map<string, Set<string>>();
 
-  const clearAccountBackoff = (hubKey: string, accountId: string, authIndex?: string) => {
+  const clearAccountBackoff = (
+    hubKey: string,
+    accountId: string,
+    authIndex?: string,
+    expected?: AccountBackoff,
+  ) => {
     const hubBackoffs = backoffByHub.get(hubKey);
     if (!hubBackoffs) return;
     const current = hubBackoffs.get(accountId);
-    if (!current || (authIndex !== undefined && current.authIndex !== authIndex)) return;
+    if (
+      !current ||
+      (authIndex !== undefined && current.authIndex !== authIndex) ||
+      (expected !== undefined && current !== expected)
+    ) {
+      return;
+    }
     hubBackoffs.delete(accountId);
     if (hubBackoffs.size === 0) backoffByHub.delete(hubKey);
   };
@@ -679,32 +709,47 @@ export const makeCliproxyApi = Effect.gen(function* () {
     }
   };
 
-  const management = Effect.fn("CliproxyApi.management")(function* (
+  const executeManagement = Effect.fn("CliproxyApi.management")(function* <A, E>(
     hub: CliproxyHub,
     path: string,
-    body?: unknown,
+    body: unknown,
+    handle: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E>,
   ) {
     const baseUrl = normalizeHubBaseUrl(hub.url);
     if (baseUrl === undefined) {
       return yield* new UsageLimitSourceError({ detail: "The hub URL is not valid." });
     }
-    const url = new URL(`v0/management/${path}`, baseUrl).toString();
+    const url = yield* Effect.try({
+      try: () => new URL(`v0/management/${path}`, baseUrl).toString(),
+      catch: () => new UsageLimitSourceError({ detail: "The hub URL is not valid." }),
+    });
     const request = (
       body === undefined ? HttpClientRequest.get(url) : HttpClientRequest.post(url)
     ).pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${hub.managementKey}`));
-    const response = yield* client
+    return yield* client
       .execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.json),
+        Effect.flatMap(handle),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
-        Effect.mapError(
-          (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
+        Effect.mapError((error) =>
+          isUpstreamHttpFailure(error)
+            ? error
+            : new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
         ),
       );
-    return response;
   });
+
+  const management = (hub: CliproxyHub, path: string, body?: unknown) =>
+    executeManagement(hub, path, body, (response) =>
+      HttpClientResponse.filterStatusOk(response).pipe(Effect.flatMap((ok) => ok.json)),
+    ).pipe(
+      Effect.mapError((error) =>
+        isUsageLimitSourceError(error)
+          ? error
+          : new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
+      ),
+    );
 
   const authFiles = Effect.fn("CliproxyApi.authFiles")(function* (hub: CliproxyHub) {
     const response = yield* management(hub, "auth-files");
@@ -733,13 +778,32 @@ export const makeCliproxyApi = Effect.gen(function* () {
     rateLimitDetail: string,
     data?: unknown,
   ) {
-    const raw = yield* management(hub, "api-call", {
-      auth_index: account.auth_index,
-      method: data === undefined ? "GET" : "POST",
-      url,
-      header,
-      ...(data === undefined ? {} : { data: yield* encodeJson(data) }),
-    });
+    const raw = yield* executeManagement(
+      hub,
+      "api-call",
+      {
+        auth_index: account.auth_index,
+        method: data === undefined ? "GET" : "POST",
+        url,
+        header,
+        ...(data === undefined ? {} : { data: yield* encodeJson(data) }),
+      },
+      (httpResponse) =>
+        Effect.gen(function* () {
+          if (httpResponse.status === 429) {
+            const nowMs = yield* Clock.currentTimeMillis;
+            return yield* Effect.fail<UpstreamHttpFailure>({
+              _tag: "UpstreamHttpFailure",
+              statusCode: 429,
+              detail: rateLimitDetail,
+              retryAfterMs: parseRetryAfterMs(httpResponse.headers, nowMs),
+            });
+          }
+          return yield* HttpClientResponse.filterStatusOk(httpResponse).pipe(
+            Effect.flatMap((ok) => ok.json),
+          );
+        }),
+    );
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
       const nowMs = yield* Clock.currentTimeMillis;
@@ -775,7 +839,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
 
     if (isAuthErrorAccount(account)) {
-      clearAccountBackoff(hubKey, account.id, account.auth_index);
+      // Preserve any active 429 cooldown so a transient auth-status flap cannot clear it.
       return { id: account.id, driver: provider.driver, ...unavailableReading(AUTH_REAUTH_DETAIL) };
     }
 
@@ -785,7 +849,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
       if (existing.kind === "rateLimited" && nowMs < existing.retryUntilMs) {
         return { id: account.id, driver: provider.driver, ...unavailableReading(existing.message) };
       }
-      if (existing.kind === "unauthorized" && existing.fingerprint === fingerprint) {
+      if (
+        existing.kind === "unauthorized" &&
+        existing.fingerprint === fingerprint &&
+        (existing.retryUntilMs === undefined || nowMs < existing.retryUntilMs)
+      ) {
         return { id: account.id, driver: provider.driver, ...unavailableReading(existing.message) };
       }
     }
@@ -794,7 +862,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       apiCall(hub, account, provider.header(account), url, RATE_LIMIT_USAGE_DETAIL, data);
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.tap(() =>
-        Effect.sync(() => clearAccountBackoff(hubKey, account.id, account.auth_index)),
+        Effect.sync(() => {
+          // Only clear the hold observed before this call so a concurrent 429 is never clobbered.
+          if (existing !== undefined) {
+            clearAccountBackoff(hubKey, account.id, account.auth_index, existing);
+          }
+        }),
       ),
       Effect.catch((error) =>
         Effect.gen(function* () {
@@ -818,15 +891,19 @@ export const makeCliproxyApi = Effect.gen(function* () {
                 message: error.detail,
               });
             } else if (error.statusCode === 401) {
+              const responseNowMs = yield* Clock.currentTimeMillis;
               setAccountBackoff(hubKey, account.id, account.auth_index, {
                 kind: "unauthorized",
                 authIndex: account.auth_index,
                 fingerprint,
+                retryUntilMs: hasAuthRefreshMetadata(account)
+                  ? undefined
+                  : responseNowMs + UNAUTHORIZED_NO_METADATA_COOLDOWN_MS,
                 message: error.detail,
               });
-            } else {
-              // Non-429/401 upstream response ends any expired rate-limit or auth hold.
-              clearAccountBackoff(hubKey, account.id, account.auth_index);
+            } else if (existing !== undefined) {
+              // Non-429/401 upstream response ends the observed expired rate-limit or auth hold.
+              clearAccountBackoff(hubKey, account.id, account.auth_index, existing);
             }
             return unavailableReading(error.detail);
           }

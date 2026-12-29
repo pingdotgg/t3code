@@ -95,6 +95,7 @@ function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
 function keepLastGoodReadings(
   previous: ReadonlyArray<UsageLimitSourceSnapshot>,
   next: ReadonlyArray<UsageLimitSourceSnapshot>,
+  exclude?: { readonly sourceId: UsageLimitSourceId; readonly accountId: string },
 ): ReadonlyArray<UsageLimitSourceSnapshot> {
   return next.map((source) => {
     // Auth file names can be reused, so only the same hub and login may lend a reading.
@@ -105,6 +106,9 @@ function keepLastGoodReadings(
     return {
       ...source,
       accounts: source.accounts.map((account) => {
+        if (exclude && source.id === exclude.sourceId && account.id === exclude.accountId) {
+          return account;
+        }
         if (account.usageLimits.unavailable?.reason !== "probeFailed") return account;
         // Without a listed login, a reused auth file name cannot be told apart from the old one.
         if (account.email === undefined && account.workspaceId === undefined) return account;
@@ -337,10 +341,17 @@ export const make = Effect.gen(function* () {
       input.accountId,
       input.creditId,
     );
-    // A redemption changes the reading, so a refused re-read must not bring back the one before it.
+    // A redemption changes only the redeemed account's reading; keep sibling accounts' last good
+    // readings intact (e.g. accounts currently in a 429 cooldown) while refusing to lend the old one back.
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
-    yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    const next = previous.map((source) => (source.id === input.sourceId ? snapshot : source));
+    yield* publish(
+      keepLastGoodReadings(previous, next, {
+        sourceId: input.sourceId,
+        accountId: input.accountId,
+      }),
+    );
     return result;
   }, refreshLock.withPermits(1));
 

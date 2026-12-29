@@ -1064,3 +1064,167 @@ it.effect(
     });
   },
 );
+
+it.effect(
+  "isolates malformed hub URLs with keys, respects 429 cooldowns during UsageLimitResetFallback, and keeps cooling siblings across credit redemptions",
+  () => {
+    const healthyHubId = UsageLimitSourceId.make("healthy-hub");
+    const badHubId = UsageLimitSourceId.make("bad-hub");
+    const usageLimitSources = {
+      [healthyHubId]: {
+        kind: "cliproxy" as const,
+        url: "http://hub.test:8317",
+        managementKey: "management-secret",
+        enabled: true,
+      },
+      [badHubId]: {
+        kind: "cliproxy" as const,
+        url: "localhost:8317",
+        managementKey: "management-secret",
+        enabled: true,
+      },
+    };
+    const apiCalls = new Map<string, number>();
+    let claudeStatus = 200;
+    let codexStatus = 200;
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const path = new URL(request.url).pathname;
+        if (path.endsWith("/auth-files/models")) {
+          return HttpClientResponse.fromWeb(request, Response.json({}, { status: 404 }));
+        }
+        if (path.endsWith("/auth-files")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              files: [
+                {
+                  id: "claude-a.json",
+                  auth_index: "ca",
+                  provider: "claude",
+                  email: "a@example.com",
+                },
+                {
+                  id: "codex-b.json",
+                  auth_index: "cb",
+                  provider: "codex",
+                  email: "b@example.com",
+                  id_token: { chatgpt_account_id: "acct-b" },
+                },
+              ],
+            }),
+          );
+        }
+        if (path.endsWith("/reset-quota")) {
+          return HttpClientResponse.fromWeb(request, Response.json({}, { status: 200 }));
+        }
+        const rawBody =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+        const parsed = JSON.parse(rawBody) as { auth_index: string; url?: string };
+        if (
+          !parsed.url?.endsWith("rate-limit-reset-credits") &&
+          !parsed.url?.endsWith("/consume")
+        ) {
+          apiCalls.set(parsed.auth_index, (apiCalls.get(parsed.auth_index) ?? 0) + 1);
+        }
+        if (parsed.auth_index === "ca") {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              claudeStatus === 429
+                ? {
+                    status_code: 429,
+                    header: { "Retry-After": ["3600"] },
+                    body: JSON.stringify({ error: { type: "rate_limit_error" } }),
+                  }
+                : {
+                    status_code: 200,
+                    body: JSON.stringify({
+                      five_hour: { utilization: 100, resets_at: at(2) },
+                    }),
+                  },
+            ),
+          );
+        }
+        if (parsed.url?.endsWith("/consume")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ status_code: 200, body: JSON.stringify({ code: "reset" }) }),
+          );
+        }
+        if (parsed.url?.endsWith("rate-limit-reset-credits")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ status_code: 200, body: JSON.stringify({ credits: [] }) }),
+          );
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            codexStatus === 200
+              ? {
+                  status_code: 200,
+                  body: JSON.stringify({
+                    plan_type: "pro",
+                    rate_limit: { primary_window: { used_percent: 95 } },
+                  }),
+                }
+              : { status_code: 503, body: JSON.stringify({ error: "unavailable" }) },
+          ),
+        );
+      }),
+    );
+
+    const sourcesLayer = Layer.effect(UsageLimitSources.UsageLimitSources, UsageLimitSources.make);
+    const layer = UsageLimitSources.layerResetFallback.pipe(
+      Layer.provideMerge(sourcesLayer),
+      Layer.provide(layerUsageTestEnv({ usageLimitSources }, client)),
+    );
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.UsageLimitSources;
+        const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+
+        const initial = yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length === 2),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+        );
+        // Malformed hub URL with a management key does not break the healthy hub.
+        expect(initial.find((row) => row.id === badHubId)?.error).toBe("The hub URL is not valid.");
+        expect(
+          initial.find((row) => row.id === healthyHubId)?.accounts[0]?.usageLimits.windows[0]
+            ?.usedPercent,
+        ).toBe(100);
+
+        // Put claude-a into a 1-hour 429 cooldown; UsageLimitResetFallback.resetAt must not re-hit upstream.
+        claudeStatus = 429;
+        yield* sources.refresh;
+        expect(apiCalls.get("ca")).toBe(2);
+        const resetAt = yield* fallback.resetAt(
+          ProviderDriverKind.make("claudeAgent"),
+          "http://hub.test:8317",
+          null,
+        );
+        expect(resetAt).toBe(at(2));
+        expect(apiCalls.get("ca")).toBe(2);
+
+        // Redeeming a Codex credit keeps claude-a's last good reading intact even if codex's re-read fails.
+        codexStatus = 503;
+        expect(
+          yield* sources.consumeResetCredit({
+            sourceId: healthyHubId,
+            accountId: "codex-b.json",
+            creditId: "credit-1",
+          }),
+        ).toEqual({ outcome: "reset" });
+        const afterRedeem = (yield* sources.current).find((row) => row.id === healthyHubId);
+        expect(afterRedeem?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
+        expect(afterRedeem?.accounts[1]?.usageLimits.unavailable?.reason).toBe("probeFailed");
+        expect(apiCalls.get("ca")).toBe(2);
+      }).pipe(Effect.provide(layer));
+    });
+  },
+);
