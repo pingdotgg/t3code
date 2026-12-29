@@ -9,6 +9,7 @@ import {
 import {
   credentialDraft,
   credentialSummary,
+  draftForChangedHost,
   hostTokenCredential,
   isCredentialSet,
   settleCredential,
@@ -229,7 +230,10 @@ function CredentialForm(props: {
               placeholder={definition.publicHost ?? "git.example.com"}
               verbatim
               disabled={busy}
-              onChange={(host) => setForm((now) => ({ ...now, host }))}
+              onChange={(host) => {
+                setForm((now) => ({ host, value: draftForChangedHost(now.value) }));
+                setProblem(undefined);
+              }}
             />
           </GroupedSection>
         ) : null}

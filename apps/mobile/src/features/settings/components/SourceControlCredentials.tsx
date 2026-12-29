@@ -1,6 +1,7 @@
 import {
   credentialDraft,
   credentialSummary,
+  draftForChangedHost,
   hostTokenCredential,
   isCredentialSet,
   settleCredential,
@@ -178,7 +179,11 @@ export function SourceControlCredentialSheet(props: {
               placeholder={definition.publicHost ?? "git.example.com"}
               keyboard="url"
               disabled={busy}
-              onChangeText={setHost}
+              onChangeText={(next) => {
+                setHost(next);
+                setDraft(draftForChangedHost);
+                setProblem(undefined);
+              }}
             />
           </ListSection>
         ) : null}

@@ -125,6 +125,10 @@ export const credentialDraft = ({ saved, secret }: SourceControlCredential): Sec
     ? secretSettingDraft(saved)
     : { sourceId: null, text: typeof saved === "string" ? saved : "" };
 
+/** Only the old host's saved reference offered its source, so a reference does not follow a changed host. */
+export const draftForChangedHost = (draft: SecretSettingDraft): SecretSettingDraft =>
+  draft.sourceId === null ? draft : secretSettingDraft(undefined);
+
 /** What saving the form sends; `patch` is null when nothing was typed, which keeps what is stored. */
 export function settleCredential(
   credential: SourceControlCredential,
