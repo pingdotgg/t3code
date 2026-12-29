@@ -96,10 +96,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         )
       : null;
   const hasCount = collapsed && hiddenThreads.length > 0;
+  const hasWorkingCount = collapsed && workingThreads.length > 0;
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className="group/project-folder relative mt-2 grid list-none grid-cols-[minmax(0,1fr)_auto_auto] items-center first:mt-0"
     >
       <button
         type="button"
@@ -143,80 +144,90 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
+        className="col-span-full row-start-1 grid h-8 cursor-pointer grid-cols-subgrid [&[draggable=true]]:cursor-grab items-center rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none group-hover/project-folder:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
       >
-        <ProjectFavicon
-          project={group}
-          fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
-          className="pointer-events-none size-4 shrink-0"
-        />
-        <SharedTooltipTrigger
-          render={
-            <span
-              ref={(name) => {
-                if (name === null) return;
-                return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
-                );
-              }}
-              className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
-              dir={textDirection(group.displayName)}
+        <span className="flex min-w-0 items-center gap-2.5">
+          <ProjectFavicon
+            project={group}
+            fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
+            className="pointer-events-none size-4 shrink-0"
+          />
+          <SharedTooltipTrigger
+            render={
+              <span
+                ref={(name) => {
+                  if (name === null) return;
+                  return observeResize(name, () =>
+                    setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
+                  );
+                }}
+                className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
+                dir={textDirection(group.displayName)}
+              />
+            }
+            label={group.displayName}
+            align="start"
+            disabled={cutOffName !== group.displayName}
+          >
+            {group.displayName}
+          </SharedTooltipTrigger>
+          {group.pinned ? (
+            <PinIcon
+              aria-label={gt`Pinned`}
+              role="img"
+              className="size-3 shrink-0 text-sidebar-muted-foreground"
             />
-          }
-          label={group.displayName}
-          align="start"
-          disabled={cutOffName !== group.displayName}
-        >
-          {group.displayName}
-        </SharedTooltipTrigger>
-        {group.pinned ? (
-          <PinIcon
-            aria-label={gt`Pinned`}
-            role="img"
-            className="size-3 shrink-0 text-sidebar-muted-foreground"
-          />
-        ) : null}
-        {dot ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
-          </span>
-        ) : null}
-        {collapsed && workingThreads.length > 0 ? (
-          <SidebarFolderWorkingBadge
-            group={group}
-            threads={workingThreads}
-            onReveal={props.onRevealWorking}
-            onOpenThread={props.onOpenThread}
-          />
-        ) : null}
-        {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
-        <span
-          className={cn(
-            "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
-            !hasCount &&
-              "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
-          )}
-        >
-          {hasCount ? (
-            <span className="text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
-              {hiddenThreads.length}
+          ) : null}
+          {dot ? (
+            <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
+              <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
             </span>
           ) : null}
         </span>
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && "-rotate-90",
-          )}
-        />
+        {/* The middle column is the Working count's, which is a button of its own. */}
+        <span className="col-start-3 ml-2.5 flex items-center gap-2.5">
+          {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
+          <span
+            className={cn(
+              "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-folder-new-thread]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
+              // Kept free, or the button would push the Working count from under the pointer.
+              hasWorkingCount && "min-w-4",
+              !hasCount &&
+                !hasWorkingCount &&
+                "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-folder-new-thread]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
+            )}
+          >
+            {hasCount ? (
+              <span className="text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-folder-new-thread]:focus]/project-folder:invisible pointer-coarse:invisible">
+                {hiddenThreads.length}
+              </span>
+            ) : null}
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+              collapsed && "-rotate-90",
+            )}
+          />
+        </span>
       </button>
+      {hasWorkingCount ? (
+        <SidebarFolderWorkingBadge
+          folderRow={rowId}
+          group={group}
+          threads={workingThreads}
+          onReveal={props.onRevealWorking}
+          onOpenThread={props.onOpenThread}
+        />
+      ) : null}
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger
           render={
             <Button
               data-sidebar-action-for={rowId}
+              data-folder-new-thread
               size="icon-xs"
               variant="ghost-muted"
               aria-label={gt`New thread in ${{ project: group.displayName }}`}

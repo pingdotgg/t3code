@@ -494,6 +494,7 @@ export function ProjectFolderHeader(props: {
       {props.collapsed && props.workingCount > 0 ? (
         <Pressable
           onPress={props.onShowWorking}
+          accessibilityTitle={m(msg`${{ count: props.workingCount }} working`)}
           layout={{
             height: 40,
             flexDirection: "row",

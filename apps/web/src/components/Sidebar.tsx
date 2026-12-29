@@ -42,6 +42,7 @@ import {
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  bucketThreadsByGroup,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   partitionThreadList,
@@ -638,25 +639,22 @@ function useSidebarThreads(input: {
     visibleCount: settledVisibleCount,
   });
   // Boring mode lists Working by project in folder order, after any thread outside every folder.
-  const workingProjects =
-    folderGroups === null
-      ? null
-      : groupSidebarThreadsByProject(folderGroups, workingThreads, () => false);
+  const working = folderGroups === null ? null : bucketThreadsByGroup(folderGroups, workingThreads);
+  const workingThreadsByProjectKey = new Map(
+    folderGroups?.flatMap((group, index) => {
+      const threads = working!.buckets[index]!;
+      return threads.length === 0 ? [] : [[group.projectKey, threads] as const];
+    }),
+  );
   const workingProjectByThreadKey = new Map(
-    workingProjects?.flatMap((project) =>
-      project.threads.map((thread) => [threadShellKey(thread), project.group] as const),
+    folderGroups?.flatMap((group) =>
+      (workingThreadsByProjectKey.get(group.projectKey) ?? EMPTY_THREADS).map(
+        (thread) => [threadShellKey(thread), group] as const,
+      ),
     ),
   );
   const shelves = deriveThreadListShelves({
-    workingThreads:
-      workingProjects === null
-        ? workingThreads
-        : [
-            ...workingThreads.filter(
-              (thread) => !workingProjectByThreadKey.has(threadShellKey(thread)),
-            ),
-            ...workingProjects.flatMap((project) => project.threads),
-          ],
+    workingThreads: working?.ordered ?? workingThreads,
     snoozedThreads,
     settledThreads,
     workingShelfExpanded,
@@ -679,9 +677,6 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
-  const workingThreadsByProjectKey = new Map(
-    workingProjects?.map((project) => [project.group.projectKey, project.threads] as const),
-  );
   const projectFolders =
     folderGroups === null
       ? null

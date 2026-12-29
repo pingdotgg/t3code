@@ -62,8 +62,6 @@ function WorkingThreadsPreview(
         closeDelay={120}
         render={props.trigger}
         onClick={(event) => {
-          // The collapsed badge sits inside the folder's toggle.
-          event.stopPropagation();
           setOpen(false);
           props.onReveal(props.group, event.currentTarget);
         }}
@@ -148,9 +146,9 @@ export const SidebarFolderWorkingIndicator = memo(function SidebarFolderWorkingI
   );
 });
 
-/** A collapsed folder's count of its threads in Working, inside the folder's header. */
+/** A collapsed folder's count of its threads in Working, in the header beside the folder's toggle. */
 export const SidebarFolderWorkingBadge = memo(function SidebarFolderWorkingBadge(
-  props: WorkingThreadsProps,
+  props: WorkingThreadsProps & { folderRow: string },
 ) {
   const gt = useGT();
   const count = props.threads.length;
@@ -158,12 +156,16 @@ export const SidebarFolderWorkingBadge = memo(function SidebarFolderWorkingBadge
     <WorkingThreadsPreview
       {...props}
       trigger={
-        <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-info-foreground tabular-nums" />
+        <button
+          type="button"
+          aria-label={gt`${{ count }} working`}
+          data-sidebar-action-for={props.folderRow}
+          className="relative col-start-2 row-start-1 -mr-1 ml-1.5 flex h-5 cursor-pointer items-center gap-1 rounded-sm px-1 text-xs font-medium text-info-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
       }
     >
       <TopStatusIcon icon="working" />
-      <span aria-hidden>{count}</span>
-      <span className="sr-only">{gt`${{ count }} working`}</span>
+      <span>{count}</span>
     </WorkingThreadsPreview>
   );
 });

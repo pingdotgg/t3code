@@ -532,6 +532,35 @@ export function resolveProjectFolderDot(
   return hasFailed ? "failed" : hasWorking ? "working" : hasUnread ? "unread" : null;
 }
 
+/** Sorts threads into the groups holding their projects, keeping their order. */
+export function bucketThreadsByGroup<
+  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
+>(
+  groups: ReadonlyArray<{
+    readonly memberProjectRefs: ReadonlyArray<
+      Pick<EnvironmentThreadShell, "environmentId" | "projectId">
+    >;
+  }>,
+  threads: ReadonlyArray<Thread>,
+) {
+  const buckets = groups.map((): Thread[] => []);
+  const bucketByProject = new Map<string, Thread[]>();
+  groups.forEach((group, index) => {
+    for (const ref of group.memberProjectRefs) {
+      bucketByProject.set(`${ref.environmentId}:${ref.projectId}`, buckets[index]!);
+    }
+  });
+  const outside: Thread[] = [];
+  for (const thread of threads) {
+    (bucketByProject.get(`${thread.environmentId}:${thread.projectId}`) ?? outside).push(thread);
+  }
+  return {
+    buckets,
+    /** The Working section's order: threads outside every group, then each group's. */
+    ordered: [...outside, ...buckets.flat()],
+  };
+}
+
 /** Group active threads into boring-mode project folders and slice each folder's preview. */
 function buildProjectFolderSections(input: {
   readonly projectFolders: ThreadListProjectFolders;
@@ -548,23 +577,8 @@ function buildProjectFolderSections(input: {
   readonly workingFolderKeys: ReadonlyMap<EnvironmentThreadShell, string>;
 } {
   const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
-  const groupIndexByProject = new Map<string, number>();
-  groups.forEach((group, index) => {
-    for (const ref of group.memberProjectRefs) {
-      groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
-    }
-  });
-  const bucket = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-    const buckets = groups.map((): EnvironmentThreadShell[] => []);
-    const outside: EnvironmentThreadShell[] = [];
-    for (const thread of threads) {
-      const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
-      (idx === undefined ? outside : buckets[idx]!).push(thread);
-    }
-    return { buckets, outside };
-  };
-  const { buckets } = bucket(input.activeThreads);
-  const working = bucket(input.workingThreads ?? []);
+  const { buckets } = bucketThreadsByGroup(groups, input.activeThreads);
+  const working = bucketThreadsByGroup(groups, input.workingThreads ?? []);
   const workingFolderKeys = new Map<EnvironmentThreadShell, string>();
   const folders: ThreadListProjectFolder[] = [];
   const visibleThreads: EnvironmentThreadShell[] = [];
@@ -601,7 +615,7 @@ function buildProjectFolderSections(input: {
   return {
     folders,
     visibleThreads,
-    workingThreads: [...working.outside, ...working.buckets.flat()],
+    workingThreads: working.ordered,
     workingFolderKeys,
   };
 }
