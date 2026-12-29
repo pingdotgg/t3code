@@ -369,6 +369,7 @@ export function QueuedRunsControl({
                             <Button
                               size="icon-xs"
                               variant="ghost-muted"
+                              className="aria-disabled:pointer-events-none"
                               aria-label={title}
                               aria-disabled={busyRunId !== null || beforeRunId === undefined}
                               tabIndex={busyRunId !== null || beforeRunId === undefined ? -1 : 0}
