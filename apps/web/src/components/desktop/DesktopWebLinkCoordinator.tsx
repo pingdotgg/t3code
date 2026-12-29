@@ -98,7 +98,8 @@ export function DesktopWebLinkCoordinator() {
     refresh: true,
   });
   const connectPairingEnvironment = useAtomCommand(connectPairing, { reportFailure: false });
-  const httpBaseUrl = useEnvironmentHttpBaseUrl(primaryEnvironment?.environmentId ?? null);
+  const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(primaryEnvironmentId);
   const queueRef = useRef(Promise.resolve());
   const pairedUrlsRef = useRef(new Set<string>());
   const webLinks = window.desktopBridge?.webLinks;
@@ -156,12 +157,13 @@ export function DesktopWebLinkCoordinator() {
   const startThread = async (
     url: string,
     activeEnvironmentId: EnvironmentId | null,
+    isFile: boolean,
   ): Promise<ScopedThreadRef | null> => {
     const environmentId = scratchEnvironmentId(
-      primaryEnvironment?.environmentId ?? null,
-      activeEnvironmentId,
+      primaryEnvironmentId,
+      isFile ? primaryEnvironmentId : activeEnvironmentId,
     );
-    if (environmentId === null) {
+    if (environmentId === null || (isFile && environmentId !== primaryEnvironmentId)) {
       reportFailure(url);
       return null;
     }
@@ -181,19 +183,14 @@ export function DesktopWebLinkCoordinator() {
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const isFile = url.startsWith("file:");
     // Only this machine's environment serves files, so fail before starting a thread.
-    if (isFile && httpBaseUrl === null) {
+    if (isFile && (primaryEnvironmentId === null || httpBaseUrl === null)) {
       reportFailure(url);
       return;
     }
-    const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
     const activeThreadRef = routeThreadRef(routeParams);
     const threadRef =
       threadShowingBrowser(activeThreadRef, isFile ? primaryEnvironmentId : null) ??
-      (await startThread(
-        url,
-        // Files need this machine's environment; a webpage follows the thread on screen.
-        isFile ? primaryEnvironmentId : (activeThreadRef?.environmentId ?? null),
-      ));
+      (await startThread(url, activeThreadRef?.environmentId ?? null, isFile));
     if (threadRef === null) return;
     const result = isFile
       ? httpBaseUrl === null
