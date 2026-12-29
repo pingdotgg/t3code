@@ -233,8 +233,10 @@ function setup() {
   state.inApp = false;
   state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  stack.defer(() =>
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] }),
+  );
   registry.set(environmentIdsAtom, ["one", "two"]);
   registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
@@ -581,6 +583,51 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("follows this tab's sidebar environment filter without replaying suppressed alerts", async () => {
+  await using app = setup();
+  app.start();
+  const completed = (title: string, turnId: string, completedAt: string) =>
+    shell({ title, latestTurn: { turnId, state: "completed", completedAt } });
+  const bodies = () => TestNotification.sent.map(({ options }) => options.body);
+
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("two")] });
+  state.shells.set("two", completed("Excluded thread", "turn-two", "2026-09-13T07:00:01.000Z"));
+  state.shells.set("one", completed("Included thread", "turn-one", "2026-09-13T07:00:02.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(bodies()).toEqual(["Included thread"]);
+  expect(state.sound).not.toHaveBeenCalled();
+
+  // Re-including the excluded environment does not replay the turn completed while excluded:
+  // wait for a second notification on "one" to drain any async getMessages() work first.
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [] });
+  state.shells.set(
+    "one",
+    shell({
+      title: "Included thread",
+      latestTurn: { turnId: "next-one", state: "running", completedAt: null },
+    }),
+  );
+  state.shells.set("one", completed("Included thread", "next-one", "2026-09-13T07:00:03.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(bodies()).toEqual(["Included thread", "Included thread"]);
+
+  // Excluding an environment closes its pending notification and updates the dock badge.
+  state.shells.set(
+    "two",
+    shell({
+      title: "Excluded thread",
+      latestTurn: { turnId: "next-two", state: "running", completedAt: null },
+    }),
+  );
+  state.shells.set("two", completed("Excluded thread", "next-two", "2026-09-13T07:00:05.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("two")] });
+  expect(TestNotification.sent[2]!.close).toHaveBeenCalled();
+  expect(TestNotification.sent[1]!.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
 });
 
 const sideChat = (latestTurn: (typeof thread)["latestTurn"], hasPendingApprovals = false) => ({
