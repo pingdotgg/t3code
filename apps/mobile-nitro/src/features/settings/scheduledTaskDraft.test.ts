@@ -133,9 +133,9 @@ describe("scheduledTaskDraft", () => {
     expect(readScheduledTaskEditorSession()?.saving).toBeUndefined();
     patchScheduledTaskEditorSession(session.key, { saving: true });
     expect(readScheduledTaskEditorSession()?.saving).toBe(true);
-    patchScheduledTaskEditorSession(session.key, { saving: false, saved: true });
-    expect(readScheduledTaskEditorSession()).toMatchObject({ saving: false, saved: true });
-    patchScheduledTaskEditorSession(session.key, null);
+    patchScheduledTaskEditorSession(session.key, { saved: true });
+    expect(readScheduledTaskEditorSession()).toMatchObject({ saving: true, saved: true });
+    setScheduledTaskEditorSession(null);
     expect(readScheduledTaskEditorSession()).toBeNull();
   });
 

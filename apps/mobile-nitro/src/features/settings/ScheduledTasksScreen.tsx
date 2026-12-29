@@ -464,6 +464,8 @@ function newTaskDraft(
       };
 }
 
+// Tracks an open "Saving task" alert so a mid-save failure alert waits for it to close.
+let pendingSavingAlert: Promise<void> | null = null;
 function ScheduledTaskEditor(props: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
@@ -589,23 +591,22 @@ function ScheduledTaskEditor(props: {
   // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
   const [promptRevision, setPromptRevision] = useState(0);
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
-  const saving = activeSession?.saving === true;
-  const submissionPending = useRef(false);
+  const saving = activeSession?.saving === true || activeSession?.saved === true;
 
   useEffect(() => {
     if (activeSession?.saved !== true) return;
     leavingRef.current = true;
-    if (navigation.isFocused()) navigation.goBack();
+    if (navigation.isFocused()) return navigation.goBack();
+    return navigation.addListener("focus", () => navigation.goBack());
   }, [activeSession?.saved, navigation]);
 
   useLayoutEffect(() => {
     return navigation.addListener("beforeRemove", (event) => {
       if (leavingRef.current) return;
       const active = readScheduledTaskEditorSession();
-      const same = active?.key === sessionKey;
-      const isSaving = submissionPending.current || (same && active.saving === true);
-      const isDirty = same && hasScheduledTaskEditorChanges(active, props.initialEnvironmentId);
-      if (!isSaving && !isDirty) return;
+      if (active?.key !== sessionKey || active.saved) return;
+      const isSaving = active.saving === true;
+      if (!isSaving && !hasScheduledTaskEditorChanges(active, props.initialEnvironmentId)) return;
       // UIKit reports Back/swipe only after the page is gone, so staying opens it again.
       const closed = Platform.OS === "ios" && event.data.action.type === "POP";
       if (!closed) event.preventDefault();
@@ -619,18 +620,20 @@ function ScheduledTaskEditor(props: {
             { title: m(msg("Keep editing")), style: "cancel" },
             { title: m(msg("Discard changes")), style: "destructive" },
           ]);
-      void alert.then((choice) => {
-        if (!isSaving && choice === 1) {
+      const settled = alert.then((choice) => {
+        const discard = !isSaving && choice === 1;
+        if (!closed) {
+          if (!discard) return;
           leavingRef.current = true;
-          patchScheduledTaskEditorSession(sessionKey, null);
-          if (!closed) navigation.dispatch(event.data.action);
-        } else if (closed) {
+          navigation.dispatch(event.data.action);
+        } else {
           const held = readScheduledTaskEditorSession();
           if (held?.key !== sessionKey) return;
-          if (held.saved) setScheduledTaskEditorSession(null);
+          if (discard || held.saved) setScheduledTaskEditorSession(null);
           else navigation.push("ScheduledTask", routeParams);
         }
       });
+      if (isSaving) pendingSavingAlert = settled;
     });
   }, [navigation, m, sessionKey, props.initialEnvironmentId, routeParams]);
 
@@ -679,7 +682,7 @@ function ScheduledTaskEditor(props: {
       currentSession?.key === sessionKey ? currentSession.base.threadId : (task?.threadId ?? null);
     if (
       !canOperate ||
-      submissionPending.current ||
+      (currentSession?.key === sessionKey && (currentSession.saving || currentSession.saved)) ||
       saving ||
       environmentUnavailable ||
       automaticBaseRefLoading
@@ -798,7 +801,6 @@ function ScheduledTaskEditor(props: {
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
-    submissionPending.current = true;
     patchScheduledTaskEditorSession(sessionKey, { saving: true });
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -806,23 +808,13 @@ function ScheduledTaskEditor(props: {
       { environmentId: currentEnvId, input },
       { reportFailure: false },
     );
-    submissionPending.current = false;
     if (result._tag === "Failure") {
       patchScheduledTaskEditorSession(sessionKey, { saving: false });
+      await pendingSavingAlert;
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    if (keepSessionRef.current) {
-      patchScheduledTaskEditorSession(sessionKey, { saving: false, saved: true });
-    } else if (navigation.isFocused()) {
-      leavingRef.current = true;
-      navigation.goBack();
-    } else {
-      patchScheduledTaskEditorSession(sessionKey, { base: currentDraft, saving: false });
-      // A covered editor now edits the task it created, so saving again does not create another.
-      if (task === null)
-        navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
-    }
+    patchScheduledTaskEditorSession(sessionKey, { saved: true });
   };
 
   const scheduleOptions = [

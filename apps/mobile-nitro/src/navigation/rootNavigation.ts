@@ -292,6 +292,8 @@ function showDetailInTab(
     payload: primary.params === undefined ? { name: primary.name } : primary,
     target: stack.key,
   });
+  // A guarded detail screen can refuse SHOW_DETAIL; never stack follow-ups on top of it.
+  if (topOf(stackOf(tab) ?? stack)?.name !== primary.name) return;
   for (const screen of followUps) {
     container.dispatch({
       type: "PUSH",

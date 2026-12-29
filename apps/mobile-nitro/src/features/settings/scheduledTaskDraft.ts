@@ -60,11 +60,10 @@ export function setScheduledTaskEditorSession(session: ScheduledTaskEditorSessio
 
 export function patchScheduledTaskEditorSession(
   key: string,
-  patch: Partial<ScheduledTaskEditorSession> | null,
+  patch: Partial<ScheduledTaskEditorSession>,
 ): void {
   const session = appAtomRegistry.get(scheduledTaskEditorAtom);
-  if (session?.key === key)
-    appAtomRegistry.set(scheduledTaskEditorAtom, patch === null ? null : { ...session, ...patch });
+  if (session?.key === key) appAtomRegistry.set(scheduledTaskEditorAtom, { ...session, ...patch });
 }
 
 export function updateScheduledTaskEditorDraft(
