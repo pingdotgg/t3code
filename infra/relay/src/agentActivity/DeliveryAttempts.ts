@@ -73,7 +73,6 @@ export class DeliveryAttempts extends Context.Service<
   }
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
-// Queue retries run out before a pending attempt expires. Give a transient outage time to clear.
 export const deliveryWriteRetry = { schedule: Schedule.exponential("200 millis"), times: 3 };
 
 const pendingAttempt = and(
@@ -221,7 +220,9 @@ const make = Effect.gen(function* () {
         )
         .pipe(
           Effect.tapError(() => Effect.logWarning("Failed to release unsent APNs attempt", input)),
-          Effect.retry(deliveryWriteRetry),
+          // A stranded claim lasts ten minutes, longer than all five queue retries.
+          // Back off for 25.4 seconds in total, within one 30-second retry interval.
+          Effect.retry({ ...deliveryWriteRetry, times: 7 }),
           Effect.catch(() =>
             Effect.logError("Unsent APNs attempt still reserved after retries", input),
           ),

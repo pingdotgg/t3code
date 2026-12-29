@@ -240,6 +240,7 @@ export class LiveActivities extends Context.Service<
       readonly claim?: DeliveryClaim & {
         readonly previous: {
           readonly activity_updated_at: string;
+          readonly remote_started_at: string | null;
           readonly last_live_activity_delivery_at: string | null;
         };
       };
@@ -642,8 +643,7 @@ const make = Effect.gen(function* () {
           updatedAt: input.claim ? yield* writeTime : input.deliveredAt,
         };
         if (input.claim) {
-          // After a takeover, reconcile only unchanged history on the same token.
-          // A late update keeps the new lease. An accepted end retires the token.
+          // A late update can fill in unchanged history without releasing the new lease.
           const { previous } = input.claim;
           const card = relayLiveActivities;
           const owner = heldBy(input.claim);
@@ -651,7 +651,7 @@ const make = Effect.gen(function* () {
             eq(card.updatedAt, previous.activity_updated_at),
             sql`${card.lastLiveActivityDeliveryAt} is not distinct from ${previous.last_live_activity_delivery_at}`,
           );
-          yield* db
+          const save = db
             .update(card)
             .set({
               ...delivered,
@@ -661,6 +661,29 @@ const make = Effect.gen(function* () {
                   : sql`case when ${owner} then null else ${card.deliveryClaimedAt} end`,
             })
             .where(and(sameCard(input.claim), or(owner, unchanged)));
+          if (input.kind !== "live_activity_end") {
+            yield* save;
+            return;
+          }
+          const [retired] = yield* save.returning({ retired: sql`true` });
+          if (!retired) {
+            // A same-token refresh can clear a replacement worker's newer history.
+            // Match the original start time to retire only the ended activity, preserving any history.
+            yield* db
+              .update(card)
+              .set({
+                activityPushToken: null,
+                deliveryClaimedAt: null,
+                endedAt: delivered.updatedAt,
+                updatedAt: delivered.updatedAt,
+              })
+              .where(
+                and(
+                  sameCard(input.claim),
+                  sql`${card.remoteStartedAt} is not distinct from ${previous.remote_started_at}`,
+                ),
+              );
+          }
           return;
         }
         yield* db
