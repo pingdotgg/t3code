@@ -44,6 +44,8 @@ import {
   endAttachmentAddition,
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  SLOW_ATTACHMENT_MS,
+  SLOW_ATTACHMENT_TITLE,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
@@ -71,6 +73,7 @@ import {
   joinPreparedImagesToDraft,
   movedPreparingImageThread,
   removePreparingComposerImages,
+  untilPreparingImageRemoved,
 } from "./preparingComposerImages";
 
 export interface LocalFilePathFallbackEntry {
@@ -566,6 +569,14 @@ export function useComposerAttachmentIntake(input: {
       pendingInsertion = undefined;
     }
 
+    const slowNotice = setTimeout(() => {
+      toastManager.add({
+        type: "info",
+        title: m(SLOW_ATTACHMENT_TITLE),
+        description: m(msg("It may still be downloading. Remove it to send without it.")),
+        data: { hideCopyButton: true },
+      });
+    }, SLOW_ATTACHMENT_MS);
     const compressed: { id: string; file: File }[] = [];
     // Keyed by image so a failure whose tile was removed (even mid-compression) is not reported.
     const compressionErrors = new Map<string, string>();
@@ -582,9 +593,13 @@ export function useComposerAttachmentIntake(input: {
         continue;
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
-      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-        resize: readResizeImageAttachments(),
-      }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+      const result = await untilPreparingImageRemoved(
+        id,
+        prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+          resize: readResizeImageAttachments(),
+        }).catch(() => ({ ok: false, reason: "unreadable" }) as const),
+      );
+      if (result === null) continue;
       if (!result.ok) {
         compressionErrors.set(
           id,
@@ -599,6 +614,7 @@ export function useComposerAttachmentIntake(input: {
       rememberComposerImageSource(file, result.file);
       compressed.push({ id, file: result.file });
     }
+    clearTimeout(slowNotice);
     // Inserting into an open composition duplicates its text. The limit is for Android, which can keep
     // a word composing while idle and would block a held send.
     if (

@@ -48,6 +48,41 @@ export function createAttachmentEnvironmentAtoms<R, E>(
   };
 }
 
+/** A file whose bytes are not on the device yet can stay unread for as long as its download takes. */
+export const SLOW_ATTACHMENT_MS = 30_000;
+export const SLOW_ATTACHMENT_TITLE = msg("Attachment is still loading");
+export const SLOW_ATTACHMENT_STOP_MESSAGE = msg(
+  "It may still be downloading. If you stop waiting, you can send without it.",
+);
+
+/**
+ * Asks whether to stop waiting for an attachment that takes long, again after every "keep
+ * waiting". Stopping only releases the send: a file that arrives later still joins its draft.
+ * Returns a function to call once the attachment settles.
+ */
+export function watchSlowAttachment(
+  askToStop: () => Promise<boolean>,
+  stopWaiting: () => void,
+): () => void {
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const wait = () => {
+    // oxlint-disable-next-line effecttsgo/global-timers -- Composers call this outside an Effect runtime.
+    timer = setTimeout(() => {
+      void askToStop().then((stop) => {
+        if (settled) return;
+        if (stop) stopWaiting();
+        else wait();
+      });
+    }, SLOW_ATTACHMENT_MS);
+  };
+  wait();
+  return () => {
+    settled = true;
+    clearTimeout(timer);
+  };
+}
+
 /**
  * Pending uploads expire, so this is the signal to upload the bytes again rather than retry the
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed

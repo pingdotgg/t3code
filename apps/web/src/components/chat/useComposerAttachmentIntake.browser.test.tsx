@@ -287,6 +287,19 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(visiblePreparing(target)).toHaveLength(0);
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
+
+  // Removing an image that never finishes reading lets the ones added with it join the draft.
+  const reading = deferred<void>();
+  compression.prepare.mockImplementationOnce(() => {
+    reading.resolve();
+    return new Promise(() => {});
+  });
+  const batch = intake.addComposerAttachments([pastedImage(8), pastedImage(9)]);
+  await reading.promise;
+  const [stuck] = getPreparingComposerImages(target);
+  intake.removeComposerImage(stuck!.id);
+  await act(() => batch);
+  expect(composerImagesRef.current).toHaveLength(3);
 });
 
 it("keeps a file whose bytes differ from a held file with the same name, type and size", async () => {

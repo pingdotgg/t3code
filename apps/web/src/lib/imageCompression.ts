@@ -111,6 +111,7 @@ type HeicMetadataResult =
   | { ok: false; reason: ImageCompressionFailureReason };
 
 async function readHeicMetadata(file: File): Promise<HeicMetadataResult> {
+  if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return { ok: false, reason: "too-large" };
   const unreadable = { ok: false, reason: "unreadable" } as const;
   // Top-level boxes such as `free` or `mdat` can precede `meta`, so skip their payloads unread.
   let metaOffset = 0;
@@ -574,37 +575,6 @@ export async function compressImageToByteLimit(
   };
 }
 
-const STALLED_READ_CHECK_AFTER_MS = 20_000;
-const STALLED_READ_LIMIT_MS = 10_000;
-
-/**
- * Reading a file whose bytes are not on disk (evicted by iCloud, on a stalled mount) can stay
- * pending forever. Work that takes long is checked by reading the file's last byte, so only a
- * stalled read fails and a slow decode still finishes.
- */
-function failIfReadStalls(
-  file: File,
-  prepare: (stalled: AbortSignal) => Promise<CompressImageFileResult>,
-): Promise<CompressImageFileResult> {
-  return new Promise((resolve, reject) => {
-    const stalled = new AbortController();
-    const fail = () => {
-      stalled.abort();
-      resolve({ ok: false, reason: "unreadable" });
-    };
-    let timer = setTimeout(() => {
-      timer = setTimeout(fail, STALLED_READ_LIMIT_MS);
-      file
-        .slice(-1)
-        .arrayBuffer()
-        .then(() => clearTimeout(timer), fail);
-    }, STALLED_READ_CHECK_AFTER_MS);
-    void prepare(stalled.signal)
-      .then(resolve, reject)
-      .finally(() => clearTimeout(timer));
-  });
-}
-
 const heicPreparations = new WeakMap<
   File,
   {
@@ -623,18 +593,21 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
-  // Checked from its own turn: a file waiting in the queue has not been read yet.
-  const image = heicPreparationQueue
-    .then(() =>
-      failIfReadStalls(file, (stalled) =>
-        convertHeicImage(file, resolveThumbnail, resize, stalled),
-      ),
-    )
+  // Joins the queue once its bytes arrive, so a file still downloading does not hold the others.
+  const image = readHeicMetadata(file)
+    .catch((): HeicMetadataResult => ({ ok: false, reason: "unreadable" }))
+    .then((metadata) => {
+      if (!metadata.ok) return metadata;
+      const converted = heicPreparationQueue.then(() =>
+        convertHeicImage(file, metadata.displayP3, resolveThumbnail, resize),
+      );
+      heicPreparationQueue = converted.then(
+        () => undefined,
+        () => undefined,
+      );
+      return converted;
+    })
     .finally(() => resolveThumbnail(null));
-  heicPreparationQueue = image.then(
-    () => undefined,
-    () => undefined,
-  );
   const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;
@@ -653,20 +626,12 @@ async function readPixelsAsDisplayP3(
 
 async function convertHeicImage(
   file: File,
+  displayP3: boolean,
   onThumbnail: (src: string | null) => void,
-  resize: boolean,
-  stalled: AbortSignal,
+  resize = true,
 ): Promise<CompressImageFileResult> {
-  if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
-    return { ok: false, reason: "too-large" };
-  }
-
   let bitmap: ImageBitmap | undefined;
   try {
-    const metadata = await readHeicMetadata(file);
-    if (!metadata.ok) return metadata;
-    // The queue has moved on, so decoding now would hold a second full-size bitmap.
-    if (stalled.aborted) return { ok: false, reason: "unreadable" };
     bitmap =
       typeof createImageBitmap === "function"
         ? await createImageBitmap(file).catch(() => undefined)
@@ -681,13 +646,13 @@ async function convertHeicImage(
       height: bitmap.height,
     };
     // heic-to ignores the color profile and hands back the raw Display P3 values as sRGB.
-    if (!decodedNatively && metadata.displayP3) {
+    if (!decodedNatively && displayP3) {
       const source = bitmap;
       bitmap = await readPixelsAsDisplayP3(source, imageSize);
       source.close();
       if (!bitmap) return { ok: false, reason: "unreadable" };
     }
-    const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
+    const colorSpace = displayP3 ? "display-p3" : "srgb";
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!surface) return { ok: false, reason: "unreadable" };
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
@@ -718,9 +683,7 @@ export async function prepareImageForAttachment(
   options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
-  if (!isHeicImageFile(file)) {
-    return failIfReadStalls(file, () => compressImageToByteLimit(file, maxBytes, { resize }));
-  }
+  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {

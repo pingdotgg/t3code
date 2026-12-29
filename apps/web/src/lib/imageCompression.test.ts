@@ -548,71 +548,20 @@ describe("readImageColorSpace", () => {
   });
 });
 
-describe("prepareImageForAttachment with a slow file", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("fails images whose bytes never arrive and still converts a later HEIC", async () => {
-    stubCanvasPipeline(() => 4);
-    const never = new Promise<never>(() => {});
-    const stall = (file: File) =>
-      Object.assign(file, {
-        slice: () => ({ arrayBuffer: () => never }),
-      });
-    const png = stall(makeFile(64));
-    const heic = stall(makeHeicFile());
-    vi.mocked(createImageBitmap).mockImplementation(async (source) =>
-      source === png ? never : { width: 4000, height: 3000, close: vi.fn() },
-    );
-
-    const stalled = [png, heic].map((file) => prepareImageForAttachment(file, 1024));
-    const readable = prepareImageForAttachment(makeHeicFile({ name: "readable.heic" }), 1024);
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    await expect(Promise.all(stalled)).resolves.toEqual([
-      { ok: false, reason: "unreadable" },
-      { ok: false, reason: "unreadable" },
-    ]);
-    await expect(readable).resolves.toMatchObject({ ok: true, file: { name: "readable.jpg" } });
+it("converts a HEIC while an earlier one is still downloading, and that one once it arrives", async () => {
+  stubCanvasPipeline(() => 4);
+  const downloaded = Promise.withResolvers<void>();
+  const bytes = await makeHeicFile().arrayBuffer();
+  const evicted = Object.assign(makeHeicFile({ name: "evicted.heic" }), {
+    slice: (start: number, end?: number) => ({
+      arrayBuffer: () => downloaded.promise.then(() => bytes.slice(start, end)),
+    }),
   });
 
-  it("waits for a slow HEIC decode, then for the next HEIC to download", async () => {
-    stubCanvasPipeline(() => 4);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    const bitmap = { width: 4000, height: 3000, close: vi.fn() };
-    const decoding = Promise.withResolvers<void>();
-    const decoded = Promise.withResolvers<typeof bitmap>();
-    mocks.heicTo.mockResolvedValue(bitmap).mockImplementationOnce(() => {
-      decoding.resolve();
-      return decoded.promise;
-    });
-    const bytes = await makeHeicFile().arrayBuffer();
-    const heicReadAfter = (read: () => Promise<void>) =>
-      Object.assign(makeHeicFile(), {
-        slice: (start: number, end?: number) => ({
-          arrayBuffer: () => read().then(() => bytes.slice(start, end)),
-        }),
-      });
-    const downloading = Promise.withResolvers<void>();
-    const downloaded = Promise.withResolvers<void>();
-    const local = heicReadAfter(() => Promise.resolve());
-    const evicted = heicReadAfter(() => {
-      downloading.resolve();
-      return downloaded.promise;
-    });
-
-    const prepared = [local, evicted].map((file) => prepareImageForAttachment(file, 1024));
-    await decoding.promise;
-    await vi.advanceTimersByTimeAsync(35_000);
-    decoded.resolve(bitmap);
-    await downloading.promise;
-    await vi.advanceTimersByTimeAsync(12_000);
-    downloaded.resolve();
-
-    await expect(Promise.all(prepared)).resolves.toMatchObject([{ ok: true }, { ok: true }]);
-  });
+  const late = prepareImageForAttachment(evicted, 1024);
+  await expect(
+    prepareImageForAttachment(makeHeicFile({ name: "local.heic" }), 1024),
+  ).resolves.toMatchObject({ ok: true, file: { name: "local.jpg" } });
+  downloaded.resolve();
+  await expect(late).resolves.toMatchObject({ ok: true, file: { name: "evicted.jpg" } });
 });

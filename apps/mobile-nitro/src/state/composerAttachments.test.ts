@@ -75,7 +75,8 @@ vi.mock("../platform/native.ts", () => ({
     removeCacheFiles: async () => {},
   }),
 }));
-vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
+const showAlert = vi.hoisted(() => vi.fn(async () => -1));
+vi.mock("../ui/uikit.ts", () => ({ showAlert }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("../connection/runtime.ts", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./assets.ts", () => ({ assetEnvironment: {} }));
@@ -241,6 +242,46 @@ it("keeps a pasted picture ahead of a text pasted while the picture was copied",
     "picture.png",
     "pasted-text.txt",
   ]);
+});
+
+it("releases a send from a slow paste when the user stops waiting, and still attaches it", async () => {
+  vi.useFakeTimers();
+  const { environmentId } = environment("slow-paste", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "slow-paste-draft";
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  showAlert.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+  const picture = addPastedImages({
+    key,
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(draftImportsPending(key)).toBe(true);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(draftImportsPending(key)).toBe(false);
+  vi.useRealTimers();
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+  expect(readDraftAttachments(key)).toHaveLength(1);
 });
 
 it("keeps a moved draft's text ahead of a picture still being copied when it moved", async () => {

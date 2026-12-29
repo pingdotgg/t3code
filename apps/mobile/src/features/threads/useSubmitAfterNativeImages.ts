@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { watchSlowAttachment } from "@t3tools/client-runtime/state/attachments";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
@@ -14,6 +15,10 @@ function createPasteQueue() {
   let pendingImages = 0;
   let pendingText = 0;
   let missingImages = 0;
+  // Native image loads and image imports in `pending`. Raising the epoch orphans the imports.
+  let nativeImages = 0;
+  let imageImports = 0;
+  let imageEpoch = 0;
   let failed = false;
   let failures = 0;
   let held: HeldSend | null = null;
@@ -70,11 +75,31 @@ function createPasteQueue() {
     },
     imagesPending: (delta: number) => {
       // iOS reports providers before it has URLs. A failed provider finishes without a URL.
-      pendingImages += delta;
       if (delta > 0) {
+        pendingImages += delta;
+        nativeImages += delta;
         begin(delta);
         missingImages += delta;
-      } else if (delta < 0) finish(-delta, true);
+        return;
+      }
+      // Images nobody waits for anymore were already taken off.
+      const settled = Math.min(-delta, nativeImages);
+      if (settled === 0) return;
+      pendingImages -= settled;
+      nativeImages -= settled;
+      finish(settled, true);
+    },
+    /** Drops the held send, so the draft can go without its slow images. They still join it later. */
+    stopWaitingForImages: () => {
+      const waiting = nativeImages + imageImports;
+      if (waiting === 0) return;
+      imageEpoch++;
+      nativeImages = 0;
+      imageImports = 0;
+      pendingImages = 0;
+      missingImages = 0;
+      held = null;
+      finish(waiting, false);
     },
     deferSend: (followUp?: ActiveTurnComposerAction) => {
       if (!pending) return false;
@@ -87,11 +112,15 @@ function createPasteQueue() {
       return true;
     },
     beginImages: (count: number) => {
+      const epoch = imageEpoch;
       pendingImages += count;
+      imageImports++;
       begin(1);
       missingImages = Math.max(0, missingImages - count);
       return (success: boolean) => {
+        if (epoch !== imageEpoch) return;
         pendingImages -= count;
+        imageImports--;
         finish(1, success);
       };
     },
@@ -103,6 +132,8 @@ export function useSubmitAfterNativeImages(props: {
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
+  /** Asked when images stay pending for long. */
+  readonly askToStopWaiting: () => Promise<boolean>;
   readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   const { draftKey } = props;
@@ -123,6 +154,16 @@ export function useSubmitAfterNativeImages(props: {
   useEffect(() => {
     if (released && !props.blocked) sendReleased(released);
   }, [released, props.blocked]);
+  const askToStopWaiting = useEffectEvent(props.askToStopWaiting);
+  const waitingForImages = pendingImages > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times how long native image loads stay pending
+  useEffect(
+    () =>
+      waitingForImages
+        ? watchSlowAttachment(() => askToStopWaiting(), queue.stopWaitingForImages)
+        : undefined,
+    [waitingForImages, queue],
+  );
   return {
     ...queue,
     pendingImages,

@@ -8,7 +8,9 @@ import {
   type AttachmentAddition,
   beginAttachmentAddition,
   endAttachmentAddition,
+  watchSlowAttachment,
 } from "@t3tools/client-runtime/state/attachments";
+import { askToStopWaitingForAttachment } from "../lib/slowAttachment";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
@@ -33,11 +35,21 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
   pending.add(resolve);
   imagePreparations.set(key, pending);
   changeQuestionAttachmentPreparation(key, 1);
+  let counted = true;
+  const stopCounting = () => {
+    if (!counted || imagePreparations.get(key) !== pending || !pending.has(resolve)) return;
+    counted = false;
+    changeQuestionAttachmentPreparation(key, -1);
+  };
+  const watch = () => watchSlowAttachment(askToStopWaitingForAttachment, stopCounting);
+  // An open picker has nothing to wait for yet.
+  let settle = waitingForSelection ? undefined : watch();
   const currentDestination = () => (threadOperation?.signal.aborted ? null : destination);
   return {
     acceptSelection: () => {
       if (destination !== key) return false;
       waitingForSelection = false;
+      settle ??= watch();
       return true;
     },
     destination: currentDestination,
@@ -57,11 +69,12 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       return { error: result.error, rejected };
     },
     finish: () => {
+      settle?.();
       endAttachmentAddition(addition);
       threadOperation?.finish();
+      stopCounting();
       if (imagePreparations.get(key) !== pending || !pending.delete(resolve)) return;
       if (pending.size === 0) imagePreparations.delete(key);
-      changeQuestionAttachmentPreparation(key, -1);
     },
   };
 }

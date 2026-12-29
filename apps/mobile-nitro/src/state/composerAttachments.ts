@@ -18,7 +18,10 @@ import {
   fileAttachmentTooLargeMessage,
   insertInAddedOrder,
   runAttachmentUploadCycle,
+  SLOW_ATTACHMENT_STOP_MESSAGE,
+  SLOW_ATTACHMENT_TITLE,
   verifyPersistedAttachmentUpload,
+  watchSlowAttachment,
 } from "@t3tools/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -100,11 +103,15 @@ interface PendingImport {
   readonly movedTo?: EnvironmentId;
   /** What it brings in; "other" work edits the draft it started in and never leaves it. */
   readonly kind: "paste" | "pick" | "other";
+  /** The user stopped waiting: it still joins the draft, but no longer holds its send. */
+  readonly released?: boolean;
 }
 // A canceled edit and its replacement can use the same key while native copies are still running.
 const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom.keepAlive);
 const draftImportsPendingAtom = Atom.family((key: string) =>
-  Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
+  Atom.map(pendingImportsAtom, (imports) =>
+    imports.some((pending) => pending.key === key && pending.released !== true),
+  ),
 );
 
 /** The draft an import's result belongs in now; null once that draft was discarded. */
@@ -113,6 +120,14 @@ interface ImportTarget<Input extends { readonly environmentId?: EnvironmentId }>
   readonly environmentId: Input["environmentId"] | EnvironmentId;
   /** Limits that counted a queued message's own attachments no longer apply. */
   readonly moved: boolean;
+}
+
+export async function askToStopWaitingForAttachment(): Promise<boolean> {
+  const action = await showAlert(mNow(SLOW_ATTACHMENT_TITLE), mNow(SLOW_ATTACHMENT_STOP_MESSAGE), [
+    { title: mNow(msg("Keep waiting")), style: "cancel" },
+    { title: mNow(msg("Stop waiting")) },
+  ]);
+  return action === 1;
 }
 
 // A picker can dismiss before its files have been copied into the draft.
@@ -135,6 +150,15 @@ function trackImport<
       ...imports,
       { id, key: input.key, kind },
     ]);
+    // Only a paste: a pick may still be an open picker, which has nothing to wait for.
+    const settle =
+      kind === "paste"
+        ? watchSlowAttachment(askToStopWaitingForAttachment, () =>
+            appAtomRegistry.update(pendingImportsAtom, (imports) =>
+              imports.map((other) => (other.id === id ? { ...other, released: true } : other)),
+            ),
+          )
+        : undefined;
     try {
       return await run(
         input,
@@ -151,6 +175,7 @@ function trackImport<
         addition,
       );
     } finally {
+      settle?.();
       endAttachmentAddition(addition);
       appAtomRegistry.update(pendingImportsAtom, (imports) =>
         imports.filter((other) => other.id !== id),
