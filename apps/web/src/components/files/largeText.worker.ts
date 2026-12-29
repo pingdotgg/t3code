@@ -187,8 +187,9 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         for (const chunk of chunks) legacy.push(new Uint8Array(await chunk.blob.arrayBuffer()));
       }
     }
-    // Text in neither legacy encoding reads as UTF-8, so its non-ASCII pages fail as text-not-utf8.
-    const next = legacy.encoding() ?? "utf-8";
+    // Later bytes can still settle on GB18030, so "neither" counts only once the file has ended.
+    // Such text then reads as UTF-8, where its non-ASCII pages fail as text-not-utf8.
+    const next = legacy.encoding() ?? (value ? "gb18030" : "utf-8");
     if (next === encoding) return;
     encoding = next;
     for (const index of wantedPages) await page(index);

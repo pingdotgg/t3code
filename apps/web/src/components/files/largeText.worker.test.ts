@@ -182,6 +182,28 @@ it("does not show Windows-1252 text as Chinese", async () => {
   }
 });
 
+it("keeps a GBK file whose first chunk alone reads as Windows-1252", async () => {
+  // GBK `// 讀config 鎖mutex`, then lines of 中文 in a second chunk.
+  const first = Buffer.concat([
+    Buffer.from("2f2f20d778636f6e66696720e6696d757465780a", "hex"),
+    Buffer.from("id=10\n".repeat(100)),
+  ]);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(first);
+      controller.enqueue(Buffer.from("d6d0cec40a".repeat(50), "hex"));
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    const page = await openWorker({ src: "/gbk.txt", delimiter: null });
+    expect((await page(0))[0]).toEqual(["// 讀config 鎖mutex"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("pages plain text with a BOM, lone CRs and control bytes the same way as splitting it whole", async () => {
   const lines = `${"a\rb\nc\r\nd\te\n".repeat(PREVIEW_PAGE_ROWS)}last`;
   try {

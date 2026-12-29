@@ -16,17 +16,17 @@ const WESTERN_PAIR_BUDGET = 256;
 const isLower = (byte: number) => byte >= 0x61 && byte <= 0x7a;
 const isUpper = (byte: number) => byte >= 0x41 && byte <= 0x5a;
 
-// How one GB18030 pair between ASCII bytes reads as Windows-1252, where an accented letter and the
-// ASCII letter after it form such a pair: 2 when a letter follows ("Müller", "Über", "MÜLLER") or
-// it is "°C"; 1 when it ends a word ("für", "Straße"), which GBK text does as often ("mutex鎖").
-const westernPair = (before: number, lead: number, trail: number, after: number) => {
+// Whether one GB18030 pair between ASCII bytes also reads as Windows-1252, where an accented letter
+// and the ASCII letter after it form such a pair: "Müller", "für", "Über", "MÜLLER", "20°C".
+const isWesternPair = (before: number, lead: number, trail: number, after: number) => {
   if (lead === 0xb0)
-    return (trail === 0x43 || trail === 0x46) && !isLower(after) && !isUpper(after) ? 2 : 0;
+    return (trail === 0x43 || trail === 0x46) && !isLower(after) && !isUpper(after);
   const lowerLead =
     lead >= 0xdf || lead === 0x92 || lead === 0x9a || lead === 0x9c || lead === 0x9e;
-  if (!lowerLead && lead < 0xc0) return 0;
-  if (isLower(trail)) return isLower(after) ? 2 : lowerLead && isLower(before) ? 1 : 0;
-  return !lowerLead && isUpper(after) && !isLower(before) ? 2 : 0;
+  if (lowerLead) return isLower(trail) && (isLower(before) || isLower(after));
+  // A capital starts a word or stands among capitals.
+  if (lead < 0xc0 || isLower(before)) return false;
+  return isLower(trail) ? isLower(after) : isUpper(after);
 };
 
 // Nearly every CP949 (the `euc-kr` label) byte pair is also valid GB18030, so a decode that succeeds
@@ -48,7 +48,6 @@ export function createLegacyTextEncodingDetector() {
   let budget = WESTERN_PAIR_BUDGET;
   let chinesePairs = 0;
   let westernPairs = 0;
-  let wordFinalPairs = 0;
   let lead = 0;
   // Pairs that directly follow each other are judged together.
   let runPairs = 0;
@@ -58,8 +57,8 @@ export function createLegacyTextEncodingDetector() {
   let beforeRun = 0;
   // A run with a trail byte that is no ASCII letter is Chinese. Several pairs that all end in a
   // letter ("étés") occur in both, so they count for neither.
-  const runKind = (after: number) =>
-    !runIsLetters ? 3 : runPairs === 1 ? westernPair(beforeRun, runLead, runTrail, after) : 0;
+  const runIsWestern = (after: number) =>
+    runIsLetters && runPairs === 1 && isWesternPair(beforeRun, runLead, runTrail, after);
   return {
     push(bytes: Uint8Array) {
       for (let index = 0; index < bytes.length && budget > 0; index++) {
@@ -72,6 +71,7 @@ export function createLegacyTextEncodingDetector() {
             runIsLetters &&= isLower(byte) || isUpper(byte);
             runLead = first;
             runTrail = byte;
+            budget--;
             continue;
           }
           // A digit continues a four-byte character, which counts for neither.
@@ -85,11 +85,8 @@ export function createLegacyTextEncodingDetector() {
           continue;
         }
         if (runPairs > 0) {
-          const kind = runKind(byte);
-          if (kind === 3) chinesePairs += runPairs;
-          else if (kind === 2) westernPairs++;
-          else if (kind === 1) wordFinalPairs++;
-          budget -= runPairs;
+          if (!runIsLetters) chinesePairs += runPairs;
+          else if (runIsWestern(byte)) westernPairs++;
           runPairs = 0;
           runIsLetters = true;
         }
@@ -117,12 +114,10 @@ export function createLegacyTextEncodingDetector() {
     /** Null when the bytes pushed so far read as neither, which is how Windows-1252 text shows. */
     encoding(): LegacyTextEncoding | null {
       if (korean && hangul > 1 && hangul > hanzi) return "euc-kr";
-      const kind = runPairs > 0 ? runKind(0) : 0;
-      const western = westernPairs + (kind === 2 ? 1 : 0);
-      const wordFinal = wordFinalPairs + (kind === 1 ? 1 : 0);
-      const chinese = chinesePairs + (kind === 3 ? runPairs : 0);
-      // Word-final pairs alone never decide: a GBK name such as "file錯.txt" has nothing else.
-      return western > 0 && western + wordFinal > chinese ? null : "gb18030";
+      const western = westernPairs + (runIsWestern(0) ? 1 : 0);
+      const chinese = chinesePairs + (runIsLetters ? 0 : runPairs);
+      // One pair never decides: GBK text has lone characters in Latin text ("client與server").
+      return western > 1 && western > chinese ? null : "gb18030";
     },
   };
 }

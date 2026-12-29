@@ -360,6 +360,10 @@ describe("Git output collection", () => {
         `${header}+// mutex鎖\n`,
       );
       assert.equal(
+        yield* execute(Buffer.from(`${header}+// client\xc5\x63server\n`, "latin1")),
+        `${header}+// client與server\n`,
+      );
+      assert.equal(
         yield* execute(Buffer.from(`${header}+// Hauptstraße, Müller 20°C\n`, "latin1")),
         `${header}+// Hauptstra\uFFFDe, M\uFFFDller 20\uFFFDC\n`,
       );
