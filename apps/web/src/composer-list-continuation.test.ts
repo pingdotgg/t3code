@@ -23,6 +23,14 @@ describe("composer list continuation", () => {
     );
   });
 
+  it("keeps the tick with the text when splitting before it", () => {
+    const value = "1. [x] done\n2. next";
+    const edit = listContinuationForEnter(value, value.indexOf("done"))!;
+    const after = applyEdit(value, edit);
+    expect(after).toBe("1. [ ] \n2. [x] done\n3. next");
+    expect(edit.cursorAfter).toBe(after.indexOf("done"));
+  });
+
   it.each([
     ["-  [x] done", "-  [x] done\n- [ ] "],
     ["-  [ ] ", ""],
@@ -132,6 +140,7 @@ describe("composer list indentation", () => {
 
   it.each([
     ["- a\n- b\n  - c\n- d", "- a\n  - b\n    - c\n- d"],
+    ["- b\n```yaml\nsteps:\n  - c\n```", "  - b\n```yaml\nsteps:\n  - c\n```"],
     ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n   2. c\n2. d"],
     ["1. a\n2. b\n   1. x\n   2. y\n3. c", "1. a\n   1. b\n      1. x\n      2. y\n   2. c"],
   ])("nests the selected lines of %j and undoes it with Shift+Tab", (value, expected) => {

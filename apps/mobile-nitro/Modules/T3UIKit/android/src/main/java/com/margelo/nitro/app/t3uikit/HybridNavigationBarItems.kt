@@ -145,6 +145,7 @@ private constructor(
   private var wasShown = false
   // A plain Toolbar has no action bar to collapse an open search on back, so this does.
   private var searchBack: OnBackPressedCallback? = null
+  private var pendingSearchText = ""
 
   private val chromeListener: () -> Unit = {
     lastSignature = null
@@ -223,8 +224,12 @@ private constructor(
   }
 
   override fun setSearchText(text: String) {
-    val toolbar = configuredToolbar ?: return
-    searchByToolbar[toolbar]?.setText(text)
+    val search = configuredToolbar?.let { searchByToolbar[it] }
+    if (search?.isOpen == true) {
+      search.setText(text)
+    } else {
+      pendingSearchText = text
+    }
   }
 
   override fun setOnFilterSelected(listener: Callback<(id: String) -> Unit>?) {
@@ -507,7 +512,9 @@ private constructor(
         opened.close()
       }
     }.also { activity.onBackPressedDispatcher.addCallback(it) }
-    opened.open(segment)
+    val initialText = pendingSearchText
+    pendingSearchText = ""
+    opened.open(segment, initialText)
     onSearchActiveChanged?.callAndForget(true)
     toolbar.post { if (opened.isOpen) AndroidNavigationChrome.setSearchActive(true) }
   }
@@ -531,15 +538,10 @@ private constructor(
     AndroidNavigationChrome.setSearchActive(false)
   }
 
-  private fun isFilterCustomized(): Boolean {
-    if (filters.isEmpty()) return false
-    val firstByGroup = HashSet<String>()
-    for (filter in filters) {
-      val isFirstInGroup = firstByGroup.add(filter.group)
-      if (!isFirstInGroup && filter.on) return true
-    }
-    return false
-  }
+  // A group narrows the list once its first choice, its "all", is off and another one is on.
+  // Settings also checks every environment while "all" is on.
+  private fun isFilterCustomized(): Boolean =
+    filters.groupBy { it.group }.values.any { group -> !group.first().on && group.any { it.on } }
 
   private fun clearToolbar() {
     buttonMenu?.dismiss()
