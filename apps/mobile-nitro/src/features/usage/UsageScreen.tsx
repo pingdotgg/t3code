@@ -437,7 +437,7 @@ export function UsageScreen() {
           >
             {progressLabel}
           </Text>,
-          progressLabel,
+          JSON.stringify([progressLabel, theme.working]),
         );
       }
       add(
