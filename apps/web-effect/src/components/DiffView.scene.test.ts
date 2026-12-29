@@ -8,6 +8,7 @@ import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { DiffViewNoDeps, filesRevisionOf, TrackFullscreen } from "./DiffView.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { emptyStore } from "./app/appState.ts";
+import { TrackPanelRoom } from "./panel/panelWidth.ts";
 import { TrackResizeDrag } from "./panel/resize.ts";
 
 const props = {
@@ -26,7 +27,8 @@ const resizeDrag = TrackResizeDrag({
   direction: -1,
   min: 360,
   max: 3840,
-  siblingMin: 360,
+  // The chat's room comes from TrackPanelRoom, so the handle keeps none of its own.
+  siblingMin: 0,
   maxFraction: 0.7,
 });
 
@@ -38,6 +40,7 @@ describe("DiffView sheet", () => {
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
+        .expectMount(TrackPanelRoom({}))
         .expectMount(TrackFullscreen({}))
         .mediaQuery("(max-width: 980px)", true)
         .expect(Locator.attr("data-sheet"))
@@ -72,6 +75,7 @@ describe("DiffView Subagents tab", () => {
           .keepPending("config")
           .keepPending("diffContext")
           .expectMount(resizeDrag)
+          .expectMount(TrackPanelRoom({}))
           .expectMount(TrackFullscreen({}))
           // The tab's icon carries the dot, beside its button.
           .expect(Locator.className("bg-info"))
