@@ -3276,15 +3276,29 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             const captured = yield* resolveCheckpointCommit(checkout, checkpointRef);
             return yield* repopulateSubmodules(checkout, captured ?? "HEAD", checkpointRef);
           }
-          // Files without a checkout, as after a deinit, are in no checkpoint.
+          // Without a local clone, Git would fail and leave a broken .git file behind.
+          const clone = path.join(gitDir, "modules", name);
+          if (!(yield* fileSystem.exists(clone))) return;
+          // Files without a checkout are in no checkpoint when the submodule was not populated at
+          // the capture, as after a deinit. One that was has the ref, and they took its place since.
           if (
             (yield* fileSystem.exists(checkout)) &&
             (yield* fileSystem.readDirectory(checkout)).length > 0
           ) {
-            return;
+            const captured = yield* execute({
+              operation,
+              cwd,
+              args: [
+                `--git-dir=${clone}`,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                `${checkpointRef}^{commit}`,
+              ],
+              allowNonZeroExit: true,
+            });
+            if (captured.exitCode !== 0) return;
           }
-          // Without a local clone, Git would fail and leave a broken .git file behind.
-          if (!(yield* fileSystem.exists(path.join(gitDir, "modules", name)))) return;
           yield* execute({
             operation,
             cwd,

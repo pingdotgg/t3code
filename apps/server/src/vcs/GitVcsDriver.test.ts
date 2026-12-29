@@ -2698,6 +2698,17 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       );
     }
 
+    // Files the turn wrote in place of a captured submodule make way for it.
+    yield* git(root, ["rm", "-f", "--", "library"]);
+    yield* fileSystem.makeDirectory(libraryCheckout);
+    yield* fileSystem.writeFileString(path.join(libraryCheckout, "plain.txt"), "vendored\n");
+    yield* driver.checkpoints.restoreCheckpoint({ cwd: root, checkpointRef });
+    assert.deepStrictEqual(
+      yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
+      ["original\n", "captured\n", "original\n"],
+    );
+    assert.isFalse(yield* fileSystem.exists(path.join(libraryCheckout, "plain.txt")));
+
     // A submodule initialized after the capture has no checkpoint; its edits and branch stay, and
     // a checkout removed inside it comes back at the commit its HEAD records.
     yield* git(libraryCheckout, ["update-ref", "-d", checkpointRef]);
