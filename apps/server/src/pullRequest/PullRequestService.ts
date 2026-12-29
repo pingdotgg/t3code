@@ -4919,7 +4919,13 @@ const make = Effect.gen(function* () {
     yield* forgetProviderReads();
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
-    yield* Cache.invalidateAll(detailCache);
+    // Merged PRs cannot reopen. Keep their details until TTL expiry or explicit invalidation.
+    for (const key of Array.from(yield* Cache.keys(detailCache))) {
+      const cached = yield* Cache.getSuccess(detailCache, key);
+      if (!Option.exists(cached, (detail) => detail.state === "merged")) {
+        yield* Cache.invalidate(detailCache, key);
+      }
+    }
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
