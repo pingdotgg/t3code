@@ -205,21 +205,22 @@ export function SettingsSourceControlHostRouteScreen({
 }: StaticScreenProps<{ readonly kind: SourceControlProviderKind }>) {
   const { kind } = route.params;
   const { selectedTargets } = useSettingsEnvironmentFilter();
-  const [only, ...others] = selectedTargets;
+  const [first, ...others] = selectedTargets;
+  // Stays while its connection drops, which leaves nothing selected, so an open form keeps its text.
+  const [only, setOnly] = useState(first?.environmentId);
+  const next = others.length === 0 ? first?.environmentId : undefined;
+  if (first !== undefined && next !== only) setOnly(next);
+  const settingsOf = hasSourceControlHostSettings(kind) ? only : undefined;
   return (
     <DetailPage title={sourceControlProviderName(kind)}>
-      {only === undefined ? (
-        <Unavailable />
-      ) : (
+      {first !== undefined ? (
         <SourceControlHostSections kind={kind} environments={selectedTargets} />
-      )}
-      {only !== undefined && others.length === 0 && hasSourceControlHostSettings(kind) ? (
-        <SourceControlProviderSettings
-          key={only.environmentId}
-          environmentId={only.environmentId}
-          kind={kind}
-        />
+      ) : settingsOf === undefined ? (
+        <Unavailable />
       ) : null}
+      {settingsOf === undefined ? null : (
+        <SourceControlProviderSettings key={settingsOf} environmentId={settingsOf} kind={kind} />
+      )}
     </DetailPage>
   );
 }
