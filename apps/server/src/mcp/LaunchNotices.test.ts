@@ -6,11 +6,13 @@ import {
   type OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -28,13 +30,17 @@ const threadId = ThreadId.make("thread:launched");
 const runId = RunId.make("run:launched");
 
 it.effect(
-  "a restart keeps waiting for a launch in a linked environment, even one out of reach",
+  "a restart delivers a linked launch's notice after failed reads and an unreachable environment",
   () =>
     Effect.gen(function* () {
       // Its own database: the base layer's service would follow, and drop, a notice it finds.
       const database = yield* Layer.build(
         SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer), Layer.fresh),
       );
+      const noticesSql = Context.get(database, SqlClient.SqlClient);
+      const threadsSql = yield* SqlClient.SqlClient;
+      const pendingReadFailed = yield* Deferred.make<void>();
+      const dispatchFailed = yield* Deferred.make<void>();
       /** The service as one server run has it, with what the linked machine answers to a wait. */
       const server = (
         answer: Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>,
@@ -48,7 +54,44 @@ it.effect(
               ),
             ),
           ),
-          Layer.provide(Layer.succeedContext(database)),
+          // Each hidden table comes back after the first failure it causes.
+          Layer.provide(
+            Layer.effect(
+              ThreadManagement.ThreadManagementService,
+              Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+                ThreadManagement.ThreadManagementService.of({
+                  ...real,
+                  dispatch: (command) =>
+                    real.dispatch(command).pipe(
+                      Effect.tapError(() =>
+                        threadsSql`
+                          ALTER TABLE hidden_transfers
+                          RENAME TO orchestration_v2_projection_context_transfers
+                        `.pipe(
+                          Effect.andThen(Deferred.succeed(dispatchFailed, undefined)),
+                          Effect.orDie,
+                        ),
+                      ),
+                    ),
+                }),
+              ),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              SqlClient.SqlClient,
+              new Proxy(noticesSql, {
+                apply: (target, thisArg, args) =>
+                  Reflect.apply(target, thisArg, args).pipe(
+                    Effect.tapError(() =>
+                      noticesSql`ALTER TABLE hidden_notices RENAME TO launch_notices`.pipe(
+                        Effect.andThen(Deferred.succeed(pendingReadFailed, undefined)),
+                      ),
+                    ),
+                  ),
+              }),
+            ),
+          ),
           Layer.fresh,
         );
       const eventSink = yield* EventSink.EventSinkV2;
@@ -81,10 +124,16 @@ it.effect(
         ),
       );
 
+      yield* noticesSql`ALTER TABLE launch_notices RENAME TO hidden_notices`;
+      yield* threadsSql`
+        ALTER TABLE orchestration_v2_projection_context_transfers RENAME TO hidden_transfers
+      `;
       const refused = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
-        yield* Deferred.await(refused);
-        yield* TestClock.adjust("2 seconds");
+        for (const failed of [pendingReadFailed, refused, dispatchFailed]) {
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust("2 seconds");
+        }
         yield* eventSink.stream({ afterSequence: 0 }).pipe(
           Stream.filter(({ event }) => event.type === "run.created" && event.threadId === callerId),
           Stream.runHead,
