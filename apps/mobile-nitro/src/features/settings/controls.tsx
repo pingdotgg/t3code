@@ -2,7 +2,7 @@ import { Platform } from "nitro-ui-core";
 import { msg, type Msg } from "gt-i18n";
 import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { isReturnKeyEdit, plainTypedText } from "@t3tools/client-runtime/typed-text";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -473,21 +473,13 @@ export function FieldRow(props: {
         multiline={multiline}
         verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(disabled || props.verbatim === true || props.onSubmit !== undefined
+        {...(props.onSubmit === undefined ? {} : { onReturn: props.onSubmit })}
+        {...(disabled || props.verbatim === true
           ? {
-              onBeforeTextChange: (edit) => {
-                if (disabled) return edit.text;
-                if (props.onSubmit && isReturnKeyEdit(edit.text, edit.proposedText)) {
-                  props.onSubmit();
-                  return edit.text;
-                }
-                // Android reports Return as a newline at the end, which `takesEdit` would split on.
-                if (!multiline && edit.proposedText === `${edit.text}\n`) return edit.text;
-                if (props.verbatim !== true) return edit.proposedText;
-                return props.takesEdit?.(edit.text, edit.proposedText) === true
+              onBeforeTextChange: (edit) =>
+                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
                   ? edit.text
-                  : plainTypedText(edit.text, edit.proposedText);
-              },
+                  : plainTypedText(edit.text, edit.proposedText),
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
