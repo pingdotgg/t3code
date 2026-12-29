@@ -940,6 +940,11 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
+      // Only the index applies file filters.
+      expect(yield* search("WHERE thread *.sql", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 0, end: 12 }] }],
+        truncated: false,
+      });
       expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
         matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
         truncated: false,
