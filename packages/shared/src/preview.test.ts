@@ -148,6 +148,9 @@ describe("resolveAddressBarInput", () => {
       "https://duckduckgo.com/?q=what%20is%2010%3A30",
     );
     expect(resolveAddressBarInput("Promise.all()")).toBe("https://duckduckgo.com/?q=Promise.all()");
+    expect(resolveAddressBarInput('axios.get("/users")')).toBe(
+      "https://duckduckgo.com/?q=axios.get(%22%2Fusers%22)",
+    );
     expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
       expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
