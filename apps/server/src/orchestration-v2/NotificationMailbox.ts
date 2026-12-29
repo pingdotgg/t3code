@@ -19,7 +19,14 @@ type PromptMessage =
   | OrchestrationV2ConversationMessage
   | Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
-function threadMessageReference(message: PromptMessage): string {
+export function threadMessageReference(
+  message:
+    | Pick<OrchestrationV2ConversationMessage, "id" | "threadId">
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+        "id" | "threadId" | "messageId"
+      >,
+): string {
   const read = {
     threadId: message.threadId,
     itemId:

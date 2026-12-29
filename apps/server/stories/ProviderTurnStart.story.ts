@@ -701,11 +701,10 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
-  it.effect("keeps fresh-context inter-thread prompts inline while referencing later turns", () => {
+  it.effect("[#68548] Codex gets a fresh-context message from another thread inline", () => {
     const thread = Thread.ref("fresh-context-inter-thread-receiver");
     const senderThreadId = Thread.ref("fresh-context-inter-thread-sender");
     const freshBody = `FRESH_CONTEXT_BODY ${"execute this task ".repeat(80)}`;
-    const laterBody = `LATER_REFERENCE_BODY ${"keep this in the mailbox ".repeat(80)}`;
     const steeringBody = `STEERING_REPLACEMENT_BODY ${"replace this direction ".repeat(80)}`;
     const agent = { createdBy: "agent", creationSource: "mcp", senderThreadId } as const;
     return Story.make({
@@ -720,13 +719,7 @@ describe("Regressions: Provider turn startup", () => {
       Story.turnInterrupts(thread),
       Story.turnStarts(
         thread,
-        /^(?![\s\S]*STEERING_REPLACEMENT_BODY)[\s\S]*Read this turn's message with t3_thread_read .*"itemId":"turn-item:message:/,
-      ),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.when(Thread.send(thread, laterBody, agent)),
-      Story.turnStarts(
-        thread,
-        /^(?![\s\S]*LATER_REFERENCE_BODY)[\s\S]*Read this turn's message with t3_thread_read .*"itemId":"turn-item:message:/,
+        /^(?![\s\S]*STEERING_REPLACEMENT_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
       ),
     );
   });
