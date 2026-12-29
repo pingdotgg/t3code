@@ -54,7 +54,8 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -83,6 +84,8 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
+  hasScheduledTaskEditorChanges,
+  patchScheduledTaskEditorSession,
   readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
@@ -470,6 +473,7 @@ function ScheduledTaskEditor(props: {
   const locale = useLocale();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
+  const routeParams = useRoute().params as SettingsRoutes["ScheduledTask"];
   const targets = useAtomValue(settingsTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const sessionKey = `${props.initialEnvironmentId}:${props.task?.id ?? props.template?.id ?? "new"}`;
@@ -508,9 +512,11 @@ function ScheduledTaskEditor(props: {
       base: initialDraft,
     });
   }, [props.initialEnvironmentId, props.task, props.template, sessionKey]);
+  const leavingRef = useRef(false);
+  const keepSessionRef = useRef(false);
   useEffect(
     () => () => {
-      if (readScheduledTaskEditorSession()?.key === sessionKey) {
+      if (!keepSessionRef.current && readScheduledTaskEditorSession()?.key === sessionKey) {
         setScheduledTaskEditorSession(null);
       }
     },
@@ -583,8 +589,50 @@ function ScheduledTaskEditor(props: {
   // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
   const [promptRevision, setPromptRevision] = useState(0);
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
-  const [saving, setSaving] = useState(false);
+  const saving = activeSession?.saving === true;
   const submissionPending = useRef(false);
+
+  useEffect(() => {
+    if (activeSession?.saved !== true) return;
+    leavingRef.current = true;
+    if (navigation.isFocused()) navigation.goBack();
+  }, [activeSession?.saved, navigation]);
+
+  useLayoutEffect(() => {
+    return navigation.addListener("beforeRemove", (event) => {
+      if (leavingRef.current) return;
+      const active = readScheduledTaskEditorSession();
+      const same = active?.key === sessionKey;
+      const isSaving = submissionPending.current || (same && active.saving === true);
+      const isDirty = same && hasScheduledTaskEditorChanges(active, props.initialEnvironmentId);
+      if (!isSaving && !isDirty) return;
+      // UIKit reports Back/swipe only after the page is gone, so staying opens it again.
+      const closed = Platform.OS === "ios" && event.data.action.type === "POP";
+      if (!closed) event.preventDefault();
+      else keepSessionRef.current = true;
+      const alert = isSaving
+        ? showAlert(
+            m(msg("Saving task")),
+            m(msg("Wait for the task to finish saving before leaving.")),
+          )
+        : showAlert(m(msg("Discard changes?")), m(msg("Your unsaved changes will be lost.")), [
+            { title: m(msg("Keep editing")), style: "cancel" },
+            { title: m(msg("Discard changes")), style: "destructive" },
+          ]);
+      void alert.then((choice) => {
+        if (!isSaving && choice === 1) {
+          leavingRef.current = true;
+          patchScheduledTaskEditorSession(sessionKey, null);
+          if (!closed) navigation.dispatch(event.data.action);
+        } else if (closed) {
+          const held = readScheduledTaskEditorSession();
+          if (held?.key !== sessionKey) return;
+          if (held.saved) setScheduledTaskEditorSession(null);
+          else navigation.push("ScheduledTask", routeParams);
+        }
+      });
+    });
+  }, [navigation, m, sessionKey, props.initialEnvironmentId, routeParams]);
 
   const disabled = !canOperate || saving || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
@@ -599,7 +647,7 @@ function ScheduledTaskEditor(props: {
     updateDraft((current) => ({ ...current, schedule: { ...current.schedule, ...patch } }));
 
   const switchEnvironment = (nextEnvironmentId: EnvironmentId) => {
-    if (task !== null || nextEnvironmentId === environmentId) return;
+    if (task !== null || saving || nextEnvironmentId === environmentId) return;
     const nextConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(nextEnvironmentId));
     const nextProject = defaultProjectForEnvironment(allProjects, nextEnvironmentId);
     const nextModel = scheduledTaskDefaultModel(nextConfig, nextProject);
@@ -616,7 +664,7 @@ function ScheduledTaskEditor(props: {
       key: sessionKey,
       environmentId: nextEnvironmentId,
       draft: nextDraft,
-      base: nextDraft,
+      base,
     });
     setCheckoutPathRevision((revision) => revision + 1);
   };
@@ -751,23 +799,30 @@ function ScheduledTaskEditor(props: {
       creationSource: task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
-    setSaving(true);
+    patchScheduledTaskEditorSession(sessionKey, { saving: true });
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.upsertScheduledTask,
       { environmentId: currentEnvId, input },
       { reportFailure: false },
     );
-    setSaving(false);
     submissionPending.current = false;
     if (result._tag === "Failure") {
+      patchScheduledTaskEditorSession(sessionKey, { saving: false });
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    if (navigation.isFocused()) navigation.goBack();
-    // A covered editor now edits the task it created, so saving again does not create another.
-    else if (task === null)
-      navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
+    if (keepSessionRef.current) {
+      patchScheduledTaskEditorSession(sessionKey, { saving: false, saved: true });
+    } else if (navigation.isFocused()) {
+      leavingRef.current = true;
+      navigation.goBack();
+    } else {
+      patchScheduledTaskEditorSession(sessionKey, { base: currentDraft, saving: false });
+      // A covered editor now edits the task it created, so saving again does not create another.
+      if (task === null)
+        navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
+    }
   };
 
   const scheduleOptions = [

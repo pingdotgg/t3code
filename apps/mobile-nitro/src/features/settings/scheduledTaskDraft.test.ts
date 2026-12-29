@@ -14,7 +14,11 @@ import {
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
+  hasScheduledTaskEditorChanges,
+  patchScheduledTaskEditorSession,
+  readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
+  setScheduledTaskEditorSession,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
 import { scheduleFromDraft } from "./scheduledTaskForm.ts";
@@ -111,6 +115,28 @@ describe("scheduledTaskDraft", () => {
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
+
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const session = { key: "env-a:new", environmentId: envA, draft: initial, base: initial };
+    expect(hasScheduledTaskEditorChanges(session, envA)).toBe(false);
+    expect(hasScheduledTaskEditorChanges({ ...session, environmentId: envB }, envA)).toBe(true);
+    expect(
+      hasScheduledTaskEditorChanges(
+        { ...session, environmentId: envA, draft: { ...initial, title: "Nightly" } },
+        envA,
+      ),
+    ).toBe(true);
+
+    setScheduledTaskEditorSession(session);
+    patchScheduledTaskEditorSession("other-key", { saving: true });
+    expect(readScheduledTaskEditorSession()?.saving).toBeUndefined();
+    patchScheduledTaskEditorSession(session.key, { saving: true });
+    expect(readScheduledTaskEditorSession()?.saving).toBe(true);
+    patchScheduledTaskEditorSession(session.key, { saving: false, saved: true });
+    expect(readScheduledTaskEditorSession()).toMatchObject({ saving: false, saved: true });
+    patchScheduledTaskEditorSession(session.key, null);
+    expect(readScheduledTaskEditorSession()).toBeNull();
   });
 
   it("keeps what the user changed when the task is updated elsewhere", () => {
