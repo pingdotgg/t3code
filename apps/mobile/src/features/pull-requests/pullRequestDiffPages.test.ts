@@ -62,6 +62,23 @@ describe("paged mobile pull request diffs", () => {
     expect(before.additions).toBe(3001);
   });
 
+  it("adds a later page's files after the ones already shown", () => {
+    const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
+    const pagePaths = (pages: ReturnType<typeof retainPullRequestDiffPage>) => {
+      const parsed = combinePullRequestDiffPages(pages, cache, "pr", GITHUB);
+      return parsed.kind === "files" ? parsed.files.map((file) => file.path) : [];
+    };
+    const first = {
+      ...diff("README.md"),
+      patch: diff("README.md").patch + diff("docs/a.md").patch,
+      nextCursor: "2",
+    };
+    const firstPage = retainPullRequestDiffPage([], null, first);
+    const shown = pagePaths(firstPage);
+    const bothPages = pagePaths(retainPullRequestDiffPage(firstPage, "2", diff("docs/b.md")));
+    expect(bothPages).toEqual([...shown, "docs/b.md"]);
+  });
+
   it("discards later pages when a refreshed page changes", () => {
     const first = diff("first.ts");
     const pages = retainPullRequestDiffPage(
