@@ -26,6 +26,7 @@ import { msg } from "gt-i18n";
 
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
+import { backendExecutable } from "./backendExecutable.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -571,13 +572,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ...buildObservabilityFragment(input.observabilitySettings),
     };
 
-    const executablePath = HostProcess.resolveElectronNodeExecutable(
-      yield* HostProcess.ExecutablePath,
-      environment.platform,
-    );
-
     return {
-      executablePath,
+      executablePath: backendExecutable(environment.platform),
       // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
       args: [
         ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),

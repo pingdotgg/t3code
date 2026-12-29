@@ -312,50 +312,6 @@ describe("DesktopBackendConfiguration", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("resolvePrimary prefers the bundled macOS Helper executable on darwin", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-backend-config-darwin-test-",
-      });
-      const appContents = path.join(baseDir, "T3 Code (Beta).app", "Contents");
-      const mainExec = path.join(appContents, "MacOS", "T3 Code (Beta)");
-      const helperExec = path.join(
-        appContents,
-        "Frameworks",
-        "T3 Code (Beta) Helper.app",
-        "Contents",
-        "MacOS",
-        "T3 Code (Beta) Helper",
-      );
-      yield* fileSystem.makeDirectory(path.dirname(mainExec), { recursive: true });
-      yield* fileSystem.makeDirectory(path.dirname(helperExec), { recursive: true });
-      yield* fileSystem.writeFileString(mainExec, "");
-      yield* fileSystem.writeFileString(helperExec, "");
-
-      const config = yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        return yield* configuration.resolvePrimary;
-      }).pipe(
-        Effect.provide(
-          layerBackendConfiguration().pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
-            Layer.provideMerge(layerEnvironment(baseDir, { platform: "darwin" })),
-          ),
-        ),
-        Effect.provideService(HostProcess.ExecutablePath, mainExec),
-        Effect.provideService(HostProcess.Platform, "darwin"),
-      );
-
-      assert.equal(config.executablePath, helperExec);
-      assert.equal(config.env.ELECTRON_RUN_AS_NODE, "1");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
   it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
