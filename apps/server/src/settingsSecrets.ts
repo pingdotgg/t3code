@@ -8,6 +8,7 @@ import {
   ClaudeSettings,
   CloudSpeechCredentials,
   CodexSettings,
+  CustomSpeechServer,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   secretSettingsFields,
@@ -46,6 +47,7 @@ const providerSecretFields = new Map([
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
+const customSpeechSecretFields = secretSettingsFields(CustomSpeechServer);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
@@ -251,6 +253,13 @@ function mapSecretFieldGroups(
       voiceSecretFields,
       (provider) => `voice-cloud-${provider}`,
     ) as ServerSettings["cloudSpeechCredentials"],
+    customSpeechServer:
+      settings.customSpeechServer &&
+      (mapFields(
+        settings.customSpeechServer,
+        customSpeechSecretFields,
+        (field) => `voice-custom-${encode(field)}`,
+      ) as CustomSpeechServer),
     providerInstances,
     sourceControlHosts,
     usageLimitSources,
@@ -334,6 +343,9 @@ export function withoutRedirectedSecrets(
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
   return {
     ...next,
+    customSpeechServer:
+      next.customSpeechServer &&
+      rebound(next.customSpeechServer, current.customSpeechServer, "apiKey", "baseUrl"),
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
         const fields = providerSecretDestinations.get(instance.driver);

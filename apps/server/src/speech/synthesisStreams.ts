@@ -290,7 +290,10 @@ const make = Effect.gen(function* () {
     );
     job.fiber = yield* source.pipe(
       Stream.runForEach((part) => {
-        if ("pcm" in part) return addLevels(part).pipe(Effect.andThen(Queue.offer(pcm, part)));
+        if ("pcm" in part)
+          return request.markdown
+            ? addLevels(part)
+            : addLevels(part).pipe(Effect.andThen(Queue.offer(pcm, part)));
         if (!(part instanceof Uint8Array)) return addWords(part.words);
         return addChunk(part);
       }),

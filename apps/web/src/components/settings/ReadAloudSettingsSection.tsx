@@ -24,6 +24,7 @@ import {
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   WORD_TIMING_MODEL_ID,
+  readAloudSendsMarkdown,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisModelInstall,
@@ -45,6 +46,7 @@ import {
   CheckIcon,
   DownloadIcon,
   KeyRoundIcon,
+  Settings2Icon,
   StarIcon,
   Trash2Icon,
   UnplugIcon,
@@ -76,6 +78,7 @@ import { CatalogCombobox } from "./CatalogCombobox";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
+import { CustomSpeechServerDialog } from "./CustomSpeechServerDialog";
 import { ReadAloudKeyDialog } from "./ReadAloudKeyDialog";
 import { SpeechProviderIcon } from "./SpeechProviderIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -583,9 +586,9 @@ export function ReadAloudSettingsSection() {
 
   const prepared = Option.getOrNull(usePreparedConnection(settings.environmentId));
   const [catalogVersion, setCatalogVersion] = useState(0);
-  // A hosted provider is confirmed in its key dialog before read aloud switches to it.
+  // A hosted provider or custom server is confirmed in its dialog before read aloud switches to it.
   const [pendingCloud, setPendingCloud] = useState<{
-    readonly provider: CloudSpeechSynthesisProvider;
+    readonly provider: CloudSpeechSynthesisProvider | "custom";
     readonly environmentId: EnvironmentId;
   } | null>(null);
   const catalogKey = JSON.stringify([settings.environmentId, settings.provider]);
@@ -671,7 +674,7 @@ export function ReadAloudSettingsSection() {
         }));
   const source = remote ? `${settings.provider}:${settings.environmentId}` : settings.provider;
   const cloudProvider =
-    remote && settings.provider !== "local"
+    remote && settings.provider !== "local" && settings.provider !== "custom"
       ? (settings.provider as CloudSpeechSynthesisProvider)
       : null;
   const [keys, refreshKeys] = useCloudRead(cloudProvider ? prepared : null, getCloudSpeechKeys);
@@ -686,6 +689,19 @@ export function ReadAloudSettingsSection() {
   const selectedEnvironment = environments.find(
     (entry) => entry.environmentId === settings.environmentId,
   );
+  const pendingActive =
+    settings.provider === pendingCloud?.provider &&
+    settings.environmentId === pendingCloud.environmentId;
+  const enablePending = () => {
+    if (pendingCloud) change({ ...pendingCloud, model: "", voice: "" });
+  };
+  const closePending = () => {
+    setPendingCloud(null);
+    refreshCatalog();
+    refreshKeys();
+  };
+  const customServer = settings.provider === "custom";
+  const sendsMarkdown = readAloudSendsMarkdown(settings);
   return (
     <SettingsSection id="read-aloud-section" title={gt`Read aloud`}>
       <SettingsSearchTarget id="read-aloud">
@@ -728,7 +744,7 @@ export function ReadAloudSettingsSection() {
                         });
                       else
                         setPendingCloud({
-                          provider: provider as CloudSpeechSynthesisProvider,
+                          provider: provider as CloudSpeechSynthesisProvider | "custom",
                           environmentId: environment.environmentId,
                         });
                     }
@@ -755,6 +771,8 @@ export function ReadAloudSettingsSection() {
                         <span className="truncate">
                           {settings.provider === "local" ? (
                             (selectedEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                          ) : customServer ? (
+                            gt`Custom server via ${{ environment: selectedEnvironment?.label ?? gt`unavailable environment` }}`
                           ) : remote ? (
                             // The environment is muted, as in the transcription picker.
                             <T>
@@ -813,6 +831,22 @@ export function ReadAloudSettingsSection() {
                             </span>
                           </SelectItem>
                         ))}
+                        {environments
+                          .filter(
+                            ({ serverConfig }) =>
+                              serverConfig?.environment.capabilities.customSpeechServer === true,
+                          )
+                          .map((environment) => (
+                            <SelectItem
+                              key={environment.environmentId}
+                              value={`custom:${environment.environmentId}`}
+                            >
+                              <span className="flex items-center gap-2">
+                                <SpeechProviderIcon provider="custom" />
+                                {gt`Custom server via ${{ environment: environment.label }}`}
+                              </span>
+                            </SelectItem>
+                          ))}
                       </SelectGroup>
                     )}
                     {environments.map((environment) => (
@@ -867,32 +901,48 @@ export function ReadAloudSettingsSection() {
                   </TooltipPopup>
                 </Tooltip>
               )}
+              {customServer && selectedEnvironment && (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                      aria-label={gt`Edit speech server`}
+                      onClick={() =>
+                        setPendingCloud({
+                          provider: "custom",
+                          environmentId: selectedEnvironment.environmentId,
+                        })
+                      }
+                    />
+                  }
+                  label={gt`Edit speech server`}
+                >
+                  <Settings2Icon aria-hidden className="size-4" />
+                </SharedTooltipTrigger>
+              )}
             </div>
           }
         />
       </SettingsSearchTarget>
-      {pendingCloud && pendingEnvironment && (
+      {pendingCloud && pendingEnvironment && pendingCloud.provider === "custom" && (
+        <CustomSpeechServerDialog
+          key={pendingCloud.environmentId}
+          environment={pendingEnvironment}
+          active={pendingActive}
+          onEnable={enablePending}
+          close={closePending}
+        />
+      )}
+      {pendingCloud && pendingEnvironment && pendingCloud.provider !== "custom" && (
         <ReadAloudKeyDialog
           key={`${pendingCloud.environmentId}:${pendingCloud.provider}`}
           environment={pendingEnvironment}
           provider={pendingCloud.provider}
-          active={
-            settings.provider === pendingCloud.provider &&
-            settings.environmentId === pendingCloud.environmentId
-          }
-          onEnable={() =>
-            change({
-              provider: pendingCloud.provider,
-              environmentId: pendingCloud.environmentId,
-              model: "",
-              voice: "",
-            })
-          }
-          close={() => {
-            setPendingCloud(null);
-            refreshCatalog();
-            refreshKeys();
-          }}
+          active={pendingActive}
+          onEnable={enablePending}
+          close={closePending}
         />
       )}
       {settings.provider === "off" ? null : (
@@ -928,7 +978,26 @@ export function ReadAloudSettingsSection() {
               }
             />
           )}
+          {customServer && (
+            <SettingsRow
+              title={gt({ context: "text-to-speech model setting" })`Model`}
+              devicePreference
+              description={gt`The model name your server expects, if it needs one.`}
+              control={
+                <div className="w-64 max-w-full">
+                  <Input
+                    aria-label={gt`Read-aloud model`}
+                    placeholder={gt`Default model`}
+                    value={settings.model}
+                    maxLength={160}
+                    onChange={(event) => change({ model: event.target.value })}
+                  />
+                </div>
+              }
+            />
+          )}
           {(settings.provider === "system" ||
+            customServer ||
             (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
             <SettingsRow
               title={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
@@ -956,6 +1025,7 @@ export function ReadAloudSettingsSection() {
                       aria-label={gt`Read-aloud voice`}
                       placeholder={gt`Default voice`}
                       value={settings.voice}
+                      maxLength={160}
                       onChange={(event) => change({ voice: event.target.value })}
                     />
                   )}
@@ -987,7 +1057,7 @@ export function ReadAloudSettingsSection() {
               </Select>
             }
           />
-          {prepared && catalog.wordTimingModel && (
+          {prepared && catalog.wordTimingModel && !sendsMarkdown && (
             <WordTimingRow
               prepared={prepared}
               install={catalog.wordTimingModel}
@@ -995,18 +1065,34 @@ export function ReadAloudSettingsSection() {
               onChanged={refreshCatalog}
             />
           )}
-          <SettingsRow
-            title={gt`Skip code blocks`}
-            devicePreference
-            description={gt`Read the prose and inline identifiers without narrating fenced code blocks.`}
-            control={
-              <Switch
-                aria-label={gt`Skip code blocks when reading`}
-                checked={settings.skipCodeBlocks}
-                onCheckedChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
-              />
-            }
-          />
+          {customServer && (
+            <SettingsRow
+              title={gt`Send original Markdown`}
+              devicePreference
+              description={gt`Send the reply as written, including tables and code, for a server that prepares the text itself. Spoken words are not highlighted.`}
+              control={
+                <Switch
+                  aria-label={gt`Send original Markdown`}
+                  checked={settings.sendMarkdown}
+                  onCheckedChange={(sendMarkdown) => change({ sendMarkdown })}
+                />
+              }
+            />
+          )}
+          {!sendsMarkdown && (
+            <SettingsRow
+              title={gt`Skip code blocks`}
+              devicePreference
+              description={gt`Read the prose and inline identifiers without narrating fenced code blocks.`}
+              control={
+                <Switch
+                  aria-label={gt`Skip code blocks when reading`}
+                  checked={settings.skipCodeBlocks}
+                  onCheckedChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
+                />
+              }
+            />
+          )}
           <SettingsRow
             title={gt({ context: "noun, a sample of the voice" })`Preview`}
             description={
