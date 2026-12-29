@@ -15,7 +15,11 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DiffColorScheme,
+  SidebarProjectGroupingMode,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -251,6 +255,9 @@ const Preferences = Schema.Struct({
   /** `null` derives from `baseFontSize`. */
   codeFontSize: Schema.NullOr(Schema.Number),
   codeWordBreak: Schema.Boolean,
+  diffIgnoreWhitespace: Schema.Boolean,
+  diffFilesCollapsed: Schema.Boolean,
+  diffColorScheme: DiffColorScheme,
   /** `null` derives from `baseFontSize`. */
   terminalFontSize: Schema.NullOr(Schema.Number),
   followUpBehavior: FollowUpBehavior,
@@ -268,6 +275,7 @@ const Preferences = Schema.Struct({
   sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
+  foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
@@ -331,6 +339,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
   codeFontSize: null,
   codeWordBreak: false,
+  diffIgnoreWhitespace: false,
+  diffFilesCollapsed: false,
+  diffColorScheme: "red-green",
   terminalFontSize: null,
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
@@ -346,6 +357,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
+  foldBackgroundUpdates: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
@@ -473,6 +485,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     codeFontSize,
     codeWordBreak: boolOr(record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
+    diffIgnoreWhitespace: boolOr(
+      record.diffIgnoreWhitespace,
+      DEFAULT_PREFERENCES.diffIgnoreWhitespace,
+    ),
+    diffFilesCollapsed: boolOr(record.diffFilesCollapsed, DEFAULT_PREFERENCES.diffFilesCollapsed),
+    diffColorScheme: fieldOr(
+      DiffColorScheme,
+      record.diffColorScheme,
+      DEFAULT_PREFERENCES.diffColorScheme,
+    ),
     terminalFontSize,
     followUpBehavior: fieldOr(
       FollowUpBehavior,
@@ -534,6 +556,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     boringSidebarEnabled: boolOr(
       record.boringSidebarEnabled,
       DEFAULT_PREFERENCES.boringSidebarEnabled,
+    ),
+    foldBackgroundUpdates: boolOr(
+      record.foldBackgroundUpdates,
+      DEFAULT_PREFERENCES.foldBackgroundUpdates,
     ),
     labsWarningAccepted: boolOr(
       record.labsWarningAccepted,
