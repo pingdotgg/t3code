@@ -324,6 +324,32 @@ describe("pull request list answers across a reload", () => {
     }),
   );
 
+  effectIt.effect("keeps a missing required check pending when a list only has the rollup", () =>
+    Effect.gen(function* () {
+      const handlers = observations.handlers!;
+      const row = { ...listEntry(44), observedAt: 10 };
+      yield* handlers.detail!(
+        { environmentId: local, input: row },
+        {
+          ...openMergeRequest,
+          ...row,
+          checks: [
+            { name: "build", status: "success", description: null, url: null, required: true },
+            { name: "lint", status: "pending", description: null, url: null, required: true },
+          ],
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("pending");
+      yield* handlers.list!(
+        { environmentId: local, input },
+        answer([{ ...row, observedAt: 20, checksState: "passing" }]),
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("pending");
+    }),
+  );
+
   effectIt.effect("uses arrival order for an Azure checkout row without server timestamps", () =>
     Effect.gen(function* () {
       const provider = SourceControlProviderKind.make("azure-devops");
