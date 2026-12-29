@@ -205,13 +205,20 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
   if (/^true$/i.test(condition)) return true;
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(condition) ? Number(condition) !== 0 : undefined;
 }
+// The style and last number of each lower level of a list, by level.
+type OdfSubEnds = { style: string; last: number | undefined }[];
 async function odfHtml(
   node: XmlNode,
   archive: JSZip,
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
-  list: [style: string, level: number, subEnds?: (number | undefined)[] | undefined] = ["", 0],
+  list: [
+    style: string,
+    level: number,
+    subEnds?: OdfSubEnds | undefined,
+    carriedEnds?: OdfSubEnds | undefined,
+  ] = ["", 0],
   orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
   hidden = false,
@@ -221,7 +228,7 @@ async function odfHtml(
   decorations: readonly ("u" | "s")[] = [],
   symbol = false,
   caps = false,
-  subLists = new Map<string, (number | undefined)[]>(),
+  subLists = new Map<string, OdfSubEnds>(),
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight(
@@ -360,7 +367,7 @@ async function odfHtml(
   // Sub-lists nest directly in list items; a list in a table cell, frame or note restarts at level 1.
   const nextList: typeof list =
     node.name === "text:list"
-      ? [node.attrs["text:style-name"] || list[0], list[1] + 1, list[2]]
+      ? [node.attrs["text:style-name"] || list[0], list[1] + 1, list[2], list[3]]
       : node.name === "text:list-item" || node.name === "text:list-header"
         ? list
         : ["", 0];
@@ -369,6 +376,7 @@ async function odfHtml(
     const styleLists = `\n${nextList[0]}`;
     const continued = node.attrs["text:continue-numbering"] === "true" ? styleLists : "";
     nextList[2] = subLists.get(node.attrs["text:continue-list"] ?? continued) ?? [];
+    nextList[3] = [...nextList[2]];
     for (const key of [styleLists, node.attrs["xml:id"]]) if (key) subLists.set(key, nextList[2]);
   }
   const numberStyle =
@@ -410,14 +418,13 @@ async function odfHtml(
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
   if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
-  // Lower levels start again under an item with its own number, and at each sub-list in it.
-  const numberedItem = node.name === "text:list-item" && !odfMarkerlessItem(node);
-  if (numberedItem) list[2]?.splice(list[1] + 1);
+  // Lower levels start again under an item with its own number.
+  if (node.name === "text:list-item" && !odfMarkerlessItem(node))
+    for (const ends of [list[2], list[3]]) ends?.splice(list[1] + 1);
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
     : node.children) {
-    if (numberedItem && child.name === "text:list") list[2]?.splice(list[1] + 1);
     const html = await odfHtml(
       child,
       archive,
@@ -501,7 +508,8 @@ async function odfHtml(
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const subEnd = continueNumbering === "false" ? undefined : list[2]?.[nextList[1]];
+  const carried = continueNumbering === "false" ? undefined : list[3]?.[nextList[1]];
+  const subEnd = carried?.style === nextList[0] ? carried.last : undefined;
   const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =
     continuedFrom === undefined
@@ -523,8 +531,14 @@ async function odfHtml(
     }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
-  if (node.name === "text:list" && nextList[2])
-    nextList[2][nextList[1]] = numberingLevel && listEnds.get(styleKey);
+  if (node.name === "text:list" && nextList[2]) {
+    nextList[2][nextList[1]] = {
+      style: nextList[0],
+      last: numberingLevel && listEnds.get(styleKey),
+    };
+    // Only the first sub-list at a level counts on from the list before the break.
+    delete nextList[3]?.[nextList[1]];
+  }
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
