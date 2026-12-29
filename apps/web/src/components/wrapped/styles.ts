@@ -8,6 +8,10 @@ export const WRAPPED_CSS = `
 /* Korean breaks between words, and Japanese between phrases where the browser can find them. */
 .hz-root:lang(ko){word-break:keep-all;overflow-wrap:anywhere}
 .hz-root:lang(ja){word-break:auto-phrase}
+/* Slides keep their left-to-right layout in Arabic, but each sentence on them reads right to left. */
+.hz-root:lang(ar){direction:ltr}
+.hz-root:lang(ar) :is(.hz-up,.hz-statement,span){unicode-bidi:plaintext}
+.hz-root:lang(ar) :is(h2,.hz-statement){text-align:left}
 .hz-canvas{position:absolute;inset:0;width:100vw;height:100vh;height:100dvh;container:hz / size;overflow:hidden;touch-action:pan-y;--hz-m:clamp(24px,4.4cqw,88px);background:radial-gradient(120% 80% at 50% 0%,#0D0F14 0%,#07080B 62%)}
 .hz-beat{position:absolute;inset:0;contain:layout style paint;transform:translateZ(0)}
 .hz-abs{position:absolute}
