@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  inlineCodeRanges,
+  visitMarkdownLines,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
+import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { decodeHTMLStrict } from "entities";
 import type { Nodes, Root } from "hast";
@@ -225,6 +230,36 @@ function useSelectedRowIndices(container: HTMLElement | null) {
   return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
 }
 
+/** Decode prose only. Code displays entities literally and hidden comments
+ * must not compete with visible text for a line number. */
+function markdownMatchSource(text: string) {
+  const markdown = text.replace(/\r\n?/g, "\n");
+  const tokens = /<!--|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi;
+  let match = tokens.exec(markdown);
+  if (!match) return markdown;
+  const blocks: MarkdownRange[] = [];
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) blocks.push([start, start + line.length]);
+  });
+  const inBlock = ascendingRangeLookup(blocks);
+  const inSpan = ascendingRangeLookup([...inlineCodeRanges(markdown)]);
+  let result = "";
+  let cursor = 0;
+  for (; match; match = tokens.exec(markdown)) {
+    if (inBlock(match.index) || inSpan(match.index)) continue;
+    result += markdown.slice(cursor, match.index);
+    if (match[0] === "<!--") {
+      const end = markdown.indexOf("-->", match.index + 2);
+      tokens.lastIndex = end < 0 ? markdown.length : end + 3;
+      result += markdown.slice(match.index, tokens.lastIndex).replace(/[^\n]/g, " ");
+    } else {
+      result += decodeHTMLStrict(match[0]).replace(/[\r\n]/g, " ");
+    }
+    cursor = tokens.lastIndex;
+  }
+  return result + markdown.slice(cursor);
+}
+
 /** Match text runs in reading order. A passage has a reliable source line only when
  * walking from both ends agrees, including the context around repeated passages. */
 function markdownSelection(
@@ -261,7 +296,12 @@ function markdownSelection(
   for (const row of container.querySelectorAll("[data-markdown-find-row]")) {
     const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement?.closest('button,svg,style,.sr-only,[aria-hidden="true"]')) continue;
+      if (
+        node.parentElement?.closest(
+          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore]',
+        )
+      )
+        continue;
       for (const match of (node.nodeValue ?? "").matchAll(/[^\r\n]+/g)) {
         const value = match[0].trim();
         if (!value) continue;
@@ -282,11 +322,7 @@ function markdownSelection(
   // Entities and soft breaks in inline code can render exactly like a literal
   // elsewhere. Keep line breaks in the decoded copy for line numbers and use
   // the same offsets in its space-folded counterpart for matching.
-  const source = text
-    .replace(/\r\n?/g, "\n")
-    .replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, (entity) =>
-      decodeHTMLStrict(entity).replace(/[\r\n]/g, " "),
-    );
+  const source = markdownMatchSource(text);
   const shown = source.includes("`") ? source.replaceAll("\n", " ") : source;
   let left = 0;
   let start = -1;

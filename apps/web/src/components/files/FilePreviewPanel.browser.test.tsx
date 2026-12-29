@@ -1822,6 +1822,9 @@ it("quotes and comments on rendered Markdown selections", async () => {
 });
 
 it.each([
+  ["`&amp;`\n\n<!-- &amp;amp; -->", "code", "L1", "`&amp;`"],
+  ["~~~text\n&amp;\n~~~\n\n<!-- &amp;amp; -->", "pre:not([aria-hidden])", "L2", "&amp;"],
+  ["Review this\n\n> [!NOTE]\n> Context", "p", "L1", "Review this"],
   ["A &amp; B\n\nA & B", "p", "L1", "A &amp; B"],
   ["# Example\n\n`foo\nbar`\n\nliteral foo bar", "code", "L3 to L4", "`foo\nbar`"],
 ])("resolves rendered %s to its own source", async (contents, selector, rangeLabel, diff) => {
@@ -1837,6 +1840,9 @@ it.each([
     return element!;
   });
   window.getSelection()!.selectAllChildren(node);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-file-selection-toolbar]")).toBeTruthy(),
+  );
   await screen.getByRole("button", { name: "Quote selection in composer" }).click();
   expect(
     useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments.at(-1),
