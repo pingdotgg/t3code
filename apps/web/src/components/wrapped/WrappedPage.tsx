@@ -13,7 +13,7 @@ import {
   type EnvironmentWrappedStatus,
 } from "@t3tools/client-runtime/state/wrapped";
 import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
@@ -133,12 +133,17 @@ function Machine({ env }: { readonly env: EnvironmentWrappedStatus }) {
 }
 
 export function WrappedPage() {
+  const router = useRouter();
   const navigateToMainApp = useNavigateToMainApp();
   const { resolvedTheme } = useTheme();
   // The story keeps the report it started with, and nothing follows the machines while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
   const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
-  const close = () => void navigateToMainApp();
+  // Usage's card opens /wrapped#usage, so Back returns to Usage.
+  const close = () =>
+    router.state.location.hash === "usage" && router.history.canGoBack()
+      ? router.history.back()
+      : void navigateToMainApp();
 
   return (
     <div className="fixed inset-0 z-50">

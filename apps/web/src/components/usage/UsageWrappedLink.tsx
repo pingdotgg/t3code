@@ -9,6 +9,7 @@ export function UsageWrappedLink() {
   return (
     <Link
       to="/wrapped"
+      hash="usage"
       className="flex items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
     >
       <GiftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
