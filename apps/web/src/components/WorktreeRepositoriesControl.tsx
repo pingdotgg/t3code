@@ -75,6 +75,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered, as a repository may have had its first commit since. The chat view re-reads them when the user returns.
   useEffect(() => {
     if (noChoice) refreshFolders();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another project's folders are read again even when neither project offers a choice
   }, [noChoice, props.project.environmentId, props.project.id]);
 
   if (choices === null || choices.length === 0) return null;
