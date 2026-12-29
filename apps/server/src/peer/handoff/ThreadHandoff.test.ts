@@ -1238,6 +1238,41 @@ it.live("moves only this No project folder and resumes once after a lost reply",
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("moves a No project thread whose agent cloned a repository into its folder", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, origin } = yield* makeRepos;
+      const scratch = path.join(root, "laptop-state", "scratch");
+      const folder = path.join(scratch, "login");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "notes.md"), "# findings");
+      yield* git(folder, ["clone", "--quiet", origin, "cloned"]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(root, path.join(root, "box-state"), turns, []);
+      const a = yield* makeLaptop(
+        path.join(root, "laptop"),
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        [projectAt("project:laptop", scratch)],
+      );
+      yield* seedThread(a, folder);
+      yield* linkTo(a.links, b, "full-access");
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(yield* fs.readFileString(path.join(there.thread.worktreePath!, "notes.md"))).toBe(
+        "# findings",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread outside git does not arrive without its files", () =>
   Effect.scoped(
     Effect.gen(function* () {
