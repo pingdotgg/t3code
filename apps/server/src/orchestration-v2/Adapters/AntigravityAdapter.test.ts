@@ -4480,6 +4480,7 @@ describe("Antigravity model defaults", () => {
   it.effect("reports defaults only until a fresh session sets its own thinking level", () =>
     Effect.gen(function* () {
       const defaults: Record<string, string> = { "gemini-a": "high", "gemini-b": "medium" };
+      const unlistedDefaults: Record<string, string> = { "gemini-c": "low" };
       let model = "gemini-a";
       let level = "high";
       const configOptions = (): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
@@ -4521,6 +4522,10 @@ describe("Antigravity model defaults", () => {
               if (value in defaults) {
                 model = value;
                 level = defaults[value]!;
+              } else if (value in unlistedDefaults) {
+                // agy can accept a newly added model-only ID not listed when the session opened.
+                model = value;
+                level = unlistedDefaults[value]!;
               } else {
                 // agy accepts a 1.3 ID, selecting its family with the level it encodes.
                 [model, level] = [value.slice(0, "gemini-b".length), "high"];
@@ -4571,14 +4576,16 @@ describe("Antigravity model defaults", () => {
       yield* apply({ model: "gemini-a" });
       // A model first offered mid-chat, with no thread level yet.
       yield* apply({ model: "gemini-b" });
+      // An accepted model-only ID added after the session opened still reports its default.
+      yield* apply({ model: "gemini-c" });
       yield* apply({ model: "gemini-b", options: [{ id: "thought_level", value: "low" }] });
       yield* apply({ model: "gemini-a" });
-      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium"]);
+      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium", "gemini-c=low"]);
 
       // A 1.3 ID's level is the thread's choice, not the family default.
       const applyLegacy = yield* open(flavor);
       yield* applyLegacy({ model: "gemini-b-high" });
-      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium"]);
+      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium", "gemini-c=low"]);
 
       // Applying a differing catalog default writes thought_level, so later switches stay silent.
       const catalogFlavor = yield* makeFlavor(
@@ -4609,7 +4616,7 @@ describe("Antigravity model defaults", () => {
       const applyCatalog = yield* open(catalogFlavor);
       yield* applyCatalog({ model: "gemini-a" });
       yield* applyCatalog({ model: "gemini-b" });
-      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium"]);
+      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium", "gemini-c=low"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

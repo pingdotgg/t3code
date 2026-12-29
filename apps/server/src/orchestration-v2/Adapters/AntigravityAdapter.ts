@@ -501,13 +501,11 @@ export function makeAntigravityAcpAdapterFlavor(
       const defaultModel = yield* options.defaultModel;
       const model =
         modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model;
-      // An option or an unlisted 1.3 ID (which encodes a level) sets the thread's own level.
-      const setsLevel =
-        (modelSelection.options?.length ?? 0) > 0 ||
-        (model !== undefined &&
-          !antigravityModelOptions(yield* runtime.getConfigOptions).some(
-            (option) => option.value === model,
-          ));
+      const untouched = untouchedSessionIds.has(startResult.sessionId);
+      const listed =
+        untouched && model !== undefined
+          ? antigravityModelOptions(yield* runtime.getConfigOptions).map((option) => option.value)
+          : undefined;
       const appliedModel = yield* applyAntigravityAcpModelSelection({
         runtime,
         model,
@@ -520,15 +518,26 @@ export function makeAntigravityAcpAdapterFlavor(
         appliedModel,
         models: yield* options.models ?? Effect.succeed([]),
       });
+      if (!untouched) return appliedModel;
       // Until T3 sets a level in a fresh session, the level agy reports for each selected model is
-      // that model's default, as in the catalog probe. Resumed sessions carry a saved level.
-      if (setsLevel || wroteLevel) {
+      // that model's default, as in the catalog probe. An option, a catalog write, or a legacy 1.3
+      // ID (which encodes a level and maps to its family) sets the level, unlike an accepted
+      // model-only ID added since the session opened.
+      const configOptions = yield* runtime.getConfigOptions;
+      const modelOption = configOptions.find(
+        (option) => option.id === "model" || option.category === "model",
+      );
+      const currentModel = modelOption?.type === "select" ? modelOption.currentValue : undefined;
+      const legacyModelId =
+        model !== undefined &&
+        listed !== undefined &&
+        !listed.includes(model) &&
+        (legacyAntigravityFamily(listed, model) !== undefined ||
+          (currentModel !== undefined && currentModel !== model));
+      if ((modelSelection.options?.length ?? 0) > 0 || wroteLevel || legacyModelId) {
         untouchedSessionIds.delete(startResult.sessionId);
-      } else if (untouchedSessionIds.has(startResult.sessionId) && options.onModelDefaults) {
-        const configOptions = yield* runtime.getConfigOptions;
-        if (antigravityThinkingConfig(configOptions)) {
-          yield* options.onModelDefaults(configOptions);
-        }
+      } else if (options.onModelDefaults && antigravityThinkingConfig(configOptions)) {
+        yield* options.onModelDefaults(configOptions);
       }
       return appliedModel;
     }),
